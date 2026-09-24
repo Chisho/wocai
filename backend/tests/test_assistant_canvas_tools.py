@@ -1,0 +1,372 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.fake_llm import ScriptedModel, finish
+from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
+from wocai.models.types import ToolCall
+from wocai.runtime.executor import ScriptExecutor
+from wocai.runtime.runs import RunManager
+from wocai.store.canvas import Position, read_canvas
+from wocai.store.commands import (
+    Author,
+    CreateAgent,
+    CreateProject,
+    CreateStage,
+    ImportedFile,
+    ImportFiles,
+    UpdateAgentSettings,
+)
+from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.store import ProjectStore
+
+from tests.run_fixtures import make_run
+
+USER = Author()
+TURN = Author(kind="assistant", id="20260916-120000")
+
+
+class OneModel:
+    def __init__(self, adapter) -> None:
+        self.adapter = adapter
+
+    def adapter_for(self, label: str):
+        return self.adapter
+
+
+@pytest.fixture
+async def world(tmp_path: Path):
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (tmp_path / "config").mkdir()
+    store = ProjectStore(projects_root=projects)
+    config = ConfigStore(config_root=tmp_path / "config")
+    config.save_model(
+        ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="k")
+    )
+    await store.apply(CreateProject(name="demo"), USER)
+    runs = RunManager(
+        store=store,
+        config=config,
+        models=OneModel(ScriptedModel([finish([], "done")])),
+        executor=ScriptExecutor(),
+    )
+    toolset = AssistantToolset(store=store, config=config, runs=runs, project="demo", author=TURN)
+    return store, config, runs, toolset
+
+
+async def call(toolset: AssistantToolset, tool: str, **arguments):
+    return await toolset.dispatch(
+        ToolCall(id="c1", name=tool, arguments=json.dumps(arguments))
+    )
+
+
+def payload(result) -> dict:
+    assert not result.is_error, result.content
+    return json.loads(result.content)
+
+
+def test_the_tool_names_are_the_sixteen_the_design_names():
+    assert sorted(spec.name for spec in ASSISTANT_TOOL_SPECS) == sorted(
+        [
+            "get_canvas", "add_node", "update_node", "remove_node", "connect", "disconnect",
+            "move_node", "read_file", "write_file", "list_files", "remember", "forget",
+            "start_run", "resume_run", "wait_for_run", "get_run_status",
+        ]
+    )
+    assert "run_script" not in {spec.name for spec in ASSISTANT_TOOL_SPECS}
+
+
+async def test_add_agent_places_it_and_records_the_change(world):
+    store, _, _, toolset = world
+    out = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    assert out["path"] == "agents/extractor"
+    canvas = read_canvas(store.project_root("demo"))
+    agent = canvas.node(out["node_id"])
+    assert agent is not None and agent.position == Position(x=0, y=0)
+    assert [c.command for c in toolset.changes] == ["CreateAgent"]
+    assert toolset.changes[0].summary == "added Agent 'extractor'"
+    assert toolset.changes[0].node_id == out["node_id"]
+
+
+async def test_add_stage_numbers_with_gaps_and_add_input_is_refused(world):
+    store, _, _, toolset = world
+    payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    first = payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
+    second = payload(await call(toolset, "add_node", type="stage", agent="extractor", name="report"))
+    assert first["path"].endswith("/10-extract") and second["path"].endswith("/20-report")
+    refused = await call(toolset, "add_node", type="input", name="x.pdf")
+    assert refused.is_error and "drop" in refused.content.lower()
+
+
+async def test_add_script_goes_to_the_stage_or_the_workspace(world):
+    store, _, _, toolset = world
+    payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
+    attached = payload(
+        await call(toolset, "add_node", type="script", agent="extractor", stage="10-extract", name="count")
+    )
+    assert attached["path"] == "agents/extractor/workflow/10-extract/scripts/count.py"
+    helper = payload(await call(toolset, "add_node", type="script", agent="extractor", name="helper"))
+    assert helper["path"] == "agents/extractor/workspace/helper.py"
+
+
+async def test_add_output_is_refused_and_points_at_the_output_template(world):
+    """D2: an Output is an entry of the template, never a node added here."""
+    store, _, _, toolset = world
+    payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    refused = await call(toolset, "add_node", type="output", agent="extractor", filename="report.md")
+    assert refused.is_error and "output template" in refused.content
+    assert [n.type for n in store.get_project("demo").canvas.nodes] == ["agent"]
+
+
+async def test_update_node_pins_an_output_to_a_run(world):
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    await store.apply(
+        UpdateAgentSettings(project="demo", agent="extractor", outputs=[{"name": "report.md"}]), USER
+    )
+    await make_run(store, "r1", {"report.md": "one"})
+    await make_run(store, "r2", {"report.md": "two"})
+    out_id = f"out:{agent['node_id']}:report.md"
+    pinned = payload(await call(toolset, "update_node", node_id=out_id, pinned_run="r1"))
+    assert pinned["pinned_run"] == "r1"
+    assert pinned["resolved_path"] == "agents/extractor/runs/r1/report.md"
+    assert toolset.changes[-1].command == "UpdateAgentSettings"
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    node = next(n for n in snap["nodes"] if n["id"] == out_id)
+    assert node["pin"] == "r1" and node["resolved_path"] == "agents/extractor/runs/r1/report.md"
+
+
+async def test_update_node_sets_the_output_template(world):
+    """D2/TASK-053: the same partial semantics `model`/`budgets` get — the
+    tool sends the whole list it was given, the handler merges it under the
+    agent.json's model and budgets. An Output is never added with add_node;
+    it docks the moment its template entry exists."""
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    declared = payload(
+        await call(
+            toolset,
+            "update_node",
+            node_id=agent["node_id"],
+            outputs=[{"name": "report.md", "description": "The report."}],
+        )
+    )
+    assert declared["outputs"] == [{"name": "report.md", "description": "The report.", "pin": None}]
+    assert store.agent_settings("demo", "extractor").outputs[0].name == "report.md"
+    assert toolset.changes[-1].command == "UpdateAgentSettings"
+    out_id = f"out:{agent['node_id']}:report.md"
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    node = next(n for n in snap["nodes"] if n["id"] == out_id)
+    assert node["type"] == "output" and node["status"] == "placeholder"
+    assert node["description"] == "The report."
+
+    both = await call(
+        toolset, "update_node", node_id=agent["node_id"], model="fake-agent", outputs=[]
+    )
+    assert both.is_error and "one" in both.content
+
+    bad = await call(toolset, "update_node", node_id=agent["node_id"], outputs="not a list")
+    assert bad.is_error and "list" in bad.content
+
+    # A bare string is not the schema's shape ({name, description, pin}
+    # objects only) — refused, not treated as shorthand for {"name": ...}.
+    not_objects = await call(
+        toolset, "update_node", node_id=agent["node_id"], outputs=["report.md"]
+    )
+    assert not_objects.is_error and "object" in not_objects.content
+
+    invalid = await call(
+        toolset, "update_node", node_id=agent["node_id"], outputs=[{"name": "run.json"}]
+    )
+    assert invalid.is_error and "runtime" in invalid.content
+
+
+async def test_connect_chains_a_derived_output_id_into_another_agent(world):
+    store, _, _, toolset = world
+    upstream = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(
+        await call(
+            toolset,
+            "update_node",
+            node_id=upstream["node_id"],
+            outputs=[{"name": "report.md"}],
+        )
+    )
+    downstream = payload(await call(toolset, "add_node", type="agent", name="summarizer"))
+    out_id = f"out:{upstream['node_id']}:report.md"
+    edge = payload(await call(toolset, "connect", source=out_id, target=downstream["node_id"], type="chain"))
+    assert edge["type"] == "chain"
+    canvas_edges = store.get_project("demo").canvas.edges
+    assert any(e.source == out_id and e.target == downstream["node_id"] for e in canvas_edges)
+    bad = await call(toolset, "connect", source=out_id, target=downstream["node_id"], type="data_in")
+    assert bad.is_error and "data_in" in bad.content
+
+
+async def test_update_node_sets_a_model_that_exists_and_refuses_one_that_does_not(world):
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(await call(toolset, "update_node", node_id=agent["node_id"], model="fake-agent"))
+    assert store.agent_settings("demo", "extractor").model == "fake-agent"
+    refused = await call(toolset, "update_node", node_id=agent["node_id"], model="nope")
+    assert refused.is_error and "nope" in refused.content
+
+
+async def test_update_node_takes_exactly_one_change(world):
+    _, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    both = await call(toolset, "update_node", node_id=agent["node_id"], name="x", model="fake-agent")
+    assert both.is_error and "one" in both.content
+    none = await call(toolset, "update_node", node_id=agent["node_id"])
+    assert none.is_error
+
+
+async def test_update_node_renames_and_reorders_stages(world):
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    a = payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
+    b = payload(await call(toolset, "add_node", type="stage", agent="extractor", name="report"))
+    payload(await call(toolset, "update_node", node_id=b["node_id"], name="summarize"))
+    assert store.stage_folders("demo", "extractor") == ["10-extract", "20-summarize"]
+    payload(
+        await call(toolset, "update_node", node_id=agent["node_id"], order=["20-summarize", "10-extract"])
+    )
+    assert store.stage_folders("demo", "extractor") == ["10-summarize", "20-extract"]
+
+
+async def test_connect_disconnect_and_move(world):
+    store, _, _, toolset = world
+    await store.apply(
+        ImportFiles(
+            project="demo",
+            files=[ImportedFile(name="source.pdf", content=b"%PDF")],
+            position=Position(x=0, y=200),
+        ),
+        USER,
+    )
+    input_id = next(n.id for n in store.get_project("demo").canvas.nodes if n.type == "input")
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    edge = payload(await call(toolset, "connect", source=input_id, target=agent["node_id"], type="data_in"))
+    assert edge["edge_id"].startswith("e_")
+    assert toolset.changes[-1].summary == "wired source.pdf → extractor"
+    bad = await call(toolset, "connect", source=agent["node_id"], target=input_id, type="data_in")
+    assert bad.is_error and "data_in" in bad.content
+    payload(await call(toolset, "move_node", node_id=agent["node_id"], x=640, y=80))
+    assert read_canvas(store.project_root("demo")).node(agent["node_id"]).position == Position(x=640, y=80)
+    payload(await call(toolset, "disconnect", edge_id=edge["edge_id"]))
+    assert read_canvas(store.project_root("demo")).edges == []
+
+
+async def test_remove_node_keeps_the_backing_file_unless_asked(world):
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(await call(toolset, "remove_node", node_id=agent["node_id"]))
+    assert (store.project_root("demo") / "agents" / "extractor").is_dir()
+    assert read_canvas(store.project_root("demo")).nodes == []
+
+
+async def test_structural_edits_are_refused_while_the_agent_is_running(world):
+    store, config, runs, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
+    await store.apply(
+        UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent", budgets={}), USER
+    )
+    # A run that never returns until we let it: hold the manager's task open
+    # by making the scripted model wait on an event.
+    import asyncio
+
+    gate = asyncio.Event()
+
+    class Held(ScriptedModel):
+        async def complete(self, messages, tools):
+            await gate.wait()
+            return await super().complete(messages, tools)
+
+    runs._models = OneModel(Held([finish([], "done")]))
+    await runs.start("demo", "extractor", USER)
+    refused = await call(toolset, "update_node", node_id=agent["node_id"], name="renamed")
+    assert refused.is_error and "in progress" in refused.content
+    gate.set()
+    await asyncio.gather(*list(runs._tasks.values()), return_exceptions=True)
+
+
+async def test_get_canvas_is_paths_and_settings_never_content(world):
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
+    payload(await call(toolset, "update_node", node_id=agent["node_id"], model="fake-agent"))
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    assert snap["project"] == "demo"
+    assert snap["agents"]["extractor"]["model"] == "fake-agent"
+    assert snap["agents"]["extractor"]["stages"] == ["10-extract"]
+    assert snap["agents"]["extractor"]["latest_run"] is None
+    assert {n["type"] for n in snap["nodes"]} == {"agent", "stage"}
+    assert "position" not in snap["nodes"][0]
+    assert "soul" not in json.dumps(snap).lower()
+
+
+async def test_get_canvas_names_the_latest_runs_stage_outputs_and_output_descriptions(world):
+    """TASK-053: the agent's derived Outputs carry their description, and the
+    latest run's stage outputs are named too — both cheap, since D3a's run
+    index already holds the whole RunState."""
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(
+        await call(
+            toolset,
+            "update_node",
+            node_id=agent["node_id"],
+            outputs=[{"name": "report.md", "description": "The requirements report."}],
+        )
+    )
+    await make_run(store, "r1", {"report.md": "one"}, agent="extractor", declared=("report.md",))
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    out_id = f"out:{agent['node_id']}:report.md"
+    node = next(n for n in snap["nodes"] if n["id"] == out_id)
+    assert node["description"] == "The requirements report."
+    latest = snap["agents"]["extractor"]["latest_run"]
+    assert latest["run_id"] == "r1" and latest["status"] == "finished"
+    assert latest["stages"] == [
+        {"folder": "10-work", "status": "finished", "outputs": ["agents/extractor/runs/r1/report.md"]}
+    ]
+
+
+async def test_every_mutation_is_authored_by_the_turn(world, monkeypatch):
+    store, _, _, toolset = world
+    seen: list[Author] = []
+    original = store.apply
+
+    async def spy(cmd, author):
+        seen.append(author)
+        return await original(cmd, author)
+
+    monkeypatch.setattr(store, "apply", spy)
+    payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
+    assert seen and all(a == TURN for a in seen)
+
+
+async def test_wrongly_shaped_arguments_are_a_tool_error_not_an_exception(world):
+    """A pydantic ValidationError from a command constructed with the wrong
+    argument shape must end the turn's tool call, not the turn itself."""
+    _, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+
+    order = await call(toolset, "update_node", node_id=agent["node_id"], order=[10, 20])
+    assert order.is_error and "wrong shape" in order.content
+
+    budgets = await call(
+        toolset, "update_node", node_id=agent["node_id"], budgets={"max_iterations": "ten"}
+    )
+    assert budgets.is_error and "wrong shape" in budgets.content
+
+
+async def test_unknown_tools_and_bad_json_are_tool_errors_not_exceptions(world):
+    _, _, _, toolset = world
+    unknown = await toolset.dispatch(ToolCall(id="c", name="run_script", arguments="{}"))
+    assert unknown.is_error and "no tool called" in unknown.content
+    bad = await toolset.dispatch(ToolCall(id="c", name="get_canvas", arguments="{not json"))
+    assert bad.is_error and "JSON" in bad.content

@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from fastapi import Request
+from starlette.requests import HTTPConnection
+
+from wocai.assistant.service import AssistantService
+from wocai.hub import EventHub
+from wocai.models.manager import ModelManager
+from wocai.runtime.runs import RunManager
+from wocai.store.commands import Author
+from wocai.store.config import ConfigStore
+from wocai.store.store import ProjectStore
+
+
+def current_author() -> Author:
+    """The auth seam (SPEC §9): built, inert. v1 is always the local user."""
+    return Author(kind="user", id="local")
+
+
+def get_store(request: Request) -> ProjectStore:
+    # Request-only, deliberately: no WebSocket route needs the store today.
+    # If one ever does, widen this to HTTPConnection as get_hub already is —
+    # a Request parameter cannot resolve in a WebSocket scope.
+    return request.app.state.store
+
+
+def get_config(request: Request) -> ConfigStore:
+    return request.app.state.config
+
+
+def get_models(request: Request) -> ModelManager:
+    return request.app.state.models
+
+
+def get_runs(request: Request) -> RunManager:
+    return request.app.state.runs
+
+
+def get_assistant(request: Request) -> AssistantService:
+    return request.app.state.assistant
+
+
+def get_hub(connection: HTTPConnection) -> EventHub:
+    """Typed as HTTPConnection, the common base of Request and WebSocket.
+
+    A `Request` parameter cannot be resolved in a WebSocket scope — FastAPI
+    injects a `WebSocket` there — so asking for one makes every /ws connection
+    fail at dependency resolution before the handler ever runs.
+    """
+    return connection.app.state.hub

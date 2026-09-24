@@ -1,0 +1,93 @@
+from wocai.models.types import Usage
+from wocai.runtime.report import log_line, report_header, stage_section
+
+
+def section(**overrides) -> str:
+    fields = dict(
+        stage_folder="10-extract",
+        when="2026-09-02",
+        status="finished",
+        attempt=1,
+        report="Read 10 pages and wrote 175 items.",
+        outputs=("agents/extractor/runs/r1/10-items.csv",),
+        iterations=6,
+        usage=Usage(prompt_tokens=9000, completion_tokens=1200),
+        usage_known=True,
+    )
+    fields.update(overrides)
+    return stage_section(**fields)
+
+
+def test_the_heading_matches_the_house_style():
+    """`## Stage <nn> — <date>`, inherited from Req_Extractor
+    (archive/extractor/pipeline.md). A run report a human can read across
+    projects is worth more than a prettier format here."""
+    assert section().startswith("## Stage 10 — 2026-09-02\n")
+
+
+def test_a_failed_stage_says_so_in_its_heading():
+    """CR-002 delta F. A failed attempt that renders identically to a
+    successful one is not a trail."""
+    assert section(status="failed").startswith("## Stage 10 — 2026-09-02 (FAILED)")
+
+
+def test_a_cancelled_stage_says_so_too():
+    assert "(CANCELLED)" in section(status="cancelled")
+
+
+def test_a_retry_is_numbered_so_two_attempts_do_not_look_like_one():
+    assert "attempt 2" in section(attempt=2).lower()
+
+
+def test_the_agents_own_words_are_reproduced_verbatim():
+    """The report is the agent's account. Rewriting it would make the trail
+    ours rather than the run's."""
+    assert "Read 10 pages and wrote 175 items." in section()
+
+
+def test_the_footer_records_outputs_iterations_and_spend():
+    footer = section().strip().splitlines()[-1]
+    assert "10-items.csv" in footer
+    assert "6 iterations" in footer
+    assert "9000" in footer and "1200" in footer
+
+
+def test_an_unmetered_run_reports_unknown_rather_than_zero():
+    """CR-002 delta I. A spend line reading "0 tokens" for a provider that
+    never reported any is the report lying, which is the one thing it may
+    not do."""
+    footer = section(usage=Usage(), usage_known=False).strip().splitlines()[-1]
+    assert "unknown" in footer.lower()
+    assert "0 prompt" not in footer
+
+
+def test_a_stage_with_no_outputs_says_none_rather_than_leaving_a_gap():
+    assert "none" in section(outputs=()).strip().splitlines()[-1].lower()
+
+
+def test_the_header_names_the_run_the_agent_and_the_model():
+    header = report_header(
+        run_id="20260902-101500",
+        agent="extractor",
+        model={"label": "zai", "name": "glm-5.3-flash"},
+        created_at="2026-09-02T10:15:00Z",
+    )
+    assert "20260902-101500" in header
+    assert "extractor" in header
+    assert "glm-5.3-flash" in header
+    assert header.startswith("# ")
+
+
+def test_a_log_line_is_one_timestamped_line():
+    line = log_line("2026-09-02T10:15:03Z", "tool_call", 'read_file {"path": "a"}')
+    assert line.endswith("\n")
+    assert line.count("\n") == 1
+    assert "2026-09-02T10:15:03Z" in line
+    assert "tool_call" in line
+
+
+def test_a_log_line_never_breaks_the_one_line_per_event_rule():
+    """run.log is read by tailing it; an embedded newline would split one event
+    into two and make the trail unreadable at exactly the wrong moment."""
+    line = log_line("2026-09-02T10:15:03Z", "tool_result", "Traceback:\nValueError: boom")
+    assert line.count("\n") == 1

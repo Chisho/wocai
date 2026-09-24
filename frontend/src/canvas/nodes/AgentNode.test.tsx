@@ -1,0 +1,188 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ReactFlowProvider, type NodeProps } from 'reactflow'
+
+import { api } from '../../api/client'
+import type { RunView, StageState } from '../../api/runTypes'
+import type { NodeView } from '../../api/types'
+import { useCanvasStore } from '../../store/canvasStore'
+import { useRunStore } from '../../store/runStore'
+import { useToastStore } from '../../store/toastStore'
+import { AgentNode, type AgentNodeData } from './AgentNode'
+
+const node = (overrides: Partial<NodeView>): NodeView => ({
+  id: 'x',
+  type: 'stage',
+  path: 'agents/a/workflow/10-x',
+  position: null,
+  parent: 'agents/a',
+  label: '10-x',
+  status: 'ok',
+  description: null,
+  pin: null,
+  resolved_path: null,
+  ...overrides,
+})
+
+const agent = node({ id: 'agents/a', type: 'agent', path: 'agents/a', label: 'a', parent: null })
+
+const stages = [
+  node({ id: 'agents/a/workflow/10-x', path: 'agents/a/workflow/10-x', label: '10-x' }),
+  node({
+    id: 'agents/a/workflow/20-y',
+    path: 'agents/a/workflow/20-y',
+    label: '20-y',
+    status: 'missing',
+  }),
+]
+
+const outputs = [
+  node({
+    id: 'out:agents/a:report.md',
+    type: 'output',
+    label: 'report.md',
+    status: 'ok',
+    resolved_path: 'agents/a/runs/r1/report.md',
+  }),
+  node({ id: 'out:agents/a:draft.md', type: 'output', label: 'draft.md', status: 'placeholder' }),
+  node({
+    id: 'out:agents/a:missing.md',
+    type: 'output',
+    label: 'missing.md',
+    status: 'missing',
+    pin: 'r0',
+  }),
+]
+
+const stageState = (folder: string, status: StageState['status'], outputs: string[] = []): StageState => ({
+  folder,
+  status,
+  attempts: status === 'pending' ? 0 : 1,
+  started_at: null,
+  finished_at: null,
+  iterations: 0,
+  usage: { prompt_tokens: 0, completion_tokens: 0 },
+  usage_known: true,
+  outputs,
+  reason: null,
+  ended_by: status === 'finished' ? 'finish_stage' : null,
+})
+
+const run: RunView = {
+  project: 'demo',
+  agent: 'a',
+  agent_path: 'agents/a',
+  run_id: 'r1',
+  status: 'running',
+  created_at: '2026-09-02T10:00:00Z',
+  finished_at: null,
+  resumed_at: null,
+  model: { label: 'glm', name: 'GLM' },
+  inputs: [],
+  upstream: [],
+  stages: [
+    stageState('10-x', 'finished', ['agents/a/runs/r1/report.md']),
+    stageState('20-y', 'running'),
+  ],
+  usage: { prompt_tokens: 0, completion_tokens: 0 },
+  usage_known: true,
+  reason: null,
+  budget: null,
+  script_limits: null,
+}
+
+function baseProps(data: AgentNodeData): NodeProps<AgentNodeData> {
+  return {
+    id: data.node.id,
+    data,
+    dragHandle: undefined,
+    type: 'agent',
+    selected: false,
+    isConnectable: true,
+    xPos: 0,
+    yPos: 0,
+    zIndex: 0,
+    dragging: false,
+  } as unknown as NodeProps<AgentNodeData>
+}
+
+function renderNode(data: AgentNodeData) {
+  return render(
+    <ReactFlowProvider>
+      <AgentNode {...baseProps(data)} />
+    </ReactFlowProvider>,
+  )
+}
+
+const noModel = { model: null, budgets: { stage_token_budget: null, max_iterations: null }, outputs: [] }
+
+beforeEach(() => {
+  useCanvasStore.getState().reset()
+  useCanvasStore.setState({ projectId: 'demo' })
+  useRunStore.getState().resetRuns()
+  useToastStore.getState().reset()
+  vi.restoreAllMocks()
+})
+
+afterEach(() => cleanup())
+
+describe('AgentNode', () => {
+  it('renders stage rows in folder order, with a missing one flagged', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    renderNode({ node: agent, stages, outputs: [] })
+
+    expect(await screen.findByTestId(`node-${stages[0].id}`)).toBeTruthy()
+    const names = screen.getAllByText(/^\d\d-[a-z]$/).map((el) => el.textContent)
+    expect(names).toEqual(['10-x', '20-y'])
+    expect(screen.getByTestId(`node-${stages[1].id}`).className).toContain('wocai-node-missing')
+    expect(screen.getByTestId(`node-${stages[0].id}`).className).not.toContain('wocai-node-missing')
+  })
+
+  it('renders docked outputs with their ok / placeholder / missing status', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    renderNode({ node: agent, stages: [], outputs })
+
+    expect(await screen.findByTestId(`node-${outputs[0].id}`)).toBeTruthy()
+    expect(screen.getByTestId(`node-${outputs[0].id}`).className).not.toMatch(/missing|placeholder/)
+    expect(screen.getByTestId(`node-${outputs[1].id}`).className).toContain('wocai-node-placeholder')
+    expect(screen.getByText('not produced yet')).toBeTruthy()
+    expect(screen.getByTestId(`node-${outputs[2].id}`).className).toContain('wocai-node-missing')
+  })
+
+  it("shows the agent's configured model once its settings load", async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
+    renderNode({ node: agent, stages: [], outputs: [] })
+
+    expect(await screen.findByText('glm')).toBeTruthy()
+  })
+
+  it("lists a stage's declared outputs from the latest run and promotes one to the template", async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
+      edge_id: null,
+      node_id: null,
+    })
+    useRunStore.getState().upsertRun(run)
+    renderNode({ node: agent, stages, outputs: [] })
+
+    expect(await screen.findByText('report.md')).toBeTruthy()
+    // The still-running stage declared nothing yet.
+    expect(screen.queryByText('20-y')).toBeTruthy()
+
+    fireEvent.click(screen.getByText('+ template'))
+    expect(updateSpy).toHaveBeenCalledWith('demo', 'a', {
+      outputs: [{ name: 'report.md', description: '', pin: null }],
+    })
+  })
+
+  it('disables "promote" for a stage output already in the template', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    useRunStore.getState().upsertRun(run)
+    renderNode({ node: agent, stages, outputs: [outputs[0]] })
+
+    expect(await screen.findByText('in template')).toBeTruthy()
+    const button = screen.getByText('in template').closest('button')
+    expect(button?.disabled).toBe(true)
+  })
+})

@@ -1,0 +1,23 @@
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from wocai.api import assistant, config, files, graph, history, objects, projects, runs
+
+router = APIRouter()
+router.include_router(projects.router)
+router.include_router(objects.router)
+router.include_router(files.router)
+router.include_router(graph.router)
+router.include_router(config.router)
+router.include_router(runs.router)
+router.include_router(assistant.router)
+router.include_router(history.router)
+
+
+class HealthView(BaseModel):
+    status: str
+
+
+@router.get("/health")
+async def health() -> HealthView:
+    return HealthView(status="ok")

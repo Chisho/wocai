@@ -1,0 +1,50 @@
+from wocai.assistant.placement import AGENT_GAP, next_position
+from wocai.store.canvas import Position
+from wocai.store.layout import CHILD_STACK, CHILD_X, CHILD_Y
+from wocai.store.store import CanvasView, NodeView, ProjectView
+
+
+def node(id: str, type: str, path: str, x: float | None, y: float | None, parent=None) -> NodeView:
+    return NodeView(
+        id=id,
+        type=type,
+        path=path,
+        position=None if x is None else Position(x=x, y=y),
+        parent=parent,
+        label=path.rsplit("/", 1)[-1],
+        status="ok",
+    )
+
+
+def view(*nodes: NodeView) -> ProjectView:
+    return ProjectView(id="demo", canvas=CanvasView(nodes=list(nodes), edges=[]), unplaced=[])
+
+
+def test_the_first_agent_goes_at_the_origin():
+    assert next_position(view(), "agent") == Position(x=0, y=0)
+
+
+def test_a_new_agent_goes_right_of_the_rightmost_top_level_node():
+    v = view(
+        node("i", "input", "files/a.pdf", 0, 100),
+        node("a", "agent", "agents/one", 300, 0),
+        node("s", "stage", "agents/one/workflow/10-x", None, None, parent="a"),
+        node("c", "script", "agents/one/workspace/x.py", 560, 0),
+    )
+    assert next_position(v, "agent") == Position(x=560 + AGENT_GAP, y=0)
+
+
+def test_a_child_of_an_agent_uses_the_ui_offset_and_stacks_under_earlier_children():
+    """A docked Output has no position and takes no slot in the stack."""
+    v = view(
+        node("a", "agent", "agents/one", 300, 0),
+        node("s1", "script", "agents/one/workspace/a.py", 500, 60),
+        node("out:a:report.md", "output", "agents/one/agent.json", None, None, parent="a"),
+    )
+    assert next_position(v, "script", agent="one") == Position(
+        x=300 + CHILD_X, y=0 + CHILD_Y + CHILD_STACK
+    )
+
+
+def test_a_child_of_an_unknown_agent_goes_at_the_origin():
+    assert next_position(view(), "script", agent="ghost") == Position(x=0, y=0)

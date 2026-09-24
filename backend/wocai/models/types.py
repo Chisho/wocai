@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, Field
+
+ErrorKind = Literal[
+    "auth",           # the key is wrong or lacks access — never retried
+    "rate_limited",   # 429 — retried
+    "server",         # 5xx — retried
+    "unreachable",    # DNS, TCP, TLS, timeout — retried
+    "bad_response",   # 200 with a body that is not a completion — not retried
+]
+"""Five causes, and no `retry_exhausted`.
+
+Giving up is not a cause. A run report that says "retries exhausted" tells a
+human nothing they can act on; "the provider was unreachable, after 4
+attempts" tells them to check the network. `ModelError.attempts` carries the
+"we tried" part without eating the "why".
+"""
+
+
+class ToolSpec(BaseModel):
+    name: str
+    description: str
+    parameters: dict  # JSON Schema for the tool's arguments
+
+
+class ToolCall(BaseModel):
+    id: str
+    name: str
+    arguments: str
+    """Raw JSON text, exactly as the provider sent it.
+
+    Not a parsed dict, deliberately. A model that emits `{not json` has made
+    the same kind of mistake as calling a tool with a bad path — recoverable,
+    and the loop must be able to hand it back as a tool error. Parsing here
+    would raise inside the adapter and end the run as infrastructure failure.
+    """
+
+
+class Message(BaseModel):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    tool_call_id: str | None = None
+
+
+class Usage(BaseModel):
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    def __add__(self, other: "Usage") -> "Usage":
+        return Usage(
+            prompt_tokens=self.prompt_tokens + other.prompt_tokens,
+            completion_tokens=self.completion_tokens + other.completion_tokens,
+        )
+
+
+class ChatResponse(BaseModel):
+    message: Message
+    usage: Usage = Field(default_factory=Usage)
+    usage_reported: bool = True
+    """False when the provider sent no usage block (Ollama, LM Studio).
+
+    Carried rather than silently defaulted to zero, because a budget is
+    enforced against these numbers: a run that spent tokens it could not count
+    must say so in its report instead of reporting a confident 0.
+    """
+    finish_reason: str | None = None
+
+
+class ModelError(Exception):
+    """A model call that could not produce an answer. Infrastructure, not judgment.
+
+    Contrast with a tool-argument mistake, which is judgment and stays inside
+    the loop as a tool result. This ends a run (SPEC §5's third failure cause).
+    """
+
+    def __init__(self, kind: ErrorKind, message: str, attempts: int = 1) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.message = message
+        self.attempts = attempts
+
+
+class ModelAdapter(Protocol):
+    """The one seam between the runtime and any provider.
+
+    Deliberately one method. Everything provider-shaped — auth headers, wire
+    format, retries, tool-call encoding — lives behind it, so a native
+    Anthropic adapter (SPEC §8, §16) is a new class implementing this and
+    nothing in `runtime/` changes.
+
+    Non-streaming in v1, deliberately. Phase 3's Assistant adds an optional
+    `stream()` here; nothing about server-sent events belongs in `run_loop`,
+    whose contract is one completed answer per iteration.
+    """
+
+    label: str
+
+    async def complete(
+        self, messages: list[Message], tools: list[ToolSpec]
+    ) -> ChatResponse: ...

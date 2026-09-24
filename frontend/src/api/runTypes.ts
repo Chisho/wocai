@@ -1,0 +1,53 @@
+import type { components } from './generated'
+import type { Wire } from './wire'
+
+// Phase 2 wire types: the model registry, app settings, and runs. Every
+// shape traces back to `generated.ts` (TASK-051 A3) — see `wire.ts` for what
+// `Wire<T>` restores and why.
+
+/**
+ * What the frontend may see: everything except the key, and no fragment of
+ * it. SPEC §8 says keys are "never sent to the frontend" — there is
+ * deliberately no `key_hint`, no masked string, no last-4: a value the UI
+ * never receives is a value the UI can never leak.
+ */
+export type ModelView = Wire<components['schemas']['ModelView']>
+
+/**
+ * The POST/PATCH body for a model entry — a genuine request body, not
+ * `Wire`-d: every field is optional by design. On a PATCH, an ABSENT
+ * `api_key` means "keep the stored key"; `toModelPayload` is the only place
+ * that decides whether to include it.
+ */
+export type ModelPayload = components['schemas']['ModelRequest']
+
+export type Defaults = Wire<components['schemas']['Defaults']>
+export type AppSettings = Wire<components['schemas']['AppSettings']>
+export type Usage = Wire<components['schemas']['Usage']>
+
+export type StageStatus = components['schemas']['StageState']['status']
+export type RunStatus = components['schemas']['RunView']['status']
+
+/** How a stage ended, machine-readable. The sentence a human reads stays in
+ *  `StageState.reason`; this is what a UI picks a hard-stop message from. */
+export type EndedBy = NonNullable<components['schemas']['StageState']['ended_by']>
+
+/** SPEC §11's two rails. A record of what a run's latest stage ran under,
+ *  not a live setting — app.json can change without rewriting it. */
+export type Budget = Wire<components['schemas']['Budget']>
+
+/** SPEC §11's script rails, resolved at every stage's start (BUG-006). */
+export type ScriptLimits = Wire<components['schemas']['ScriptLimits']>
+
+export type StageState = Wire<components['schemas']['StageState']>
+export type RunView = Wire<components['schemas']['RunView']>
+
+export type AgentSettingsView = Wire<components['schemas']['AgentSettingsBody']>
+
+/** One entry of an agent's output template (SPEC §2, D2): a file name
+ *  relative to its run folder, a one-line description and an optional pin. */
+export type OutputEntry = Wire<components['schemas']['OutputEntry']>
+export type TestConnectionResult = Wire<components['schemas']['TestConnectionResult']>
+
+export type ModelListView = Wire<components['schemas']['ModelListView']>
+export type RunListView = Wire<components['schemas']['RunListView']>

@@ -1,0 +1,152 @@
+import { create } from 'zustand'
+
+import type { RunView, Usage } from '../api/runTypes'
+import type { WsEvent } from '../api/types'
+
+export type RunsById = Record<string, RunView>
+
+/**
+ * One agent's runs, newest first.
+ *
+ * `created_at` is UTC ISO-8601 with a `Z` suffix for every run the server
+ * emits, and that format sorts correctly as a plain string — comparing the
+ * strings avoids Date parsing, which would silently reorder rather than fail
+ * if a timestamp ever arrived malformed.
+ *
+ * Exported as a plain function as well as a store method: a component can
+ * select the raw `runs` map (a stable reference) and derive with `useMemo`,
+ * instead of calling a method that allocates a fresh array on every store
+ * change and re-renders on every unrelated run event.
+ */
+export function runsForAgent(runs: RunsById, agentPath: string): RunView[] {
+  return Object.values(runs)
+    .filter((run) => run.agent_path === agentPath)
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+}
+
+/** Pending and running are the two live statuses; every other one has ended. */
+const LIVE: ReadonlySet<RunView['status']> = new Set(['pending', 'running'])
+
+/** The four statuses a run never leaves once reached. */
+const TERMINAL: ReadonlySet<RunView['status']> = new Set([
+  'finished',
+  'failed',
+  'cancelled',
+  'interrupted',
+])
+
+export function activeRun(runs: RunsById, agentPath: string): RunView | undefined {
+  return runsForAgent(runs, agentPath).find((run) => LIVE.has(run.status))
+}
+
+/**
+ * Every agent with a live run, as one sorted, newline-joined string of agent
+ * paths ("" when none). A string on purpose: the canvas selects it to animate
+ * the edges into a running agent (D13), and a primitive compares equal across
+ * the many `run.changed` frames that leave the set unchanged, so those frames
+ * re-render nothing there.
+ */
+export function liveAgentKey(runs: RunsById): string {
+  const paths = new Set<string>()
+  for (const run of Object.values(runs)) if (LIVE.has(run.status)) paths.add(run.agent_path)
+  return [...paths].sort().join('\n')
+}
+
+export function latestRun(runs: RunsById, agentPath: string): RunView | undefined {
+  return runsForAgent(runs, agentPath)[0]
+}
+
+/**
+ * What to print for a run's or a stage's token spend.
+ *
+ * A provider that reports no usage sets `usage_known: false`. Printing `0`
+ * there would be a spend counter that lies — the same defect class as a canvas
+ * that lies — so this says "unknown" instead. SPEC §8 meters spend; it does
+ * not license inventing it. `budget` is optional: a stage total has no single
+ * budget of its own to show against, only the run's `RunView.budget` does.
+ */
+export function spendLabel(usage: Usage, usageKnown: boolean, budget?: number | null): string {
+  if (!usageKnown) return 'unknown'
+  const spent = (usage.prompt_tokens + usage.completion_tokens).toLocaleString()
+  return budget ? `${spent} / ${budget.toLocaleString()} tok` : `${spent} tok`
+}
+
+/** "20-classify · 1/2" — where a run stands, in one line. */
+export function stageSummary(run: RunView): string {
+  const done = run.stages.filter((s) => s.status === 'finished' || s.status === 'skipped').length
+  const current =
+    run.stages.find((s) => s.status === 'running') ??
+    run.stages.find((s) => s.status === 'failed' || s.status === 'interrupted')
+  return `${current ? current.folder : run.status} · ${done}/${run.stages.length}`
+}
+
+interface RunStoreState {
+  runs: RunsById
+  seq: number
+  resetRuns: () => void
+  replaceRuns: (runs: RunView[], seq?: number) => void
+  resyncRuns: (runs: RunView[]) => void
+  upsertRun: (run: RunView) => void
+  applyRunEvent: (event: WsEvent) => void
+  runsForAgent: (agentPath: string) => RunView[]
+  activeRun: (agentPath: string) => RunView | undefined
+}
+
+export const useRunStore = create<RunStoreState>((set, get) => ({
+  runs: {},
+  seq: 0,
+
+  resetRuns: () => set({ runs: {}, seq: 0 }),
+
+  // Same discipline as canvasStore.replaceFromServer: the server is
+  // authoritative, so replace, never merge. A run the server stopped
+  // reporting (deleted with the run route) disappears here too, instead of
+  // lingering in the monitor as a run nothing can act on.
+  replaceRuns: (runs, seq) =>
+    set((state) => ({
+      runs: Object.fromEntries(runs.map((run) => [run.run_id, run])),
+      seq: seq ?? state.seq,
+    })),
+
+  // A full resync over a freshly opened socket, clearing the high-water mark
+  // for the same reason canvasStore.resync does: after a backend restart the
+  // hub's sequence begins at 1 again, and keeping the old mark would discard
+  // every event from the new backend while the header still reads "open".
+  resyncRuns: (runs) => get().replaceRuns(runs, 0),
+
+  // For a RunView that arrives as an HTTP response (start, resume, cancel) —
+  // still server truth, just not over the socket. It carries no `seq`, so it
+  // cannot participate in the ordering; the run.changed frames that follow
+  // overwrite it, and a run always ends with one. Writing it immediately is
+  // what makes the Run button feel like it did something while the socket is
+  // mid-reconnect.
+  //
+  // BUG-023: under a fast enough loop the run's final run.changed frame can
+  // arrive over the socket before this HTTP response does, so the response
+  // — carrying an earlier, live snapshot — would overwrite the terminal one
+  // the frame already wrote. Since neither side carries a `seq` that orders
+  // against the other, the fix is by status instead: once the stored run has
+  // reached a terminal status, an incoming live one never displaces it (the
+  // next run.changed frame, e.g. from a resume, still will — this only
+  // guards the HTTP response itself). A stored live run is still replaced,
+  // terminal-over-terminal is still replaced, and a run id never seen before
+  // is always written. One consequence: a resume's HTTP response (live over
+  // a stored terminal run) is dropped too — the `run.changed` frame the
+  // backend's `_persist` sends right after carries the same snapshot.
+  upsertRun: (run) =>
+    set((state) => {
+      const stored = state.runs[run.run_id]
+      if (stored && TERMINAL.has(stored.status) && LIVE.has(run.status)) return state
+      return { runs: { ...state.runs, [run.run_id]: run } }
+    }),
+
+  applyRunEvent: (event) => {
+    if (event.type !== 'run.changed') return
+    if (event.seq <= get().seq) return // stale or duplicate frame
+    const run = event.payload as RunView
+    set((state) => ({ seq: event.seq, runs: { ...state.runs, [run.run_id]: run } }))
+  },
+
+  runsForAgent: (agentPath) => runsForAgent(get().runs, agentPath),
+  activeRun: (agentPath) => activeRun(get().runs, agentPath),
+}))

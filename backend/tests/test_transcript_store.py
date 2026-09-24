@@ -1,0 +1,189 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from wocai.models.types import Usage
+from wocai.store.commands import (
+    AppendAssistantLog,
+    Author,
+    CreateProject,
+    RecordAssistantTurn,
+    WriteFile,
+)
+from wocai.store.paths import PathError
+from wocai.store.store import ProjectStore
+from wocai.store.transcript import Change, TurnRecord, turn_section
+
+USER = Author()
+ASSISTANT = Author(kind="assistant", id="20260916-100000")
+
+
+@pytest.fixture
+async def store(tmp_path: Path) -> ProjectStore:
+    root = tmp_path / "projects"
+    root.mkdir()
+    store = ProjectStore(projects_root=root)
+    await store.apply(CreateProject(name="demo"), USER)
+    return store
+
+
+def record(turn_id: str = "20260916-100000", **overrides) -> TurnRecord:
+    fields = dict(
+        turn_id=turn_id,
+        project="demo",
+        status="finished",
+        created_at="2026-09-16T10:00:00Z",
+        finished_at="2026-09-16T10:00:41Z",
+        requested_by=USER,
+        user_text="add an extractor agent",
+        reply_text="Done: extractor with 2 stages.",
+        changes=[
+            Change(command="CreateAgent", summary="added Agent 'extractor'", paths=["agents/extractor"]),
+            Change(command="CreateStage", summary="added stage 10-extract", paths=["agents/extractor/workflow/10-extract"]),
+        ],
+        changelog="added Agent 'extractor' + 1 stage",
+        usage=Usage(prompt_tokens=900, completion_tokens=100),
+        iterations=3,
+    )
+    fields.update(overrides)
+    return TurnRecord(**fields)
+
+
+async def test_recording_a_turn_writes_the_machine_and_the_human_copy(store):
+    result = await store.apply(RecordAssistantTurn(project="demo", record=record()), ASSISTANT)
+    root = store.project_root("demo")
+    assert (root / "assistant" / "transcript.jsonl").is_file()
+    assert (root / "assistant" / "transcript.md").is_file()
+    line = (root / "assistant" / "transcript.jsonl").read_text(encoding="utf-8").strip()
+    assert json.loads(line)["turn_id"] == "20260916-100000"
+    md = (root / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert "## Turn 1 — 2026-09-16T10:00:00Z" in md
+    assert "**You:** add an extractor agent" in md
+    assert "**Assistant:** Done: extractor with 2 stages." in md
+    assert "**Changes:** added Agent 'extractor' + 1 stage" in md
+    assert result.canvas_changed is False
+    assert result.changed_paths == ["assistant/transcript.jsonl", "assistant/transcript.md"]
+
+
+async def test_turns_are_numbered_by_their_position_in_the_file(store):
+    await store.apply(RecordAssistantTurn(project="demo", record=record("20260916-100000")), ASSISTANT)
+    await store.apply(RecordAssistantTurn(project="demo", record=record("20260916-100100")), ASSISTANT)
+    md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert md.count("## Turn 1 ") == 1 and md.count("## Turn 2 ") == 1
+    assert [t.turn_id for t in store.list_turns("demo")] == ["20260916-100000", "20260916-100100"]
+
+
+async def test_list_turns_is_empty_for_a_project_that_never_used_the_assistant(store):
+    assert store.list_turns("demo") == []
+
+
+async def test_a_failed_turn_records_its_reason_in_the_human_copy(store):
+    failed = record(status="failed", reply_text=None, reason="Stopped after 40 iterations")
+    await store.apply(RecordAssistantTurn(project="demo", record=failed), ASSISTANT)
+    md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert "**Assistant:** (no reply — failed: Stopped after 40 iterations)" in md
+
+
+async def test_the_log_is_appended_one_line_at_a_time(store):
+    await store.apply(AppendAssistantLog(project="demo", text="2026-09-16T10:00:00Z [iteration] #1 calling zai\n"), ASSISTANT)
+    await store.apply(AppendAssistantLog(project="demo", text="2026-09-16T10:00:03Z [tool_call] #1 get_canvas {}\n"), ASSISTANT)
+    log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
+    assert log.count("\n") == 2
+
+
+async def test_nothing_else_may_write_into_the_assistant_folder(store):
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            WriteFile(project="demo", path="assistant/transcript.md", text="# forged"), USER
+        )
+    assert exc.value.code == "store_owned"
+
+
+def test_turn_section_shape():
+    section = turn_section(record(), number=7)
+    assert section.startswith("## Turn 7 — 2026-09-16T10:00:00Z\n")
+    assert "3 iterations; 900 prompt / 100 completion tokens" in section
+
+
+def test_attachments_defaults_to_empty_so_an_older_record_still_loads():
+    """No compatibility path (D11) — a field default, exercised through the
+    same `TurnRecord` every record uses, on a JSON line that simply predates
+    the field."""
+    line = record().model_dump_json(exclude={"attachments"})
+    assert "attachments" not in json.loads(line)
+    loaded = TurnRecord.model_validate_json(line)
+    assert loaded.attachments == []
+
+
+def test_turn_section_names_its_attachments():
+    section = turn_section(record(attachments=["files/source.pdf"]), number=1)
+    assert "**You:** add an extractor agent (attached: files/source.pdf)" in section
+    assert "(attached:" not in turn_section(record(), number=1)
+
+
+def test_messages_defaults_to_empty_so_an_older_record_still_loads():
+    """No compatibility path — a field default, exercised through the same
+    `TurnRecord` every record uses, on a JSON line that simply predates the
+    field (D10)."""
+    line = record().model_dump_json(exclude={"messages"})
+    assert "messages" not in json.loads(line)
+    loaded = TurnRecord.model_validate_json(line)
+    assert loaded.messages == []
+
+
+def test_turn_section_renders_every_message_in_order_not_just_reply_text():
+    section = turn_section(
+        record(messages=["First, I looked at the canvas.", "Then I added the agent."]),
+        number=1,
+    )
+    assert "**Assistant:** First, I looked at the canvas.\n\nThen I added the agent." in section
+
+
+def test_turn_section_keeps_a_failed_turns_replies_instead_of_saying_no_reply():
+    failed = record(
+        status="failed",
+        reply_text=None,
+        reason="Stopped after 40 iterations",
+        messages=["Here is what I found before I ran out of iterations."],
+    )
+    section = turn_section(failed, number=1)
+    assert "Here is what I found before I ran out of iterations." in section
+    assert "(turn failed: Stopped after 40 iterations)" in section
+    assert "(no reply" not in section
+
+
+async def test_intermediate_running_lines_carry_the_replies_seen_so_far_in_order(store):
+    """The service writes a `running` line after each reply, not only at the
+    end — the store side of D10. Each later `running` line for the same
+    turn_id supersedes the last (the existing read_run rule), so `list_turns`
+    always shows the most recently landed set of replies, in the order they
+    were appended, with no transcript.md section written until a terminal
+    line lands."""
+    running = record(status="running", finished_at=None, reply_text=None, messages=["first reply"])
+    await store.apply(RecordAssistantTurn(project="demo", record=running), ASSISTANT)
+    await store.apply(
+        RecordAssistantTurn(
+            project="demo",
+            record=running.model_copy(update={"messages": ["first reply", "second reply"]}),
+        ),
+        ASSISTANT,
+    )
+    turns = store.list_turns("demo", live={"20260916-100000"})
+    assert len(turns) == 1
+    assert turns[0].messages == ["first reply", "second reply"]
+    assert not (store.project_root("demo") / "assistant" / "transcript.md").exists()
+
+
+async def test_a_running_record_is_superseded_by_its_final_line_and_reads_interrupted_without_a_task(store):
+    running = record(status="running", finished_at=None, reply_text=None)
+    await store.apply(RecordAssistantTurn(project="demo", record=running), ASSISTANT)
+    assert [t.status for t in store.list_turns("demo")] == ["interrupted"]
+    assert [t.status for t in store.list_turns("demo", live={"20260916-100000"})] == ["running"]
+    md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8") if (store.project_root("demo") / "assistant" / "transcript.md").is_file() else ""
+    assert "## Turn" not in md
+    await store.apply(RecordAssistantTurn(project="demo", record=record()), ASSISTANT)
+    turns = store.list_turns("demo")
+    assert len(turns) == 1 and turns[0].status == "finished"
+    md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert md.count("## Turn 1 ") == 1

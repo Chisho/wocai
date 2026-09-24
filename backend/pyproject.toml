@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wocai"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pydantic>=2.9",
+  "python-multipart>=0.0.12",
+  # The runtime calls model providers over HTTP, so this is no longer a
+  # test-only concern.
+  "httpx>=0.27",
+  # The file watcher (SPEC §3); already in the image via uvicorn[standard],
+  # declared because the store imports it.
+  "watchfiles>=0.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24"]
+# What agent-written Python may import (SPEC §9's curated list). Installed in
+# the dev image by Task 5; Phase 5's TASK-041 carries it into production.
+scripts = ["pandas>=2.2", "openpyxl>=3.1", "Pillow>=10.4", "pypdf>=5.0"]
+
+[tool.setuptools.packages.find]
+include = ["wocai*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = [
+  # Fires from FastAPI's own `fastapi/testclient.py` import line, not from our
+  # code, and only once a test uses TestClient (the WebSocket transport test).
+  # Narrowly matched on purpose: a blanket ignore would hide real warnings, and
+  # "output pristine" is a check this plan applies to every task. Revisit when
+  # the project moves to httpx2.
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+  # Fires from starlette/testclient.py's own module body, not from our code,
+  # and only once a test imports TestClient. It appeared when the image was
+  # rebuilt onto a newer anyio; nothing in this project references the alias.
+  # Narrowly matched on purpose — a blanket ignore would hide real warnings,
+  # and "output pristine" is a check every task in this plan applies.
+  "ignore:The anyio.abc.BlockingPortal alias is deprecated",
+]

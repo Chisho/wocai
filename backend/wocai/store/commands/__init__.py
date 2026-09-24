@@ -1,0 +1,110 @@
+"""Every mutation command and its handler (SPEC §3, §7, §9).
+
+Split by domain (TASK-051 B1): `base.py` holds the `Command`/`CommandResult`
+contract, the three dispatch tables and the couple of helpers more than one
+domain needs; `agents.py`, `canvas.py`, `files.py`, `runs.py` and `disk.py`
+each define one domain's commands and register their handlers into those
+tables on import. This module imports every one of them — which is what
+wires a command to its handler — and re-exports every public name so the
+rest of the app keeps writing `from wocai.store.commands import X` without
+caring which submodule `X` lives in.
+"""
+
+from __future__ import annotations
+
+from wocai.store.author import Author  # noqa: F401 — re-exported
+
+from wocai.store.commands.base import (
+    CANVAS_HANDLERS,
+    FILE_HANDLERS,
+    PROJECT_HANDLERS,
+    Command,
+    CommandResult,
+    Revert,
+)
+from wocai.store.commands.agents import (
+    AgentSettings,
+    Budgets,
+    CreateAgent,
+    CreateScript,
+    CreateStage,
+    DeleteAgent,
+    DeleteStage,
+    OutputEntry,
+    PinEdit,
+    RenameAgent,
+    RenameStage,
+    ReorderStages,
+    UpdateAgentSettings,
+    read_agent_settings,
+)
+from wocai.store.commands.canvas import (
+    Connect,
+    Disconnect,
+    MoveNode,
+    PlaceFile,
+    RemoveNode,
+    RepointNode,
+)
+from wocai.store.commands.disk import ReconcileDiskChange
+from wocai.store.commands.files import (
+    AppendAssistantLog,
+    AppendFile,
+    CreateProject,
+    DeleteFile,
+    DeleteProject,
+    ImportedFile,
+    ImportFiles,
+    RecordAssistantTurn,
+    RenameProject,
+    WriteFile,
+)
+from wocai.store.commands.runs import (
+    CreateRunFolder,
+    DeleteRun,
+    WriteRunState,
+)
+
+__all__ = [
+    "Author",
+    "PROJECT_HANDLERS",
+    "CANVAS_HANDLERS",
+    "FILE_HANDLERS",
+    "Command",
+    "CommandResult",
+    "Revert",
+    "AgentSettings",
+    "Budgets",
+    "CreateAgent",
+    "CreateScript",
+    "CreateStage",
+    "DeleteAgent",
+    "DeleteStage",
+    "OutputEntry",
+    "PinEdit",
+    "RenameAgent",
+    "RenameStage",
+    "ReorderStages",
+    "UpdateAgentSettings",
+    "read_agent_settings",
+    "Connect",
+    "Disconnect",
+    "MoveNode",
+    "PlaceFile",
+    "RemoveNode",
+    "RepointNode",
+    "ReconcileDiskChange",
+    "AppendAssistantLog",
+    "AppendFile",
+    "CreateProject",
+    "DeleteFile",
+    "DeleteProject",
+    "ImportedFile",
+    "ImportFiles",
+    "RecordAssistantTurn",
+    "RenameProject",
+    "WriteFile",
+    "CreateRunFolder",
+    "DeleteRun",
+    "WriteRunState",
+]

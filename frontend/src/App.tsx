@@ -1,0 +1,204 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { api } from './api/client'
+import { connectCanvasSocket } from './api/ws'
+import { HistoryControls } from './history/HistoryControls'
+import { ProjectPicker } from './projects/ProjectPicker'
+import { Settings } from './settings/Settings'
+import { Layout, type LayoutHandle } from './shell/Layout.tsx'
+import { Toasts } from './shell/Toasts'
+import { ViewMenu } from './shell/ViewMenu'
+// Explicit extension, the same reason `Settings.tsx` imports `ModelForm.tsx`
+// with one: this folder holds both `Setup.tsx` (the component) and
+// `setup.ts` (the pure logic), names differing only in casing. Extensionless
+// resolution tries `.ts` before `.tsx`, so on a case-insensitive filesystem
+// `./setup/Setup` would silently resolve to the logic module.
+import { Setup } from './setup/Setup.tsx'
+import { decideSetup, type SetupPhase } from './setup/setup'
+import { useAppStore } from './store/appStore'
+import { useAssistantStore } from './store/assistantStore'
+import { useCanvasStore } from './store/canvasStore'
+import { useHistoryStore } from './store/historyStore'
+import { useRunStore } from './store/runStore'
+import { hasDirtyWindow, useWindowStore } from './store/windowStore'
+import { OpenInVsCode } from './vscode/OpenInVsCode'
+import { WindowLayer } from './windows/WindowLayer'
+
+/**
+ * The pre-project door into Settings (SPEC §14: configure a model and pick the
+ * Assistant's before doing anything else). Also states the one thing a
+ * first-run user cannot guess — that nothing is configured yet. Reads the
+ * app store rather than fetching for itself: `App` already loads it on mount.
+ */
+function FirstRunBar({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const settings = useAppStore((s) => s.settings)
+
+  return (
+    <div className="first-run">
+      <button type="button" onClick={onOpenSettings}>
+        Settings
+      </button>
+      {settings?.assistant_model === null && (
+        <span className="first-run-hint">
+          No Assistant model is configured yet — add one in Settings.
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function App() {
+  const [projectId, setProjectId] = useState<string | null>(null)
+  const [showSettings, setShowSettings] = useState(false)
+  const [setupPhase, setSetupPhase] = useState<SetupPhase>('pending')
+  const connection = useCanvasStore((s) => s.connection)
+  const reset = useCanvasStore((s) => s.reset)
+  const resyncFromServer = useCanvasStore((s) => s.resync)
+  const resetRuns = useRunStore((s) => s.resetRuns)
+  const resetTurns = useAssistantStore((s) => s.resetTurns)
+  const resetHistory = useHistoryStore((s) => s.resetHistory)
+  const resetWindows = useWindowStore((s) => s.reset)
+  const loadApp = useAppStore((s) => s.load)
+  const models = useAppStore((s) => s.models)
+  const appSettings = useAppStore((s) => s.settings)
+  const appLoaded = useAppStore((s) => s.loaded)
+  const layoutRef = useRef<LayoutHandle>(null)
+  // Stable across renders (`setShowSettings` itself is, per React's own
+  // guarantee) so `Layout`'s `components` map — memoized on this — is not
+  // rebuilt, and every dockview panel's content remounted, on every render
+  // of `App` (fix round 1, Minor).
+  const openSettings = useCallback(() => setShowSettings(true), [])
+
+  useEffect(() => {
+    void loadApp()
+  }, [loadApp])
+
+  // BUG-029: a latch, not a derivation. Derived from `needsSetup` alone,
+  // the screen vanished the moment step 2 saved the Assistant's model and
+  // the picker took its place before step 3, "Create your first project".
+  // `decideSetup` moves `pending` → `active`/`done` once the store has
+  // loaded and never moves `active` on its own; `onOpen` and `onSkip` do.
+  // Adjusted during render (React's pattern for state that follows a
+  // store value), not in an effect: no extra commit, no lint warning.
+  const decided = decideSetup(setupPhase, appLoaded, models, appSettings)
+  if (decided !== setupPhase) setSetupPhase(decided)
+
+  // `resync`, not `replaceFromServer`: this runs on every fresh socket, and a
+  // fresh socket may be talking to a restarted backend whose sequence has gone
+  // back to 1. Only resync clears the old high-water mark.
+  const resync = useCallback(async () => {
+    if (!projectId) return
+    resyncFromServer(await api.getProject(projectId))
+  }, [projectId, resyncFromServer])
+
+  useEffect(() => {
+    if (!projectId) return
+    reset()
+    // Runs are per project too. Without this, switching projects would show
+    // the previous project's runs until the socket's resync landed.
+    resetRuns()
+    resetTurns()
+    resetHistory()
+    // Window geometry is session state, never persisted (D8) — a leftover
+    // window from the last project would show a path that project has never
+    // heard of.
+    resetWindows()
+    const dispose = connectCanvasSocket(projectId, () => { void resync() })
+    return dispose
+  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resync])
+
+  // D8: unsaved edits ask before close — and closing the browser tab (or
+  // reloading it) closes every window at once. The browser shows its own
+  // generic prompt; the text is not ours to set.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasDirtyWindow(useWindowStore.getState())) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+
+  // Leaving the project unmounts every file window, so a dirty one asks
+  // first (D8), the way its own close button does.
+  const leaveProject = () => {
+    if (
+      hasDirtyWindow(useWindowStore.getState()) &&
+      !window.confirm('Discard unsaved changes in the open file windows?')
+    )
+      return
+    setProjectId(null)
+  }
+
+  // Settings is an overlay, never a screen of its own: the shell, the file
+  // windows (and any unsaved draft in one) and the socket all stay mounted
+  // beneath it, so closing it finds everything exactly as it was.
+  const settingsOverlay = showSettings && (
+    <div className="settings-overlay">
+      <Settings
+        onClose={() => {
+          setShowSettings(false)
+          void loadApp()
+        }}
+      />
+    </div>
+  )
+
+  if (!projectId) {
+    // SPEC §14: a config reset on a used install re-shows setup even with
+    // projects on disk; "Open an existing project instead" (`onSkip`) covers
+    // that case for the rest of the session.
+    if (setupPhase === 'active') {
+      return (
+        <>
+          <Setup
+            onOpen={(id) => {
+              setSetupPhase('done')
+              setProjectId(id)
+            }}
+            onSkip={() => setSetupPhase('done')}
+          />
+          {settingsOverlay}
+          <Toasts />
+        </>
+      )
+    }
+    return (
+      <>
+        <div className="picker-shell">
+          <FirstRunBar onOpenSettings={() => setShowSettings(true)} />
+          <ProjectPicker onOpen={setProjectId} />
+        </div>
+        {settingsOverlay}
+        <Toasts />
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="app-shell">
+        <header>
+          <button onClick={leaveProject}>← Projects</button>
+          <span className="app-title">{projectId}</span>
+          <OpenInVsCode projectId={projectId} label="Open project in VS Code" />
+          <span className={`conn conn-${connection}`}>{connection}</span>
+          <ViewMenu layout={layoutRef} />
+          <HistoryControls
+            projectId={projectId}
+            shortcuts={!showSettings}
+            onOpenHistory={() => layoutRef.current?.openPanel('history')}
+          />
+          <button type="button" onClick={openSettings}>
+            Settings
+          </button>
+        </header>
+        <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />
+      </div>
+      <WindowLayer projectId={projectId} />
+      {settingsOverlay}
+      <Toasts />
+    </>
+  )
+}

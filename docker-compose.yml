@@ -1,0 +1,40 @@
+# Production (SPEC §10): one image, one process, two bind mounts, UI and API
+# at http://localhost:8700. Development uses docker-compose.dev.yml instead.
+services:
+  wocai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: wocai:latest
+    environment:
+      WOCAI_PROJECTS_ROOT: /data/projects
+      WOCAI_CONFIG_ROOT: /data/config
+      # Polling is the default because a Windows bind mount delivers no
+      # file events (checked 2026-09-16 and 2026-09-17), and a missed edit
+      # is invisible while polling's cost is not. On a Linux host where
+      # native events work, delete this line. WOCAI_WATCH_POLL_MS (2000)
+      # sets the interval. The backend logs its mode at startup.
+      WOCAI_WATCH_FORCE_POLLING: "1"
+      # Host names the app answers to, beyond loopback — see `ports` below.
+      # WOCAI_ALLOWED_HOSTS: "wocai.lan"
+    ports:
+      # Localhost only (SPEC §11). To reach the app from another machine,
+      # change the left side to 0.0.0.0 AND add the name or address that
+      # machine uses to WOCAI_ALLOWED_HOSTS above (a comma list, added to
+      # localhost, 127.0.0.1 and [::1]): the app refuses any other Host
+      # header, and any state change or socket from a page on another
+      # origin. There is no authentication in v1.
+      - "127.0.0.1:8700:8700"
+    volumes:
+      - ./projects:/data/projects
+      - ./config:/data/config
+    restart: unless-stopped
+    # Hardening (security M-6). tini as PID 1 reaps the orphan a script may
+    # leave behind; uvicorn on 8700 as uid 1000 needs no capability and may
+    # never gain one.
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

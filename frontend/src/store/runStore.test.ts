@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+
+import { latestRun, liveAgentKey, runsForAgent, spendLabel, stageSummary, useRunStore } from './runStore'
+import type { RunView, StageState, StageStatus } from '../api/runTypes'
+import type { WsEvent } from '../api/types'
+
+const stage = (folder: string, status: StageStatus = 'pending'): StageState => ({
+  folder,
+  status,
+  attempts: status === 'pending' ? 0 : 1,
+  started_at: null,
+  finished_at: null,
+  iterations: 0,
+  usage: { prompt_tokens: 0, completion_tokens: 0 },
+  usage_known: true,
+  outputs: [],
+  reason: null,
+  ended_by: null,
+})
+
+const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
+  project: 'demo',
+  agent: 'extractor',
+  agent_path: 'agents/extractor',
+  status: 'running',
+  created_at: '2026-09-02T10:00:00Z',
+  finished_at: null,
+  resumed_at: null,
+  model: { label: 'glm', name: 'GLM-5.3-Flash' },
+  inputs: [],
+  upstream: [],
+  stages: [stage('10-extract', 'running'), stage('20-classify')],
+  usage: { prompt_tokens: 900, completion_tokens: 100 },
+  usage_known: true,
+  reason: null,
+  budget: null,
+  script_limits: null,
+  ...overrides,
+})
+
+const frame = (payload: RunView, seq: number): WsEvent => ({
+  type: 'run.changed',
+  seq,
+  payload,
+  author: { kind: 'agent_run', id: payload.run_id },
+})
+
+beforeEach(() => useRunStore.getState().resetRuns())
+
+describe('runStore', () => {
+  it('takes the server run list verbatim', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' }), run({ run_id: 'r2' })], 1)
+    expect(Object.keys(useRunStore.getState().runs).sort()).toEqual(['r1', 'r2'])
+    expect(useRunStore.getState().seq).toBe(1)
+  })
+
+  it('drops a run the server no longer reports rather than merging it', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' }), run({ run_id: 'r2' })], 1)
+    useRunStore.getState().replaceRuns([run({ run_id: 'r2' })], 2)
+    expect(Object.keys(useRunStore.getState().runs)).toEqual(['r2'])
+  })
+
+  it('replaces the run an event names and leaves the others alone', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' }), run({ run_id: 'r2' })], 1)
+    const before = useRunStore.getState().runs.r2
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'finished' }), 2))
+    expect(useRunStore.getState().runs.r1.status).toBe('finished')
+    expect(useRunStore.getState().runs.r2).toBe(before)
+  })
+
+  it('adds a run id it has never seen', () => {
+    useRunStore.getState().replaceRuns([], 1)
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r9' }), 2))
+    expect(useRunStore.getState().runs.r9.run_id).toBe('r9')
+  })
+
+  it('ignores an event whose seq is not newer', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 5)
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'failed' }), 5))
+    expect(useRunStore.getState().runs.r1.status).toBe('running')
+  })
+
+  it('applies an event whose seq is newer', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 1)
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'failed' }), 2))
+    expect(useRunStore.getState().runs.r1.status).toBe('failed')
+  })
+
+  it('ignores a frame that is not a run event', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 1)
+    useRunStore.getState().applyRunEvent({
+      type: 'canvas.changed',
+      seq: 2,
+      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
+      author: { kind: 'user', id: 'local' },
+    })
+    expect(Object.keys(useRunStore.getState().runs)).toEqual(['r1'])
+  })
+
+  it('clears the high-water mark on resync, so a restarted backend is heard', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 40)
+    useRunStore.getState().resyncRuns([run({ run_id: 'r1' })])
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'finished' }), 1))
+    expect(useRunStore.getState().runs.r1.status).toBe('finished')
+  })
+
+  it('upserts a run returned by an HTTP call without disturbing the others', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 1)
+    useRunStore.getState().upsertRun(run({ run_id: 'r2', status: 'pending' }))
+    expect(Object.keys(useRunStore.getState().runs).sort()).toEqual(['r1', 'r2'])
+  })
+
+  // BUG-023: an HTTP response carrying no seq must not undo a terminal
+  // status a run.changed frame already wrote for the same run.
+  it('keeps a terminal run when a live HTTP response arrives after it', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'running' })], 1)
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'finished' }), 2))
+    useRunStore.getState().upsertRun(run({ run_id: 'r1', status: 'running' }))
+    expect(useRunStore.getState().runs.r1.status).toBe('finished')
+  })
+
+  it('replaces a live run with a newer live HTTP response', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'pending' })], 1)
+    useRunStore.getState().upsertRun(run({ run_id: 'r1', status: 'running' }))
+    expect(useRunStore.getState().runs.r1.status).toBe('running')
+  })
+})
+
+describe('run selectors', () => {
+  const runs = {
+    old: run({ run_id: 'old', created_at: '2026-09-01T08:00:00Z', status: 'finished' }),
+    mid: run({ run_id: 'mid', created_at: '2026-09-02T09:00:00Z', status: 'failed' }),
+    other: run({ run_id: 'other', agent_path: 'agents/writer', created_at: '2026-09-03T09:00:00Z' }),
+  }
+
+  it('returns only the named agent’s runs, newest first', () => {
+    expect(runsForAgent(runs, 'agents/extractor').map((r) => r.run_id)).toEqual(['mid', 'old'])
+  })
+
+  it('returns the newest run whatever its status', () => {
+    expect(latestRun(runs, 'agents/extractor')?.run_id).toBe('mid')
+  })
+
+  it('reports no active run when every run has ended', () => {
+    useRunStore.getState().replaceRuns(Object.values(runs), 1)
+    expect(useRunStore.getState().activeRun('agents/extractor')).toBeUndefined()
+  })
+
+  it.each(['running', 'pending'] as const)('reports a %s run as active', (status) => {
+    useRunStore.getState().replaceRuns(
+      [...Object.values(runs), run({ run_id: 'live', created_at: '2026-09-04T09:00:00Z', status })],
+      1,
+    )
+    expect(useRunStore.getState().activeRun('agents/extractor')?.run_id).toBe('live')
+  })
+
+  it('reads through the store methods the same way as the pure helpers', () => {
+    useRunStore.getState().replaceRuns(Object.values(runs), 1)
+    expect(useRunStore.getState().runsForAgent('agents/writer').map((r) => r.run_id)).toEqual(['other'])
+  })
+})
+
+describe('liveAgentKey', () => {
+  it('is empty when no run is live', () => {
+    expect(liveAgentKey({ a: run({ run_id: 'a', status: 'finished' }) })).toBe('')
+  })
+
+  it('names each agent with a pending or running run once, sorted', () => {
+    const key = liveAgentKey({
+      a: run({ run_id: 'a', agent_path: 'agents/writer', status: 'pending' }),
+      b: run({ run_id: 'b', status: 'running' }),
+      c: run({ run_id: 'c', status: 'running' }),
+      d: run({ run_id: 'd', agent_path: 'agents/idle', status: 'failed' }),
+    })
+    expect(key).toBe('agents/extractor\nagents/writer')
+  })
+})
+
+describe('spendLabel', () => {
+  it('sums prompt and completion tokens when usage is known', () => {
+    expect(spendLabel({ prompt_tokens: 900, completion_tokens: 100 }, true)).toContain('1,000')
+  })
+
+  it('says unknown, never 0, when the provider reported no usage', () => {
+    const label = spendLabel({ prompt_tokens: 0, completion_tokens: 0 }, false)
+    expect(label).toBe('unknown')
+    expect(label).not.toContain('0')
+  })
+})
+
+describe('spendLabel with a budget', () => {
+  it('shows spend over budget when a budget is given', () => {
+    expect(spendLabel({ prompt_tokens: 12_000, completion_tokens: 340 }, true, 200_000)).toBe(
+      '12,340 / 200,000 tok',
+    )
+  })
+  it('still says unknown when usage is not known', () => {
+    expect(spendLabel({ prompt_tokens: 0, completion_tokens: 0 }, false, 200_000)).toBe('unknown')
+  })
+})
+
+describe('stageSummary', () => {
+  it('names the running stage and how many stages are done', () => {
+    expect(stageSummary(run({ run_id: 'r1' }))).toBe('10-extract · 0/2')
+  })
+
+  it('names the failed stage once the run has stopped', () => {
+    const failed = run({
+      run_id: 'r1',
+      status: 'failed',
+      stages: [stage('10-extract', 'finished'), stage('20-classify', 'failed')],
+    })
+    expect(stageSummary(failed)).toBe('20-classify · 1/2')
+  })
+
+  it('falls back to the run status when no stage is running or failed', () => {
+    const done = run({
+      run_id: 'r1',
+      status: 'finished',
+      stages: [stage('10-extract', 'finished'), stage('20-classify', 'finished')],
+    })
+    expect(stageSummary(done)).toBe('finished · 2/2')
+  })
+})

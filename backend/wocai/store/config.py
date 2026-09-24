@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+from pydantic import BaseModel, Field, ValidationError
+
+from wocai.store.paths import PathError, resolve_in_project, validate_segment
+
+MODELS_FILE = "models.json"
+APP_FILE = "app.json"
+MEMORY_FILE = "assistant-memory.md"
+MEMORY_HEADING_APP = "# Assistant memory (app-wide)"
+MEMORY_FACT_CAP = 500
+
+
+def memory_line(fact: str, today: str) -> tuple[str, str]:
+    """One bullet: dated, one line, capped. The parser is "lines that start
+    with '- '", so a human may edit freely. Returns the bullet and the
+    flattened fact it holds, so a caller that reports the fact never has to
+    know the width of the prefix."""
+    flat = " ".join(fact.split())[:MEMORY_FACT_CAP]
+    return f"- {today}: {flat}", flat
+
+
+def remove_fact(text: str, needle: str) -> tuple[str, str | None]:
+    """Drop the first bullet whose text contains `needle`, case-insensitive.
+    Returns the new text and the removed bullet's text (without its "- "),
+    or `None` when no bullet matched."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("- ") and needle.casefold() in line.casefold():
+            del lines[i]
+            return "\n".join(lines).rstrip("\n") + "\n", line[2:]
+    return text, None
+
+
+class ModelEntry(BaseModel):
+    """One configured model. Lives ONLY in /data/config, never in a project.
+
+    Exactly one key source: `api_key` inline, or `api_key_file` naming a file
+    beside this one in the config folder. The file form exists because a key
+    already on disk (this repo's own `config/zai.key`) should not have to be
+    copy-pasted through a browser to be used.
+    """
+
+    label: str
+    base_url: str
+    model: str
+    api_key: str | None = None
+    api_key_file: str | None = None
+    temperature: float = 0.2
+    max_tokens: int = 4096
+
+
+class ModelView(BaseModel):
+    """What the frontend may see: everything except the key, and no fragment of it.
+
+    SPEC §8 says keys are "masked in the UI and never sent to the frontend".
+    A conventional last-4 hint would still put four real characters on the
+    wire for no functional gain — the UI only needs to know whether a key is
+    set and where it came from, so that is all this carries.
+    """
+
+    label: str
+    base_url: str
+    model: str
+    key_set: bool
+    key_file: str | None
+    temperature: float
+    max_tokens: int
+
+
+class Defaults(BaseModel):
+    """App-level rails (SPEC §11). `agent.json` may override the first two.
+
+    Every rail is bounded (security M-5): a zero or negative rail is a rail
+    that lies — a timeout of 0 kills every script "after the time limit",
+    a negative budget ends every stage at its first check — so the API
+    refuses it with the field named. The memory cap alone accepts 0, which
+    `_memory_cap_hook` documents as "no cap".
+    """
+
+    stage_token_budget: int = Field(default=200_000, gt=0)
+    max_iterations: int = Field(default=40, gt=0)
+    script_timeout_s: int = Field(default=120, gt=0)
+    script_memory_cap_mb: int = Field(default=1024, ge=0)
+    script_output_cap_bytes: int = Field(default=65_536, gt=0)
+    # SPEC §7: history is app-managed and capped — it is not a git replacement.
+    history_max_entries: int = Field(default=2000, gt=0)
+    history_max_bytes: int = Field(default=268_435_456, gt=0)
+    """Blob bytes per project (256 MiB) before the oldest entries are pruned."""
+    history_blob_cap_bytes: int = Field(default=8_388_608, gt=0)
+    """One file's before-content captured through apply (8 MiB). A bigger
+    file is still written; its entry is recorded as not reversible."""
+    history_mirror_cap_bytes: int = Field(default=1_048_576, gt=0)
+    """One file's last-known copy kept for the watcher (1 MiB). A bigger
+    file's disk edit is recorded with a hash only, not reversible."""
+
+
+class AppSettings(BaseModel):
+    version: int = 1
+    assistant_model: str | None = None
+    host_projects_path: str | None = None
+    defaults: Defaults = Field(default_factory=Defaults)
+
+
+class ModelFile(BaseModel):
+    version: int = 1
+    models: list[ModelEntry] = Field(default_factory=list)
+
+
+def _write_atomic(target: Path, text: str) -> None:
+    """Same tmp-then-replace discipline as canvas.json, same reason.
+
+    The temp file sits beside the target so os.replace is a same-filesystem
+    rename. A reader never observes a half-written config.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.parent / f".{target.name}.tmp"
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    # Owner-only before the rename (security M-7): models.json may hold an
+    # inline key, and the container's umask would leave it world-readable
+    # on a Linux host's bind mount. Config files only; project files keep
+    # the umask, they are the user's own portable folder.
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+
+
+class ConfigStore:
+    """App config on /data/config: the model registry and app settings.
+
+    Deliberately NOT routed through `ProjectStore.apply`. Two reasons, both
+    load-bearing:
+
+    1. Config is not project state. A project folder is portable and carries
+       no secrets (SPEC §3/§8); `apply` writes inside a project root and
+       broadcasts a canvas event, neither of which is meaningful here.
+    2. Phase 4 appends a history entry — with before-content blobs — inside
+       `apply`. Routing an API key through that would write the key into
+       `history/` inside a project folder. This class is why that cannot
+       happen by construction rather than by remembering not to.
+    """
+
+    def __init__(self, config_root: Path) -> None:
+        self.config_root = config_root
+
+    # -- models -------------------------------------------------------
+
+    def _models_path(self) -> Path:
+        return self.config_root / MODELS_FILE
+
+    def _read_models(self) -> ModelFile:
+        path = self._models_path()
+        if not path.is_file():
+            return ModelFile()
+        try:
+            return ModelFile.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise PathError("not_found", f"{MODELS_FILE} is not valid model config") from exc
+
+    def list_models(self) -> list[ModelView]:
+        return [_view(entry) for entry in self._read_models().models]
+
+    def entry(self, label: str) -> ModelEntry:
+        for entry in self._read_models().models:
+            if entry.label == label:
+                return entry
+        raise PathError("not_found", f"No model labelled {label!r}")
+
+    def view(self, label: str) -> ModelView:
+        return _view(self.entry(label))
+
+    def save_model(self, entry: ModelEntry) -> None:
+        _validate_entry(entry)
+        current = self._read_models()
+        current.models = [m for m in current.models if m.label != entry.label]
+        current.models.append(entry)
+        current.models.sort(key=lambda m: m.label)
+        _write_atomic(self._models_path(), current.model_dump_json(indent=2) + "\n")
+
+    def delete_model(self, label: str) -> None:
+        current = self._read_models()
+        remaining = [m for m in current.models if m.label != label]
+        if len(remaining) == len(current.models):
+            raise PathError("not_found", f"No model labelled {label!r}")
+        current.models = remaining
+        _write_atomic(self._models_path(), current.model_dump_json(indent=2) + "\n")
+
+    def resolve_key(self, entry: ModelEntry) -> str:
+        """The one place a secret is read. Never log, echo or return the result."""
+        if entry.api_key:
+            return entry.api_key
+        if not entry.api_key_file:
+            # `save_model` validates, but `models.json` is meant to be
+            # hand-edited (that is why api_key_file exists at all), so a file
+            # that never went through `save_model` reaches here. A bare assert
+            # would surface as a 500 with no name in it.
+            raise PathError(
+                "invalid_name",
+                f"Model {entry.label!r} has no key source — set api_key or "
+                "api_key_file in models.json",
+            )
+        # Resolved containment, not just the name check `_validate_entry`
+        # already did. `validate_segment` rejects separators and "..", so this
+        # is belt-and-braces — but the belt is what stops a symlink placed in
+        # config/ from pointing at /etc/shadow and being read as a key. Reuses
+        # the project store's own resolver so there is one confinement
+        # implementation in the codebase, not two.
+        path = resolve_in_project(self.config_root, entry.api_key_file)
+        if not path.is_file():
+            raise PathError(
+                "not_found",
+                f"Key file {entry.api_key_file!r} is not in the config folder",
+            )
+        key = path.read_text(encoding="utf-8").strip()
+        if not key:
+            # Naming the file is safe; quoting its content never is.
+            raise PathError("invalid_name", f"Key file {entry.api_key_file!r} is empty")
+        return key
+
+    # -- app settings -------------------------------------------------
+
+    def app_settings(self) -> AppSettings:
+        path = self.config_root / APP_FILE
+        if not path.is_file():
+            return AppSettings()
+        try:
+            return AppSettings.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise PathError("not_found", f"{APP_FILE} is not valid app settings") from exc
+
+    def save_app_settings(self, settings: AppSettings) -> None:
+        _write_atomic(self.config_root / APP_FILE, settings.model_dump_json(indent=2) + "\n")
+
+    # -- the Assistant's app-wide memory (TASK-048) -----------------------
+
+    def read_memory(self) -> str:
+        path = self.config_root / MEMORY_FILE
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    def write_memory(self, text: str) -> None:
+        self._refuse_secret(text)
+        _write_atomic(self.config_root / MEMORY_FILE, text if text.endswith("\n") or not text else text + "\n")
+
+    def append_memory(self, fact: str) -> None:
+        self._refuse_secret(fact)
+        current = self.read_memory() or f"{MEMORY_HEADING_APP}\n\n"
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        line, _ = memory_line(fact, today)
+        self.write_memory(current.rstrip("\n") + "\n" + line + "\n")
+
+    def remove_memory(self, fact: str) -> str | None:
+        """The removed bullet's text, or None when nothing matched."""
+        text, removed = remove_fact(self.read_memory(), fact)
+        if removed is not None:
+            self.write_memory(text)
+        return removed
+
+    def contains_secret(self, text: str) -> bool:
+        """True when `text` holds any configured key. The keys are resolved
+        here and compared here; nothing but a bool leaves."""
+        for model in self._read_models().models:
+            try:
+                key = self.resolve_key(model)
+            except PathError:
+                continue
+            if key and key in text:
+                return True
+        return False
+
+    def _refuse_secret(self, text: str) -> None:
+        if self.contains_secret(text):
+            raise PathError("invalid_name", "Memory may not hold an API key")
+
+
+def _view(entry: ModelEntry) -> ModelView:
+    return ModelView(
+        label=entry.label,
+        base_url=entry.base_url,
+        model=entry.model,
+        key_set=bool(entry.api_key or entry.api_key_file),
+        key_file=entry.api_key_file,
+        temperature=entry.temperature,
+        max_tokens=entry.max_tokens,
+    )
+
+
+def _validate_entry(entry: ModelEntry) -> None:
+    validate_segment(entry.label)
+    if bool(entry.api_key) == bool(entry.api_key_file):
+        raise PathError(
+            "invalid_name",
+            "A model needs exactly one key source: an inline key or a key file",
+        )
+    if entry.api_key_file is not None:
+        # A single filename in the config folder — never a path, never a
+        # traversal. validate_segment rejects separators, "..", and every name
+        # illegal on Windows, so this closes the whole class at once.
+        validate_segment(entry.api_key_file)
+    if not entry.base_url.startswith(("http://", "https://")):
+        raise PathError("invalid_name", "A model's base URL must be http:// or https://")
+    if entry.max_tokens <= 0:
+        raise PathError("invalid_name", "max_tokens must be positive")

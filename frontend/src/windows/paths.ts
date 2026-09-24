@@ -1,0 +1,28 @@
+import { parseRunPath } from '../runPath'
+
+/**
+ * A file inside a run folder (`agents/<agent>/runs/<run-id>/...`, SPEC §5/§7)
+ * is a record of something that happened — its window opens read-only,
+ * whether it got there through a stage's declared outputs (D4), a docked
+ * Output (D2/D3), the unplaced tray (D5), or a run link. Broader than
+ * `canvas/outputs.ts`'s `nameInRun` or `canvas/unplaced.ts`'s `runFileEntry`
+ * on purpose: a window only needs to know *whether* to open read-only, at
+ * any depth (a template name may itself hold a `/`, D2) — including the run
+ * folder's own root, which has no file of its own but is never editable
+ * either.
+ */
+export function isRunFile(path: string): boolean {
+  return parseRunPath(path) !== null
+}
+
+/** The four raster types the raw-file route serves (D8/D8a, SPEC §4, §11) —
+ *  by extension here, so a window can decide which pane to render without a
+ *  round trip; the route itself still sniffs the bytes and refuses (415)
+ *  anything that isn't really one of these. */
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp'])
+
+export function isImagePath(path: string): boolean {
+  const dot = path.lastIndexOf('.')
+  if (dot < 0) return false
+  return IMAGE_EXTENSIONS.has(path.slice(dot + 1).toLowerCase())
+}

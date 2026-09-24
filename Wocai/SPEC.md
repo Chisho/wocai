@@ -1,0 +1,765 @@
+# Wocai — Work Canvas AI
+
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23**
+
+Status: approved design. This document defines vision, architecture, and
+behavior. It intentionally contains no code; each build phase (§15) gets its
+own implementation plan.
+
+Amended 2026-09-03, with the user's approval, for six points Phase 2's
+implementation showed the original could not describe: `run.json` as a second
+app-managed file (§3), the runtime-owned files an agent may not write (§5),
+which produced files become Output nodes (§5), the per-attempt report headings
+and footer (§5), `interrupted` as a fourth way a run ends (§5), and key files
+as an alternative to inline keys (§8). The reasoning for each is recorded as
+CR-002 in `.docs/todo.md`.
+
+Amended 2026-09-16, with the user's approval, for four points Phase 3's
+implementation showed the original could not describe: the `assistant/`
+folder as store-owned, beside `canvas.json` and `run.json` (§3); the five
+files the Assistant's Authoring tools may not write (§6); `resume_run` and
+`wait_for_run` added to the Assistant's Runs tools (§6); and the Assistant
+stream defined as per-event, not token-level (§9, §15). The reasoning for
+each is recorded as CR-003 in `.docs/todo_done.md`.
+
+Amended 2026-09-17, under the user's standing delegation and flagged for
+their review, for seven points Phase 4's implementation showed the original
+could not describe: the runtime's own run files and the Assistant's
+transcript as records rather than history entries, and project creation,
+rename and deletion as outside the log (§7); an undo whose target has since
+been changed by a run or a disk edit is refused and names the change (§7);
+direct edits under `runs/` are not recorded, and a workspace change during
+a live run belongs to the run (§7); the watcher's last-known copies live
+among the before-content blobs (§7); undo of an Assistant turn also
+reverses every undoable change made after it (§6); and the watcher polls
+where a bind mount delivers no file events (§10). The reasoning for each is
+recorded as CR-004 in `.docs/todo_done.md`.
+
+Amended 2026-09-18, under the user's standing delegation and flagged for
+their review, for fourteen points Phase 5's implementation showed the
+original could not describe: serving the built frontend from the image
+(§9); the production compose file's watcher default (§10); the setup
+flow's last step (§14); the host projects path's form (§4); spend, the
+rails and how a stage ended as records in `run.json` and the hard-stop
+message (§3, §11); the `(INTERRUPTED)` section written at resume (§5);
+script limits read at every stage (§11); Output pinning (§2); the
+browser test's harness (§13); partial entries after a failed command
+(§7); the runs live when a disk edit was recorded (§7); Inputs at any
+depth under `files/` (§2, §4); and the Assistant's memory (§3, §6). The
+reasoning for each is recorded as CR-005 in `.docs/todo_done.md`.
+
+Amended 2026-09-23, with the user's approval, for the Phase 6 UI overhaul:
+the agent owns its workflow and its deliverables — the Workflow renders
+inside the agent node and Outputs are entries of an output template in
+`agent.json`, derived onto the canvas rather than stored in `canvas.json`,
+with the `Agent → Output` edge removed (§2, §3); runs no longer change the
+canvas (§5, §7); a dockable panel shell with floating file windows, a
+stale-save guard and prominent "Open in VS Code" buttons (§4); Assistant
+attachments and paging (§6); the frontend stack (§9); tray sources and broken
+chain edges (§12); the browser test (§13); and Phases 6 and 7 (§15). The
+reasoning for each is recorded as CR-006 in `.docs/todo.md`.
+
+---
+
+## 1. Vision
+
+Wocai is a portable reasoning workbench. You describe work visually: drop
+files onto a canvas, wire them into agents whose jobs are written in plain
+markdown, and watch them execute staged workflows that produce scripts,
+files, and images — every artifact landing back on the canvas as a real,
+inspectable file. An embedded Assistant builds alongside you: it can write
+an agent's soul, add stages, rewire the graph, and kick off runs, all
+through conversation, with undo/redo protecting every step.
+
+Wocai generalizes the Req_Extractor pipeline (this repository): what is
+today one hand-run, file-based staged pipeline driven by Claude Code
+becomes something you can build, run, and evolve visually for any
+document/file-processing job — with the same core ethos:
+
+- **State is files.** A project is a folder of human-readable files. If a
+  file exists, the work it represents is done. Nothing hides in a database.
+- **Rules are markdown.** An agent's identity and every stage's behavior
+  live in `.md` files a human can read, diff, and edit directly.
+- **Reports are the trail.** Every run leaves a written record of what was
+  done and why.
+- **Agents have real workspaces.** Inside its workspace an agent has
+  Claude-Code-level freedom: write files, write scripts, run them, read
+  errors, fix them, iterate.
+
+What changes versus Req_Extractor: execution moves from "a human drives
+Claude Code" to a **built-in agent runtime** — Wocai itself calls LLM APIs
+(via user-configured keys) and runs the agentic loop. The whole application
+ships as one Docker container: run it at home, run it at work, carry the
+project folders between them.
+
+### Non-goals (v1)
+
+- Not a multi-user collaboration platform (a team-readiness seam exists,
+  §9; activation is a later phase).
+- Not a hardened multi-tenant sandbox (scripts run in-container with
+  rails, §11; per-script container isolation is deferred hardening).
+- Not a marketplace/plugin system. Six object types, one script language.
+- Not tied to any one LLM vendor. v1 speaks the OpenAI-compatible
+  protocol, which covers GLM (z.AI), Copilot-style work endpoints, OpenAI,
+  OpenRouter, and local Ollama. A native Anthropic adapter is a later
+  drop-in.
+
+---
+
+## 2. Concepts and object model
+
+The canvas holds six object types. Every object is backed by real files.
+Five of them are canvas nodes; the sixth, the Workflow, is rendered inside
+its agent's node rather than as a node of its own. Stages render as rows of
+that node, and Outputs are docked to it.
+
+| Object | What it is | Backing files |
+|---|---|---|
+| **Input** | One or more files the user provides (PDF, images, CSV, …) | files under the project's `files/`, at any depth |
+| **Agent** | An LLM worker: a soul, a workspace, a model choice, an output template | `agents/<name>/soul.md` + `agent.json` + `workspace/` |
+| **Workflow** | The agent's staged plan; belongs to exactly one agent; rendered inside the agent node, never a node of its own | `agents/<name>/workflow/` |
+| **Stage** | One step in a workflow: rules + optional attached scripts; a row inside the agent node | `workflow/<nn>-<name>/rules.md` (+ `scripts/`) |
+| **Script** | A Python file — user-written or agent-generated | a `.py` file in its owning location |
+| **Output** | A file the agent declares in its output template; docked to the agent; materialized by runs | an entry in `agent.json`'s `outputs`, resolving to a file in the agent's `runs/<run-id>/` |
+
+### Edges are typed and meaningful
+
+| Edge | Meaning |
+|---|---|
+| Input → Agent | data in: the agent's run receives these files |
+| Output → Agent | chaining: one agent's output feeds the next agent (this is how multi-agent pipelines form) |
+| Script ⟂ Stage | attachment: the script is available to (or mandated by) that stage |
+
+An Output is **docked** to its agent — declared in the agent's output
+template — not wired to it: ownership, not an edge. The wiring is
+executable, not decorative: pressing Run resolves edges to determine what
+files a run receives.
+
+### Object details
+
+**Agent.** `soul.md` is the agent's identity: who it is, its job, its
+style, its standing constraints. The agent also carries a **model
+reference** (a label from the model manager, §8) and budget settings
+(per-stage token budget, max loop iterations — with app-level defaults).
+Its `workspace/` is free scratch space it fully controls. Its `runs/`
+folder accumulates one subfolder per run.
+
+**Workflow and stages.** A workflow is an ordered list of stages, numbered
+with gaps (`10-extract`, `20-classify`, …) in Req_Extractor style so
+stages can be inserted later. Each stage has exactly one `rules.md` (v1
+keeps one md per object, deliberately). A stage may have attached scripts.
+A "deterministic" stage is simply a stage whose rules say "run this
+script, do not improvise" — one stage model covers judgment and
+deterministic work alike.
+
+**Scripts.** Python only in v1. Scripts attached to stages are part of the
+design (versioned by history); scripts an agent writes mid-run live in its
+workspace or run folder and are part of the execution record.
+
+**Outputs.** An agent declares what it delivers in its **output
+template**: an ordered list in `agent.json` of entries with a file name, a
+one-line description and a pin. The template is the only source of Outputs:
+every entry is one Output node, docked to the agent node in template order,
+derived from `agent.json` when the canvas is read — `canvas.json` stores no
+Output node. An Output exists *before* any run and renders as a placeholder
+until a run produces a file of that name. By default it follows the latest
+**successful** run; the user may pin it to one run (the pin is a field of
+the template entry, so pinning is an ordinary, undoable edit of
+`agent.json`). A failed run's file shows on an Output only when that run is
+pinned. Deleting the pinned run unpins the entry. A chain edge from an entry
+that is later removed from the template renders as broken until the user
+deletes it (§12).
+
+**Stage outputs.** What a stage declares through `finish_stage` is shown on
+its stage row inside the agent node — openable, and promotable to the output
+template — and is never a node of its own.
+
+---
+
+## 3. A project on disk (the file-first contract)
+
+A project is one folder under the mounted `projects/` volume. Everything
+except `canvas.json` and `history/` is plain, human-editable content.
+
+```
+projects/<project>/
+  canvas.json              # node positions, wiring, object registry — no workflow or output nodes
+  files/                   # user-dropped input files
+  agents/<agent>/
+    soul.md                # who the agent is, its job, its style
+    agent.json             # model label, budgets, output template (small, stable, documented)
+    workflow/
+      10-extract/
+        rules.md
+        scripts/           # scripts attached to this stage
+      20-classify/
+        rules.md
+    workspace/             # agent's free scratch space (persists across runs)
+    runs/<run-id>/         # per-run: outputs, run.json, run-report.md, run.log, agent-written files
+  assistant/              # the Assistant's own conversation (store-owned)
+    memory.md             # what the Assistant remembers about this project — the one file here a human may edit
+    transcript.md         # every turn, human-readable
+    transcript.jsonl      # every turn, machine-readable: status, changes, spend
+    assistant.log         # the Assistant's tool trail, one line per event
+  history/                 # undo/redo log + before-content blobs (app-managed)
+```
+
+**The contract:**
+
+- The canvas is a *view* of the folder, never a competing copy. Edits made
+  directly on disk (e.g. editing a `rules.md` in VS Code while the app
+  runs) are picked up by a file watcher, reflected on the canvas, and
+  recorded as history entries.
+- `canvas.json` holds only what files cannot: node positions, edge wiring,
+  and the registry mapping node ids to backing paths. It holds no Workflow
+  node and no Output node: the workflow is read from the agent's folder,
+  and Outputs are derived from the output template in `agent.json`. If `canvas.json`
+  references a file that vanished, the node renders in a
+  "missing backing file" state (§12) — the app never silently
+  self-repairs or crashes.
+- `canvas.json`, `runs/<run-id>/run.json` and the `assistant/` folder are
+  store-owned; everything else in a project is plain, human-editable
+  content. `run.json` holds a run's status, its per-stage token spend and
+  its resume point — none of which can be derived from which files exist.
+  It also records, per stage, the token spend updated on every model
+  call, how the stage ended (`finish_stage`, `fail_stage`, a budget or
+  iteration limit, a model or internal error, a cancel), and the budget
+  and script limits its latest stage ran under — numbers only, never a
+  key. Everything a human needs to read is in `run-report.md`; `run.json`
+  is the machine copy. `assistant/transcript.md` is the Assistant's conversation,
+  human-readable; `transcript.jsonl` is the same turns for the app (status,
+  changes, spend) and `assistant.log` is the Assistant's tool trail — the
+  Assistant's equivalent of a run's `run-report.md` and `run.log`.
+  `assistant/memory.md` is the one file in the store-owned `assistant/`
+  folder a human and the inspector may write; the watcher records edits
+  to it (§6).
+- A project folder is self-contained and portable: zip it, copy it,
+  git it, move it between home and work. It contains **no secrets** —
+  model API keys live in app config, never in projects (§8).
+- The **project store** component (§9) is the only code that touches
+  disk. This is the seam for the planned future migration to a
+  database-backed store (§16): the storage interface is defined by what
+  the rest of the app asks of it, not by folder layout.
+
+---
+
+## 4. Canvas and UI
+
+Single-page web app, opened at `localhost:8700`.
+
+**Layout:** a dockable panel shell around a React Flow canvas. The canvas
+stays fixed in the center; every other panel — the **palette** of object
+types (drag onto canvas to create), the **inspector**, the **Assistant
+chat**, the **run monitor** (active runs, stage progress, token spend), the
+**unplaced-files tray** and the **history** — can be resized, moved to
+another dock position, closed and reopened from the View menu. The layout
+is remembered per browser. A settings screen holds models and app options.
+
+**Inspector and file windows:** the inspector is a summary of the selected
+object — its name, path and status, its settings (an agent's model, budgets
+and output template), an Open button and an "Open in VS Code" button.
+Content opens in **file windows**: floating windows over the whole shell,
+movable, resizable, brought to the front on focus, minimizable to a chip
+bar. Text files open in a code editor; files under `runs/` open read-only;
+raster images show as images. A save carries the version the editor loaded;
+if the file changed since (the Assistant, a run or VS Code wrote it), the
+save is refused and the window offers to reload, to overwrite, or to show
+the difference.
+
+**Canvas interactions (all manual, no LLM involved):**
+
+- Drag from palette to create; drag to move; click to select/inspect;
+  connect ports to wire; delete with confirmation.
+- Creating an agent scaffolds its folder (`soul.md` stub, empty workflow,
+  workspace). Creating a stage scaffolds its numbered folder + `rules.md`
+  stub. Dropping OS files onto the canvas copies them into `files/` and
+  creates an Input node. A folder copied into `files/` on disk yields one
+  Input per file, placeable from the unplaced tray.
+- Agent nodes render their stages as an ordered list of rows and their
+  outputs docked below; stages can be reordered (renumbering the folders),
+  inserted, removed. Outputs are added, removed and reordered by editing the
+  output template.
+- Edit any `.md` or `.py` in a file window; saves go through the same API
+  as every other mutation (one write path — see §7).
+
+**Live rendering:** WebSocket events drive the canvas — a running stage
+glows, a docked Output resolves to its file when a run finishes, the files
+a stage declares appear on its stage row,
+Assistant edits animate in as they happen, watcher-detected disk edits
+refresh the affected node.
+
+**Open in VS Code:** the container knows only container paths, so settings
+holds one field — **host projects path** (e.g. `D:\Wocai\projects`). The
+UI maps container paths to host paths and renders `vscode://file/...`
+links: an "Open in VS Code" button on the project, on any agent folder,
+and on any file in the inspector (opening `soul.md`, a `rules.md`, or a
+script directly at the right file). One click from canvas to editor. The
+host projects path is given in the host's own form (`D:\Wocai\projects`
+on Windows, an absolute POSIX path elsewhere); the UI builds
+`vscode://file/…` from it. The buttons are always shown and enabled —
+in the header, the inspector, the agent node, stage rows, file windows and
+run rows; while the host projects path is unset, the first press asks for it
+inline and saves it.
+
+---
+
+## 5. Execution model
+
+### Run lifecycle
+
+Pressing Run on an agent (human button or Assistant tool):
+
+1. Resolve wiring: collect connected Input files and upstream Output
+   files (each Output resolved through its pin). If a required upstream
+   Output has no file yet, the
+   run refuses to start and names what must run first (Req_Extractor's
+   "stop and name the stage" rule, generalized).
+2. Create `runs/<run-id>/` (timestamp-based id).
+3. Execute the workflow **stage by stage, in order**. Each stage runs the
+   agent loop (below) until the stage finishes, fails, or hits a limit.
+4. Every stage appends a `## Stage <nn> — <date>` section to
+   `runs/<run-id>/run-report.md` — one section per **attempt**, never
+   rewritten, so a resumed stage shows what actually happened rather than
+   only how it ended. A heading carries `(FAILED)`, `(CANCELLED)` or
+   `(INTERRUPTED)` when it did, and each section ends with a line
+   recording the stage's outputs, iteration count and token spend.
+5. Runs do not change the canvas. The agent's template Outputs already
+   exist and resolve through their pin policy once the run succeeds. Other
+   files a stage **declared** through `finish_stage` are stage outputs,
+   shown on that stage's row. Files the run produced and nobody declared
+   stay in the run folder and surface in the unplaced-files tray (§12)
+   rather than becoming nodes: a stage that leaves scratch scripts and
+   intermediate CSVs would otherwise put a box on the canvas for each one,
+   and the canvas is the thing being read. Nothing is hidden — the files are
+   on disk, the run report names them, and the tray lists them.
+
+Running a chain (A's output → B) is sequential runs with wiring carrying
+files forward. Re-running after a failure resumes from the failed stage:
+prior stages' outputs are files that already exist.
+
+### The agent loop (per stage)
+
+Wocai builds the stage context — `soul.md`, the stage's `rules.md`, the
+manifest of input/upstream files and prior-stage outputs (paths, not
+inlined content), the agent's declared deliverables (the output template's
+names and descriptions), and a standing description of the tools — then loops
+against the agent's configured model. Tools, deliberately small:
+
+| Tool | Scope |
+|---|---|
+| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow rules |
+| `write_file` | workspace and run folder only — except the run's own `run.json`, `run-report.md` and `run.log`, which the runtime owns; the agent's account of a stage reaches the report through `finish_stage` |
+| `list_files` | same scopes as read |
+| `run_script` | execute a Python script (stage-attached or agent-written); cwd locked to the run folder; stdout/stderr returned to the loop; timeout + output-size caps |
+| `finish_stage` | declare the stage done: named output files + a short report (becomes the run-report section) |
+| `fail_stage` | give up explicitly: what was tried, what is needed (becomes the red node's error text) |
+
+### Self-recovery: free reign in the workspace
+
+A script crash is **not** a run failure — it is a tool result. The
+traceback flows back into the loop exactly as it would in Claude Code's
+terminal, and the agent reacts freely: read the error, edit the script,
+rerun it, take a different approach, inspect intermediate files. The same
+applies to any recoverable snag (malformed input page, unexpected CSV
+shape). Inside its workspace and run folder the agent has
+Claude-Code-level freedom — unrestricted read/write/execute, no approval
+gates, as many iterations as its budget allows. Stage-attached scripts
+are read-only to the agent (they are design, not scratch): to fix one
+mid-run it works on a copy in its workspace; making the fix permanent in
+the stage is the Assistant's or the user's call (§6).
+
+### The run fails loudly only when the loop itself cannot continue
+
+- the agent calls `fail_stage` (it must state what it tried and what it
+  needs);
+- hard limits hit: per-stage token budget or max loop iterations
+  exhausted (runaway protection);
+- infrastructure breaks: model unreachable, auth failure.
+
+A run can also end without failing: the backend stopped while it was in
+progress. Such a run is reported as **interrupted** rather than left claiming
+to be running, and is resumable like a failed one. That status is derived when
+the run is read, never written over the record on disk. A stage that was
+running when the backend stopped reads as `interrupted`, derived like the
+run. When an interrupted run is resumed, the runtime first appends an
+`(INTERRUPTED)` section for the attempt the stop ended, with its iterations
+and spend, and a `run.log` line marking the resume. A run that is never
+resumed keeps its derived status and gets no section.
+
+A failed run halts at its stage, marks the node red with the cause, and
+keeps every file produced so far — including failed script attempts, so
+the agent's debugging trail is inspectable in the workspace, the run
+folder, and the run report.
+
+---
+
+## 6. The Assistant
+
+A chat panel docked beside the canvas, powered by one of the configured
+models (chosen in settings; configuring at least one model and picking
+the Assistant's is the required first-run setup). It uses the **same
+tool-loop engine** as agents, with a builder's toolset:
+
+| Tool group | Tools |
+|---|---|
+| Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input, agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
+| Authoring | read/write any project file — souls, rules, scripts, inputs, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`, and `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager) |
+| Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, read run reports, logs, and outputs |
+
+**It acts directly.** Objects appear and wiring changes live as it works.
+Every mutation flows through the exact same API the UI's drag-and-drop
+uses — one write path, so Assistant edits and manual edits are
+indistinguishable to the history system, and undo/redo (§7) is the safety
+net rather than an approval gate.
+
+**It knows the house style.** Its system prompt teaches Wocai's object
+model, the file conventions of §3, and the working style inherited from
+Req_Extractor: numbered stages with gaps, one `rules.md` per stage,
+run-report discipline, "stop and name what must run first".
+
+**Transactions.** All mutations from one Assistant turn are grouped as a
+single history transaction, and the chat shows a compact changelog
+("added Agent 'extractor' + 3 stages, wired to input.pdf") — undoable as
+a block: one undo reverses the whole turn — and every undoable change made
+after it, so history stays linear; the chat says how many.
+
+**It remembers.** Two memory files, both plain Markdown a human edits:
+`assistant/memory.md` inside the project (portable; undoable like any
+Assistant edit; edited by the user in the chat panel or in an editor) and
+`assistant-memory.md` in the app's config folder (app-wide, across
+projects; not undoable; never inside a project). The Assistant reads both
+at the start of every turn and keeps them with `remember` and `forget`:
+preferences, corrections, what worked, decisions — never what the files
+already say, and never a key, token or password; a memory write that
+contains a configured key is refused, and a memory file found to hold one
+stops the Assistant until it is removed.
+
+**It takes attachments.** A message may carry attachments: paths of
+project files, or files uploaded from the chat, which are imported into
+`files/` first and become Inputs. The turn names them; the transcript keeps
+them. The model sees an attached image's name, not the image (the v1
+adapter is text-only). The chat shows the newest turns and loads older ones
+on demand.
+
+**It can run things.** "Set up an extractor agent on this PDF and run it"
+is one conversation: build the graph, start the run, report what came
+out. Run progress shows on the canvas either way.
+
+**It is the repair layer.** Agents are scoped to their own workspace; the
+Assistant is not. When a run fails, "look at what failed and fix it" is a
+first-class flow: the Assistant reads the run report, log, and the
+agent's debugging trail in its workspace, diagnoses, and fixes at
+whatever level the problem actually lives — patch a script, amend the
+agent's `soul.md` or a stage's `rules.md`, or correct a bad input or
+wiring earlier in the chain — then re-runs from the failed stage and
+reports back. (Rule-file amendments it makes are ordinary undoable edits,
+visible in the changelog, so the human stays in control of rule
+evolution.)
+
+---
+
+## 7. History — undo/redo
+
+Every mutation of project content is recorded in an append-only
+per-project history log (`history/`): what changed, who did it (user /
+Assistant / agent-run / disk-edit), a timestamp, and the information
+needed to reverse it. For file edits, the entry references the file's
+before-content (stored as content blobs under `history/`). The runtime's
+own run files (`run.json`, `run.log`, `run-report.md`) and the Assistant's
+transcript are records of something that happened, not entries; project
+creation, rename and deletion are outside the log. Undo/redo walks the
+log; redo is invalidated by a new mutation after an undo (linear history,
+v1 — no branching).
+
+**One write path.** UI actions, Assistant tools, and inspector saves all
+mutate through the same API, so every change is captured uniformly.
+Direct disk edits detected by the file watcher are recorded as history
+entries too (before-content from the watcher's last-known state) — undo
+works even on edits made in VS Code.
+
+**Deliberate boundaries:**
+
+1. **Undoability follows the author, not the location.** Edits made by
+   the user or the Assistant are undoable wherever they land — including
+   an Assistant fix inside an agent's workspace or run folder. Files
+   written *by agent runs* are not undoable: they are records of
+   something that happened (and tokens spent); runs are deleted
+   explicitly instead.
+2. **Assistant turns are transactions** (§6) — one undo reverses the
+   whole turn.
+3. History is app-managed and capped (size/entry limits with pruning of
+   oldest entries); it is not a git replacement. Users who want durable
+   versioning can git the project folder — file-first makes that natural.
+4. **An undo whose target has since been changed** — by a run, by a disk
+   edit, by anything after it — is refused, and the refusal names the
+   change. The user may choose to skip those parts and undo the rest.
+5. **Direct edits under an agent's `runs/` folder are not recorded.** A
+   change in an agent's workspace while that agent's run is live belongs
+   to the run, not to whoever else may have made it. A disk edit recorded
+   while a run was live in the project notes that run, so a script's
+   write outside its workspace can be told from an editor's.
+6. The before-content blobs also hold the watcher's last-known copy of
+   each file it records, up to a per-file cap — that copy is what an undo
+   of a disk edit restores.
+7. **An output template edit is a file edit.** Adding, removing or
+   pinning an Output edits `agent.json` and is undoable like any other edit,
+   including when it is made in VS Code; a removal made through the API
+   also removes that Output's chain edges in the same entry. Runs never
+   change the canvas.
+8. **A command that fails after it has written** records the writes it
+   made as an entry marked as a failed command, so the log never lags
+   disk; undoing it is the rollback.
+
+---
+
+## 8. Model manager
+
+App-level registry of configured models, stored in app config on the
+mounted `config/` volume — **never inside a project** (sharing a project
+must never leak keys).
+
+**A model entry:** label (what agents reference), base URL, API key,
+model name, default sampling settings (temperature, max tokens).
+
+**v1 adapter: OpenAI-compatible only.** One adapter type covers GLM
+(z.AI's OpenAI-compatible endpoint), Copilot-style work endpoints,
+OpenAI, OpenRouter, Mistral, and local Ollama/LM Studio. The adapter
+interface is defined so a native Anthropic adapter (and others) drop in
+later without touching the runtime.
+
+**Behavior:**
+
+- Agents reference models by label; the Assistant's model is a required
+  setting. Deleting a model in use prompts for a replacement.
+- Keys are masked in the UI and **never sent to the frontend**; all model
+  calls originate in the backend.
+- A "test connection" button per entry (small completion round-trip).
+- Token usage is metered per run and per stage, displayed in the run
+  monitor, and enforced against budgets (§5).
+
+---
+
+## 9. Architecture and tech stack
+
+One backend process, clear internal boundaries. Chosen stack
+(Approach A of the brainstorm): **Python backend + React canvas
+frontend, one container.** Rationale: the heavy lifting — agent runtime,
+script execution, document/image handling — lives where Python is
+strongest (and the scripts agents write are Python, same interpreter
+ecosystem); React Flow solves the hardest UI problem off the shelf.
+
+| Component | Responsibility | Tech |
+|---|---|---|
+| **Frontend** | canvas editor, inspector, Assistant chat, run monitor, settings | React + TypeScript, React Flow (canvas), dockview (panel shell), react-rnd (file windows), CodeMirror 6 (editor), react-markdown + remark-gfm (Assistant replies), Zustand (state), Vite (build); API types generated from the backend's OpenAPI schema |
+| **API layer** | REST endpoints for all mutations/queries + WebSocket hub for live events (canvas changes, run progress, Assistant stream, watcher updates). The Assistant stream is per event — each reply, tool call and result reaches the panel as it happens, over the same WebSocket as canvas and run events; token-level streaming is not in v1. | FastAPI, uvicorn |
+| **Project store** | the file-first layer: project folders, `canvas.json`, path-safety validation, file watcher, history log. *The only component that touches disk.* Serving the built frontend from the image is a read of the image's own files, not of project or config state, and is not covered by this rule. The seam for the future database swap. | Python, watchfiles |
+| **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant (different toolsets, same engine). | Python (async) |
+| **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx |
+| **Script executor** | subprocess runner: cwd-locked, timeout, memory cap, output capture | Python subprocess |
+
+**Ships in the image for agent scripts:** Python 3.12+, pandas, openpyxl,
+Pillow, pypdf (curated list, extendable by rebuilding the image).
+
+**Team-readiness seam (built, not activated):** every API route carries an
+author identity (defaulting to "local user"), history entries record it,
+and the API layer has an auth middleware slot that v1 leaves open.
+Nothing else about multi-user is built in v1.
+
+**Data flow in one line:** UI or Assistant → REST mutation → project
+store writes files + history entry → WebSocket event → canvas updates.
+Runs: run request → agent runtime loop → model manager (LLM) + script
+executor + project store (files) → WebSocket progress → canvas.
+
+---
+
+## 10. Deployment
+
+### Production (using Wocai)
+
+- **One image**, multi-stage Dockerfile: stage 1 builds the frontend;
+  the final image is Python + curated libs + built static frontend, a
+  single FastAPI process serving both API and UI.
+- **Run:** `docker compose up`, two bind mounts:
+  - `./projects:/data/projects` — all project folders, visible and
+    editable on the host
+  - `./config:/data/config` — app config incl. model keys
+- Browser to `http://localhost:8700`.
+- First-run: the app walks through configuring one model and selecting
+  the Assistant's model.
+- The production compose file sets `WOCAI_WATCH_FORCE_POLLING=1`, because
+  the common Windows bind mount delivers no file events; on a host where
+  native events work, the variable can be removed. `WOCAI_WATCH_POLL_MS`
+  (2000) sets the interval. The backend logs which mode it runs at
+  startup.
+- To reach the app from another machine, publish on `0.0.0.0` AND name that
+  host in `WOCAI_ALLOWED_HOSTS` — the Host and Origin checks (§11) refuse
+  everything else; there is no authentication in v1.
+
+### Development (building Wocai)
+
+- A compose override (`docker-compose.dev.yml`): backend container with
+  source bind-mounted and uvicorn auto-reload; Vite dev server with HMR
+  proxying API/WebSocket to the backend. Day-to-day dev happens here.
+- VS Code **Dev Containers → Attach to Running Container** works for
+  in-container debugging.
+- On a bind mount that delivers no file events to the container (a
+  Windows host, typically), the file watcher polls instead
+  (`WOCAI_WATCH_FORCE_POLLING`); the dev compose file sets it.
+
+### Accessing project files from the host
+
+Because `projects/` is a bind mount, files physically live on the host
+disk: open the folder in VS Code like any folder — no container
+attachment needed. The in-app "Open in VS Code" buttons (§4) deep-link
+straight to the right file via the configured host projects path.
+
+---
+
+## 11. Security and safety rails (v1-appropriate)
+
+- **Filesystem confinement:** every path in every API call and tool call
+  is validated to resolve inside the owning project (and, for agent
+  tools, inside the agent's allowed scopes per §5). No symlink escapes,
+  no `..` traversal.
+- **Script rails:** per-script timeout, memory cap, output-size cap; cwd
+  locked to the run folder. The limits are read from app settings at the
+  start of every stage; editing them needs no restart. Scripts run
+  in-container as the app's (non-root) user. *Known v1 limitation:* scripts are not further
+  isolated from the container — full per-script sandbox isolation is
+  deferred hardening (§16). Wocai v1 trusts its single user.
+- **Budget rails:** per-stage token budget and max loop iterations, with
+  app defaults and per-agent overrides; a visible spend counter and hard
+  stop. The spend counter shows a stage's spend against its budget while
+  it runs; a hard stop names the rail (budget or iterations) and both
+  numbers.
+- **Secrets:** keys only in `config/`, masked in UI, never in projects,
+  never sent to the frontend.
+- **Network:** the app binds to localhost by default; container exposes
+  one port. The backend refuses a request whose `Host` is not loopback or
+  in `WOCAI_ALLOWED_HOSTS` (a comma list, added to loopback), and refuses a
+  state-changing request or a WebSocket upgrade whose `Origin` is foreign —
+  so a web page cannot use the local app as a same-origin client (DNS
+  rebinding, cross-site form posts). A request with no `Origin` passes.
+
+---
+
+## 12. Error handling
+
+- **Runs fail loudly and locally** — but only after the agent's own
+  recovery fails (§5): the run halts at its stage, the node turns red
+  with the cause (the agent's `fail_stage` message, a budget breach, or
+  an infrastructure error), all files produced so far are kept, and
+  re-run resumes from the failed stage.
+- **Model calls:** bounded retries with backoff for transient errors
+  (429/5xx); auth failures surface immediately with a pointer to model
+  settings.
+- **The canvas never lies:** if `canvas.json` references files that
+  vanished (deleted on disk), affected nodes render in a
+  "missing backing file" state rather than crashing or silently
+  self-repairing; a one-click reconcile offers to drop the node or
+  re-point it. Docked Outputs follow the output template instead: an
+  Output whose pinned run or file is gone renders as missing, and a chain
+  edge whose Output was removed from the template renders as broken until
+  the user deletes it. The unplaced-files tray lists files under `files/`
+  with no node, and files in an agent's latest run that neither the output
+  template nor any stage declared; they can be dragged onto the canvas or
+  promoted to the template.
+- **Save conflicts:** a save over a file that changed since the editor
+  loaded it is refused, never merged silently (§4).
+- **Assistant mistakes** are handled by the undo system, not by
+  restricting the Assistant.
+- **Recovery escalation ladder:** the agent self-recovers inside its
+  workspace (§5); if it fails, the Assistant diagnoses and fixes across
+  the whole project (§6) and re-runs from the failed stage; if that
+  fails, the human has the full file trail — nothing is hidden in app
+  state.
+- **WebSocket drops** reconnect and resync canvas state from the server
+  (the server is always authoritative).
+
+---
+
+## 13. Testing strategy
+
+- **Unit:** project store (path safety, history log, watcher
+  reconciliation, canvas.json integrity), model adapter (against a mock
+  OpenAI-compatible server), script executor (timeouts, caps, cwd lock).
+- **Integration:** run a real mini-workflow end-to-end with a **fake
+  LLM** (scripted tool-call responses) so the whole loop — stage context,
+  tools, self-recovery on a deliberately crashing script, run folder,
+  report — is exercised deterministically without tokens.
+- **Live smoke:** one small manual test against a real configured model.
+- **Frontend:** component tests for the canvas store; one Playwright
+  happy-path: drop input → create an agent and declare an output in its
+  template → wire → run with fake LLM → the docked output resolves and
+  opens in a file window. The browser test runs against a separate backend on a
+  temporary root, with a scripted OpenAI-compatible endpoint standing in
+  for the model; it is started by `npm run e2e`, not by the unit suites,
+  and it never reads the repository's `config/`.
+
+---
+
+## 14. First-run experience
+
+1. `docker compose up`, open `localhost:8700`.
+2. Setup screen: add one model (label, base URL, key, model name), test
+   connection, set it as the Assistant's model, optionally set the host
+   projects path (enables "Open in VS Code").
+3. Create the first project (the setup screen asks for a name) and land
+   on its empty canvas with the Assistant greeting; either drag from the
+   palette or tell the Assistant what to build. The setup can be skipped
+   for the session; Settings offers the same steps later.
+
+---
+
+## 15. Build order (phased roadmap)
+
+Each phase is a separate spec→plan→implement cycle with its own
+implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
+
+1. **Skeleton** — project store, `canvas.json`, FastAPI + React Flow
+   canvas with manual create/drag/wire/edit and the inspector editor,
+   Docker dev setup. *No LLM at all.* Exit test: build a full project
+   (agent, workflow, stages, wiring) by hand, restart the container,
+   everything persists.
+2. **Runtime** — model manager + agent loop + script executor + runs +
+   run monitor. Exit test: a real agent runs a multi-stage workflow
+   against a real model, self-recovers from a crashing script, and its
+   outputs appear on the canvas.
+3. **Assistant** — chat panel, canvas/authoring/run tools, per-event
+   streaming (each reply, tool call and result, not token-level),
+   changelog grouping. Exit tests: "add an extractor agent wired to this
+   PDF and run it" works end-to-end in one conversation; and given a
+   deliberately failing run, "look at what failed and fix it" produces a
+   diagnosis, a fix, and a successful re-run.
+4. **History** — undo/redo log, file-watcher integration, Assistant
+   transactions, disk-edit capture. Exit test: undo an entire Assistant
+   turn; undo an edit made in VS Code.
+5. **Polish & hardening** — run monitor UX, budget UI, "Open in VS
+   Code" buttons, first-run setup flow, single-image production build.
+6. **UI overhaul** — the agent as a compound node that owns its workflow
+   and its output template, a dockable panel shell with floating file
+   windows, the Assistant chat fixed and polished (persisted replies,
+   markdown, attachments, paging), prominent "Open in VS Code" buttons, one
+   dark design system. Exit test: an input dropped, an agent created with an
+   output declared in its template, wired and run under the mock model shows
+   one agent node whose docked output resolves and opens in a file window;
+   the Assistant's replies survive a reload.
+7. **Stabilization** — the bugs open at the end of Phase 6 and everything
+   its exit test and hands-on use turn up; its scope is fixed by its own
+   plan once Phase 6 is done.
+
+---
+
+## 16. Future (explicitly out of v1)
+
+- **Database phase:** swap the project store's file backend for a
+  database with application-only access, once the app matures. The
+  project store interface (§9) is the migration seam; file import/export
+  becomes the portability path.
+- **Team mode:** activate the auth seam, sessions, concurrent canvas
+  editing.
+- **Sandbox hardening:** per-script isolated execution (subcontainers or
+  microVMs), resource quotas per project.
+- **More adapters:** native Anthropic, others as needed.
+- **Richer canvas objects** (notes, groups/frames), branching history,
+  scheduled runs — only if real use demands them.

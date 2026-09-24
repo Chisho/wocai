@@ -1,0 +1,353 @@
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.mock_openai import MockOpenAI, ok_text
+from wocai.main import create_app
+from wocai.models.manager import ModelManager
+from wocai.store.config import ConfigStore
+
+SECRET = "sk-never-echo-this-0001"
+
+
+@pytest.fixture
+def app_and_mock(tmp_path: Path, monkeypatch):
+    """A real app whose model calls land in an in-process mock provider.
+
+    `create_app` takes an optional ModelManager so tests can supply one built
+    on the mock's transport. Without that seam the only way to test the API's
+    model behavior would be to reach into module globals, and the fake-LLM
+    integration tests need the same door.
+    """
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "config").mkdir()
+    mock = MockOpenAI()
+    manager = ModelManager(
+        config=ConfigStore(config_root=tmp_path / "config"), client=mock.client()
+    )
+    app = create_app(model_manager=manager)
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    return client, mock, tmp_path
+
+
+def model_body(**overrides) -> dict:
+    body = {
+        "label": "glm",
+        "base_url": "http://mock",
+        "model": "glm-test",
+        "api_key": SECRET,
+        "temperature": 0.2,
+        "max_tokens": 256,
+    }
+    body.update(overrides)
+    return body
+
+
+async def test_a_created_model_is_listed_without_its_key(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body())
+        assert created.status_code == 200, created.text
+        assert SECRET not in created.text
+        listed = await http.get("/api/config/models")
+    assert SECRET not in listed.text
+    entry = listed.json()["models"][0]
+    assert entry["label"] == "glm"
+    assert entry["key_set"] is True
+    assert "api_key" not in entry
+
+
+async def test_no_config_response_ever_contains_the_key(app_and_mock):
+    """The one assertion this whole feature exists to keep true (SPEC §8)."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        responses = [
+            await http.get("/api/config/models"),
+            await http.patch("/api/config/models/glm", json={"temperature": 0.9}),
+            await http.get("/api/config/app"),
+        ]
+    for response in responses:
+        assert SECRET not in response.text
+        for size in (4, 8, 12):
+            assert SECRET[-size:] not in response.text
+
+
+async def test_patching_without_a_key_keeps_the_stored_one(app_and_mock):
+    """A client that round-trips the masked view must not blank the key."""
+    http, mock, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        patched = await http.patch("/api/config/models/glm", json={"temperature": 0.7})
+        assert patched.status_code == 200
+        assert patched.json()["temperature"] == 0.7
+        mock.push(ok_text("ok"))
+        await http.post("/api/config/models/glm/test")
+    assert mock.requests[0]["authorization"] == f"Bearer {SECRET}"
+
+
+async def test_patching_with_a_key_replaces_it(app_and_mock):
+    http, mock, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        await http.patch("/api/config/models/glm", json={"api_key": "sk-rotated-0002"})
+        mock.push(ok_text("ok"))
+        await http.post("/api/config/models/glm/test")
+    assert mock.requests[0]["authorization"] == "Bearer sk-rotated-0002"
+
+
+async def test_a_model_may_name_a_key_file_instead_of_an_inline_key(app_and_mock):
+    """CR-002 delta L. The key on this machine already lives at config/zai.key;
+    making the user paste it through a browser would create a second copy."""
+    http, mock, tmp_path = app_and_mock
+    (tmp_path / "config" / "provider.key").write_text(SECRET + "\n", encoding="utf-8")
+    async with http:
+        created = await http.post(
+            "/api/config/models", json=model_body(api_key=None, api_key_file="provider.key")
+        )
+        assert created.status_code == 200, created.text
+        assert created.json()["key_file"] == "provider.key"
+        mock.push(ok_text("ok"))
+        await http.post("/api/config/models/glm/test")
+    assert mock.requests[0]["authorization"] == f"Bearer {SECRET}"
+
+
+async def test_the_connection_test_reports_latency_and_the_reply(app_and_mock):
+    http, mock, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        mock.push(ok_text("ok"))
+        response = await http.post("/api/config/models/glm/test")
+    body = response.json()
+    assert body["ok"] is True
+    assert body["model"] == "glm-test"
+    assert body["sample"] == "ok"
+    assert body["latency_ms"] >= 0
+
+
+async def test_a_failing_connection_test_returns_the_envelope_not_a_500(app_and_mock):
+    http, mock, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        mock.push((401, {"error": "nope"}))
+        response = await http.post("/api/config/models/glm/test")
+    assert response.status_code == 502
+    error = response.json()["error"]
+    assert error["code"] == "model_unreachable"
+    assert "model settings" in error["message"].lower()
+    assert SECRET not in response.text
+
+
+async def test_deleting_a_model_in_use_refuses_and_names_the_agents(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"model": "glm", "budgets": {"stage_token_budget": None, "max_iterations": None}},
+        )
+        refused = await http.delete("/api/config/models/glm")
+    assert refused.status_code == 409
+    error = refused.json()["error"]
+    assert error["code"] == "model_in_use"
+    assert "demo/extractor" in error["detail"]
+
+
+async def test_deleting_with_a_replacement_repoints_every_agent(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        await http.post("/api/config/models", json=model_body(label="backup"))
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"model": "glm", "budgets": {"stage_token_budget": None, "max_iterations": None}},
+        )
+        deleted = await http.delete("/api/config/models/glm", params={"replacement": "backup"})
+        assert deleted.status_code == 204
+        settings = await http.get("/api/projects/demo/agents/extractor/settings")
+    assert settings.json()["model"] == "backup"
+
+
+async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_template(app_and_mock):
+    """D2: delete_model sends only `model`, so nothing else in agent.json is
+    rewritten from a copy that could be stale."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        await http.post("/api/config/models", json=model_body(label="backup"))
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={
+                "model": "glm",
+                "budgets": {"stage_token_budget": 700, "max_iterations": 9},
+                "outputs": [{"name": "report.md", "description": "The report."}],
+            },
+        )
+        await http.delete("/api/config/models/glm", params={"replacement": "backup"})
+        settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
+    assert settings == {
+        "model": "backup",
+        "budgets": {"stage_token_budget": 700, "max_iterations": 9},
+        "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+    }
+
+
+async def test_the_assistant_model_counts_as_a_use(app_and_mock):
+    """Phase 3 reads app.json's assistant_model; deleting it out from under
+    that setting now would leave Phase 3 pointing at nothing."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        settings = (await http.get("/api/config/app")).json()
+        settings["assistant_model"] = "glm"
+        await http.put("/api/config/app", json=settings)
+        refused = await http.delete("/api/config/models/glm")
+    assert refused.status_code == 409
+    assert "the Assistant" in refused.json()["error"]["detail"]
+
+
+async def test_a_replacement_must_itself_exist(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        response = await http.delete("/api/config/models/glm", params={"replacement": "ghost"})
+    assert response.status_code == 404
+
+
+async def test_the_label_in_the_path_wins_and_a_conflicting_body_is_refused(app_and_mock):
+    """Renaming a model would orphan every agent.json referencing the old
+    label, so a PATCH may not change it — and silently ignoring a supplied
+    label would be worse than refusing it."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        response = await http.patch("/api/config/models/glm", json={"label": "renamed"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_name"
+
+
+async def test_app_settings_round_trip_through_the_api(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["max_iterations"] = 12
+        saved = await http.put("/api/config/app", json=current)
+    assert saved.json()["defaults"]["max_iterations"] == 12
+
+
+async def test_a_zero_or_negative_rail_is_refused_with_the_field_named(app_and_mock):
+    """Security M-5: a rail set to nonsense is a rail that lies."""
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["script_timeout_s"] = 0
+        refused = await http.put("/api/config/app", json=current)
+        assert refused.status_code == 422
+        assert any(detail["loc"][-1] == "script_timeout_s" for detail in refused.json()["detail"])
+        assert (await http.get("/api/config/app")).json()["defaults"]["script_timeout_s"] == 120
+        current["defaults"]["script_timeout_s"] = 120
+        current["defaults"]["script_memory_cap_mb"] = 0  # documented as "no cap"
+        assert (await http.put("/api/config/app", json=current)).status_code == 200
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
+        response = await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"model": None, "budgets": {"max_iterations": -1}},
+        )
+        assert response.status_code == 422
+        assert any(detail["loc"][-1] == "max_iterations" for detail in response.json()["detail"])
+
+
+async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
+    assert settings == {
+        "model": None,
+        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "outputs": [],
+    }
+
+
+async def test_a_settings_patch_sets_only_the_fields_it_carries(app_and_mock):
+    """D2: PATCH is partial. The output template set on its own leaves the
+    model alone, and a model set on its own leaves the template alone."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body())
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        await http.patch("/api/projects/demo/agents/extractor/settings", json={"model": "glm"})
+        patched = await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"outputs": [{"name": "report.md", "description": "The report."}]},
+        )
+        assert patched.status_code == 200, patched.text
+        await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"budgets": {"stage_token_budget": 900, "max_iterations": None}},
+        )
+        settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
+    assert settings == {
+        "model": "glm",
+        "budgets": {"stage_token_budget": 900, "max_iterations": None},
+        "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+    }
+
+
+async def test_an_output_name_that_leaves_the_run_folder_is_refused(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        response = await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"outputs": [{"name": "../soul.md"}]},
+        )
+        settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
+    assert response.status_code == 422
+    assert settings["outputs"] == []
+
+
+async def test_pointing_an_agent_at_an_unknown_model_is_refused(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents",
+            json={"name": "extractor", "position": {"x": 0, "y": 0}},
+        )
+        response = await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={"model": "ghost", "budgets": {}},
+        )
+    assert response.status_code == 404

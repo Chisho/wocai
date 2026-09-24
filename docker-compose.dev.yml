@@ -1,0 +1,26 @@
+# Development. The production file is docker-compose.yml (SPEC §10).
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+    environment:
+      WOCAI_PROJECTS_ROOT: /data/projects
+      WOCAI_CONFIG_ROOT: /data/config
+      # A Windows bind mount delivers no inotify events for host-side edits
+      # (verified 2026-09-16, Task 3 of Phase 4): the watcher polls instead.
+      WOCAI_WATCH_FORCE_POLLING: "1"
+    ports:
+      - "127.0.0.1:8700:8700"
+    volumes:
+      - ./backend:/app/backend
+      - ./projects:/data/projects
+      - ./config:/data/config
+    # The same hardening as the production file (security M-6): tini reaps
+    # the orphan a script may leave, and the process gains no capability.
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

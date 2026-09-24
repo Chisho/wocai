@@ -1,0 +1,538 @@
+"""Agents, stages, scripts and agent settings (`agent.json`, with its output
+template) — the object commands behind `wocai/api/objects.py` and the
+settings route (TASK-051 B1, TASK-052)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path, PurePosixPath
+
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+
+from wocai.store.canvas import Canvas, Node, Position, new_id, output_id
+from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree
+from wocai.store.layout import (
+    WORKFLOW_DIR,
+    insert_stage_number,
+    next_stage_number,
+    parse_stage_folder,
+    renumber,
+    stage_folder,
+    workflow_dir,
+)
+from wocai.store.paths import (
+    PathError,
+    assert_writable,
+    normalize_relpath,
+    relpath_for_model,
+    resolve_in_project,
+    slugify,
+    validate_segment,
+)
+from wocai.store.runstate import RUNTIME_OWNED, run_dir
+from wocai.store.scaffold import scaffold_agent, scaffold_stage
+from wocai.store.tx import Tx
+
+_RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)
+
+
+def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:
+    """Move every node at or beneath `old_prefix` to sit beneath `new_prefix`."""
+    for node in canvas.nodes:
+        if node.path == old_prefix:
+            node.path = new_prefix
+        elif node.path.startswith(old_prefix + "/"):
+            node.path = new_prefix + node.path[len(old_prefix) :]
+
+
+def _stage_numbers(root: Path, agent: str) -> list[int]:
+    workflow = workflow_dir(root, agent)
+    if not workflow.is_dir():
+        raise PathError("not_found", f"Agent {agent!r} has no workflow")
+    return sorted(parse_stage_folder(p.name)[0] for p in workflow.iterdir() if p.is_dir())
+
+
+def _apply_stage_order(tx: Tx, canvas: Canvas, agent: str, ordered: list[str]) -> None:
+    """Renumber `ordered` folder names to 10, 20, 30 … in two collision-free passes.
+
+    Every folder moves to a temp name first because a direct rename collides
+    whenever a stage takes a number another stage currently holds.
+
+    Both passes roll back on failure. os.replace on a directory raises ordinary
+    OSErrors on Windows — an editor or a virus scanner holding a handle inside a
+    stage folder is enough — and without rollback a failure strands the entire
+    workflow under meaningless .reorder-N names, with the mapping back to real
+    names living only in this function's locals. The in-memory canvas needs no
+    rollback: apply() writes canvas.json only after the handler returns, so a
+    raising handler discards its canvas mutations along with the transaction.
+    """
+    workflow = workflow_dir(tx.root, agent)
+    targets = renumber([parse_stage_folder(name)[1] for name in ordered])
+    prefix = f"agents/{agent}/{WORKFLOW_DIR}"
+    staged: list[tuple[str, Path]] = []
+    finished: list[tuple[Path, str]] = []
+    try:
+        for index, name in enumerate(ordered):
+            temp = workflow / f".reorder-{index}"
+            tx.move(f"{prefix}/{name}", f"{prefix}/.reorder-{index}")
+            staged.append((name, temp))
+        for index, ((old_name, temp), new_name) in enumerate(zip(staged, targets)):
+            tx.move(f"{prefix}/.reorder-{index}", f"{prefix}/{new_name}")
+            finished.append((workflow / new_name, old_name))
+            _repath_nodes(canvas, f"{prefix}/{old_name}", f"{prefix}/{new_name}")
+    except OSError:
+        # Rollback only: the transaction is discarded, no op recorded — the
+        # handler re-raises, so apply() writes no entry for these moves.
+        for final_path, original_name in reversed(finished):
+            os.replace(final_path, workflow / original_name)
+        for original_name, temp in reversed(staged):
+            if temp.exists():
+                os.replace(temp, workflow / original_name)
+        raise
+
+
+class CreateAgent(Command):
+    project: str
+    name: str
+    position: Position
+
+
+class RenameAgent(Command):
+    project: str
+    agent: str
+    name: str
+
+
+class DeleteAgent(Command):
+    project: str
+    agent: str
+
+
+def _create_agent(tx: Tx, canvas: Canvas, cmd: CreateAgent) -> CommandResult:
+    slug = slugify(cmd.name)
+    if (tx.root / "agents" / slug).exists():
+        raise PathError("name_conflict", f"An agent named {slug!r} already exists")
+    scaffold_agent(tx, slug)
+    agent = Node(id=new_id("n"), type="agent", path=f"agents/{slug}", position=cmd.position)
+    canvas.nodes.append(agent)
+    return CommandResult(
+        node_id=agent.id,
+        changed_paths=[f"agents/{slug}/soul.md", f"agents/{slug}/agent.json"],
+    )
+
+
+def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
+    validate_segment(cmd.agent)
+    old = tx.root / "agents" / cmd.agent
+    if not old.is_dir():
+        raise PathError("not_found", f"No agent named {cmd.agent!r}")
+    slug = slugify(cmd.name)
+    new = tx.root / "agents" / slug
+    if new.exists() and new != old:
+        raise PathError("name_conflict", f"An agent named {slug!r} already exists")
+    tx.move(f"agents/{cmd.agent}", f"agents/{slug}")
+    _repath_nodes(canvas, f"agents/{cmd.agent}", f"agents/{slug}")
+    return CommandResult(changed_paths=[f"agents/{slug}"])
+
+
+def _delete_agent(tx: Tx, canvas: Canvas, cmd: DeleteAgent) -> CommandResult:
+    validate_segment(cmd.agent)
+    target = tx.root / "agents" / cmd.agent
+    if not target.is_dir():
+        raise PathError("not_found", f"No agent named {cmd.agent!r}")
+    tx.rmtree(f"agents/{cmd.agent}")
+    _drop_subtree(canvas, f"agents/{cmd.agent}")
+    return CommandResult(changed_paths=[f"agents/{cmd.agent}"])
+
+
+CANVAS_HANDLERS[CreateAgent] = _create_agent
+CANVAS_HANDLERS[RenameAgent] = _rename_agent
+CANVAS_HANDLERS[DeleteAgent] = _delete_agent
+
+
+class CreateStage(Command):
+    project: str
+    agent: str
+    name: str
+    after: int | None = None  # insert after this stage number
+    at_front: bool = False    # insert before the first stage
+
+
+class RenameStage(Command):
+    project: str
+    agent: str
+    folder: str
+    name: str
+
+
+class ReorderStages(Command):
+    project: str
+    agent: str
+    order: list[str]  # every current folder name, in the desired order
+
+
+class DeleteStage(Command):
+    project: str
+    agent: str
+    folder: str
+
+
+def _agent_node_id(canvas: Canvas, agent: str) -> str | None:
+    """The agent's node on the canvas, or None when it has none — a folder
+    copied in by hand, not placed yet."""
+    return next(
+        (n.id for n in canvas.nodes if n.type == "agent" and n.path == f"agents/{agent}"),
+        None,
+    )
+
+
+def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
+    root = tx.root
+    validate_segment(cmd.agent)
+    slug = slugify(cmd.name)
+    numbers = _stage_numbers(root, cmd.agent)
+    # Before any write: a stage row needs its agent node to live in.
+    parent = _agent_node_id(canvas, cmd.agent)
+    if parent is None:
+        raise PathError("not_found", f"Agent {cmd.agent!r} has no node on the canvas")
+
+    if cmd.at_front:
+        number = insert_stage_number(numbers, None)
+    elif cmd.after is not None:
+        number = insert_stage_number(numbers, cmd.after)
+    else:
+        number = next_stage_number(numbers)
+
+    if number is None:
+        # No gap left between the neighbours: reopen gaps, then place again.
+        workflow = workflow_dir(root, cmd.agent)
+        ordered = sorted(
+            (p.name for p in workflow.iterdir() if p.is_dir()),
+            key=lambda name: parse_stage_folder(name)[0],
+        )
+        # Where the anchor sits in the CURRENT order, captured before renumbering.
+        # _apply_stage_order moves every stage to (its index + 1) * 10, so the
+        # anchor's new number follows from its POSITION, not from its old number.
+        # Deriving it from the old number is only correct while nothing has been
+        # inserted ahead of the anchor — otherwise the new stage lands *before*
+        # the stage the caller asked to insert it after.
+        anchor_rank = None if cmd.at_front else sorted(numbers).index(cmd.after) + 1
+        _apply_stage_order(tx, canvas, cmd.agent, ordered)
+        numbers = _stage_numbers(root, cmd.agent)
+        if anchor_rank is None:
+            number = insert_stage_number(numbers, None)
+        else:
+            number = insert_stage_number(numbers, anchor_rank * 10)
+        if number is None:
+            raise PathError("invalid_name", "Cannot place a stage even after renumbering")
+
+    folder = stage_folder(number, slug)
+    if (workflow_dir(root, cmd.agent) / folder).exists():
+        raise PathError("name_conflict", f"Stage folder {folder!r} already exists")
+    scaffold_stage(tx, cmd.agent, folder, slug)
+    node = Node(
+        id=new_id("n"),
+        type="stage",
+        path=f"agents/{cmd.agent}/{WORKFLOW_DIR}/{folder}",
+        parent=parent,
+    )
+    canvas.nodes.append(node)
+    return CommandResult(node_id=node.id, changed_paths=[f"{node.path}/rules.md"])
+
+
+def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
+    validate_segment(cmd.agent)
+    number, _ = parse_stage_folder(cmd.folder)
+    workflow = workflow_dir(tx.root, cmd.agent)
+    old = workflow / cmd.folder
+    if not old.is_dir():
+        raise PathError("not_found", f"No stage folder {cmd.folder!r}")
+    new_folder = stage_folder(number, slugify(cmd.name))
+    new = workflow / new_folder
+    if new.exists() and new != old:
+        raise PathError("name_conflict", f"Stage folder {new_folder!r} already exists")
+    prefix = f"agents/{cmd.agent}/workflow"
+    tx.move(f"{prefix}/{cmd.folder}", f"{prefix}/{new_folder}")
+    _repath_nodes(canvas, f"{prefix}/{cmd.folder}", f"{prefix}/{new_folder}")
+    return CommandResult(changed_paths=[f"{prefix}/{new_folder}"])
+
+
+def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult:
+    validate_segment(cmd.agent)
+    workflow = workflow_dir(tx.root, cmd.agent)
+    existing = {p.name for p in workflow.iterdir() if p.is_dir()}
+    if sorted(cmd.order) != sorted(existing):
+        raise PathError("invalid_name", "The order must list every stage exactly once")
+    _apply_stage_order(tx, canvas, cmd.agent, cmd.order)
+    return CommandResult(changed_paths=[f"agents/{cmd.agent}/workflow"])
+
+
+def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
+    validate_segment(cmd.agent)
+    target = workflow_dir(tx.root, cmd.agent) / cmd.folder
+    if not target.is_dir():
+        raise PathError("not_found", f"No stage folder {cmd.folder!r}")
+    tx.rmtree(f"agents/{cmd.agent}/workflow/{cmd.folder}")
+    _drop_subtree(canvas, f"agents/{cmd.agent}/workflow/{cmd.folder}")
+    return CommandResult(changed_paths=[f"agents/{cmd.agent}/workflow/{cmd.folder}"])
+
+
+CANVAS_HANDLERS[CreateStage] = _create_stage
+CANVAS_HANDLERS[RenameStage] = _rename_stage
+CANVAS_HANDLERS[ReorderStages] = _reorder_stages
+CANVAS_HANDLERS[DeleteStage] = _delete_stage
+
+
+class CreateScript(Command):
+    project: str
+    owner: str  # project-relative folder the script lives in
+    name: str
+    position: Position
+
+
+_SCRIPT_HOMES = (
+    "a stage's scripts folder (agents/<agent>/workflow/<stage>/scripts) or an "
+    "agent's workspace (agents/<agent>/workspace)"
+)
+
+
+SCRIPT_STUB = '''"""{name}."""
+
+
+def main() -> None:
+    raise NotImplementedError("Write what this script should do.")
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _assert_script_home(owner: PurePosixPath) -> None:
+    """BUG-008. A designed script must live where AgentScope.resolve_script
+    lets an agent run it: a stage's scripts/ folder or the agent's workspace.
+    A run folder is a record, not a place to design in, so it is not a home
+    for a Script node even though an agent may run scripts there.
+
+    In the handler, not the route: the UI's drop targets, the API and the
+    Assistant's add_node all arrive here, and one rule in one place cannot
+    drift.
+    """
+    parts = owner.parts
+    in_workspace = len(parts) == 3 and parts[0] == "agents" and parts[2] == "workspace"
+    in_stage_scripts = (
+        len(parts) == 5
+        and parts[0] == "agents"
+        and parts[2] == WORKFLOW_DIR
+        and parts[4] == "scripts"
+    )
+    if not (in_workspace or in_stage_scripts):
+        raise PathError(
+            "invalid_name",
+            f"A script cannot live at {owner.as_posix()!r}. Put it in {_SCRIPT_HOMES} — "
+            "the places an agent can run it from.",
+        )
+
+
+def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
+    root = tx.root
+    slug = slugify(cmd.name)
+    home = normalize_relpath(cmd.owner)
+    _assert_script_home(home)
+    owner = resolve_in_project(root, cmd.owner)
+    if not owner.is_dir():
+        raise PathError("not_found", f"{cmd.owner!r} is not a folder in this project")
+    # Build the relpath from the normalized owner, never by string concatenation:
+    # concatenation preserves whatever the caller sent, so owner "." produced the
+    # registry path "./root.py" — an entry that neither _unplaced's set comparison
+    # nor _repath_nodes' prefix matching can ever match against a real disk path.
+    relpath = (home / f"{slug}.py").as_posix()
+    # _assert_script_home above only gates the NAME — it never touches disk.
+    # This gates the RESOLVED location, so an owner like agents/x/workspace
+    # that is a symlink into history/ or assistant/ is still refused, the
+    # same way it would be for any other mutation handler. A hard link is
+    # the known BUG-005 gap (resolve() cannot see through it) and is not
+    # caught by either check.
+    assert_writable(root, relpath)
+    target = resolve_in_project(root, relpath)
+    if target.exists():
+        raise PathError("name_conflict", f"{relpath!r} already exists")
+    tx.write_text(relpath, SCRIPT_STUB.format(name=slug))
+    node = Node(id=new_id("n"), type="script", path=relpath, position=cmd.position)
+    canvas.nodes.append(node)
+    return CommandResult(node_id=node.id, changed_paths=[relpath])
+
+
+CANVAS_HANDLERS[CreateScript] = _create_script
+
+
+class Budgets(BaseModel):
+    """Bounded like `Defaults` (security M-5): null is "use the app
+    default"; a number must be a real rail."""
+
+    stage_token_budget: int | None = Field(default=None, gt=0)
+    max_iterations: int | None = Field(default=None, gt=0)
+
+
+class OutputEntry(BaseModel):
+    """One entry of an agent's output template (SPEC §2): a file the agent
+    delivers, named relative to its run folder."""
+
+    name: str
+    description: str = ""
+    pin: str | None = None
+    """None follows the newest succeeded run; a run id pins this Output to
+    that run's file."""
+
+    @field_validator("name")
+    @classmethod
+    def _run_relative(cls, value: str) -> str:
+        name = relpath_for_model(value)
+        if name == ".":
+            raise ValueError("An output needs a file name")
+        # Case-folded like the uniqueness check below (security M-2): on the
+        # Windows bind mount `Run.json` is `run.json`.
+        if name.casefold() in _RUNTIME_OWNED_FOLDED:
+            raise ValueError(f"{name} is the runtime's own record, not something an agent delivers")
+        return name
+
+    @field_validator("pin")
+    @classmethod
+    def _run_id(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                validate_segment(value)
+            except PathError as exc:
+                raise ValueError(exc.message) from exc
+        return value
+
+
+class AgentSettings(BaseModel):
+    """`agent.json` (SPEC §2, §3). Null means "use the app default" — an
+    explicit absence, not a zero, so raising an app default lifts every
+    agent that never overrode it. `outputs` is the output template: the only
+    source of the agent's Output nodes, in this order."""
+
+    model: str | None = None
+    budgets: Budgets = Field(default_factory=Budgets)
+    outputs: list[OutputEntry] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_names(self) -> AgentSettings:
+        # Case-folded: projects/ is a Windows bind mount, where Report.md
+        # and report.md are one file.
+        seen: set[str] = set()
+        for entry in self.outputs:
+            key = entry.name.casefold()
+            if key in seen:
+                raise ValueError(f"The output template names {entry.name!r} twice")
+            seen.add(key)
+        return self
+
+
+def _invalid_settings(code: str, agent: str, exc: ValidationError) -> PathError:
+    first = exc.errors()[0]
+    location = ".".join(str(part) for part in first["loc"])
+    return PathError(
+        code,
+        f"agents/{agent}/agent.json is not valid settings",
+        detail=f"{location}: {first['msg']}" if location else first["msg"],
+    )
+
+
+def read_agent_settings(root: Path, agent: str) -> AgentSettings:
+    """`agent.json` as the store reads it everywhere. A file that does not
+    parse is named, never replaced by defaults."""
+    validate_segment(agent)
+    path = resolve_in_project(root, f"agents/{agent}/agent.json")
+    if not path.is_file():
+        raise PathError("not_found", f"No agent named {agent!r}")
+    try:
+        return AgentSettings.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError as exc:
+        raise _invalid_settings("not_found", agent, exc) from exc
+
+
+class PinEdit(BaseModel):
+    """One entry's pin, by name — the narrow shape `UpdateAgentSettings.pin`
+    carries so a pin never rebuilds the whole output list from a read taken
+    outside the lock (TASK-052 review finding)."""
+
+    name: str
+    run_id: str | None
+    """None unpins; a run id pins the entry to that run's file."""
+
+
+class UpdateAgentSettings(Command):
+    """A partial edit of `agent.json`: only the fields the caller set
+    (`model_fields_set`) are merged into the document on disk, under the
+    project lock, so a model change never drops the output template and a
+    template edit never drops the model.
+
+    `pin` is narrower still: it names one template entry and its new pin,
+    so pinning never touches the rest of the template — a route or a tool
+    that only wants to pin sends no `outputs` at all, and the merge (which
+    entry has which pin, whether the run holds the file) happens here,
+    under the lock, from the CURRENT document on disk rather than from a
+    settings snapshot the caller read before acquiring it. `pin` and
+    `outputs` are never sent together.
+
+    A canvas command for one reason (SPEC §7 item 7): an Output removed from
+    the template takes its chain edges with it, in the same entry. A disk
+    edit of the template does not — those edges show broken instead."""
+
+    project: str
+    agent: str
+    model: str | None = None
+    budgets: Budgets = Field(default_factory=Budgets)
+    outputs: list[OutputEntry] = Field(default_factory=list)
+    pin: PinEdit | None = None
+
+
+_SETTINGS_FIELDS = frozenset({"model", "budgets", "outputs"})
+
+
+def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -> CommandResult:
+    validate_segment(cmd.agent)
+    relpath = f"agents/{cmd.agent}/agent.json"
+    if not (tx.root / "agents" / cmd.agent).is_dir():
+        raise PathError("not_found", f"No agent named {cmd.agent!r}")
+    current = read_agent_settings(tx.root, cmd.agent)
+    changes = cmd.model_dump(include=set(cmd.model_fields_set & _SETTINGS_FIELDS))
+    if cmd.pin is not None:
+        if "outputs" in cmd.model_fields_set:
+            raise PathError(
+                "invalid_name", "pin cannot be combined with an outputs edit in the same command"
+            )
+        pin = cmd.pin
+        if pin.name not in {entry.name for entry in current.outputs}:
+            raise PathError(
+                "not_found", f"{pin.name!r} is not in the output template of agent {cmd.agent!r}"
+            )
+        if pin.run_id is not None:
+            validate_segment(pin.run_id)
+            target = resolve_in_project(tx.root, f"{run_dir(cmd.agent, pin.run_id)}/{pin.name}")
+            if not target.is_file():
+                raise PathError(
+                    "not_found", f"Run {pin.run_id!r} of {cmd.agent!r} holds no {pin.name!r}"
+                )
+        changes["outputs"] = [
+            entry.model_copy(update={"pin": pin.run_id}) if entry.name == pin.name else entry
+            for entry in current.outputs
+        ]
+    try:
+        merged = AgentSettings.model_validate({**current.model_dump(), **changes})
+    except ValidationError as exc:
+        raise _invalid_settings("invalid_name", cmd.agent, exc) from exc
+    tx.write_text(relpath, merged.model_dump_json(indent=2) + "\n")
+    removed = {e.name for e in current.outputs} - {e.name for e in merged.outputs}
+    agent_id = _agent_node_id(canvas, cmd.agent)
+    if removed and agent_id is not None:
+        gone = {output_id(agent_id, name) for name in removed}
+        canvas.edges = [
+            edge for edge in canvas.edges if edge.source not in gone and edge.target not in gone
+        ]
+    return CommandResult(changed_paths=[relpath])
+
+
+CANVAS_HANDLERS[UpdateAgentSettings] = _update_agent_settings

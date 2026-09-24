@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import re
+import unicodedata
+from pathlib import Path, PurePosixPath
+
+
+class PathError(Exception):
+    """Raised when a path or name fails validation. `code` maps to the API envelope."""
+
+    def __init__(self, code: str, message: str, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.detail = detail
+
+    def with_detail(self, detail: str) -> "PathError":
+        """Chainable, so a raise site reads as one expression."""
+        self.detail = detail
+        return self
+
+
+_ILLEGAL_CHARS = set('<>:"|?*\\') | {chr(i) for i in range(32)}
+_RESERVED_NAMES = (
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+# One filesystem path component may not exceed this on NTFS or ext4.
+MAX_SEGMENT_LENGTH = 255
+
+# The canvas file and the same-directory temp file write_canvas renames onto
+# it. Both live here rather than in canvas.py because canvas.py imports this
+# module, and because _STORE_OWNED below must be derived from them: a second
+# literal spelling of the temp name is a name the two can drift apart on, and
+# the drift is silent until a write lands on it.
+CANVAS_FILE = "canvas.json"
+CANVAS_TMP_FILE = f".{CANVAS_FILE}.tmp"
+
+# Top-level names the store owns; nothing else may write them. Compared
+# case-folded: projects/ is a Windows bind mount, where "Canvas.json" and
+# "canvas.json" are the same file, so a case-sensitive check is a bypass.
+#
+# The temp file is owned as strictly as canvas.json itself. Anything else that
+# can occupy that name breaks write_canvas permanently — a directory there
+# cannot be written to and cannot be replaced, so every later mutation on the
+# project fails while reads keep succeeding, leaving a project that looks
+# healthy and is silently unwritable.
+#
+# The Assistant's transcript folder (Phase 3, CR-003 delta 1) is owned for the
+# same reason history/ is: the app writes it through two dedicated commands,
+# and a WriteFile or CreateScript landing there would put arbitrary content
+# into a record the app reads back as its own.
+_STORE_OWNED = {CANVAS_FILE, CANVAS_TMP_FILE, "history", "assistant"}
+
+ASSISTANT_MEMORY = "assistant/memory.md"
+"""The one file in the store-owned assistant/ folder a human, the inspector
+and the Assistant's own tools may write (TASK-048, CR-005 delta 15). The
+transcript beside it stays store-owned."""
+
+
+def validate_segment(segment: str) -> None:
+    """Reject a path segment that is unsafe or not portable to Windows.
+
+    projects/ is a Windows bind mount, so a name that cannot exist on the host
+    makes the project non-portable — defeating the file-first contract (SPEC §3).
+
+    A segment contains no separator by definition. Checking that here rather
+    than at each call site closes the whole class: callers that validate a
+    single user-supplied name (an uploaded filename, an agent name, an output
+    filename) would otherwise let "a/b" through and fail later with an untyped
+    filesystem error instead of a PathError.
+    """
+    if segment in ("", ".", ".."):
+        raise PathError("invalid_name", f"Illegal path segment: {segment!r}")
+    if "/" in segment:
+        raise PathError("invalid_name", f"{segment!r} is a path, not a single name")
+    if len(segment) > MAX_SEGMENT_LENGTH:
+        raise PathError(
+            "invalid_name",
+            f"Name is {len(segment)} characters; the limit is {MAX_SEGMENT_LENGTH}",
+        )
+    if any(ch in _ILLEGAL_CHARS for ch in segment):
+        raise PathError("invalid_name", f"{segment!r} contains a character illegal on Windows")
+    if segment != segment.rstrip(" ."):
+        raise PathError("invalid_name", f"{segment!r} ends with a dot or a space")
+    if segment.split(".")[0].upper() in _RESERVED_NAMES:
+        raise PathError("invalid_name", f"{segment!r} is a reserved Windows device name")
+
+
+def normalize_relpath(relpath: str) -> PurePosixPath:
+    if relpath.startswith("/"):
+        raise PathError("path_outside_project", "Absolute paths are not allowed")
+    candidate = PurePosixPath(relpath)
+    if candidate.is_absolute():
+        raise PathError("path_outside_project", "Absolute paths are not allowed")
+    for segment in candidate.parts:
+        validate_segment(segment)
+    return candidate
+
+
+def relpath_for_model(value: str) -> str:
+    """`normalize_relpath` for a pydantic field validator: a model that
+    holds a path a human can edit (`canvas.json`, the history log) must
+    reject an out-of-project one as malformed data, and pydantic reports
+    that only through ValueError."""
+    try:
+        return normalize_relpath(value).as_posix()
+    except PathError as exc:
+        raise ValueError(exc.message) from exc
+
+
+def resolve_in_project(project_root: Path, relpath: str) -> Path:
+    """Resolve `relpath` inside `project_root`, or raise. Fails closed.
+
+    resolve() follows symlinks, so the containment check below also rejects a
+    symlink inside the project that points outside it.
+    """
+    relative = normalize_relpath(relpath)
+    root = project_root.resolve()
+    resolved = (root / relative).resolve()
+    if resolved != root and root not in resolved.parents:
+        raise PathError("path_outside_project", f"{relpath!r} resolves outside the project")
+    return resolved
+
+
+def assert_writable(project_root: Path, relpath: str) -> None:
+    """Refuse writes to store-owned paths (canvas.json, history/, assistant/).
+
+    Two gates, because a name is not a file.
+
+    The casefold check catches the ordinary case and is the only gate that can
+    work for a path that does not exist yet. It has to be case-insensitive:
+    projects/ is a Windows bind mount, and the container really does see
+    "CANVAS.JSON" and "canvas.json" as one file (verified through the mount).
+
+    The resolved-path check then delegates aliasing to the operating system.
+    Any alias the filesystem honours — a case variant, an NTFS 8.3 short name
+    like CANVAS~1.JSO, anything a future filesystem invents — collapses onto
+    the same real path once resolved, and is refused. Matching the supplied
+    string alone is not enough: "two names, one file" is an open-ended family,
+    and a security gate cannot enumerate it.
+
+    One exemption, TASK-048's memory file (CR-005 delta 15): the exact path
+    `assistant/memory.md`, by resolved path, never a prefix, never a symlink
+    placed at that name.
+    """
+    relative = normalize_relpath(relpath)
+    resolved = resolve_in_project(project_root, relpath)
+    root = project_root.resolve()
+    if _is_memory_file(root, relative, resolved):
+        return
+    if relative.parts and relative.parts[0].casefold() in _STORE_OWNED:
+        raise PathError(
+            "store_owned",
+            f"{relative.parts[0]} is managed by the project store and cannot be written directly",
+        )
+    for owned in _STORE_OWNED:
+        target = (root / owned).resolve()
+        if resolved == target or target in resolved.parents:
+            raise PathError(
+                "store_owned",
+                f"{relpath!r} resolves to {owned}, which the project store manages",
+            )
+
+
+def _is_memory_file(root: Path, relative: PurePosixPath, resolved: Path) -> bool:
+    """The lexical name must be the memory file, and the resolved path must
+    be exactly `<resolved root>/assistant/memory.md` — a plain join, never a
+    second `resolve()`: `root` is already resolved, so the two are equal only
+    when no symlink lies anywhere on the path. A link at the leaf (pointing
+    at the transcript) or at the folder (`assistant -> history`) resolves
+    elsewhere and is refused; a link pointing outside the project was
+    already refused by `resolve_in_project`."""
+    return (
+        relative.as_posix().casefold() == ASSISTANT_MEMORY
+        and resolved == root / ASSISTANT_MEMORY
+    )
+
+
+def slugify(name: str) -> str:
+    """Fold a display name down to a safe folder name: [a-z0-9-]."""
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+    if not slug:
+        raise PathError("invalid_name", f"{name!r} contains no usable characters")
+    validate_segment(slug)
+    return slug
+
+
+def validate_project_id(project_id: str) -> str:
+    """A project id is exactly one safe path segment — never a path."""
+    if "/" in project_id:
+        raise PathError("invalid_name", f"{project_id!r} is not a single path segment")
+    validate_segment(project_id)
+    return project_id

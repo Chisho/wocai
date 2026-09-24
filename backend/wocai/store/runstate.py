@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from wocai.models.types import Usage
+
+StageStatus = Literal[
+    "pending", "running", "finished", "failed", "skipped", "cancelled", "interrupted"
+]
+RunStatus = Literal["pending", "running", "finished", "failed", "cancelled", "interrupted"]
+TERMINAL_STATUSES = frozenset({"finished", "failed", "cancelled"})
+"""The statuses a run writes when it ends. `interrupted` is derived on
+read, never written (CR-002 delta H)."""
+EndedBy = Literal[
+    "finish_stage", "fail_stage", "budget", "iterations", "model_error", "internal_error", "cancelled"
+]
+"""How a stage ended, machine-readable: what the UI's hard-stop message is
+chosen by (CR-005 delta 5). The sentence stays in `reason`."""
+
+RUN_STATE_FILE = "run.json"
+RUN_REPORT_FILE = "run-report.md"
+RUN_LOG_FILE = "run.log"
+
+RUNTIME_OWNED = frozenset({RUN_STATE_FILE, RUN_REPORT_FILE, RUN_LOG_FILE})
+"""Files inside a run folder that the runtime writes and the agent may not.
+
+SPEC §5 gives the agent the whole run folder; this is the one carve-out
+(delta C). The agent's account of a stage reaches the report through
+`finish_stage` — letting it rewrite `run-report.md` directly would let a run
+edit its own trail, and the trail is the point.
+"""
+
+
+class Budget(BaseModel):
+    """SPEC §11's two rails. App defaults, overridable per agent. Lives with
+    the run record: run.json says what its stages ran under."""
+
+    max_iterations: int
+    stage_token_budget: int
+
+
+class ScriptLimits(BaseModel):
+    """SPEC §11's script rails, resolved at every stage's start (BUG-006)."""
+
+    timeout_s: float
+    memory_cap_mb: int
+    output_cap_bytes: int
+
+
+class StageState(BaseModel):
+    folder: str
+    status: StageStatus = "pending"
+    attempts: int = 0
+    """Incremented per resume. Usage and iterations below are CUMULATIVE across
+    attempts; `reason` describes the most recent one. A resume that overwrote
+    them would erase the spend of the attempt that failed."""
+    started_at: str | None = None
+    finished_at: str | None = None
+    iterations: int = 0
+    usage: Usage = Field(default_factory=Usage)
+    usage_known: bool = True
+    outputs: list[str] = Field(default_factory=list)
+    reason: str | None = None
+    ended_by: EndedBy | None = None
+
+
+class RunState(BaseModel):
+    run_id: str
+    project: str
+    agent: str
+    status: RunStatus = "pending"
+    created_at: str
+    finished_at: str | None = None
+    resumed_at: str | None = None
+    model: dict[str, str] = Field(default_factory=dict)
+    """`{"label": …, "name": …}` — the label alone stops being a record of what
+    ran the moment someone edits the registry. No base URL, no key, ever."""
+    inputs: list[str] = Field(default_factory=list)
+    upstream: list[str] = Field(default_factory=list)
+    stages: list[StageState] = Field(default_factory=list)
+    usage: Usage = Field(default_factory=Usage)
+    usage_known: bool = True
+    reason: str | None = None
+    budget: Budget | None = None
+    script_limits: ScriptLimits | None = None
+    """The rails the latest stage ran under, resolved from agent.json and the
+    app defaults at that stage's start and written here at that moment, so
+    the spend counter's denominator is what the loop enforces. A record,
+    like `model`: a later edit of the settings does not rewrite it."""
+    # No `agent_path` property here. `api.runs.RunView` declares it as a real
+    # field, and a property of the same name on the parent shadows it — pydantic
+    # warns, and one of the two would silently win. The API shape is the one
+    # place that needs it, so it is the one place that defines it.
+
+
+def runs_dir(agent: str) -> str:
+    return f"agents/{agent}/runs"
+
+
+def run_dir(agent: str, run_id: str) -> str:
+    return f"{runs_dir(agent)}/{run_id}"

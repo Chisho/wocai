@@ -1,0 +1,187 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useEffect } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { App } from './App'
+import { api } from './api/client'
+import type { AppSettings, ModelView } from './api/runTypes'
+import { useWindowStore } from './store/windowStore'
+
+// dockview (and React Flow, inside the canvas panel) size themselves off a
+// `ResizeObserver`, which jsdom does not implement — the one thing this
+// smoke test must supply for the real shell to mount at all.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+
+// The picker's own fetch/create/rename flow is exercised by its own tests
+// were they to exist; this smoke test only needs a project selected so the
+// canvas screen — the thing TASK-055 changes — renders.
+vi.mock('./projects/ProjectPicker', () => ({
+  ProjectPicker: ({ onOpen }: { onOpen: (id: string) => void }) => {
+    useEffect(() => onOpen('demo'), [onOpen])
+    return null
+  },
+}))
+
+// The real CodeMirror measures text with DOM APIs jsdom lacks; a file window
+// opened here needs only to mount, so a plain textarea stands in (as in
+// `FileWindow.test.tsx`).
+vi.mock('@uiw/react-codemirror', () => ({
+  default: ({ value }: { value: string }) => <textarea data-testid="editor-textarea" value={value} readOnly />,
+}))
+
+// The real module opens a browser WebSocket, which jsdom does not implement
+// either; this smoke test does not exercise live updates.
+vi.mock('./api/ws', () => ({
+  connectCanvasSocket: vi.fn(() => () => {}),
+}))
+
+const model: ModelView = {
+  label: 'zai',
+  base_url: 'https://x',
+  model: 'glm',
+  key_set: true,
+  key_file: null,
+  temperature: 0.2,
+  max_tokens: 4096,
+}
+
+const settings: AppSettings = {
+  version: 1,
+  assistant_model: 'zai',
+  host_projects_path: null,
+  defaults: {
+    stage_token_budget: 1,
+    max_iterations: 1,
+    script_timeout_s: 1,
+    script_memory_cap_mb: 1,
+    script_output_cap_bytes: 1,
+    history_max_entries: 1,
+    history_max_bytes: 1,
+    history_blob_cap_bytes: 1,
+    history_mirror_cap_bytes: 1,
+  },
+}
+
+function mockAppLoad() {
+  vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+  vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+}
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('App', () => {
+  it('renders the canvas screen inside the dockview shell, with the canvas panel present', async () => {
+    mockAppLoad()
+
+    render(<App />)
+
+    // The header's own controls survive the move to Layout (TASK-055's
+    // brief: "The header keeps its existing controls ... plus the View
+    // menu").
+    expect(await screen.findByText('demo')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'View' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'History' })).toBeTruthy()
+
+    // The canvas panel itself, rendered by dockview as the shell's locked
+    // centre panel (`shell/Layout.tsx`).
+    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+
+    // Every other default panel is present too, each with its dockview tab.
+    expect(screen.getByRole('tab', { name: 'Palette' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Inspector' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Assistant' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Runs' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Unplaced files' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'History' })).toBeTruthy()
+
+    // The canvas's own tab carries no close button (SPEC §4: locked, not
+    // closable) — every other tab does.
+    const canvasTab = screen.getByRole('tab', { name: 'Canvas' })
+    expect(within(canvasTab).queryByRole('button')).toBeNull()
+    const paletteTab = screen.getByRole('tab', { name: 'Palette' })
+    expect(within(paletteTab).getByRole('button')).toBeTruthy()
+  })
+
+  it('the View menu reopens a closed panel in its default position', async () => {
+    mockAppLoad()
+
+    render(<App />)
+    await screen.findByTestId('canvas')
+
+    const paletteTab = screen.getByRole('tab', { name: 'Palette' })
+    fireEvent.click(within(paletteTab).getByRole('button'))
+    await vi.waitFor(() => expect(screen.queryByRole('tab', { name: 'Palette' })).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'View' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Palette' }))
+    await vi.waitFor(() => expect(screen.getByRole('tab', { name: 'Palette' })).toBeTruthy())
+  })
+
+  it('opens Settings over the shell, leaving the file windows mounted (I-3)', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'readFile').mockResolvedValue({ path: 'notes.md', text: 'hello', binary: false, sha: 's' })
+    render(<App />)
+    await screen.findByTestId('canvas')
+    act(() => useWindowStore.getState().open('notes.md'))
+    expect(await screen.findByTestId('file-window-notes.md')).toBeTruthy()
+    await screen.findByDisplayValue('hello')
+    act(() => useWindowStore.getState().setDirty('notes.md', true))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(await screen.findByRole('button', { name: '← Back' })).toBeTruthy()
+    // Under the overlay, not unmounted: the window (and its draft) is still there.
+    expect(screen.getByTestId('file-window-notes.md')).toBeTruthy()
+    expect(screen.getByTestId('canvas')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '← Back' }))
+    expect(screen.getByTestId('file-window-notes.md')).toBeTruthy()
+    expect(useWindowStore.getState().windows['notes.md'].dirty).toBe(true)
+  })
+
+  it('asks before leaving the project while a window is dirty (I-3)', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'readFile').mockResolvedValue({ path: 'notes.md', text: 'hello', binary: false, sha: 's' })
+    render(<App />)
+    await screen.findByTestId('canvas')
+    act(() => useWindowStore.getState().open('notes.md'))
+    await screen.findByDisplayValue('hello')
+    act(() => useWindowStore.getState().setDirty('notes.md', true))
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    fireEvent.click(screen.getByRole('button', { name: '← Projects' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('canvas')).toBeTruthy()
+    expect(useWindowStore.getState().windows['notes.md']).toBeDefined()
+
+    // The browser's own prompt guards a reload or a closed tab the same way.
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(true)
+
+    confirm.mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: '← Projects' }))
+    // The mocked picker reopens `demo` at once; the switch dropped every window.
+    await vi.waitFor(() => expect(useWindowStore.getState().windows).toEqual({}))
+  })
+
+  it('leaves the project without asking when no window is dirty', async () => {
+    mockAppLoad()
+    render(<App />)
+    await screen.findByTestId('canvas')
+    const confirm = vi.spyOn(window, 'confirm')
+    fireEvent.click(screen.getByRole('button', { name: '← Projects' }))
+    expect(confirm).not.toHaveBeenCalled()
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(false)
+  })
+})

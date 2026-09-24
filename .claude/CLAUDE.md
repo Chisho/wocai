@@ -1,0 +1,187 @@
+# CLAUDE.md
+
+Language:
+You talk in ASD-STE100 under all circumstances.
+
+## What This Project Does
+
+**Wocai (Work Canvas AI)** — a portable reasoning workbench. You describe work
+visually: drop files onto a canvas, wire them into agents whose jobs are written
+in plain markdown, and watch them execute staged workflows that produce scripts,
+files and images — every artifact landing back on the canvas as a real,
+inspectable file. An embedded Assistant builds alongside you: it can write an
+agent's soul, add stages, rewire the graph and kick off runs, all through
+conversation, with undo/redo protecting every step.
+
+Wocai generalizes the Req_Extractor pipeline (now in `archive/`): what was one
+hand-run, file-based staged pipeline driven by Claude Code becomes something you
+can build, run and evolve visually for any document/file-processing job. The key
+change is that execution moves from "a human drives Claude Code" to a **built-in
+agent runtime** — Wocai itself calls LLM APIs via user-configured keys and runs
+the agentic loop. Ships as one Docker container.
+
+Core ethos, inherited from Req_Extractor: **state is files**, **rules are
+markdown**, **reports are the trail**, **agents have real workspaces**.
+
+**Status:** six phases — Skeleton, Runtime, Assistant, History, Polish &
+hardening, UI overhaul — are built and exit-tested; v1 was complete per SPEC
+§15 after Phase 5. The project store, `canvas.json`,
+the FastAPI + WebSocket API and the React Flow canvas persist across a
+container restart
+([`.docs/plans/phase-1-exit-test.md`](../.docs/plans/phase-1-exit-test.md)),
+and on top of that sit the model registry, the OpenAI-compatible adapter, the
+script executor, the agent scope gate, the tool loop, run orchestration with
+reports and resume, the run API and `run.changed` events, the Settings screen
+and the run monitor. Phase 2's exit test passed in full — the automated half
+on 2026-09-03, the live half against z.ai / `glm-5.3-flash` on 2026-09-14
+(`.docs/plans/phase-2-exit-test.md`; five discrepancies logged, BUG-009 and
+BUG-008 fixed, BUG-010 to BUG-012 open). On top of that, the Assistant: a
+14-tool toolset (16 since Phase 5's TASK-048 added `remember`/`forget`) on
+the same tool loop, the turn service, the per-project
+transcript store, the `assistant/turns` API, `assistant.changed` events and
+the chat panel. Phase 3's exit test passed in full on 2026-09-16, under the
+fake LLM — both SPEC §15 flows, no discrepancy logged
+(`.docs/plans/phase-3-assistant.md`, `backend/tests/test_phase3_integration.py`).
+And on top of that, History: a per-project append-only log with content
+blobs under `history/`, every handler writing through the recording `Tx`
+facade, undo/redo with conflict refusal, Assistant turns undone as one step,
+the file watcher with its mirror and startup scan (edits made in VS Code are
+entries, undoable), the unplaced tray's drag, caps with pruning, the
+`history` API and `history.changed` events, the history panel and controls.
+Phase 4's exit test passed on 2026-09-17, under the fake LLM — both SPEC §15
+flows; one defect found and fixed in the same pass
+(`.docs/plans/phase-4-exit-test.md`, `backend/tests/test_phase4_integration.py`).
+And on top of that, Phase 5: the production image and compose file (one
+process serves the API and the built UI; Host and Origin guards), live
+per-call spend with the rails and how each stage ended recorded in
+`run.json`, the stage timeline with hard-stop messages, run-folder links,
+Output pinning, the first-run setup flow, "Open in VS Code" links, the
+Assistant's memory (`remember`/`forget`), the Playwright happy path, the
+SPEC §11 audit and its fixes, and BUG-006, 007, 010–023 closed. Phase 5's
+exit checks ran on 2026-09-18
+(`.docs/plans/phase-5-exit-test.md`; the audit is
+`.docs/plans/phase-5-audit.md`). And on top of that, Phase 6, the UI
+overhaul: the agent is one compound canvas node that owns its workflow and
+its **output template** in `agent.json` (Output nodes are derived from it,
+never stored in `canvas.json`, which is version 2 with no workflow node and
+no `data_out` edge); runs never write the canvas and Outputs resolve through
+their pin; a dockview panel shell, floating file windows with a stale-save
+guard, the Assistant's replies saved and paged, Markdown, tool cards and
+attachments, prominent "Open in VS Code" buttons, one dark design system,
+generated API types. Phase 6's exit test passed on 2026-09-24
+(`.docs/plans/phase-6-exit-test.md`; plan `.docs/plans/phase-6-ui-overhaul.md`,
+spec deltas CR-006). **Next: Phase 7, Stabilization** — TASK-061 plans it from
+the open bugs, the items Phase 6's reviews deferred and three checks to do by
+hand. Also open: SPEC §16. The design spec,
+[Wocai/SPEC.md](../Wocai/SPEC.md), stays the authoritative source.
+
+**Stack:** Python 3.12 + FastAPI backend — `wocai/store/` (project store and
+the `/data/config` config store; `history.py`, `tx.py`, `revert.py`,
+`mirror.py` and `watcher.py` for the history log, the recording facade,
+undo/redo and the file watcher), `wocai/models/` (provider contract,
+OpenAI-compatible adapter, model manager), `wocai/runtime/` (script executor,
+scope gate, tools, loop, stage context, run report, wiring, run manager),
+`wocai/assistant/` (Assistant toolset, prompt, turn service, changelog,
+placement), `wocai/api/` (every JSON route typed; `api/schema.py` writes
+`backend/openapi.json`) and the WebSocket hub; React + TypeScript frontend
+(React Flow canvas with the compound agent node, a dockview shell, floating
+file windows on `react-rnd` with CodeMirror 6, `react-markdown` for the
+Assistant, Zustand, Vite, API types generated by `npm run gen:api`, design
+tokens on `:root`, plus the settings, run, Assistant chat, history, setup and
+memory screens; one Playwright happy path); one four-stage Docker image (`frontend-build`, `base`, `dev`,
+`runtime`) with a production and a development compose file.
+
+## How to Run
+
+```
+Production (SPEC §10, §14):
+  docker compose up -d                                # build + run; UI and API at http://localhost:8700
+  docker compose down                                 # stops in about 4 s with sockets attached
+
+Development:
+  docker compose -f docker-compose.dev.yml up -d      # backend at 127.0.0.1:8700
+  cd frontend && npm run dev                          # UI at http://localhost:5173
+
+Tests:
+  docker compose -f docker-compose.dev.yml run --rm backend pytest
+  cd frontend && npm test
+  cd frontend && npm run e2e   # the browser happy path (Chromium, the dev container, a temp root)
+```
+
+**First run:** with no model configured, the app opens on the setup screen —
+add one model, test the connection, choose the Assistant's model, set the
+host projects path if you want the "Open in VS Code" buttons, create the
+first project. Skipping it lands on the picker; Settings offers the same
+steps later.
+
+**Before an agent can run, configure at least one model.** Open the Settings
+screen in the UI (the button on the project picker, and on the canvas
+toolbar): add an entry with a label, a base URL, a model name and a key, then
+press Test connection. The key never leaves the backend — give it inline, or
+name a **file** in `config/` instead (`api_key_file`, so a key already on disk
+is never pasted through a browser). Everything under `config/` stays out of
+every project folder, and no key is ever sent to the frontend. Note for z.ai:
+a GLM Coding Plan key works only on `https://api.z.ai/api/coding/paas/v4`; the
+general `.../api/paas/v4` endpoint answers it with `429 1113 Insufficient
+balance`. An agent with no model gets `model_not_configured` when you press
+Run.
+
+Choose the Assistant's model in Settings (`assistant_model`), or the chat
+panel says so and offers the Settings button. The Assistant keeps two
+memory files — `assistant/memory.md` in the project (undoable) and
+`config/assistant-memory.md` app-wide (not undoable) — shown in the chat
+panel's Memory drawer and in Settings; a memory file that holds a
+configured key stops the Assistant until it is removed.
+
+**Production** is `docker-compose.yml`: the `runtime` image (non-root, the
+built UI served by the one FastAPI process, `init`, `no-new-privileges`,
+every capability dropped), `./projects` and `./config` mounted, published on
+`127.0.0.1:8700` only. To reach the app from another machine, change the
+left side of `ports` to `0.0.0.0` AND set `WOCAI_ALLOWED_HOSTS` to that
+host name — the Host and Origin guards refuse everything else (there is no
+authentication in v1). On a Linux host whose `./projects` is owned by
+another uid, add `user: "${UID}:${GID}"`.
+
+Both compose files set `WOCAI_WATCH_FORCE_POLLING: "1"`: the file watcher
+polls the projects folder every 2 s (`WOCAI_WATCH_POLL_MS`) instead of
+using inotify, because a Windows bind mount delivers no inotify events for
+edits made on the host — checked on 2026-09-16, 2026-09-17 and 2026-09-18.
+Without it, an edit made in VS Code is recorded only by the startup scan at
+the next restart. On a Linux host where native events work, delete the
+line; the backend logs `file watcher: polling every 2000 ms` or
+`file watcher: native events` at startup.
+
+`npm run e2e` starts a second backend in the dev container on a temporary
+root (`backend/tests/e2e_backend.py`, port 8701) with a scripted
+OpenAI-compatible mock playing the agent, and Vite on 5174; it never reads
+the repository's `config/` and spends no token. A lingering `wocai-e2e`
+container is removed by the runner.
+
+The archived Req_Extractor pipeline still runs as before from `archive/` — see
+[archive/CLAUDE.md](../archive/CLAUDE.md). It is **reference material only**;
+do not extend it.
+
+## Rules (auto-loaded)
+
+Essential rules live in `.claude/rules/rules.md` — edit there to add/remove.
+
+## Agents
+
+Available in `.claude/agents/`:
+
+- **architect** *(read-only)* — system design, component boundaries, phase planning, technical trade-offs
+- **agent-runtime-specialist** — the LLM tool loop, model adapters, budgets, tool dispatch, fake-LLM test harness
+- **backend-developer** — FastAPI routes, project store, script executor, WebSocket hub, Python
+- **frontend-developer** — React Flow canvas, inspector, Assistant panel, run monitor, TypeScript
+- **code-reviewer** *(read-only)* — quality, correctness, invariant adherence
+- **security-expert** *(read-only)* — path confinement, script rails, secret handling (SPEC.md §11); its Phase 5 audit is `.docs/plans/phase-5-audit.md`
+
+## Context Files (load on demand)
+
+- [Wocai/SPEC.md](../Wocai/SPEC.md) — **the design spec.** Authoritative for anything about intended behavior
+- `.docs/architecture.md` — component map, on-disk contracts, invariants, repo layout
+- `.docs/todo.md` — open tasks, bugs, change requests, docs work
+- `.docs/todo_done.md` — completed archive
+- `.docs/conventions.md` — the house style the Assistant teaches and the scaffolds follow (twelve rules distilled from `archive/`)
+- `.docs/plans/` — one implementation plan per build phase, plus each phase's exit-test record; `phase-1-skeleton.md`, `phase-1-exit-test.md`, `phase-2-runtime.md`, `phase-2-exit-test.md`, `phase-3-assistant.md`, `phase-4-history.md` and `phase-4-exit-test.md`, `phase-5-polish.md`, `phase-5-exit-test.md` and `phase-5-audit.md` are all delivered. The Phase 2 plan's 14 spec deltas were ruled on 2026-09-03 (CR-002, closed, in `.docs/todo_done.md`) and the six approved ones are now in `Wocai/SPEC.md`. The Phase 3 plan's twelve spec deltas were ruled on 2026-09-16 (CR-003, closed, in `.docs/todo_done.md`) and the four approved ones are now in `Wocai/SPEC.md`; Phase 3's exit test passed the same day, under the fake LLM in `backend/tests/test_phase3_integration.py`. The Phase 4 plan's fifteen spec deltas were ruled on 2026-09-16 (CR-004, closed, in `.docs/todo_done.md`) and the seven approved ones landed in `Wocai/SPEC.md` on 2026-09-17; Phase 4's exit test passed the same day, under the fake LLM in `backend/tests/test_phase4_integration.py`, with the host bind mount checked by hand. The Phase 5 plan's fifteen spec deltas were ruled on 2026-09-18 (CR-005, closed, in `.docs/todo_done.md`) and the fourteen approved ones landed in `Wocai/SPEC.md` the same day; Phase 5's exit checks ran on 2026-09-18 (`phase-5-exit-test.md`) and its SPEC §11 audit is `phase-5-audit.md`. v1 is complete. `phase-6-ui-overhaul.md` is the Phase 6 plan (compound agent node, output template, dockview shell, file windows, Assistant fixes, dark redesign); its spec deltas are CR-006 (closed, in `.docs/todo_done.md`), and its exit record is `phase-6-exit-test.md` (2026-09-24). Phase 7's plan comes from TASK-061
+- `archive/` — the Req_Extractor pipeline Wocai generalizes: `archive/extractor/pipeline.md` (run contract), `archive/extractor/stages/*/rules.md` (stage rule style to imitate), `archive/CLAUDE.md`

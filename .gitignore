@@ -1,0 +1,32 @@
+# Secrets and user data — never committed (SPEC §8, §10)
+config/
+projects/
+
+# Local reference material and old review workspaces
+archive/
+.sdd/
+.superpowers/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+*.tsbuildinfo
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

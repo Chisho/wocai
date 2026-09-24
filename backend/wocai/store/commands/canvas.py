@@ -1,0 +1,238 @@
+"""Generic node and edge mutations — the graph commands behind
+`wocai/api/graph.py` (TASK-051 B1): moving, repointing and removing a node,
+placing an unplaced file, and connecting or disconnecting an edge.
+
+A derived Output (`out:<agent node id>:<name>`) is no node of canvas.json:
+it is an entry of its agent's output template, so these commands refuse it
+by name and point at the template instead."""
+
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+from wocai.store.canvas import (
+    Canvas,
+    Edge,
+    EdgeType,
+    Node,
+    Position,
+    new_id,
+    output_id,
+    parse_output_id,
+    validate_edge,
+)
+from wocai.store.commands.agents import read_agent_settings
+from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree, _require_node
+from wocai.store.layout import WORKFLOW_DIR
+from wocai.store.paths import PathError, assert_writable, normalize_relpath, resolve_in_project
+from wocai.store.tx import Tx
+
+
+class MoveNode(Command):
+    project: str
+    node: str
+    position: Position
+
+
+class RepointNode(Command):
+    project: str
+    node: str
+    path: str
+
+
+class RemoveNode(Command):
+    project: str
+    node: str
+    delete_backing: bool = False
+
+
+class PlaceFile(Command):
+    """A node for a file that exists with no node — the unplaced tray's drag
+    (CR-004 delta 13). The node type follows the location."""
+
+    project: str
+    path: str
+    position: Position
+
+
+class Connect(Command):
+    project: str
+    source: str
+    target: str
+    type: EdgeType
+
+
+class Disconnect(Command):
+    project: str
+    edge: str
+
+
+def _refuse_output(node_id: str, action: str) -> None:
+    if parse_output_id(node_id) is not None:
+        raise PathError(
+            "invalid_name",
+            f"{node_id!r} is an Output of its agent's output template and cannot be "
+            f"{action} on the canvas — edit the output template instead.",
+        )
+
+
+def _move_node(tx: Tx, canvas: Canvas, cmd: MoveNode) -> CommandResult:
+    if parse_output_id(cmd.node) is not None:
+        raise PathError(
+            "invalid_name",
+            f"{cmd.node!r} is an Output docked to its agent node and has no position "
+            "of its own — move the agent instead.",
+        )
+    node = _require_node(canvas, cmd.node)
+    if node.position is None:
+        raise PathError(
+            "invalid_name",
+            f"{node.type} node {cmd.node!r} is a row inside its agent node and has no "
+            "position of its own — move the agent instead.",
+        )
+    node.position = cmd.position
+    return CommandResult(node_id=cmd.node)
+
+
+def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
+    """Refuse repointing a node onto a path another node owns, or above one.
+
+    Equal or ancestor collisions turn an unrelated node into a wrecking ball:
+    RemoveNode(delete_backing=True) on the repointed node would then delete —
+    or orphan the canvas pointers into — a folder another node depends on.
+    A descendant collision (the new path already lives inside another node's
+    owned folder) stays legal: that file was always going to disappear if the
+    owning node's folder is removed, so nothing new becomes deletable.
+    """
+    subject = canvas.node(node_id)
+    # A node already nested under THIS node's own CURRENT path (a stage's
+    # attached script, say) predates the repoint and makes nothing newly
+    # deletable — it was always going to disappear with this node's folder,
+    # repoint or not. Without this exemption, a node that owns children could
+    # never be re-pointed back to its own original path once that path had
+    # briefly gone missing and been restored, breaking SPEC §12 reconcile for
+    # exactly the nodes most likely to need it (Phase 1 exit test finding).
+    own_prefix = f"{subject.path}/" if subject is not None else None
+    for other in canvas.nodes:
+        if other.id == node_id:
+            continue
+        if own_prefix is not None and other.path.startswith(own_prefix):
+            continue
+        if path == other.path:
+            raise PathError(
+                "name_conflict",
+                f"{path!r} is already the backing path of node {other.id!r}",
+            )
+        if other.path.startswith(path + "/"):
+            raise PathError(
+                "name_conflict",
+                f"{path!r} is an ancestor of node {other.id!r}'s path "
+                f"({other.path!r}); repointing here would make its folder deletable",
+            )
+
+
+def _repoint_node(tx: Tx, canvas: Canvas, cmd: RepointNode) -> CommandResult:
+    _refuse_output(cmd.node, "re-pointed")
+    assert_writable(tx.root, cmd.path)
+    resolve_in_project(tx.root, cmd.path)
+    _assert_no_node_collision(canvas, cmd.node, cmd.path)
+    _require_node(canvas, cmd.node).path = cmd.path
+    return CommandResult(node_id=cmd.node)
+
+
+def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
+    _refuse_output(cmd.node, "removed")
+    node = _require_node(canvas, cmd.node)
+    changed: list[str] = []
+    if cmd.delete_backing:
+        assert_writable(tx.root, node.path)
+        target = resolve_in_project(tx.root, node.path)
+        if target.is_dir():
+            tx.rmtree(node.path)
+            changed.append(node.path)
+        elif target.is_file():
+            tx.unlink(node.path)
+            changed.append(node.path)
+    _drop_subtree(canvas, node.path)
+    return CommandResult(changed_paths=changed)
+
+
+def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
+    path = normalize_relpath(cmd.path).as_posix()
+    target = resolve_in_project(tx.root, path)
+    if not target.is_file():
+        raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
+    parts = PurePosixPath(path).parts
+    if parts[0] == "files" and len(parts) >= 2:
+        # Any depth under files/ (BUG-017): the tray lists files/ recursively,
+        # so a folder dropped in whole must be placeable file by file.
+        node_type = "input"
+    elif len(parts) >= 4 and parts[0] == "agents" and parts[2] == "runs":
+        # SPEC §2, §12: what a run produced reaches the canvas through the
+        # agent's output template, never as a node of its own.
+        raise PathError(
+            "invalid_name",
+            f"{cmd.path!r} is a file of a run and has no node of its own — promote it "
+            "to the agent's output template instead.",
+        )
+    elif parts[-1].endswith(".py") and (
+        (len(parts) == 4 and parts[0] == "agents" and parts[2] == "workspace")
+        or (len(parts) == 6 and parts[0] == "agents" and parts[2] == WORKFLOW_DIR and parts[4] == "scripts")
+    ):
+        node_type = "script"
+    else:
+        raise PathError(
+            "invalid_name",
+            f"{cmd.path!r} is part of an agent or a stage and has no node of its own. "
+            "Files under files/, or scripts in a workspace or a stage's scripts folder, "
+            "can be placed.",
+        )
+    if any(node.path == path for node in canvas.nodes):
+        raise PathError("name_conflict", f"{cmd.path!r} already has a node")
+    node = Node(id=new_id("n"), type=node_type, path=path, position=cmd.position)
+    canvas.nodes.append(node)
+    return CommandResult(node_id=node.id)
+
+
+def _template_outputs(tx: Tx, canvas: Canvas, endpoint: str) -> frozenset[str]:
+    """The derived Output ids of the agent a derived `endpoint` names, read
+    from its output template; empty when `endpoint` is no Output id. An id
+    whose name the template does not hold is refused here, by name."""
+    parsed = parse_output_id(endpoint)
+    if parsed is None:
+        return frozenset()
+    agent_id, name = parsed
+    agent = canvas.node(agent_id)
+    if agent is None or agent.type != "agent":
+        raise PathError("not_found", f"Edge endpoint {endpoint!r}: no agent node {agent_id!r}")
+    slug = PurePosixPath(agent.path).name
+    names = [entry.name for entry in read_agent_settings(tx.root, slug).outputs]
+    if name not in names:
+        raise PathError(
+            "not_found", f"{name!r} is not in the output template of agent {slug!r}"
+        )
+    return frozenset(output_id(agent_id, entry) for entry in names)
+
+
+def _connect(tx: Tx, canvas: Canvas, cmd: Connect) -> CommandResult:
+    outputs = _template_outputs(tx, canvas, cmd.source) | _template_outputs(tx, canvas, cmd.target)
+    validate_edge(canvas, cmd.source, cmd.target, cmd.type, outputs)
+    edge = Edge(id=new_id("e"), source=cmd.source, target=cmd.target, type=cmd.type)
+    canvas.edges.append(edge)
+    return CommandResult(edge_id=edge.id)
+
+
+def _disconnect(tx: Tx, canvas: Canvas, cmd: Disconnect) -> CommandResult:
+    remaining = [edge for edge in canvas.edges if edge.id != cmd.edge]
+    if len(remaining) == len(canvas.edges):
+        raise PathError("not_found", f"No edge {cmd.edge!r}")
+    canvas.edges = remaining
+    return CommandResult()
+
+
+CANVAS_HANDLERS[MoveNode] = _move_node
+CANVAS_HANDLERS[RepointNode] = _repoint_node
+CANVAS_HANDLERS[RemoveNode] = _remove_node
+CANVAS_HANDLERS[PlaceFile] = _place_file
+CANVAS_HANDLERS[Connect] = _connect
+CANVAS_HANDLERS[Disconnect] = _disconnect
