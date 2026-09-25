@@ -992,6 +992,21 @@ and WebSocket types come from the generated schema. One residual is
 BUG-032. Backend 874 passed, 1 skipped; frontend 425 passed; e2e 2 passed;
 the production image builds.
 
+### Phase 8 — Containers, environment, token economy (in progress)
+
+#### TASK-065 — 8A Container workspace and VS Code link — *done 2026-09-26*
+
+Plan `.docs/plans/phase-8a-container-workspace.md`, design
+`phase-8a-container-workspace-design.md`, exit record
+`phase-8a-exit-test.md`. `GET /api/runtime` returns
+`WOCAI_CONTAINER_NAME` and the projects root; `vscodeUrl` builds
+`vscode://vscode-remote/attached-container+<hex>/…` links (`:1` for a
+file); `host_projects_path`, its dialog, store, CSS and form fields are
+gone; production keeps projects in the `wocai-projects` volume and the VS
+Code server in `wocai-home`, with native file events; `Wocai/USER-GUIDE.md`
+is new; SPEC deltas A1–A6 applied. Suites: backend 946 passed, frontend
+481, e2e 2; the user's manual check passed all four steps. Found BUG-036.
+
 ### Phase 7 — Stabilization (complete, exit-tested 2026-09-25)
 
 #### TASK-061 — Define and deliver the Phase 7 (Stabilization) plan — *done 2026-09-25*

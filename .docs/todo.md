@@ -142,19 +142,15 @@ user's brief (file windows, readability). Its spec deltas are CR-008
 (closed, in `.docs/todo_done.md`), applied under the user's direction to
 finish without a stop for review and flagged for their review.
 
-### Phase 8 — Containers, environment, token economy — **designed**
+### Phase 8 — Containers, environment, token economy — **in progress**
 
 Brainstormed with the user on 2026-09-25 (a probe on the user's machine
 proved the container link). Four items, each with its own spec → plan →
 build cycle. Build order: 8A and 8D are independent; 8C needs 8B. Spec
 deltas: CR-009.
 
-#### TASK-065 — 8A Container workspace and VS Code link — **High**
-
-Projects in a named volume; "Open in VS Code" opens the file inside the
-container (Dev Containers link); `host_projects_path` removed; new
-`Wocai/USER-GUIDE.md`. Design:
-[`.docs/plans/phase-8a-container-workspace-design.md`](plans/phase-8a-container-workspace-design.md).
+8A (TASK-065) is done and exit-tested — see `.docs/todo_done.md` and
+[`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md).
 
 #### TASK-066 — 8B Worker container — **High**
 
@@ -228,7 +224,7 @@ Deferred from Phase 6 (review C) to keep that phase's scope. Candidates:
 undo/redo, open file, run agent, focus Assistant, toggle panels, a Ctrl+K
 palette over the same actions. Confirm with the user before it is scheduled.
 
-*Tally: 72 total (11 open, 61 done)*
+*Tally: 72 total (10 open, 62 done)*
 
 ---
 
@@ -269,6 +265,8 @@ check, script run kind, the "every runnable object" principle, two
 Assistant tools, curated list leaves the image, local-wheel tests), D1–D5
 (8D: context order, masking, `context_window`, `cached_tokens`, masking
 settings, compaction in §16). Each item is listed in its design file.
+**A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A).** B, C and D stay
+open until their items are built.
 
 *Tally: 9 total (2 open, 7 done)*
 
