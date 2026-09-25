@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from wocai.models.types import Usage
+from wocai.worker.schema import ScriptLimits
 
 StageStatus = Literal[
     "pending", "running", "finished", "failed", "skipped", "cancelled", "interrupted"
@@ -40,14 +41,6 @@ class Budget(BaseModel):
 
     max_iterations: int | None
     stage_token_budget: int | None
-
-
-class ScriptLimits(BaseModel):
-    """SPEC §11's script rails, resolved at every stage's start (BUG-006)."""
-
-    timeout_s: float
-    memory_cap_mb: int
-    output_cap_bytes: int
 
 
 class StageState(BaseModel):
