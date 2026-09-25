@@ -152,10 +152,13 @@ deltas: CR-009.
 8A (TASK-065) is done and exit-tested — see `.docs/todo_done.md` and
 [`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md).
 
-#### TASK-066 — 8B Worker container — **High**
+#### TASK-066 — 8B Worker container and egress proxy — **High**
 
 Scripts run in a second container with no `/data/config`, reached over a
-Unix socket; the loop stays in the app. Design:
+Unix socket; the worker's only exit is an egress proxy that refuses the
+host, the app and private addresses (closes security C-1); VS Code attaches
+to the worker; tool results are redacted; the loop stays in the app. Design
+(revised 2026-09-26 after the architect's and security-expert's reviews):
 [`.docs/plans/phase-8b-worker-container-design.md`](plans/phase-8b-worker-container-design.md).
 
 #### TASK-067 — 8C Project environment, script runs, Assistant script tools — **High**
@@ -249,8 +252,9 @@ diverges from the spec.
 Proposed 2026-09-25 by the Phase 8 designs; the user approved the designs
 in the brainstorm. The SPEC text lands with each item's implementation:
 A1–A6 (8A: named volume, container link, no host path, §16 remote host),
-B1–B5 (8B: script worker, two containers, keys absent from the worker,
-known limits), C1–C8 (8C: `environment/`, Environment panel, run-start
+B1–B8 (8B, revised 2026-09-26: script worker, egress proxy, three
+containers, keys absent from the worker, VS Code attaches to the worker,
+`ended_by = "infrastructure"`, redacted tool results, known limits), C1–C8 (8C: `environment/`, Environment panel, run-start
 check, script run kind, the "every runnable object" principle, two
 Assistant tools, curated list leaves the image, local-wheel tests), D1–D5
 (8D: context order, masking, `context_window`, `cached_tokens`, masking
