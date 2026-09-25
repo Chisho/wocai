@@ -671,6 +671,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runtime */
+        get: operations["runtime_api_runtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -696,8 +713,6 @@ export interface components {
             /** Assistant Model */
             assistant_model?: string | null;
             defaults?: components["schemas"]["Defaults"];
-            /** Host Projects Path */
-            host_projects_path?: string | null;
             /**
              * Version
              * @default 1
@@ -1297,6 +1312,18 @@ export interface components {
              * @default true
              */
             usage_known: boolean;
+        };
+        /**
+         * RuntimeView
+         * @description What the frontend needs for "Open in VS Code" (Phase 8A, SPEC §4):
+         *     the container to attach to, and the projects root as the container sees
+         *     it. `container_name` is None when the app does not run in Docker.
+         */
+        RuntimeView: {
+            /** Container Name */
+            container_name: string | null;
+            /** Projects Root */
+            projects_root: string;
         };
         /**
          * ScriptLimits
@@ -3208,6 +3235,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runtime_api_runtime_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeView"];
                 };
             };
         };

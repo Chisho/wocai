@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import httpx
@@ -378,3 +379,24 @@ async def test_a_malformed_base_url_is_a_400_not_a_500(app_and_mock):
         response = await http.post("/api/config/models", json=model_body(base_url="http://[::1"))
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_base_url"
+
+
+async def test_app_settings_have_no_host_projects_path(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+    assert "host_projects_path" not in current
+
+
+async def test_an_old_host_projects_path_key_is_read_without_error_and_dropped_on_save(app_and_mock):
+    http, _, tmp_path = app_and_mock
+    app_file = tmp_path / "config" / "app.json"
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        app_file.write_text(json.dumps({**current, "host_projects_path": "D:/old"}), encoding="utf-8")
+        read = await http.get("/api/config/app")
+        assert read.status_code == 200
+        assert "host_projects_path" not in read.json()
+        saved = await http.put("/api/config/app", json=read.json())
+    assert saved.status_code == 200
+    assert "host_projects_path" not in json.loads(app_file.read_text(encoding="utf-8"))

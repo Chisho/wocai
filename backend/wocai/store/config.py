@@ -106,7 +106,6 @@ class Defaults(BaseModel):
 class AppSettings(BaseModel):
     version: int = 1
     assistant_model: str | None = None
-    host_projects_path: str | None = None
     defaults: Defaults = Field(default_factory=Defaults)
 
 

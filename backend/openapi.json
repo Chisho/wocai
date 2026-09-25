@@ -47,17 +47,6 @@
           "defaults": {
             "$ref": "#/components/schemas/Defaults"
           },
-          "host_projects_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Host Projects Path"
-          },
           "version": {
             "default": 1,
             "title": "Version",
@@ -1562,6 +1551,32 @@
           "agent_path"
         ],
         "title": "RunView",
+        "type": "object"
+      },
+      "RuntimeView": {
+        "description": "What the frontend needs for \"Open in VS Code\" (Phase 8A, SPEC \u00a74):\nthe container to attach to, and the projects root as the container sees\nit. `container_name` is None when the app does not run in Docker.",
+        "properties": {
+          "container_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container Name"
+          },
+          "projects_root": {
+            "title": "Projects Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "container_name",
+          "projects_root"
+        ],
+        "title": "RuntimeView",
         "type": "object"
       },
       "ScriptLimits": {
@@ -4484,6 +4499,24 @@
           }
         },
         "summary": "Create Script"
+      }
+    },
+    "/api/runtime": {
+      "get": {
+        "operationId": "runtime_api_runtime_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Runtime"
       }
     }
   }

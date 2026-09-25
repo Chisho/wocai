@@ -7,6 +7,7 @@ from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub
 from wocai.models.manager import ModelManager
 from wocai.runtime.runs import RunManager
+from wocai.settings import Settings
 from wocai.store.commands import Author
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
@@ -22,6 +23,10 @@ def get_store(request: Request) -> ProjectStore:
     # If one ever does, widen this to HTTPConnection as get_hub already is —
     # a Request parameter cannot resolve in a WebSocket scope.
     return request.app.state.store
+
+
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
 
 
 def get_config(request: Request) -> ConfigStore:

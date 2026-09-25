@@ -20,6 +20,10 @@ class Settings:
     same-origin client of the API. Loopback by default; `WOCAI_ALLOWED_HOSTS`
     (a comma list) adds the name of this machine when the port is opened
     to others."""
+    container_name: str | None
+    """The name of the Docker container the app runs in (Phase 8A), from
+    `WOCAI_CONTAINER_NAME`. The frontend builds "Open in VS Code" links into
+    that container with it. None outside Docker: the buttons are disabled."""
 
 
 # "[::1]" never matches in Starlette's TrustedHostMiddleware (it splits the
@@ -39,6 +43,7 @@ def load_settings() -> Settings:
         watch_poll_ms=int(os.environ.get("WOCAI_WATCH_POLL_MS", "2000")),
         static_root=Path(static) if static else None,
         allowed_hosts=_hosts(os.environ.get("WOCAI_ALLOWED_HOSTS", "")),
+        container_name=os.environ.get("WOCAI_CONTAINER_NAME", "").strip() or None,
     )
 
 
