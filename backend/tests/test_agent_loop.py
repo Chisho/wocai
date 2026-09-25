@@ -3,15 +3,15 @@ from pathlib import Path
 import pytest
 
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool, unmetered
+from tests.worker_harness import worker_client
 from wocai.models.types import Message, ModelError, ToolSpec
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.loop import Budget, run_loop
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.tools import AgentToolset, ToolResult
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
-from wocai.store.runstate import ScriptLimits
 from wocai.store.store import ProjectStore
+from wocai.worker.schema import ScriptLimits
 
 RUN = "agents/extractor/runs/r1"
 START = [Message(role="user", content="Run stage 10.")]
@@ -269,7 +269,7 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
             inputs=(),
             upstream=(),
         ),
-        executor=ScriptExecutor(),
+        executor=worker_client(),
         limits=ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=16_384),
         project="demo",
         agent="extractor",

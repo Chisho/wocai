@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from tests.fake_llm import ScriptedModel, say, tool
+from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.commands import CreateProject, WriteFile
@@ -47,7 +47,7 @@ async def world(tmp_path: Path):
 
     def make(model):
         models = ManyModels({"fake-assistant": model, "fake-agent": ScriptedModel([])})
-        runs = RunManager(store=store, config=config, models=models, executor=ScriptExecutor())
+        runs = RunManager(store=store, config=config, models=models, executor=worker_client())
         return AssistantService(store=store, config=config, runs=runs, models=models)
 
     return store, make

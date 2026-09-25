@@ -51,3 +51,10 @@ def post(sock: Path, path: str, body: bytes | None) -> tuple[int, bytes]:
         return 0, b""
     status = int(data.split(b" ", 2)[1])
     return status, data.split(b"\r\n\r\n", 1)[1]
+
+
+def worker_client():
+    """The app's client, pointed at the session worker (`script_worker`)."""
+    from wocai.runtime.worker_client import WorkerClient
+
+    return WorkerClient(socket=Path(os.environ["WOCAI_WORKER_SOCKET"]))

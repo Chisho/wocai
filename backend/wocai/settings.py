@@ -24,6 +24,8 @@ class Settings:
     """The name of the Docker container the app runs in (Phase 8A), from
     `WOCAI_CONTAINER_NAME`. The frontend builds "Open in VS Code" links into
     that container with it. None outside Docker: the buttons are disabled."""
+    worker_socket: Path
+    """The script worker's Unix socket (Phase 8B), `WOCAI_WORKER_SOCKET`."""
 
 
 # "[::1]" never matches in Starlette's TrustedHostMiddleware (it splits the
@@ -44,6 +46,7 @@ def load_settings() -> Settings:
         static_root=Path(static) if static else None,
         allowed_hosts=_hosts(os.environ.get("WOCAI_ALLOWED_HOSTS", "")),
         container_name=os.environ.get("WOCAI_CONTAINER_NAME", "").strip() or None,
+        worker_socket=Path(os.environ.get("WOCAI_WORKER_SOCKET", "/run/wocai/worker.sock")),
     )
 
 

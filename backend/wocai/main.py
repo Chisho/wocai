@@ -18,8 +18,8 @@ from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub
 from wocai.models.manager import ModelManager
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.runs import RunManager
+from wocai.runtime.worker_client import WorkerClient
 from wocai.settings import load_settings
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
@@ -111,7 +111,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     defaults = config.app_settings().defaults
     store = ProjectStore(projects_root=settings.projects_root, defaults=defaults)
     models = model_manager or ModelManager(config=config)
-    executor = ScriptExecutor()
+    executor = WorkerClient(socket=settings.worker_socket)
 
     async def on_change(project_id: str, info: dict) -> None:
         # The try wraps the conditional, not the other way round: a deleted

@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 
 from tests.fake_llm import ScriptedModel, finish
+from tests.worker_harness import worker_client
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.models.types import ToolCall
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position, read_canvas
 from wocai.store.commands import (
@@ -50,7 +50,7 @@ async def world(tmp_path: Path):
         store=store,
         config=config,
         models=OneModel(ScriptedModel([finish([], "done")])),
-        executor=ScriptExecutor(),
+        executor=worker_client(),
     )
     toolset = AssistantToolset(store=store, config=config, runs=runs, project="demo", author=TURN)
     return store, config, runs, toolset

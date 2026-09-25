@@ -1644,6 +1644,7 @@
                   "iterations",
                   "model_error",
                   "internal_error",
+                  "infrastructure",
                   "cancelled"
                 ],
                 "type": "string"

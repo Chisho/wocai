@@ -1356,7 +1356,7 @@ export interface components {
              */
             attempts: number;
             /** Ended By */
-            ended_by?: ("finish_stage" | "fail_stage" | "budget" | "iterations" | "model_error" | "internal_error" | "cancelled") | null;
+            ended_by?: ("finish_stage" | "fail_stage" | "budget" | "iterations" | "model_error" | "internal_error" | "infrastructure" | "cancelled") | null;
             /** Finished At */
             finished_at?: string | null;
             /** Folder */

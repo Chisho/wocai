@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool
+from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.runs import RunManager
 from wocai.store.commands import Author, CreateProject, WriteFile
 from wocai.store.config import AppSettings, ConfigStore, Defaults, ModelEntry
@@ -46,7 +46,7 @@ async def world(tmp_path: Path):
             store=store,
             config=config,
             models=models,
-            executor=ScriptExecutor(),
+            executor=worker_client(),
         )
 
         async def emit(project, view):

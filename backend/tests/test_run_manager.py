@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool
+from tests.worker_harness import worker_client
 from wocai.models.types import Usage
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.runs import RUN_FILES_CAP, RunManager
+from wocai.runtime.worker_client import WorkerClient
 from wocai.store.canvas import Position, output_id
 from wocai.store.commands import (
     Author,
@@ -98,7 +99,7 @@ def manager(store, config, model, events=None) -> RunManager:
         store=store,
         config=config,
         models=OneModel(model),
-        executor=ScriptExecutor(),
+        executor=worker_client(),
         emit=emit,
     )
 
@@ -157,7 +158,7 @@ async def test_spend_is_live_per_iteration_and_never_double_counted(world):
 
     run = RunManager(
         store=store, config=config, models=OneModel(model),
-        executor=ScriptExecutor(), emit=emit,
+        executor=worker_client(), emit=emit,
     )
     state = await run.start("demo", "extractor", USER)
     await settle(run)
@@ -1002,3 +1003,40 @@ async def test_the_run_folder_list_does_not_enter_a_symlinked_folder(world):
     listing = seen[0].split("Already in this run's folder:")[1].split("In your workspace")[0]
     assert f"agents/extractor/runs/{state.run_id}/elsewhere/" in listing
     assert "input.csv" not in listing
+
+
+async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_worker_finishes(world):
+    """Phase 8B: a script call that gets no usable answer from the worker
+    fails the run as infrastructure — never the agent's mistake — and the
+    same kind of run finishes once the worker is reachable again."""
+    store, config, tmp_path = world
+    broken = manager(
+        store, config, ScriptedModel([with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py"))])
+    )
+    broken._executor = WorkerClient(socket=tmp_path / "gone.sock")
+    state = await broken.start("demo", "extractor", USER)
+    await settle(broken)
+
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    stage = final.stages[0]
+    assert final.status == "failed"
+    assert stage.ended_by == "infrastructure"
+    assert stage.reason.startswith("script worker unavailable (") and "gone.sock" in stage.reason
+
+    working = manager(
+        store,
+        config,
+        ScriptedModel(
+            [
+                with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py")),
+                with_run_folder(lambda run: finish([], "ran a script")),
+                finish([], "stage two done"),
+            ]
+        ),
+    )
+    working._executor = worker_client()
+    state2 = await working.start("demo", "extractor", USER)
+    await settle(working)
+
+    final2 = store.read_run("demo", "extractor", state2.run_id, live=set())
+    assert final2.status == "finished"

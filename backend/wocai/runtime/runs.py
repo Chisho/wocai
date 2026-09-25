@@ -6,12 +6,12 @@ from datetime import datetime, timezone
 
 from wocai.models.types import ModelError, Usage
 from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.report import log_line, report_header, stage_section
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.tools import AgentToolset
 from wocai.runtime.wiring import Wiring, resolve_wiring
+from wocai.runtime.worker_client import WorkerClient, WorkerRefused, WorkerUnavailable
 from wocai.store.commands import (
     AppendFile,
     Author,
@@ -25,11 +25,11 @@ from wocai.store.runstate import (
     RUN_REPORT_FILE,
     Budget,
     RunState,
-    ScriptLimits,
     StageState,
     run_dir,
 )
 from wocai.store.store import ProjectStore
+from wocai.worker.schema import ScriptLimits
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ class RunManager:
         store: ProjectStore,
         config: ConfigStore,
         models,
-        executor: ScriptExecutor,
+        executor: WorkerClient,
         emit=None,
     ) -> None:
         self._store = store
@@ -510,6 +510,21 @@ class RunManager:
                     state, wiring, stage, index, budget, limits, adapter, produced, author,
                     settings, previous,
                 )
+            except (WorkerUnavailable, WorkerRefused) as exc:
+                # SPEC §5's infrastructure breakage (Phase 8B): the worker gave
+                # no usable answer, or refused a path the scope gate accepted.
+                # Named, and never a tool result — it is not the agent's work.
+                stage.status = "failed"
+                stage.ended_by = "infrastructure"
+                stage.finished_at = _now()
+                if isinstance(exc, WorkerRefused):
+                    log.error("script worker refused a request: %s", exc.code)
+                    stage.reason = f"script worker refused ({exc.code})"
+                else:
+                    stage.reason = f"script worker unavailable ({self._executor.socket}): {exc}"
+                await self._write_section(state, stage, "The script worker was not available.", author)
+                await self._finish(state, "failed", stage.reason, author)
+                return
             except ModelError as exc:
                 # SPEC §5's third failure cause. The cause is named, not
                 # flattened into "the run failed".

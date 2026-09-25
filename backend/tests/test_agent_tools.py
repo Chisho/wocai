@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.worker_harness import worker_client
 from wocai.models.types import ToolCall
-from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.scope import AgentScope
 from wocai.runtime import tools as tools_module
 from wocai.runtime.tools import READ_CAP_CHARS, TOOL_SPECS, AgentToolset, read_window
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
-from wocai.store.runstate import ScriptLimits
 from wocai.store.store import ProjectStore
+from wocai.worker.schema import ScriptLimits
 
 RUNNER = Author(kind="agent_run", id="r1")
 USER = Author()
@@ -42,7 +42,7 @@ async def toolset(tmp_path: Path) -> AgentToolset:
             inputs=("files/input.csv",),
             upstream=(),
         ),
-        executor=ScriptExecutor(),
+        executor=worker_client(),
         limits=ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=8192),
         project="demo",
         agent="extractor",

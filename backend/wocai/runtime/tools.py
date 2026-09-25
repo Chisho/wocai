@@ -6,12 +6,13 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 from wocai.models.types import ToolCall, ToolSpec
-from wocai.runtime.executor import ScriptExecutor, ScriptResult
 from wocai.runtime.scope import AgentScope
+from wocai.runtime.worker_client import WorkerClient
 from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
-from wocai.store.runstate import ScriptLimits, run_dir
+from wocai.store.runstate import run_dir
 from wocai.store.store import ProjectStore
+from wocai.worker.schema import ScriptLimits, ScriptResult
 
 # A read that fills the context window becomes a provider 400 the agent cannot
 # recover from, and a large read stays in every later prompt of the stage: one
@@ -304,7 +305,7 @@ class AgentToolset:
         *,
         store: ProjectStore,
         scope: AgentScope,
-        executor: ScriptExecutor,
+        executor: WorkerClient,
         limits: ScriptLimits,
         project: str,
         agent: str,

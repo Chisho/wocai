@@ -15,7 +15,8 @@ TERMINAL_STATUSES = frozenset({"finished", "failed", "cancelled"})
 """The statuses a run writes when it ends. `interrupted` is derived on
 read, never written (CR-002 delta H)."""
 EndedBy = Literal[
-    "finish_stage", "fail_stage", "budget", "iterations", "model_error", "internal_error", "cancelled"
+    "finish_stage", "fail_stage", "budget", "iterations", "model_error", "internal_error",
+    "infrastructure", "cancelled",
 ]
 """How a stage ended, machine-readable: what the UI's hard-stop message is
 chosen by (CR-005 delta 5). The sentence stays in `reason`."""
