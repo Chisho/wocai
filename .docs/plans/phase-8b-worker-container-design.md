@@ -145,6 +145,11 @@ over the socket. The worker does not get the Docker socket.
 
 ## Known limits (recorded in SPEC §11)
 
+- Since 8A, `/home/wocai` is the volume `wocai-home` (it keeps the VS Code
+  server). Until 8B moves scripts out, a script runs as the same uid in the
+  app container, so a file it writes under `$HOME` survives a rebuild. 8B
+  removes this path for scripts (the worker has no `wocai-home`); the
+  security-expert rules on it when 8B is planned.
 - On Docker Desktop a container can reach ports the host publishes
   (`host.docker.internal:8700`); on Linux it can reach the host's LAN
   address when the port is published to the LAN. So a script can call the

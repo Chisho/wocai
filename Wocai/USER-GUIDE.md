@@ -29,6 +29,10 @@ are not in a folder on your disk. To see them:
   run. VS Code opens that item inside the container `wocai`.
 - In Docker Desktop, open **Volumes → wocai-projects**.
 
+**Do not run `docker compose down -v`, and do not delete the volume
+`wocai-projects`:** that removes all your projects. Make a backup first
+(below).
+
 ### The first time you open a link
 
 VS Code asks for permission to open a remote file. Select **Allow**. To
@@ -46,8 +50,9 @@ takes about one minute. The server stays in the volume `wocai-home`.
   `WOCAI_CONTAINER_NAME` to the same name.
 - A disabled button with the hint "needs the app to run in Docker" means
   that the app does not run in Docker.
-- Known limit: a **folder** whose name ends with a colon and a number (for
-  example `data:2`) opens as a file. Rename the folder.
+- Known limit: a folder or a file whose name ends with a colon and a
+  number (for example `data:2` or `log:3`) does not open correctly: VS
+  Code reads the number as a line. Rename it.
 
 ## Back up and move projects
 
@@ -70,6 +75,7 @@ done:
 
 ```
 docker run --rm -u 1000:1000 -v wocai-projects:/data -v "${PWD}:/backup" alpine tar xzf /backup/wocai-projects.tgz -C /data
+docker compose start
 ```
 
 ## Move an old `./projects` folder into the volume

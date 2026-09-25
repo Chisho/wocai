@@ -10,7 +10,7 @@ import { setupStep } from './setup'
 
 /**
  * SPEC §14: add one model, test the connection, choose the Assistant's
- * model, optionally set the host projects path, then land on an empty
+ * model, then land on an empty
  * canvas with the Assistant greeting. The app has a project picker the spec
  * does not mention, so the last step creates the first project (CR-005
  * delta 3). "Setup done" is derived from two GETs the app store already

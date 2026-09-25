@@ -130,8 +130,8 @@ lint` and `npm run e2e` green; a test for each fixed bug; screenshots of the
 canvas, file windows and menus at 1600×950; the production image built from
 the hashed lockfile. **Run 2026-09-25; see
 [`.docs/plans/phase-7-exit-test.md`](plans/phase-7-exit-test.md).** Three
-checks stay manual for the user: the `vscode://` link after the host-path
-dialog's asynchronous save, a live smoke test against a real model (repeat
+checks stay manual for the user: the `vscode://` link (now the container
+link, checked in Phase 8A's exit), a live smoke test against a real model (repeat
 the BUG-033 run), and the look of a running agent under a live run.
 
 TASK-061 is done — see `.docs/todo_done.md`. The plan is
