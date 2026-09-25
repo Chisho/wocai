@@ -10,11 +10,11 @@ Branch `phase-8a`, commits `a1f6c21` to the housekeeping commit.
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend | `docker compose -f docker-compose.dev.yml run --rm backend pytest -q` | 946 passed, 1 skipped |
-| Frontend unit | `cd frontend && npm test` | 481 passed (44 files) |
+| Backend | `docker compose -f docker-compose.dev.yml run --rm backend pytest -q` | 949 passed, 1 skipped |
+| Frontend unit | `cd frontend && npm test` | 482 passed (44 files) |
 | Frontend lint | `npm run lint` | clean |
 | Frontend build | `npm run build` | built |
-| Browser | `npm run e2e` | 2 passed |
+| Browser | `npm run e2e` | 3 passed (after the minor fixes) |
 | Compose | `docker compose [-f docker-compose.dev.yml] config -q` | both valid |
 
 ## Production container
@@ -37,10 +37,10 @@ Branch `phase-8a`, commits `a1f6c21` to the housekeeping commit.
 
 ## Discrepancies
 
-- **BUG-036** (open, low): a project copied into the running app's volume
-  makes the watcher's change notice fail on the missing `canvas.json`. No
-  history entry was written, and the next start read the project. The user
-  guide now stops the app before a copy.
+- **BUG-036** (fixed 2026-09-26): a project copied into the running app's
+  volume made the watcher's change notice fail on the missing
+  `canvas.json`. `read_canvas` now raises the named `PathError`, so the
+  notice handles it. The user guide also stops the app before a copy.
 - The user guide's first migration command used `cp -a`, which fails as
   uid 1000. Fixed to `cp -R` and tested on a scratch volume.
 
@@ -48,9 +48,10 @@ Branch `phase-8a`, commits `a1f6c21` to the housekeeping commit.
 
 code-reviewer, whole branch: no Critical finding; three Important findings
 (stale docs, a stale comment, the missing `down -v` warning) and two
-guide corrections, all fixed in `8daadfe`. Deferred minors: a later
-runtime reload that fails disables the buttons until the next reload; the
-e2e backend reports `wocai-dev` as its container name; the guide's
-`${PWD}` commands need PowerShell or a POSIX shell. Recorded for 8B:
+guide corrections, all fixed in `8daadfe`. The three minors were fixed on
+2026-09-26 at the user's request: a failed runtime reload keeps the last
+runtime (test in `appStore.test.ts`); the e2e backend names `wocai-e2e`
+(checked by a third e2e test); the guide says to use PowerShell or a POSIX
+shell for `${PWD}`. Recorded for 8B:
 `wocai-home` lets a file a script writes under `$HOME` survive a rebuild
 until scripts move to the worker.

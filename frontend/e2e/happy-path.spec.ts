@@ -108,6 +108,13 @@ async function center(page: Page, selector: string) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
+test('the e2e backend names its own container for Open in VS Code', async ({ page }) => {
+  // Phase 8A: the runtime the UI builds its links from is the e2e
+  // container's, not the dev service's it was started from.
+  const runtime = await page.request.get(`${BACKEND}/api/runtime`).then((r) => r.json())
+  expect(runtime.container_name).toBe('wocai-e2e')
+})
+
 test('drop input → wire agent → run → output node appears', async ({ page }) => {
   page.on('dialog', (dialog) => {
     // window.prompt for the agent's and the stage's name.

@@ -68,17 +68,16 @@ stopped with a `run.log` line and reads back `interrupted`; the run index
 sees a hand edit of `run.json`; an agent whose `agent.json` is broken says
 so (`NodeView.template_error`); a resumed stage is told how the last attempt
 ended and what is already in its run folder, and `read_file` returns a
-bounded, pageable window. Backend suite: **946 passed, 1 skipped**
+bounded, pageable window. Backend suite: **949 passed, 1 skipped**
 (`docker compose -f docker-compose.dev.yml run --rm backend pytest -q`; the
 skip is an 8.3-alias path test the container filesystem cannot produce).
-Frontend: **481 tests across 44 files** (`npm test`), `npm run lint` clean
+Frontend: **482 tests across 44 files** (`npm test`), `npm run lint` clean
 (no warning); the browser test (`npm run e2e`) is two Playwright scenarios
 — the compound-agent-node happy path ending in a docked output opened in a
 file window, and the Assistant's replies surviving a reload — against a
 second backend on a temporary root.
 
-**Open, and said plainly:** one open bug, BUG-036 (the watcher fails on a
-project that arrives before its `canvas.json`; low). Scripts are not sandboxed (SPEC
+**Open, and said plainly:** no open bug. Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
 TASK-062 (vision attachments), TASK-063 (a light theme) and TASK-064

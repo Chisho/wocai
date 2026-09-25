@@ -16,7 +16,8 @@ export default defineConfig({
       command:
         'docker compose -f ../docker-compose.dev.yml run --rm --no-deps --name wocai-e2e ' +
         '-p 127.0.0.1:8701:8701 -e WOCAI_PROJECTS_ROOT=/tmp/e2e/projects ' +
-        '-e WOCAI_CONFIG_ROOT=/tmp/e2e/config backend python -m tests.e2e_backend',
+        '-e WOCAI_CONFIG_ROOT=/tmp/e2e/config -e WOCAI_CONTAINER_NAME=wocai-e2e ' +
+        'backend python -m tests.e2e_backend',
       url: `${BACKEND}/api/health`,
       timeout: 180_000,
       reuseExistingServer: false,

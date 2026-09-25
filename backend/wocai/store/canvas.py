@@ -112,6 +112,11 @@ def read_canvas(project_root: Path) -> Canvas:
         return Canvas.model_validate_json(
             (project_root / CANVAS_FILE).read_text(encoding="utf-8")
         )
+    except FileNotFoundError as exc:
+        # A folder that is not a project yet — one being copied in, whose
+        # canvas.json has not arrived (BUG-036). The same named error as a
+        # broken file, so every caller that handles one handles both.
+        raise PathError("not_found", f"{project_root.name}/{CANVAS_FILE} is missing") from exc
     except ValidationError as exc:
         # The first error's location and message name what to fix
         # (`nodes.0.path: Value error, Illegal path segment: '..'`) without

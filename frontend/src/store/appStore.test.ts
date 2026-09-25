@@ -50,6 +50,17 @@ describe('appStore', () => {
     expect(useAppStore.getState().runtime).toBeNull()
   })
 
+  it('keeps the last known runtime when a later reload of it fails', async () => {
+    vi.mocked(api.getRuntime).mockClear()
+    await useAppStore.getState().load()
+    await vi.waitFor(() => expect(useAppStore.getState().runtime).not.toBeNull())
+    vi.mocked(api.getRuntime).mockRejectedValue(new Error('down'))
+    await useAppStore.getState().load()
+    await vi.waitFor(() => expect(vi.mocked(api.getRuntime)).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(useAppStore.getState().runtime).toEqual({ container_name: 'wocai', projects_root: '/data/projects' })
+  })
+
   it('still loads when the api has no getRuntime at all (a test double elsewhere)', async () => {
     const saved = api.getRuntime
     ;(api as { getRuntime?: unknown }).getRuntime = undefined

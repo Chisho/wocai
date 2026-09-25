@@ -14,8 +14,8 @@ import type { AppSettings, ModelView, RuntimeView } from '../api/runTypes'
 interface AppState {
   settings: AppSettings | null
   models: ModelView[]
-  /** Where the app runs (Phase 8A). Null until loaded, or when the call
-   *  failed: then only the "Open in VS Code" buttons are disabled. */
+  /** Where the app runs (Phase 8A). Null until the first load succeeds:
+   *  until then only the "Open in VS Code" buttons are disabled. */
   runtime: RuntimeView | null
   /** True once a load has completed at least once, even when a later one fails. */
   loaded: boolean
@@ -33,11 +33,12 @@ export const useAppStore = create<AppState>((set) => ({
   load: async () => {
     // The runtime is loaded on its own: a failure there — including a call
     // that throws before it returns a promise — must not keep the settings
-    // and the models from loading.
+    // and the models from loading. A failed reload keeps the last known
+    // runtime, as the settings and the models keep theirs.
     void Promise.resolve()
       .then(() => api.getRuntime())
       .then((runtime) => set({ runtime }))
-      .catch(() => set({ runtime: null }))
+      .catch(() => undefined)
     try {
       const [settings, models] = await Promise.all([api.getAppSettings(), api.listModels()])
       set({ settings, models: models.models, loaded: true })

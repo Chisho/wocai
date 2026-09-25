@@ -83,7 +83,7 @@ Phase 8 is in progress: 8A, the container workspace, is built and
 exit-tested (2026-09-26, `.docs/plans/phase-8a-exit-test.md`) — the
 projects live in the `wocai-projects` volume and "Open in VS Code" opens
 them inside the container; 8B–8D are designed (TASK-066 to TASK-068).
-Open: those items, BUG-036, the post-v1 backlog in `.docs/todo.md`
+Open: those items, the post-v1 backlog in `.docs/todo.md`
 (TASK-062 to TASK-064, TASK-069 to TASK-072) and SPEC §16. The design spec,
 [Wocai/SPEC.md](../Wocai/SPEC.md), stays the authoritative source.
 

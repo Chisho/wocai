@@ -56,6 +56,9 @@ takes about one minute. The server stays in the volume `wocai-home`.
 
 ## Back up and move projects
 
+Run the commands below in PowerShell or in a POSIX shell (bash, zsh).
+cmd.exe does not know `${PWD}`.
+
 Copy one project out of the container:
 
 ```

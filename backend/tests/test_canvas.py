@@ -207,3 +207,11 @@ def test_rejects_an_edge_to_a_node_that_does_not_exist(wired):
     with pytest.raises(PathError) as exc:
         validate_edge(wired, "n_in", "n_ghost", "data_in")
     assert exc.value.code == "not_found"
+
+
+def test_a_missing_canvas_is_a_named_not_found(project):
+    """BUG-036: a project folder whose canvas.json is not there (yet) says
+    so as a PathError, like a broken one — never a raw FileNotFoundError."""
+    with pytest.raises(PathError) as exc:
+        read_canvas(project)
+    assert exc.value.code == "not_found" and exc.value.message == "demo/canvas.json is missing"

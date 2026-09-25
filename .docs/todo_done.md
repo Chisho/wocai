@@ -1084,6 +1084,18 @@ Playwright path can serve it under uvicorn on a real port. Neither ships in
 
 ## BUG — Defects
 
+### BUG-036 — The watcher fails on a project that arrives before its `canvas.json` — *fixed 2026-09-26*
+
+Found in the Phase 8A exit check: a project copied into the running app's
+volume made the change notice fail with a raw `FileNotFoundError` for
+`canvas.json` (`main.on_change` → `store.get_project` → `read_canvas`), because
+the notice handles only `PathError`. Fix: `read_canvas` raises
+`PathError("not_found", "<project>/canvas.json is missing")`, the same named error as a
+broken file, so the notice's existing "folder there, canvas unreadable"
+branch runs. Tests: `test_canvas.py::test_a_missing_canvas_is_a_named_not_found`,
+`test_bug036_partial_project.py` (the real app's notice through
+`ReconcileDiskChange`, and a 404 for such a folder).
+
 ### BUG-001 — Repointing a node to its own path is refused when it owns a child node — *fixed 2026-09-02*
 
 Found by the Phase 1 exit test (`.docs/plans/phase-1-exit-test.md`, Step 12).
