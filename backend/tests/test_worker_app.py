@@ -134,7 +134,15 @@ def test_a_worker_shutdown_kills_a_running_script(tmp_path):
     proc = start_worker(sock, root)
     pidfile = folder / "pid"
     script = folder / "sleep.py"
-    script.write_text(f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(60)", encoding="utf-8")
+    # The script ignores the soft signal, so the worker's kill path must
+    # reach its hard signal — the only way this script ever stops.
+    script.write_text(
+        "import os, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
     (folder / "req.json").write_bytes(run_body(script, folder))
     client = subprocess.Popen(
         [sys.executable, "-c", "import sys; from tests.worker_harness import post; post(__import__('pathlib').Path(sys.argv[1]), '/run', open(sys.argv[2], 'rb').read())", str(sock), str(folder / "req.json")],
@@ -143,6 +151,12 @@ def test_a_worker_shutdown_kills_a_running_script(tmp_path):
     proc.send_signal(signal.SIGTERM)
     proc.wait(timeout=15)
     client.kill()
+    # Poll against a deadline, not one immediate check: an unreaped zombie
+    # still answers signal 0, so a single read at the wrong instant proves
+    # nothing either way.
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and alive(pid):
+        time.sleep(0.1)
     assert not alive(pid)
 
 

@@ -18,6 +18,18 @@ MAX_BODY_BYTES = 1_048_576
 
 
 def create_app(*, projects_root: Path):
+    # Every run_script task now in flight, held here — at the app's own
+    # scope, not the request handler's. On its graceful-shutdown timeout,
+    # uvicorn 0.53 cancels a handler task without waiting for it, then goes
+    # straight to the lifespan shutdown message, then re-raises the stop
+    # signal with its own default handler once that message is answered. A
+    # script that ignores the soft signal needs its full kill path — the
+    # signal, the grace, the hard signal — to finish inside that window, or
+    # the worker process dies first and leaves the script running. Waiting
+    # for this set below, before the shutdown message is answered, is what
+    # closes that window.
+    tasks: set[asyncio.Task] = set()
+
     async def app(scope, receive, send):
         if scope["type"] == "lifespan":
             while True:
@@ -25,6 +37,9 @@ def create_app(*, projects_root: Path):
                 if message["type"] == "lifespan.startup":
                     await send({"type": "lifespan.startup.complete"})
                 elif message["type"] == "lifespan.shutdown":
+                    for task in list(tasks):
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
                     await send({"type": "lifespan.shutdown.complete"})
                     return
         if scope["type"] != "http":
@@ -32,14 +47,14 @@ def create_app(*, projects_root: Path):
         if scope["method"] == "GET" and scope["path"] == "/health":
             await _json(send, 200, {"ok": True})
         elif scope["method"] == "POST" and scope["path"] == "/run":
-            await _run(receive, send, projects_root)
+            await _run(receive, send, projects_root, tasks)
         else:
             await _json(send, 404, {"error": "not_found"})
 
     return app
 
 
-async def _run(receive, send, projects_root: Path) -> None:
+async def _run(receive, send, projects_root: Path, tasks: set[asyncio.Task]) -> None:
     body = await _read_body(receive)
     if body is None:
         return
@@ -57,6 +72,11 @@ async def _run(receive, send, projects_root: Path) -> None:
         await _json(send, 400, {"error": exc.code})
         return
     task = asyncio.create_task(run_script(script=script, cwd=cwd, args=request.args, limits=request.limits))
+    # Held at the app's own scope too (see create_app): the request handler
+    # here can itself be cancelled without being awaited, so the app-wide
+    # set is what actually guarantees the kill path finishes.
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
     gone = asyncio.create_task(_disconnected(receive))
     try:
         done, _ = await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)

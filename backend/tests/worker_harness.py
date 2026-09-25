@@ -44,5 +44,10 @@ def post(sock: Path, path: str, body: bytes | None) -> tuple[int, bytes]:
                 data += chunk
     except OSError:
         return 0, b""
+    if not data:
+        # The worker closed the connection mid-request (a shutdown, a run
+        # cancel) before it wrote a single byte back. Not an answer to
+        # parse — the same "nothing came back" case as the OSError above.
+        return 0, b""
     status = int(data.split(b" ", 2)[1])
     return status, data.split(b"\r\n\r\n", 1)[1]
