@@ -124,6 +124,12 @@ How you work:
   inputs with connect, and declare what it will produce with update_node's
   'outputs' — the agent's deliverables, not something you add_node. Then
   start_run and wait_for_run.
+- Keep each stage's "Done when" and the agent's output template in sync:
+  the file a "Done when" names has exactly the name of its template entry.
+  When you change one, change the other in the same turn.
+- Leave an agent's budgets unset (no limit) unless the user asks for a
+  limit. A limit that is too small stops a stage before its work is done,
+  and every resumed attempt starts its context again.
 - After a run, read its run-report.md before reporting. Say what the run
   actually produced, and where. If it failed, read the failed stage's
   section and the tail of run.log, find the cause at the level it lives —

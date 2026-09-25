@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -290,6 +291,43 @@ def _view(entry: ModelEntry) -> ModelView:
     )
 
 
+def _validate_base_url(url: str) -> None:
+    """A base URL is scheme, host, optional port and path — nothing else.
+
+    `ModelView` shows the URL verbatim in Settings and in the model list the
+    Assistant's prompt names, so a token put into it (some providers accept
+    `?key=`) would be displayed like any other text (BUG-025). A query, a
+    fragment or user-info is therefore refused, and the message says where
+    the key belongs instead.
+    """
+    try:
+        parts = urlsplit(url)
+        # Both parse lazily and raise on a malformed netloc: an unclosed
+        # "[::1", a port that is not a number or out of range.
+        hostname, _ = parts.hostname, parts.port
+    except ValueError:
+        raise PathError(
+            "invalid_base_url",
+            "A model's base URL is not a valid URL — check the host and the port",
+        ) from None
+    if parts.scheme not in ("http", "https") or not hostname:
+        raise PathError(
+            "invalid_base_url", "A model's base URL must be http:// or https:// and name a host"
+        )
+    if "?" in url or "#" in url:
+        raise PathError(
+            "invalid_base_url",
+            "A model's base URL may not carry a query string or a fragment (the part "
+            "after '?' or '#') — it is shown in Settings; put a key in the key field",
+        )
+    if "@" in parts.netloc:
+        raise PathError(
+            "invalid_base_url",
+            "A model's base URL may not carry a user name or password (the part before "
+            "'@') — it is shown in Settings; put a key in the key field",
+        )
+
+
 def _validate_entry(entry: ModelEntry) -> None:
     validate_segment(entry.label)
     if bool(entry.api_key) == bool(entry.api_key_file):
@@ -302,7 +340,6 @@ def _validate_entry(entry: ModelEntry) -> None:
         # traversal. validate_segment rejects separators, "..", and every name
         # illegal on Windows, so this closes the whole class at once.
         validate_segment(entry.api_key_file)
-    if not entry.base_url.startswith(("http://", "https://")):
-        raise PathError("invalid_name", "A model's base URL must be http:// or https://")
+    _validate_base_url(entry.base_url)
     if entry.max_tokens <= 0:
         raise PathError("invalid_name", "max_tokens must be positive")

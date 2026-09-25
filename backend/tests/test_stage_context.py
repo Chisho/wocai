@@ -1,4 +1,7 @@
-from wocai.runtime.context import Deliverable, Manifest, build_stage_context
+from typing import get_args
+
+from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
+from wocai.store.runstate import EndedBy
 
 SOUL = "# extractor\n\nYou pull requirements out of regulations."
 RULES = "# Stage 10 — extract\n\n## Goal\n\nProduce 10-items.csv."
@@ -22,8 +25,7 @@ def context(**overrides):
         position=(1, 3),
         run_folder="agents/extractor/runs/r1",
         manifest=MANIFEST,
-        attempt=1,
-        previous_reason=None,
+        previous=None,
     )
     fields.update(overrides)
     return build_stage_context(**fields)
@@ -66,8 +68,7 @@ def test_the_builder_cannot_inline_file_content_because_it_never_receives_any():
         "position",
         "run_folder",
         "manifest",
-        "attempt",
-        "previous_reason",
+        "previous",
     }
 
 
@@ -91,11 +92,44 @@ def test_the_context_explains_that_a_scripts_working_directory_is_the_run_folder
     assert "working directory" in system.lower()
 
 
-def test_a_resumed_stage_is_told_it_is_a_retry_and_why_the_last_attempt_ended():
-    messages = context(attempt=2, previous_reason="the PDF had no text layer")
-    system = messages[0].content
-    assert "attempt 2" in system.lower()
-    assert "no text layer" in system
+def test_a_resumed_stage_is_told_its_attempt_how_the_last_one_ended_and_why():
+    """BUG-033: each resumed attempt started from an empty context and did
+    the finished work again. The resume facts are what it acts on first."""
+    previous = PreviousAttempt(attempt=2, ended_by="budget", reason="Stopped after 40000 tokens.")
+    system = context(previous=previous)[0].content
+    resume = system.split("How this works:")[1]
+    assert "This is attempt 3 at this stage." in resume
+    assert "Attempt 2 ended because the stage's token budget ran out (ended_by: budget)" in resume
+    assert "Stopped after 40000 tokens." in resume
+    assert "agents/extractor/runs/r1/run-report.md" in resume
+    assert "Check what already exists before you do any work again." in resume
+
+
+def test_an_interrupted_attempt_is_named_as_a_backend_stop():
+    previous = PreviousAttempt(attempt=1, ended_by=None, reason=None)
+    system = context(previous=previous)[0].content
+    assert "Attempt 1 ended because the backend stopped during it (ended_by: none, interrupted)" in system
+    assert "Its message: none was recorded" in system
+
+
+def test_every_way_an_attempt_can_end_has_its_own_wording():
+    for ended_by in get_args(EndedBy):
+        system = context(previous=PreviousAttempt(attempt=1, ended_by=ended_by, reason="r"))[0].content
+        assert f"(ended_by: {ended_by})" in system
+
+
+def test_a_cut_run_folder_list_says_so():
+    manifest = MANIFEST.model_copy(update={"run_files_cut": True})
+    system = context(manifest=manifest)[0].content
+    listing = system.split("Already in this run's folder:")[1].split("In your workspace")[0]
+    assert "the list stops here" in listing and "list_files" in listing
+    assert "the list stops here" not in context()[0].content
+
+
+def test_the_agent_is_told_to_finish_as_soon_as_done_when_is_met():
+    agreement = context()[0].content.split("How this works:")[1]
+    assert "Call finish_stage as soon as everything under the rules' \"Done when\"" in agreement
+    assert "A check that passed is not run again" in agreement
 
 
 def test_a_first_attempt_carries_no_retry_wording():

@@ -1147,6 +1147,8 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "missing" | "placeholder";
+            /** Template Error */
+            template_error?: string | null;
             /**
              * Type
              * @enum {string}
@@ -1315,6 +1317,12 @@ export interface components {
         };
         /** StageState */
         StageState: {
+            /**
+             * Attempt Iterations
+             * @default 0
+             */
+            attempt_iterations: number;
+            attempt_usage?: components["schemas"]["Usage"];
             /**
              * Attempts
              * @default 0

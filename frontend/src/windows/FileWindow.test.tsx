@@ -1,12 +1,18 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
 import type { FileContent, MutationResponse } from '../api/types'
 import { useCanvasStore } from '../store/canvasStore'
 import { useWindowStore } from '../store/windowStore'
+import { FileEditor } from './FileEditor'
 import { FileWindow } from './FileWindow'
 import { MinimizedFilesTray } from './MinimizedFilesTray'
+import { openArea } from './placement'
 import { WindowLayer } from './WindowLayer'
 
 // The real `@uiw/react-codemirror` measures text with DOM APIs jsdom does not
@@ -68,12 +74,144 @@ afterEach(() => {
 describe('FileWindow', () => {
   it('loads and shows the file once opened', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
 
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
 
-    expect(screen.getByText('agents/a/soul.md')).toBeTruthy()
+    // The title names the file, its folder beside it, the full path as the
+    // tooltip — and only there: the editor below no longer repeats it.
+    expect(screen.getByText('soul.md')).toBeTruthy()
+    expect(screen.getByText('agents/a')).toBeTruthy()
+    expect(screen.getByTitle('agents/a/soul.md')).toBeTruthy()
     expect(await screen.findByDisplayValue('hello')).toBeTruthy()
+    expect(screen.queryByText('agents/a/soul.md')).toBeNull()
+  })
+
+  it('maximizes and restores from its button and from a double-click on the title bar', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
+    const { container } = render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+    await screen.findByDisplayValue('hello')
+    const before = useWindowStore.getState().windows['agents/a/soul.md']
+
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }))
+    expect(useWindowStore.getState().windows['agents/a/soul.md'].restoreTo).not.toBeNull()
+    expect(container.querySelector('.file-window-maximized')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore size' }))
+    const restored = useWindowStore.getState().windows['agents/a/soul.md']
+    expect(restored.restoreTo).toBeNull()
+    expect(restored.position).toEqual(before.position)
+    expect(restored.size).toEqual(before.size)
+
+    fireEvent.doubleClick(container.querySelector('.file-window-title') as HTMLElement)
+    expect(useWindowStore.getState().windows['agents/a/soul.md'].restoreTo).not.toBeNull()
+    // A double-click on one of the title bar's buttons is that button's own.
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Minimize' }))
+    expect(useWindowStore.getState().windows['agents/a/soul.md'].restoreTo).not.toBeNull()
+  })
+
+  it('marks only the window on top as focused', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('a.md', openArea())
+    useWindowStore.getState().open('b.md', openArea())
+    render(
+      <>
+        <FileWindow projectId="demo" path="a.md" />
+        <FileWindow projectId="demo" path="b.md" />
+      </>,
+    )
+    const a = screen.getByTestId('file-window-a.md')
+    const b = screen.getByTestId('file-window-b.md')
+    expect(b.classList.contains('file-window-focused')).toBe(true)
+    expect(a.classList.contains('file-window-focused')).toBe(false)
+
+    fireEvent.mouseDown(a)
+    expect(a.classList.contains('file-window-focused')).toBe(true)
+    expect(b.classList.contains('file-window-focused')).toBe(false)
+  })
+
+  it('Escape closes a clean window', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
+    render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+    await screen.findByDisplayValue('hello')
+
+    fireEvent.keyDown(screen.getByTestId('editor-textarea'), { key: 'Escape' })
+    expect(useWindowStore.getState().windows['agents/a/soul.md']).toBeUndefined()
+  })
+
+  it('Escape never closes a dirty window: it asks, and a second Escape cancels the question', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
+    render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+    await screen.findByDisplayValue('hello')
+
+    const editor = screen.getByTestId('editor-textarea')
+    fireEvent.change(editor, { target: { value: 'edited' } })
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(screen.getByText('Discard unsaved changes?')).toBeTruthy()
+    expect(useWindowStore.getState().windows['agents/a/soul.md']).toBeDefined()
+
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(screen.queryByText('Discard unsaved changes?')).toBeNull()
+    expect(useWindowStore.getState().windows['agents/a/soul.md']).toBeDefined()
+    expect(screen.getByDisplayValue('edited')).toBeTruthy()
+  })
+
+  it('moves focus into the discard question when it opens, and back to the editor when it is cancelled', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
+    render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+    const editor = await screen.findByDisplayValue('hello')
+
+    editor.focus()
+    fireEvent.change(editor, { target: { value: 'edited' } })
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByText('Discard unsaved changes?')).toBeNull()
+    expect(document.activeElement).toBe(editor)
+
+    // The same through the Cancel button itself.
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(editor)
+  })
+
+  it('hands focus to the window underneath when a clean window closes, and to the canvas after the last', async () => {
+    vi.spyOn(api, 'readFile').mockImplementation(async (_project, path) => fileContent({ path, text: path }))
+    useWindowStore.getState().open('a.md', openArea())
+    useWindowStore.getState().open('b.md', openArea())
+    render(
+      <>
+        <main data-testid="canvas" tabIndex={-1} />
+        <FileWindow projectId="demo" path="a.md" />
+        <FileWindow projectId="demo" path="b.md" />
+      </>,
+    )
+    const a = await screen.findByDisplayValue('a.md')
+    const b = await screen.findByDisplayValue('b.md')
+
+    b.focus()
+    fireEvent.keyDown(b, { key: 'Escape' })
+    expect(useWindowStore.getState().windows['b.md']).toBeUndefined()
+    expect(document.activeElement).toBe(a)
+
+    fireEvent.keyDown(a, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByTestId('canvas'))
+  })
+
+  it('leaves an Escape the editor already handled alone', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
+    render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+    const editor = await screen.findByDisplayValue('hello')
+
+    editor.addEventListener('keydown', (event) => event.preventDefault())
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(useWindowStore.getState().windows['agents/a/soul.md']).toBeDefined()
   })
 
   // Regression for the "large files can't scroll" bug: `react-rnd`'s own
@@ -88,7 +226,7 @@ describe('FileWindow', () => {
   // react-rnd's default.
   it('gives the Rnd root an explicit flex display, overriding react-rnd\'s own inline-block default', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
 
     const { container } = render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
@@ -99,6 +237,20 @@ describe('FileWindow', () => {
     expect(rndRoot.style.flexDirection).toBe('column')
   })
 
+  // Regression (Phase 7): react-rnd places the window with its own inline
+  // `transform` and measures its offset from the parent at mount. An entry
+  // animation that also sets `transform` replaced that translate for the
+  // first frame, so the measure was wrong and every window drew at twice its
+  // stored position. jsdom has no layout, so this checks the stylesheet.
+  it("the window's entry animation never sets a transform", () => {
+    const css = readFileSync(path.resolve(process.cwd(), 'src/app.css'), 'utf8')
+    const name = /\.file-window\s*\{[^}]*animation:\s*([\w-]+)/.exec(css)?.[1]
+    expect(name).toBeDefined()
+    const keyframes = new RegExp(`@keyframes ${name}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(css)?.[1]
+    expect(keyframes).toBeDefined()
+    expect(keyframes).not.toMatch(/transform|translate/)
+  })
+
   it('renders nothing for a path with no open window', () => {
     const { container } = render(<FileWindow projectId="demo" path="nope.md" />)
     expect(container.firstChild).toBeNull()
@@ -106,7 +258,7 @@ describe('FileWindow', () => {
 
   it('minimizing hides the window and shows a box in the canvas tray; the box restores it', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
 
     // The real app composes these two independently — `WindowLayer`'s own
     // portal for the floating window, `Canvas.tsx`'s `MinimizedFilesTray` for
@@ -134,7 +286,7 @@ describe('FileWindow', () => {
 
   it('asks before closing a dirty window, and Cancel keeps it open', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -151,7 +303,7 @@ describe('FileWindow', () => {
 
   it('reports its dirty state to the window store, for the project switch to ask (I-3)', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
     expect(useWindowStore.getState().windows['agents/a/soul.md'].dirty).toBe(false)
@@ -161,6 +313,39 @@ describe('FileWindow', () => {
 
     fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'hello' } })
     expect(useWindowStore.getState().windows['agents/a/soul.md'].dirty).toBe(false)
+  })
+
+  // Regression (Phase 7, the flaky unit test): the "clean" notice for a
+  // freshly shown text must be out by the time that text is on screen. It
+  // used to come from a passive effect, which could still be pending when
+  // the first keystroke arrived and then marked the window clean again —
+  // the two dirty-state tests above failed that way under CPU load. Here the
+  // render runs outside `act`, so a passive effect would be left to a later
+  // task; the first DOM mutation (a microtask) must already see the notice.
+  it('tells the window the new text is clean in the same commit that shows it', async () => {
+    const flag = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const previous = flag.IS_REACT_ACT_ENVIRONMENT
+    flag.IS_REACT_ACT_ENVIRONMENT = false
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    try {
+      const onDraftChange = vi.fn()
+      const shown = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          observer.disconnect()
+          resolve()
+        })
+        observer.observe(container, { childList: true, subtree: true })
+      })
+      root.render(<FileEditor path="notes.md" initial="hello" onSave={async () => {}} onDraftChange={onDraftChange} />)
+      await shown
+      expect(onDraftChange).toHaveBeenCalledWith('hello', false)
+    } finally {
+      root.unmount()
+      container.remove()
+      flag.IS_REACT_ACT_ENVIRONMENT = previous
+    }
   })
 
   it('a save that lands after its window is gone touches neither the window nor the canvas', async () => {
@@ -173,7 +358,7 @@ describe('FileWindow', () => {
         }),
     )
     const errors = vi.spyOn(console, 'error')
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     const { unmount } = render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -191,7 +376,7 @@ describe('FileWindow', () => {
 
   it('closes without asking when the draft is clean', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -203,7 +388,7 @@ describe('FileWindow', () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(
       fileContent({ path: 'agents/a/runs/r1/report.md', text: 'the report' }),
     )
-    useWindowStore.getState().open('agents/a/runs/r1/report.md')
+    useWindowStore.getState().open('agents/a/runs/r1/report.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/runs/r1/report.md" />)
 
     expect(await screen.findByDisplayValue('the report')).toBeTruthy()
@@ -215,7 +400,7 @@ describe('FileWindow', () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(
       fileContent({ path: 'files/data.bin', text: null, binary: true }),
     )
-    useWindowStore.getState().open('files/data.bin')
+    useWindowStore.getState().open('files/data.bin', openArea())
     render(<FileWindow projectId="demo" path="files/data.bin" />)
 
     expect(await screen.findByText('binary file — open in VS Code')).toBeTruthy()
@@ -225,18 +410,21 @@ describe('FileWindow', () => {
   it('a raster image renders through the raw-file route', async () => {
     const blob = new Blob(['x'], { type: 'image/png' })
     vi.spyOn(api, 'readRaw').mockResolvedValue(blob)
-    useWindowStore.getState().open('agents/a/runs/r1/pic.png')
+    useWindowStore.getState().open('agents/a/runs/r1/pic.png', openArea())
     render(<FileWindow projectId="demo" path="agents/a/runs/r1/pic.png" />)
 
+    const readFile = vi.spyOn(api, 'readFile')
     const img = await screen.findByAltText('agents/a/runs/r1/pic.png')
     expect(img.getAttribute('src')).toBe('blob:mock-url')
+    // An image is never read as text (nor toasted about when that fails).
+    expect(readFile).not.toHaveBeenCalled()
   })
 
   it('a 413/415 on the image route shows an inline message, not a toast', async () => {
     vi.spyOn(api, 'readRaw').mockRejectedValue(
       new ApiError(415, 'unsupported_media_type', "'x.png' is not a supported image type"),
     )
-    useWindowStore.getState().open('files/x.png')
+    useWindowStore.getState().open('files/x.png', openArea())
     render(<FileWindow projectId="demo" path="files/x.png" />)
 
     expect(await screen.findByText("'x.png' is not a supported image type")).toBeTruthy()
@@ -247,7 +435,7 @@ describe('FileWindow', () => {
       fileContent({ text: 'edited' }),
     )
     const writeSpy = vi.spyOn(api, 'writeFile').mockResolvedValue(emptyMutation)
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -264,7 +452,7 @@ describe('FileWindow', () => {
     vi.spyOn(api, 'writeFile').mockRejectedValue(
       new ApiError(409, 'write_conflict', 'changed on disk', JSON.stringify({ path: 'agents/a/soul.md', current_sha: 'sha-2' })),
     )
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -288,7 +476,7 @@ describe('FileWindow', () => {
         new ApiError(409, 'write_conflict', 'changed on disk', JSON.stringify({ path: 'agents/a/soul.md', current_sha: 'sha-2' })),
       )
       .mockResolvedValueOnce(emptyMutation)
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -306,7 +494,7 @@ describe('FileWindow', () => {
     vi.spyOn(api, 'readFile').mockResolvedValueOnce(fileContent()).mockResolvedValueOnce(
       fileContent({ text: 'updated on disk' }),
     )
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -323,7 +511,7 @@ describe('FileWindow', () => {
 
   it('a file.changed for this path shows the ConflictBar proactively while dirty', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -355,7 +543,7 @@ describe('FileWindow', () => {
           resolveWrite = resolve
         }),
     )
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 
@@ -392,7 +580,7 @@ describe('FileWindow', () => {
           resolveWrite = resolve
         }),
     )
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
     await screen.findByDisplayValue('hello')
 

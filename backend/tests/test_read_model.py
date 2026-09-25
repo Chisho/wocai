@@ -296,10 +296,45 @@ async def test_a_template_edit_on_disk_shows_the_new_output_and_breaks_the_old_e
     assert len(read_canvas(demo.project_root("demo")).edges) == 1
 
 
+def agent_view(store: ProjectStore) -> NodeView:
+    (node,) = [n for n in store.get_project("demo").canvas.nodes if n.type == "agent"]
+    return node
+
+
 async def test_an_agent_json_that_does_not_parse_shows_the_agent_with_no_outputs(demo, agent):
+    assert agent_view(demo).template_error is None
     settings_path(demo).write_text("{not json", encoding="utf-8")
     view = demo.get_project("demo")
     assert [n.type for n in view.canvas.nodes] == ["agent"]
+    error = view.canvas.nodes[0].template_error
+    assert error.startswith("agents/extractor/agent.json is not valid settings: ")
+    assert "JSON" in error
+
+
+@pytest.mark.parametrize(
+    ("broken", "names"),
+    [
+        ('{"outputs": [{"description": "no name"}]}', "outputs.0.name"),
+        ('{"outputs": [{"name": "a.md"}, {"name": "A.md"}]}', "names 'A.md' twice"),
+        (bytes([0xFF, 0xFE]) + b"{}", "not UTF-8 text"),
+        (None, "agents/extractor/agent.json is missing"),
+    ],
+)
+async def test_a_broken_agent_json_says_what_is_wrong_on_the_agent_node(demo, agent, broken, names):
+    """The agent shows no Outputs, and the node names why (Phase 7) — an
+    empty template with no sign reads as "this agent produces nothing"."""
+    path = settings_path(demo)
+    if broken is None:
+        path.unlink()
+    elif isinstance(broken, bytes):
+        path.write_bytes(broken)
+    else:
+        path.write_text(broken, encoding="utf-8")
+    node = agent_view(demo)
+    assert names in node.template_error
+    assert [n.type for n in demo.get_project("demo").canvas.nodes] == ["agent"]
+    path.write_text("{}", encoding="utf-8")
+    assert agent_view(demo).template_error is None
 
 
 async def test_a_terminal_run_state_refreshes_the_canvas_and_a_spend_update_does_not(demo, agent):
@@ -342,6 +377,104 @@ async def test_the_watcher_seeing_a_run_folder_arrive_drops_the_agents_run_index
     )
     assert outputs(demo)["report.md"].resolved_path == "agents/extractor/runs/r9/report.md"
     assert [r.run_id for r in demo.list_runs("demo", "extractor")][0] == "r9"
+
+
+async def test_a_hand_edit_of_run_json_is_seen_without_a_watcher_event(demo, agent):
+    """BUG-031: the watcher reports no file change under runs/, so the index
+    compares each run.json's stamp on read and re-reads the ones that moved."""
+    await make_run(demo, "r1", {"report.md": "one"})
+    await make_run(demo, "r2", {"report.md": "two"})
+    demo.list_runs("demo", "extractor")  # builds the index
+    kept = demo._runs[("demo", "extractor")]["r2"]
+    assert outputs(demo)["report.md"].resolved_path == "agents/extractor/runs/r2/report.md"
+    assert demo._runs[("demo", "extractor")]["r2"] is kept  # unchanged: not re-read
+    state_file = demo.project_root("demo") / "agents/extractor/runs/r2/run.json"
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    state["status"] = "failed"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    runs = {r.run_id: r.status for r in demo.list_runs("demo", "extractor")}
+    assert runs == {"r1": "finished", "r2": "failed"}
+    assert outputs(demo)["report.md"].resolved_path == "agents/extractor/runs/r1/report.md"
+    state_file.write_text("{not json", encoding="utf-8")
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r1"]
+    state["status"] = "finished"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r2", "r1"]
+    state_file.unlink()
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r1"]
+    # The store's own write keeps the stamp it left: no re-read after it.
+    (r1,) = demo.list_runs("demo", "extractor")
+    runner = Author(kind="agent_run", id="r1")
+    failed = RunState.model_validate(r1.model_dump()).model_copy(update={"status": "failed"})
+    await demo.apply(
+        WriteRunState(project="demo", agent="extractor", run_id="r1", state=failed), runner
+    )
+    written = demo._runs[("demo", "extractor")]["r1"]
+    assert [r.status for r in demo.list_runs("demo", "extractor")] == ["failed"]
+    assert demo._runs[("demo", "extractor")]["r1"] is written
+
+
+async def test_a_run_json_written_back_after_a_delete_is_seen(demo, agent):
+    """W1: a run.json that vanished keeps its folder's place in the index, so
+    writing it back — by hand, no watcher event — is seen."""
+    await make_run(demo, "r1", {"report.md": "one"})
+    state_file = demo.project_root("demo") / "agents/extractor/runs/r1/run.json"
+    saved = state_file.read_bytes()
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r1"]
+    state_file.unlink()
+    assert demo.list_runs("demo", "extractor") == []
+    assert outputs(demo)["report.md"].status == "placeholder"
+    state_file.write_bytes(saved)
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r1"]
+    assert outputs(demo)["report.md"].resolved_path == "agents/extractor/runs/r1/report.md"
+
+
+async def test_a_run_folder_indexed_before_its_run_json_is_seen_once_written(demo, agent):
+    """W1: the index can be built while a run folder has no run.json yet (a
+    run created, its first state not written); the file written later — by
+    hand here, so no WriteRunState updates the index — is still seen."""
+    await make_run(demo, "r1", {"report.md": "one"})
+    runs = demo.project_root("demo") / "agents/extractor/runs"
+    (runs / "r2").mkdir()
+    (runs / "r2" / "report.md").write_text("two", encoding="utf-8")
+    demo._drop_runs("demo")  # as the watcher's report of the new folder does
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r1"]
+    assert "r2" in demo._runs[("demo", "extractor")]
+    state = json.loads((runs / "r1" / "run.json").read_text(encoding="utf-8"))
+    state.update(run_id="r2", created_at="2099-01-01T00:00:00Z")
+    (runs / "r2" / "run.json").write_text(json.dumps(state), encoding="utf-8")
+    assert [r.run_id for r in demo.list_runs("demo", "extractor")] == ["r2", "r1"]
+    assert outputs(demo)["report.md"].resolved_path == "agents/extractor/runs/r2/report.md"
+
+
+async def test_one_project_read_stats_each_run_json_once(demo, agent, monkeypatch):
+    """The index is refreshed once per agent per `get_project` and handed
+    to every Output and the tray — not once per Output (a stat per run each
+    time, slow on a Windows bind mount)."""
+    import wocai.store.store as store_module
+
+    await demo.apply(
+        UpdateAgentSettings(
+            project="demo",
+            agent="extractor",
+            outputs=[{"name": f"out{i}.md", "description": "d"} for i in range(5)],
+        ),
+        USER,
+    )
+    for run_id in ("r1", "r2", "r3"):
+        await make_run(demo, run_id, {"out0.md": "x"})
+    demo.get_project("demo")  # builds the index
+    stamped: list[Path] = []
+    real = store_module._stamp
+
+    def counting(path):
+        stamped.append(path)
+        return real(path)
+
+    monkeypatch.setattr(store_module, "_stamp", counting)
+    view = demo.get_project("demo")
+    assert sum(n.type == "output" for n in view.canvas.nodes) == 5
+    assert len(stamped) == 3
 
 
 async def test_the_run_index_is_a_cache_a_fresh_store_reads_the_same_view(demo, agent):

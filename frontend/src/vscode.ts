@@ -60,10 +60,18 @@ export function hostPathProblem(value: string): string | null {
  * built once Save has round-tripped the host path through the server. A
  * throwaway anchor's own `.click()` keeps this identical to every other
  * "Open in VS Code" button instead of inventing a second way to leave the
- * page (`window.location`, a popup) with its own edge cases.
+ * page (`window.location`, a popup) with its own edge cases. The anchor is
+ * put in the document for the click and taken out after it: a browser may
+ * refuse to follow a click on an anchor that is in no document at all.
  */
 export function openVscodeLink(url: string): void {
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.click()
+  anchor.hidden = true
+  document.body.append(anchor)
+  try {
+    anchor.click()
+  } finally {
+    anchor.remove()
+  }
 }

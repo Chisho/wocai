@@ -14,8 +14,14 @@ from wocai.store.runstate import ScriptLimits, run_dir
 from wocai.store.store import ProjectStore
 
 # A read that fills the context window becomes a provider 400 the agent cannot
-# recover from, so the context window is a rail like the token budget is.
-READ_CAP_CHARS = 60_000
+# recover from, and a large read stays in every later prompt of the stage: one
+# 67 KB index made each later call cost about 24 000 tokens (BUG-033). So a
+# read returns at most this much, and the rest is read by line with
+# offset/limit or processed by a script.
+READ_CAP_CHARS = 20_000
+# The largest file read_file opens at all: the whole file is read and decoded
+# before a window of it is cut (security M-1). Larger is a job for a script.
+READ_MAX_BYTES = 50_000_000
 SCRIPT_OUTPUT_IN_RESULT = 8_000
 
 
@@ -41,19 +47,158 @@ class Toolset(Protocol):
     async def dispatch(self, call: ToolCall) -> ToolResult: ...
 
 
+LINE_OFFSET = {
+    "type": "integer",
+    "minimum": 1,
+    "description": "The first line to return, counting from 1. Default 1.",
+}
+LINE_LIMIT = {
+    "type": "integer",
+    "minimum": 1,
+    "description": "The most lines to return. Default: as many as fit in one read.",
+}
+
+
+def read_window(path: str, text: str, arguments: dict, *, tail: bool = False) -> str:
+    """What one read_file call returns (BUG-033): the lines asked for, at most
+    READ_CAP_CHARS characters, cut at a line boundary, and a note whenever
+    the result is not the whole file.
+
+    Shared by the agents' read_file and the Assistant's, so the two cannot
+    drift. `tail` is the Assistant's (right for run.log): the last lines that
+    fit. A bad `offset` or `limit` raises PathError, which both toolsets
+    return as a tool error.
+    """
+    offset = _line_number(arguments, "offset")
+    limit = _line_number(arguments, "limit")
+    if tail and (offset is not None or limit is not None):
+        raise _MissingArgument(
+            "invalid_name", "read_file takes 'tail' or 'offset'/'limit', not both."
+        )
+    # Lines end at "\n" only: str.splitlines also breaks on form feeds and
+    # Unicode separators, and its line numbers would not match an editor's.
+    # No per-line list anywhere (security M-1: a list of every line of a
+    # 20 MB file of short lines peaked near 700 MB, on every paging call).
+    # `str.count` and `str.find` run in C over the text; the Python loops
+    # below walk at most one window, READ_CAP_CHARS characters.
+    size = len(text)
+    total = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+    if offset is not None and offset > max(total, 1):
+        raise _MissingArgument(
+            "invalid_name", f"{path} has {total} lines, so offset {offset} is past its end."
+        )
+
+    line_cut = False
+    if tail:
+        # The first line start at or after size - READ_CAP_CHARS.
+        start = max(0, size - READ_CAP_CHARS)
+        if start > 0 and text[start - 1] != "\n":
+            newline = text.find("\n", start)
+            start = size if newline == -1 else newline + 1
+        if start >= size and total:
+            # The last line alone is over the cap: its end, marked.
+            body = text[-READ_CAP_CHARS:]
+            first = last = total
+            line_cut = True
+        else:
+            body = text[start:]
+            first, last = text.count("\n", 0, start) + 1, total
+    else:
+        first = offset or 1
+        stop = total if limit is None else min(total, first - 1 + limit)
+        begin = _line_start(text, first)
+        end = begin
+        last = first - 1
+        bound = min(size, begin + READ_CAP_CHARS)
+        while last < stop:
+            newline = text.find("\n", end, bound)
+            if newline != -1:
+                end = newline + 1
+            elif size <= bound and end < size:
+                end = size  # the last line, unterminated, fits
+            else:
+                break  # the next line does not fit in this read
+            last += 1
+        if last == first - 1 and last < stop:
+            # The first line alone is over the cap: its start, marked.
+            last = first
+            body = text[begin : begin + READ_CAP_CHARS]
+            line_cut = True
+        else:
+            body = text[begin:end]
+
+    if first <= 1 and last >= total and not line_cut:
+        return body
+    gap = "\n" if body.endswith("\n") else "\n\n"  # one blank line before the note
+    return f"{body}{gap}{_window_note(path, len(text), total, first, last, line_cut, tail)}"
+
+
+def _line_start(text: str, line: int) -> int:
+    """The index where 1-based `line` starts: just after the (line - 1)th
+    "\\n". A binary search on `str.count`, so finding line 2 000 000 is some
+    25 scans in C rather than two million steps in Python."""
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high) // 2
+        if text.count("\n", 0, middle) >= line - 1:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
+def _window_note(
+    path: str, chars: int, total: int, first: int, last: int, line_cut: bool, tail: bool
+) -> str:
+    """Says what the read left out and the exact call that reads on."""
+    shown = f"lines {first}-{last}" if last > first else f"line {first}"
+    parts = [f"[cut: {path} is {chars} characters in {total} lines; this shows {shown}."]
+    if line_cut:
+        parts.append(
+            f"Line {last} alone is over {READ_CAP_CHARS} characters, so only its "
+            f"{'end' if tail else 'start'} is shown; read it whole with a script."
+        )
+    if tail and first > 1:
+        parts.append(f"For earlier lines, call read_file with offset=1 and limit={first - 1}.")
+    if not tail and last < total:
+        parts.append(f"For the rest, call read_file with offset={last + 1}.")
+    parts.append("To work on the whole file at once, use a script.]")
+    return " ".join(parts)
+
+
+def _line_number(arguments: dict, field: str) -> int | None:
+    value = arguments.get(field)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _MissingArgument(
+            "invalid_name",
+            f"read_file's '{field}' must be a line number: a whole number, 1 or more.",
+        )
+    return value
+
+
 TOOL_SPECS: list[ToolSpec] = [
     ToolSpec(
         name="read_file",
         description=(
             "Read a text file. Paths are project-relative. You can read your "
             "workspace, this run's folder, the files wired into this run, the "
-            "outputs of upstream runs, and your own workflow's rules. Large "
-            "files come back truncated; binary files do not come back at all — "
-            "process those with a script."
+            "outputs of upstream runs, and your own workflow's rules. One read "
+            f"returns at most {READ_CAP_CHARS} characters: a longer file comes "
+            "back cut at a line, with a note that gives its size and the offset "
+            "to read on from. 'offset' and 'limit' read a part, by line. What "
+            "you read stays in every later prompt of this stage, so read what "
+            "you need and process a large file with a script. Binary files do "
+            "not come back at all — process those with a script."
         ),
         parameters={
             "type": "object",
-            "properties": {"path": {"type": "string"}},
+            "properties": {
+                "path": {"type": "string"},
+                "offset": LINE_OFFSET,
+                "limit": LINE_LIMIT,
+            },
             "required": ["path"],
         },
     ),
@@ -216,7 +361,7 @@ class AgentToolset:
     async def _tool_read_file(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "read_file")
         self._scope.resolve_read(path)
-        content = self._store.read_file(self._project, path)
+        content = self._store.read_file(self._project, path, max_bytes=READ_MAX_BYTES)
         if content.binary or content.text is None:
             return ToolResult(
                 content=(
@@ -225,16 +370,7 @@ class AgentToolset:
                     "openpyxl are installed."
                 )
             )
-        if len(content.text) > READ_CAP_CHARS:
-            return ToolResult(
-                content=(
-                    content.text[:READ_CAP_CHARS]
-                    + f"\n\n[truncated: {path} is {len(content.text)} characters, "
-                    f"showing the first {READ_CAP_CHARS}. Use a script to process "
-                    "the whole file.]"
-                )
-            )
-        return ToolResult(content=content.text)
+        return ToolResult(content=read_window(path, content.text, arguments))
 
     async def _tool_write_file(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "write_file")

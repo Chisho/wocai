@@ -14,6 +14,7 @@ const node = (id: string, x = 0, y = 0): NodeView => ({
   description: null,
   pin: null,
   resolved_path: null,
+  template_error: null,
 })
 
 const view = (nodes: NodeView[]): ProjectView => ({

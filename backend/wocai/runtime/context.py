@@ -5,6 +5,7 @@ import posixpath
 from pydantic import BaseModel
 
 from wocai.models.types import Message
+from wocai.store.runstate import EndedBy
 
 
 class Deliverable(BaseModel):
@@ -29,8 +30,33 @@ class Manifest(BaseModel):
     upstream: tuple[str, ...] = ()
     prior_outputs: tuple[str, ...] = ()
     run_files: tuple[str, ...] = ()
+    run_files_cut: bool = False
+    """True when `run_files` stopped at the listing cap: the section says so
+    rather than passing a partial list off as the whole folder."""
     workspace_files: tuple[str, ...] = ()
     stage_scripts: tuple[str, ...] = ()
+
+
+class PreviousAttempt(BaseModel):
+    """How the attempt before this one ended: what a resumed stage is told
+    (BUG-033). Without it each attempt started from an empty context, did
+    not trust the files the last one left, and did the work again."""
+
+    attempt: int
+    ended_by: EndedBy | None
+    """None when the backend stopped mid-attempt: nothing ended it."""
+    reason: str | None
+
+
+_ENDED = {
+    "finish_stage": "the agent called finish_stage",
+    "fail_stage": "the agent called fail_stage",
+    "budget": "the stage's token budget ran out",
+    "iterations": "the stage's iteration limit was reached",
+    "model_error": "a model call failed",
+    "internal_error": "Wocai hit an internal error",
+    "cancelled": "the run was cancelled",
+}
 
 
 WORKING_AGREEMENT = """\
@@ -53,6 +79,9 @@ How this works:
 - Failed attempts stay on disk on purpose. Do not clean them up.
 - If something you need does not exist, do not invent it. Say what is missing
   and which earlier stage or agent would produce it.
+- Call finish_stage as soon as everything under the rules' "Done when" is
+  true. A check that passed is not run again, and work whose result is
+  already on disk is not done again.
 - When the stage is done, call finish_stage with the files you produced and an
   honest account of what you did — including what went wrong on the way. That
   account becomes this stage's section of the run report, which a human reads.
@@ -72,6 +101,33 @@ def _section(title: str, paths: tuple[str, ...], run_folder: str) -> str:
         f"  {path}   (from a script: {posixpath.relpath(path, run_folder)})" for path in paths
     )
     return f"{title}:\n{listed}"
+
+
+def _run_files(paths: tuple[str, ...], cut: bool, run_folder: str) -> str:
+    listed = _section("Already in this run's folder", paths, run_folder)
+    if not cut:
+        return listed
+    return (
+        f"{listed}\n  (the list stops here; there is more in the folder, "
+        "and list_files shows it)"
+    )
+
+
+def _resume(previous: PreviousAttempt, run_folder: str) -> str:
+    """The facts a resumed stage starts from, and what to do with them."""
+    how = _ENDED[previous.ended_by] if previous.ended_by else "the backend stopped during it"
+    return (
+        f"This is attempt {previous.attempt + 1} at this stage. Attempt "
+        f"{previous.attempt} ended because {how} "
+        f"(ended_by: {previous.ended_by or 'none, interrupted'}). Its message: "
+        f"{previous.reason or 'none was recorded'}\n"
+        "Every file the earlier attempts wrote is still on disk: the run folder "
+        "list above and your workspace show them, and this stage's sections in "
+        f"{run_folder}/run-report.md say what each attempt did. Check what already "
+        "exists before you do any work again. Keep a result that is there and "
+        "correct, and continue from where the last attempt stopped. If the "
+        "rules' \"Done when\" is already met, confirm it once and call finish_stage."
+    )
 
 
 def _deliverables(deliverables: tuple[Deliverable, ...], run_folder: str) -> str:
@@ -101,8 +157,7 @@ def build_stage_context(
     position: tuple[int, int],
     run_folder: str,
     manifest: Manifest,
-    attempt: int = 1,
-    previous_reason: str | None = None,
+    previous: PreviousAttempt | None = None,
 ) -> list[Message]:
     """The conversation a stage starts from.
 
@@ -110,18 +165,12 @@ def build_stage_context(
     instructions rather than data to be processed. Everything else is a path
     the agent chooses to read — that is what keeps a large input from ending
     the stage before its first tool call.
+
+    `previous` is set on a resumed stage (attempt 2 and later): the resume
+    facts come last, after the working agreement, as the thing to act on
+    first (CR-002 delta E, BUG-033).
     """
     index, total = position
-    retry = ""
-    if attempt > 1:
-        # Cheap, and the alternative is an agent repeating the approach that
-        # already failed (CR-002 delta E).
-        retry = (
-            f"\n\nThis is attempt {attempt} at this stage. The previous attempt "
-            f"ended because: {previous_reason or 'no reason was recorded'}. "
-            "The files it produced are still in the run folder — look at them "
-            "before you start again.\n"
-        )
 
     system = "\n\n".join(
         [
@@ -141,7 +190,7 @@ def build_stage_context(
                         manifest.prior_outputs,
                         run_folder,
                     ),
-                    _section("Already in this run's folder", manifest.run_files, run_folder),
+                    _run_files(manifest.run_files, manifest.run_files_cut, run_folder),
                     _section("In your workspace", manifest.workspace_files, run_folder),
                     _section(
                         "Scripts attached to this stage", manifest.stage_scripts, run_folder
@@ -149,7 +198,8 @@ def build_stage_context(
                 ]
             ),
             _deliverables(manifest.deliverables, run_folder),
-            WORKING_AGREEMENT.format(run_folder=run_folder) + retry,
+            WORKING_AGREEMENT.format(run_folder=run_folder),
+            *([_resume(previous, run_folder)] if previous is not None else []),
         ]
     )
     return [

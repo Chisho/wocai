@@ -82,10 +82,47 @@ def test_an_empty_key_file_is_an_error_not_an_empty_key(config, tmp_path):
         config.resolve_key(config.entry("glm"))
 
 
-@pytest.mark.parametrize("bad", ["ftp://x/y", "not-a-url", "file:///etc"])
+@pytest.mark.parametrize("bad", ["ftp://x/y", "not-a-url", "file:///etc", "https://"])
 def test_a_base_url_must_be_http(config, bad):
-    with pytest.raises(PathError):
+    with pytest.raises(PathError) as exc:
         config.save_model(entry(base_url=bad))
+    assert exc.value.code == "invalid_base_url"
+
+
+@pytest.mark.parametrize(
+    ("bad", "names"),
+    [
+        ("https://api.example.com/v1?key=sk-secret", "query string"),
+        ("https://api.example.com/v1?", "query string"),
+        ("https://api.example.com/v1#sk-secret", "fragment"),
+        ("https://user:sk-secret@api.example.com/v1", "user name or password"),
+        ("https://sk-secret@api.example.com/v1", "user name or password"),
+    ],
+)
+def test_a_base_url_may_not_carry_a_query_fragment_or_user_info(config, bad, names):
+    # BUG-025: the URL is displayed verbatim, so a key hidden in it would be too.
+    with pytest.raises(PathError) as exc:
+        config.save_model(entry(base_url=bad))
+    assert exc.value.code == "invalid_base_url"
+    assert names in exc.value.message and "sk-secret" not in exc.value.message
+    assert config.list_models() == []
+
+
+@pytest.mark.parametrize(
+    "bad", ["http://[::1", "http://[sk-secret/v1", "http://host:sk-secret/v1", "http://host:99999/v1"]
+)
+def test_a_malformed_base_url_is_a_clear_refusal_not_a_crash(config, bad):
+    """urlsplit and its hostname/port raise ValueError on a malformed netloc
+    (security L-1): refused as invalid_base_url, the URL not echoed."""
+    with pytest.raises(PathError) as exc:
+        config.save_model(entry(base_url=bad))
+    assert exc.value.code == "invalid_base_url"
+    assert "sk-secret" not in exc.value.message and "[" not in exc.value.message
+
+
+def test_a_base_url_with_a_port_and_path_is_accepted(config):
+    config.save_model(entry(base_url="http://localhost:11434/api/coding/paas/v4"))
+    assert config.view("glm").base_url == "http://localhost:11434/api/coding/paas/v4"
 
 
 def test_saving_the_same_label_replaces_rather_than_duplicates(config):

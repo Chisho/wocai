@@ -8,7 +8,8 @@ import {
   type KeyboardEvent,
 } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { AttachmentChip } from './AttachmentChip'
@@ -19,11 +20,6 @@ import { ATTACHMENTS_CAP, attachmentCapMessage, newlyImportedPaths, uploadCapMes
 const MAX_TEXTAREA_PX = 200
 
 const UNPLACED_DRAG_TYPE = 'application/wocai-unplaced'
-
-function errorMessage(failure: unknown): string {
-  if (failure instanceof ApiError && failure.detail) return `${failure.message} — ${failure.detail}`
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /**
  * One folder's own listing, keyed by `dir` at the call site so switching

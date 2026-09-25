@@ -14,6 +14,7 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   description: null,
   pin: null,
   resolved_path: null,
+  template_error: null,
   ...overrides,
 })
 

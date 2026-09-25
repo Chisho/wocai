@@ -131,10 +131,10 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   // 2. Drag an agent out of the palette panel and onto empty canvas, right of
   // the input — a real drag through the dockview shell (`dragPaletteItemToCanvas`):
   // `dragstart` on the palette's own `<li>`, `dragenter`/`dragover`/`drop` on
-  // the React Flow pane inside the (separate) canvas panel. React Flow fits
-  // the view to the first node at its maximum zoom, so zoom out first: at
-  // zoom 2 the agent's compound card would not fit beside it once its stage
-  // row and output row are added below.
+  // the React Flow pane inside the (separate) canvas panel. The canvas opens
+  // on the first node at 100 % (`canvas/fitOnOpen.ts`), so zoom out first:
+  // at that zoom the agent's compound card would not fit beside it once its
+  // stage row and output row are added below.
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'zoom out' }).click()
   const inputBox = await settledBox(page, '[data-node-type=input]')
   await dragPaletteItemToCanvas(page, 'palette-agent', { x: inputBox.x + inputBox.width + 120, y: inputBox.y })

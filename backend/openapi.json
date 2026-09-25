@@ -1152,6 +1152,17 @@
             "title": "Status",
             "type": "string"
           },
+          "template_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Error"
+          },
           "type": {
             "enum": [
               "input",
@@ -1595,6 +1606,14 @@
       },
       "StageState": {
         "properties": {
+          "attempt_iterations": {
+            "default": 0,
+            "title": "Attempt Iterations",
+            "type": "integer"
+          },
+          "attempt_usage": {
+            "$ref": "#/components/schemas/Usage"
+          },
           "attempts": {
             "default": 0,
             "title": "Attempts",

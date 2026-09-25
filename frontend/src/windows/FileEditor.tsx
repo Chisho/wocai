@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import CodeMirror from '@uiw/react-codemirror'
 import { markdown } from '@codemirror/lang-markdown'
 import { python } from '@codemirror/lang-python'
@@ -36,8 +36,20 @@ export function FileEditor({
   const [draft, setDraft] = useState(initial)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
+  // A new `initial` (or path) replaces the draft — adjusted during render,
+  // not in an effect; the effect below only tells the owning window.
+  const [source, setSource] = useState({ path, initial })
+  if (source.path !== path || source.initial !== initial) {
+    setSource({ path, initial })
     setDraft(initial)
+  }
+
+  // A layout effect, not a passive one: it runs in the same commit that
+  // shows the new text. A passive effect could still be pending when the
+  // first keystroke arrives — React flushes it before handling that event —
+  // and would then mark the window clean right after the keystroke marked it
+  // dirty (the Phase 7 flaky test in `FileWindow.test.tsx`).
+  useLayoutEffect(() => {
     onDraftChange?.(initial, false)
     // `onDraftChange` is expected to be stable (the owning window memoizes
     // it) — listed so a path/initial change is never missed, not because its
@@ -72,12 +84,13 @@ export function FileEditor({
         }
       }}
     >
+      {/* The path is the window's own title; this bar holds only the
+          draft's state and Save. */}
       <div className="editor-bar">
-        <code>{path}</code>
-        {!readOnly && dirty && (
-          <span className="dirty" title="Unsaved changes">
-            ●
-          </span>
+        {readOnly ? (
+          <span className="editor-state">Read-only: a run wrote this file</span>
+        ) : (
+          <span className="editor-state dirty">{dirty && '● Unsaved changes'}</span>
         )}
         {!readOnly && (
           <button className="primary" onClick={save} disabled={!dirty || saving}>

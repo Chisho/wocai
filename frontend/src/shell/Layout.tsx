@@ -20,6 +20,7 @@ import { Inspector } from '../inspector/Inspector'
 import { RunMonitor } from '../runs/RunMonitor'
 import {
   CANVAS_PANEL_ID,
+  canvasMinimumWidth,
   clearLayout,
   DEFAULT_PLACEMENTS,
   defaultRowWidths,
@@ -86,11 +87,19 @@ function addPlacement(
 }
 
 /**
- * The per-panel floors (TASK-059 fix round 1): set on whichever group holds
- * each panel now — after a restored layout as much as after the default one,
+ * The per-panel floors (TASK-059 fix round 1), the canvas's own included
+ * (Phase 7) — which depends on the shell's width, so this runs again on
+ * every resize of the shell and after a panel is reopened; true when the
+ * canvas's floor changed (dockview applies a new floor only at its next
+ * layout). Set on whichever group holds each panel now — after a restored layout as much as after the default one,
  * since a group's constraints are not part of what `toJSON` saves.
  */
-function applyConstraints(api: DockviewApi): void {
+function applyConstraints(api: DockviewApi, shellWidth = api.width): boolean {
+  const present = new Set(api.panels.map((panel) => panel.id))
+  const canvasGroup = api.getPanel(CANVAS_PANEL_ID)?.group
+  const floor = canvasMinimumWidth(shellWidth, present)
+  const floorChanged = canvasGroup !== undefined && canvasGroup.minimumWidth !== floor
+  canvasGroup?.api.setConstraints({ minimumWidth: floor })
   for (const placement of DEFAULT_PLACEMENTS) {
     if (placement.kind !== 'split') continue
     const panel = api.getPanel(placement.id)
@@ -100,6 +109,7 @@ function applyConstraints(api: DockviewApi): void {
       minimumHeight: placement.minimumHeight,
     })
   }
+  return floorChanged
 }
 
 /**
@@ -150,6 +160,26 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout(
   const apiRef = useRef<DockviewApi | null>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const disposables = useRef<DockviewIDisposable[]>([])
+  const shellRef = useRef<HTMLDivElement>(null)
+
+  // The canvas's floor depends on the shell's width (`canvasMinimumWidth`):
+  // set again whenever the shell is resized — a narrowed browser window must
+  // not leave a 480 px floor that pushes the Assistant off the edge.
+  useEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    const observer = new ResizeObserver((entries) => {
+      const api = apiRef.current
+      const box = entries[0]?.contentRect
+      if (!api || !box) return
+      // The observed size, not `api.width`: dockview may not have taken the
+      // new size yet. A changed floor is laid out at once, forced — dockview
+      // skips a layout to a size it already has.
+      if (applyConstraints(api, box.width)) api.layout(box.width, box.height, true)
+    })
+    observer.observe(shell)
+    return () => observer.disconnect()
+  }, [])
 
   const components = useMemo<Record<string, React.FunctionComponent<IDockviewPanelProps>>>(
     () => ({
@@ -176,6 +206,7 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout(
     if (!placement) return
     const present = new Set(api.panels.map((p) => p.id))
     addPlacement(api, placement, present, options?.inactive ?? false)
+    applyConstraints(api)
   }, [])
 
   useImperativeHandle(ref, () => ({ openPanel }), [openPanel])
@@ -254,7 +285,7 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout(
   )
 
   return (
-    <div className="shell">
+    <div className="shell" ref={shellRef}>
       <DockviewReact className="shell-dockview" components={components} tabComponents={TAB_COMPONENTS} theme={themeDark} onReady={onReady} />
     </div>
   )

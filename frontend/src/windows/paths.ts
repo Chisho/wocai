@@ -26,3 +26,11 @@ export function isImagePath(path: string): boolean {
   if (dot < 0) return false
   return IMAGE_EXTENSIONS.has(path.slice(dot + 1).toLowerCase())
 }
+
+/** A path's file name and the folder that holds it (no trailing slash; empty
+ *  at the project's root) — a window's title shows the name first and the
+ *  folder dimmed after it, so a long path never hides which file it is. */
+export function splitPath(path: string): { folder: string; name: string } {
+  const slash = path.lastIndexOf('/')
+  return slash < 0 ? { folder: '', name: path } : { folder: path.slice(0, slash), name: path.slice(slash + 1) }
+}

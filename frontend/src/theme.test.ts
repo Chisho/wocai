@@ -98,8 +98,9 @@ pairs.push({ fg: '--on-accent', bg: surface('--accent'), where: '--accent' })
 pairs.push({ fg: '--on-accent', bg: surface('--accent-hover'), where: '--accent-hover' })
 // Text on an accent-muted layer: the user's chat bubble and toggles (over
 // surface-1), a running stage row, the stage timeline's running row and the
-// editor's selection (over surface-2).
-for (const base of ['--surface-1', '--surface-2']) {
+// editor's selection (over surface-2), the View menu's hovered row (over
+// surface-3).
+for (const base of ['--surface-1', '--surface-2', '--surface-3']) {
   for (const fg of ['--ink-1', '--ink-2', '--ink-3', '--accent-text']) {
     pairs.push({ fg, bg: surface('--accent-muted', base), where: `--accent-muted over ${base}` })
   }

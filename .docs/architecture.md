@@ -6,7 +6,7 @@ records the architecture as it stands and is updated as code lands; where the
 implementation does not exist yet, that is stated explicitly rather than
 invented.
 
-**Status (2026-09-24):** Phase 1 (Skeleton) complete and exit-tested — see
+**Status (2026-09-25):** Phase 1 (Skeleton) complete and exit-tested — see
 [`.docs/plans/phase-1-exit-test.md`](plans/phase-1-exit-test.md). Phase 2
 (Runtime) complete and exit-tested, automated half on 2026-09-03 and live half
 against z.ai / `glm-5.3-flash` on 2026-09-14 — see
@@ -52,33 +52,45 @@ Assistant replies now persist and page (`TurnRecord.messages`, `GET
 …/turns?before=&limit=`) and turns carry attachments. The whole UI was
 restyled on one dark token system. v1 remains complete per SPEC §15; nothing
 in the object model, wiring or run semantics regressed — SPEC.md was amended
-the same day (CR-006). Backend suite: **872 passed, 1 skipped**
+the same day (CR-006).
+
+Phase 7 (Stabilization) complete and exit-tested 2026-09-25 — see
+[`.docs/plans/phase-7-stabilization.md`](plans/phase-7-stabilization.md)
+(spec deltas CR-008) and
+[`.docs/plans/phase-7-exit-test.md`](plans/phase-7-exit-test.md): every bug
+open at the end of Phase 6 closed (BUG-024 to BUG-027, BUG-030, BUG-031;
+BUG-005 accepted — the honest fix is the SPEC §16 sandbox), BUG-032 and
+BUG-033 found and fixed in the phase, plus an interface pass on file
+windows and readability. The backend installs from a
+hashed lockfile; a `base_url` carrying a key is refused; a formatting-only
+`canvas.json` edit no longer blocks its undo; a run in flight at shutdown is
+stopped with a `run.log` line and reads back `interrupted`; the run index
+sees a hand edit of `run.json`; an agent whose `agent.json` is broken says
+so (`NodeView.template_error`); a resumed stage is told how the last attempt
+ended and what is already in its run folder, and `read_file` returns a
+bounded, pageable window. Backend suite: **939 passed, 1 skipped**
 (`docker compose -f docker-compose.dev.yml run --rm backend pytest -q`; the
 skip is an 8.3-alias path test the container filesystem cannot produce).
-Frontend: **411 tests across 38 files** (`npm test`), `tsc -b --noEmit` is
-clean, `npm run lint` has 0 errors (7 pre-existing `react(set-state-in-effect)`
-warnings in `FileEditor.tsx`, `MemoryDrawer.tsx` ×2, `FileWindow.tsx` ×2,
-`TurnItem.tsx` and `AgentSettings.tsx`, left as found — the exit test's own
-diff touched only the e2e spec and its record); the browser test (`npm run
-e2e`) is now two Playwright
-scenarios — the compound-agent-node happy path ending in a docked output
-opened in a file window, and the Assistant's replies surviving a reload —
-against a second backend on a temporary root.
+Frontend: **495 tests across 44 files** (`npm test`), `npm run lint` clean
+(no warning); the browser test (`npm run e2e`) is two Playwright scenarios
+— the compound-agent-node happy path ending in a docked output opened in a
+file window, and the Assistant's replies surviving a reload — against a
+second backend on a temporary root.
 
-**Open, and said plainly:** seven Low bugs in [`.docs/todo.md`](todo.md) —
-BUG-005 (hard links, SPEC §16), BUG-024 (no backend lockfile), BUG-025 (a
-key a user embeds in `base_url` is displayed), BUG-026 (a formatting-only
-hand edit of `canvas.json`), BUG-027 (runs are cancelled, not drained, at
-shutdown), BUG-030 (a chain edge whose two ends are both gone is not drawn),
-BUG-031 (the run index does not see a hand edit of `run.json`). Scripts are
-not sandboxed (SPEC §11, §16). Phase 7 (Stabilization) is next; its scope is
-fixed by TASK-061, not yet written.
+**Open, and said plainly:** no open bug. Scripts are not sandboxed (SPEC
+§11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
+same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
+TASK-062 (vision attachments), TASK-063 (a light theme) and TASK-064
+(keyboard shortcuts and a command palette). Three checks stay manual
+for the user: the `vscode://` link after the host-path dialog's
+asynchronous save, a live smoke test against a real model, and the look
+of a running agent under a live run.
 
 ---
 
 ## Directory Layout
 
-### Repository (as of Phase 6)
+### Repository (as of Phase 7)
 
 `archive/` still holds its own subtree unchanged from before implementation
 (`CLAUDE.md`, `extractor/`, `docs/`, `work/`, `tools/` — read-only reference,
@@ -88,14 +100,15 @@ never modified).
 .
 ├── Wocai/
 │   └── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
-│                            #   2026-09-17, 2026-09-18, 2026-09-23)
+│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25)
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/, skills/)
 ├── .docs/                   # architecture, todo, todo_done, plans/
 │   └── plans/                 # one implementation plan per build phase + each phase's exit-test record
 ├── Dockerfile               # four stages: frontend-build (node), base, dev (bind-mounted source, --reload),
 │                            #   runtime (non-editable install of wocai + the script libs, the built UI at /app/static,
-│                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3)
+│                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3); dev and runtime both install
+│                            #   backend/requirements.lock with --require-hashes, then run pip check
 ├── docker-compose.yml       # PRODUCTION: the runtime image, 127.0.0.1:8700, ./projects + ./config mounted,
 │                            #   WOCAI_WATCH_FORCE_POLLING=1, init, no-new-privileges, cap_drop ALL
 ├── docker-compose.dev.yml   # backend service: bind-mounted source, uvicorn --reload, port 8700,
@@ -105,12 +118,14 @@ never modified).
 ├── projects/                # bind-mounted /data/projects — project folders live here
 ├── backend/
 │   ├── pyproject.toml       # + httpx, watchfiles; the `scripts` extra = pandas, openpyxl, Pillow, pypdf
+│   ├── requirements.lock    # pip-compile --generate-hashes: runtime deps, the `scripts` extra and setuptools
+│                            #   (never `dev`, never wocai itself); its header has the refresh command (BUG-024)
 │   ├── openapi.json         # generated by api/schema.py; frontend/src/api/generated.ts is generated from it
 │   ├── wocai/
 │   │   ├── __init__.py
 │   │   ├── settings.py      # env-driven roots, the watcher's polling switch, WOCAI_STATIC_ROOT, WOCAI_ALLOWED_HOSTS
 │   │   ├── main.py          # app factory, routers then the static mount, TrustedHost + Origin guards, error envelope,
-│   │   │                    #   event fan-out, the watcher's lifespan, the hub's close at shutdown
+│   │   │                    #   event fan-out, the watcher's lifespan, the hub's close and RunManager.stop at shutdown
 │   │   ├── hub.py           # WebSocket connection registry, per-project seq, broadcast
 │   │   ├── api/
 │   │   │   ├── __init__.py    # router, /health
@@ -141,13 +156,17 @@ never modified).
 │   │   │   ├── executor.py    # subprocess rails per call (ScriptLimits): cwd lock, timeout, memory cap, output cap,
 │   │   │   │                  #   env scrub, unconditional group kill (an orphaned helper is killed and reported)
 │   │   │   ├── scope.py       # AgentScope: resolve_read / resolve_write / resolve_script
-│   │   │   ├── tools.py       # the six tools + AgentToolset; the Toolset Protocol
+│   │   │   ├── tools.py       # the six tools + AgentToolset; the Toolset Protocol; read_window (read_file's
+│   │   │   │                  #   20 000-character window, offset/limit, 50 MB refusal — shared with the Assistant)
 │   │   │   ├── loop.py        # run_loop: the shared engine. Knows no store — emits to an observer
-│   │   │   ├── context.py     # Manifest + stage context assembly (paths, never inlined content)
-│   │   │   ├── report.py      # run-report.md sections and run.log lines — pure text
+│   │   │   ├── context.py     # Manifest + stage context assembly (paths, never inlined content); PreviousAttempt,
+│   │   │   │                  #   what a resumed stage is told
+│   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total) and run.log
+│   │   │   │                  #   lines — pure text
 │   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first
 │   │   │   └── runs.py        # RunManager: run folders, stage sequencing, the observer as the one spend accumulator,
-│   │   │                      #   rails resolved per stage and recorded, ended_by, resume (the route is the identity)
+│   │   │                      #   rails resolved per stage and recorded, ended_by, resume (the route is the identity),
+│   │   │                      #   stop() at shutdown (backend_stopping while it runs)
 │   │   ├── assistant/
 │   │   │   ├── tools.py       # AssistantToolset: 16 tools (canvas, authoring, remember/forget, runs), no run_script
 │   │   │   ├── prompt.py      # build_turn_context: identity, object model, house style, the two memories, snapshot
@@ -160,12 +179,15 @@ never modified).
 │   │       ├── canvas.py      # canvas.json v2 models (input|agent|stage|script nodes, data_in|chain|attach
 │   │       │                  #   edges; Node.path validated at read), atomic read/write, edge legality
 │   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position
-│   │       ├── scaffold.py    # project / agent / stage folder creation + stubs
-│   │       ├── config.py      # ConfigStore: the /data/config model registry, app settings (bounded rails),
-│   │       │                  #   the app-wide memory file, contains_secret; files written 0600
+│   │       ├── scaffold.py    # project / agent / stage folder creation + stubs (a stage's "Done when" names the
+│   │       │                  #   output template's files)
+│   │       ├── config.py      # ConfigStore: the /data/config model registry (a base_url with no query, fragment
+│   │       │                  #   or user-info), app settings (optional rails), the app-wide memory file,
+│   │       │                  #   contains_secret; files written 0600
 │   │       ├── runstate.py    # RunState / StageState (+ Budget, ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
-│   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step, transcript.md section formatting
+│   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step, transcript.md section formatting, parse_turn_line
+│   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
 │   │       ├── commands/      # Command types and their three handler tables; every handler writes through Tx
 │   │       │   ├── __init__.py    # re-exports every public name; importing it wires the tables
 │   │       │   ├── base.py        # Command/CommandResult, the three dispatch tables, Revert, shared helpers
@@ -180,12 +202,14 @@ never modified).
 │   │       ├── history.py     # FileOp/CanvasOp/HistoryEntry, BlobStore, LogFile, HistoryIndex (derive, prune), build_entry
 │   │       ├── tx.py          # Tx: the recording filesystem facade — captures before-content by construction
 │   │       ├── revert.py      # the Revert handler: dry run on a simulated view (store-owned op paths refused), conflicts,
-│   │       │                  #   canvas.json hand edits reverted through their canvas ops, apply in reverse
+│   │       │                  #   canvas.json hand edits reverted through their canvas ops, a formatting-only one
+│   │       │                  #   skipped (_formatting_only), apply in reverse
 │   │       ├── mirror.py      # Mirror: the watcher's last-known state (history/mirror.json), the recording surface
 │   │       ├── watcher.py     # ProjectWatcher: watchfiles → ReconcileDiskChange through apply; the startup scan
 │   │       └── store.py       # ProjectStore: apply() (+ the entry; a partial entry when a handler raises after writing),
 │   │                          #   the read model (derived Output nodes, resolved through the in-memory run
-│   │                          #   index), undo/redo/undo_turn/turn_range, per-project lock
+│   │                          #   index; template_error), read_file(max_bytes), walk_dir, list_turns_page,
+│   │                          #   undo/redo/undo_turn/turn_range, per-project lock
 │   └── tests/
 │       ├── fake_llm.py, mock_openai.py            # the two test doubles; no test spends a token
 │       ├── run_fixtures.py                        # a finished (or failed) run folder built through the store,
@@ -228,11 +252,14 @@ never modified).
     │   │                       #   an Assistant reply survives a page reload (read back through GET /assistant/turns)
     │   └── run.mjs             # npm run e2e: removes a lingering wocai-e2e container, runs Playwright
     └── src/
-        ├── main.tsx, App.tsx    # App.tsx mounts Layout plus WindowLayer and Toasts outside it; Settings is an
-        │                        #   overlay above them; leaving the project or the tab asks when a window is dirty
-        ├── app.css              # the :root design-token system (D13, TASK-059) — no colour literal elsewhere
+        ├── main.tsx, App.tsx    # App.tsx mounts Layout plus WindowLayer and Toasts outside it; Settings is a modal
+        │                        #   dialog above them (the shell and the window layer `inert` while it is open, focus
+        │                        #   returned to the opener — BUG-032); leaving the project or the tab asks when a
+        │                        #   window is dirty
+        ├── app.css              # the :root design-token system (D13, TASK-059) — no colour literal elsewhere; the
+        │                        #   type scale --text-xs…--text-xl (12 px floor, 14 px body)
         ├── theme.test.ts        # every text/surface token pair actually in use meets WCAG AA (alpha-blended)
-        ├── colorLiterals.test.ts  # fails on a hex/rgb/hsl literal anywhere in src/ outside :root
+        ├── colorLiterals.test.ts  # fails on a hex/rgb/hsl literal or a named CSS colour anywhere in src/ outside :root
         ├── runPath.ts           # parseRunPath: the one place a project-relative path is parsed into
         │                        #   (agent, run id, rest) inside a run folder (+ .test.ts)
         ├── api/
@@ -249,6 +276,8 @@ never modified).
         │   │                      #   HistoryConflict
         │   ├── client.ts       # REST calls; every path segment encoded (seg), every response typed by a generated
         │   │                   #   schema; every non-2xx becomes one typed ApiError (D13a) (+ client.test.ts)
+        │   ├── errorMessage.ts # errorMessage: an ApiError's message plus its detail, for a toast or an inline
+        │   │                   #   message — the one place a failure becomes text (+ .test.ts)
         │   └── ws.ts           # WebSocket client, backoff reconnect, resync trigger (+ ws.test.ts)
         ├── vscode.ts           # vscodeFileUrl: the one place a host path becomes a vscode://file/ link (+ .test.ts)
         ├── vscode/
@@ -266,8 +295,11 @@ never modified).
         │   ├── assistantStore.ts  # Zustand: the live turn + finished (paged, persisted-message) turns, fed by
         │   │                      #   assistant.changed (+ .test.ts)
         │   ├── historyStore.ts    # Zustand: entries newest first, undo/redo heads, fed by history.changed (+ .test.ts)
-        │   ├── windowStore.ts     # Zustand: open file windows — position, size, z-order, minimized, dirty
-        │   │                      #   (hasDirtyWindow), one window per path (+ .test.ts)
+        │   ├── windowStore.ts     # Zustand: open file windows — position, size, z-order, minimized, maximized
+        │   │                      #   (restoreTo), dirty (hasDirtyWindow), one window per path; a new window
+        │   │                      #   cascades on the first free slot inside the area it is given (+ .test.ts)
+        │   ├── hostPathDialogStore.ts  # which "Open in VS Code" button's host-path dialog is open — one at a
+        │   │                      #   time; a saving one is not walked away from
         │   └── toastStore.ts      # Zustand: the app's one error/confirmation channel (D13a/B3) (+ .test.ts)
         ├── projects/
         │   └── ProjectPicker.tsx   # list / create / rename / delete projects
@@ -278,20 +310,30 @@ never modified).
         ├── shell/
         │   ├── Layout.tsx          # the dockview shell (D7): palette left, canvas centre (locked, not closable),
         │   │                       #   inspector right, Assistant beside it, a bottom group (Runs, Unplaced
-        │   │                       #   files, History); persists to localStorage under `wocai.layout.v2`,
-        │   │                       #   falling back to the default on a corrupt, incompatible or canvas-less layout
+        │   │                       #   files, History); persists to localStorage under `wocai.layout.v3`,
+        │   │                       #   falling back to the default on a corrupt, incompatible or canvas-less layout;
+        │   │                       #   default widths palette 200 / inspector 300 / Assistant 360
         │   ├── layout.ts           # PanelId, panel labels/default positions, the persisted-layout shape and
-        │   │                       #   its guards (+ .test.ts)
-        │   ├── ViewMenu.tsx        # reopens a closed panel or focuses an open one; never lists the canvas
+        │   │                       #   its guards, canvasMinimumWidth (480 px when the shell has room beside the
+        │   │                       #   open side panels, dockview's group floor otherwise) (+ .test.ts)
+        │   ├── ViewMenu.tsx        # reopens a closed panel or focuses an open one; never lists the canvas; a
+        │   │                       #   WAI-ARIA menu button (arrows, Home/End, Escape back to the button) (+ .test.tsx)
         │   ├── loadState.ts        # LoadState<T>: loading / ready / failed for a "fetch once" pane (+ .test.ts)
+        │   ├── useLoad.ts          # the one "fetch once, render it" hook: the latest request wins, retry, set,
+        │   │                       #   a reloadOn key (+ .test.tsx)
         │   ├── LoadFailed.tsx      # the terminal "Couldn't load" state with Retry
         │   └── Toasts.tsx          # renders toastStore's queue
         ├── windows/
         │   ├── WindowLayer.tsx     # every open file window, portalled onto document.body — over the whole
         │   │                       #   shell (D8), not just the canvas panel
-        │   ├── FileWindow.tsx      # one window on react-rnd: drag by title bar, resize, focus-to-front, kept
-        │   │                       #   in the viewport, the stale-save guard, read-only under runs/, an image
-        │   │                       #   rendered through GET /raw (+ .test.tsx)
+        │   ├── FileWindow.tsx      # one window on react-rnd: drag by title bar, resize, focus-to-front (the top
+        │   │                       #   window marked), maximize/restore (button or double-click), Escape closes
+        │   │                       #   (a dirty one asks, focus on the confirm), kept in the viewport, the file
+        │   │                       #   name with its folder dimmed, the stale-save guard, read-only under runs/,
+        │   │                       #   an image rendered through GET /raw (+ .test.tsx)
+        │   ├── placement.ts        # where windows may sit, read from the live layout: they open over the canvas
+        │   │                       #   panel and maximize into the shell under the header
+        │   ├── useOpenWindow.ts    # every component's way to open a file window, at placement's open area
         │   ├── FileEditor.tsx      # the CodeMirror 6 pane inside a window (.md / .py) — moved out of the
         │   │                       #   inspector (D8)
         │   ├── DiffView.tsx        # a CodeMirror MergeView: disk vs. the unsaved draft, for "Show diff"
@@ -332,7 +374,10 @@ never modified).
         │   └── format.ts           # authorLabel, entryLabel (+ format.test.ts)
         ├── canvas/
         │   ├── Canvas.tsx          # React Flow surface, drop target, selection; renders windows/MinimizedFilesTray.tsx
-        │   │                       #   as a plain child, docked to this panel's own top-left corner
+        │   │                       #   as a plain child, docked to this panel's own top-left corner, and
+        │   │                       #   UndrawableEdges above the flow
+        │   ├── UndrawableEdges.tsx # BUG-030: a banner listing every edge with no end left to draw on, each
+        │   │                       #   with a Delete through the normal disconnect path (+ .test.tsx)
         │   ├── Palette.tsx         # the five canvas object types — Workflow renders inside its agent node,
         │   │                       #   never its own row (D1) — drag-to-create
         │   ├── UnplacedTray.tsx    # files on disk with no node — never a run's own declared file (D5); drag
@@ -346,17 +391,19 @@ never modified).
         │   ├── outputs.ts          # outputsOf / outputId / nameInRun / templateFromOutputNodes: docked Output
         │   │                       #   rows in template order, and the run-file match behind pinning (+ .test.ts)
         │   ├── unplaced.ts         # runFileEntry: an unplaced path inside a run folder → "promote to template" (+ .test.ts)
-        │   ├── fitOnOpen.ts        # fits the canvas to its nodes once per opened project, once dockview and
-        │   │                       #   React Flow have both settled (+ .test.ts)
+        │   ├── fitOnOpen.ts        # the opening viewport, once per opened project, once dockview and React Flow
+        │   │                       #   have both settled: the whole graph at zoom 0.8–1, or its top-left corner
+        │   │                       #   at 0.8 when it does not fit (+ .test.ts)
         │   └── nodes/
         │       ├── AgentNode.tsx     # the compound agent node (D1): header (name, model, run state, Open in
         │       │                     #   VS Code), ordered stage rows with their declared stage outputs, docked
-        │       │                     #   Output rows (+ .test.tsx)
+        │       │                     #   Output rows, or the template_error line (+ .test.tsx)
         │       ├── ObjectNode.tsx    # Input and Script rendering + missing/placeholder/running/failed styling
         │       └── MissingBadge.tsx
         └── inspector/
             ├── Inspector.tsx        # a summary: name, type, path, status, Open (file window), Open in VS
-            │                        #   Code, agent settings, OutputsEditor
+            │                        #   Code, agent settings, OutputsEditor — or, for an agent whose agent.json
+            │                        #   is broken, the template_error and an "Open agent.json" (+ .test.tsx)
             ├── AgentSettings.tsx    # model choice, budget overrides (one field per PATCH), Run button, this
             │                        #   agent's runs (timeline + links)
             ├── agentSettingsForm.ts # modelPatch / budgetsPatch: one partial PATCH body at a time, so an edit
@@ -399,7 +446,8 @@ projects/<project>/
         rules.md
     workspace/             # agent's free scratch space, persists across runs
     runs/<run-id>/         # run-id is YYYYMMDD-HHMMSS, so lexical order is chronological
-      run.json             # RunState: status, per-stage status/attempts/usage/outputs. App-managed
+      run.json             # RunState: status, per-stage status/attempts/usage/outputs, the latest
+                           #   attempt's attempt_iterations/attempt_usage. App-managed
       run-report.md        # one `## Stage <nn> — <date>` section per ATTEMPT, appended, never rewritten
       run.log              # the loop trail: iterations, tool calls, tool results
       <agent files>        # everything the agent wrote — including failed attempts, kept on purpose;
@@ -508,7 +556,14 @@ settings change uses), so it is an
 ordinary, undoable file edit rather than a special canvas op. A `chain` edge
 whose source id no longer exists in the template (the entry was renamed or
 removed) renders **broken** — shown with status `missing`, never repaired —
-until the user deletes it.
+until the user deletes it. An edge with no end left to draw on at all is
+listed in a banner over the canvas (`canvas/UndrawableEdges.tsx`, BUG-030),
+each with a Delete through the normal disconnect route. When an agent's
+`agent.json` is gone or does not parse or validate, the read model derives
+no Outputs for it and sets `NodeView.template_error` to the reason, rather
+than failing the whole project read or showing an empty template that says
+nothing; the agent node shows that line and the inspector shows it in place
+of the agent settings, with an "Open agent.json" button.
 
 ### Component map (SPEC.md §9)
 
@@ -525,8 +580,9 @@ One backend process, clear internal boundaries.
 | **Script executor** | subprocess runner: cwd-locked, timeout, memory cap, output capture | Python subprocess | built |
 
 Shipped in both images for agent scripts: Python 3.12, pandas, openpyxl,
-Pillow, pypdf (the `scripts` extra in `backend/pyproject.toml`, installed in
-the `dev` and the `runtime` stage alike).
+Pillow, pypdf (the `scripts` extra in `backend/pyproject.toml`, pinned and
+hashed in `backend/requirements.lock`, installed in the `dev` and the
+`runtime` stage alike).
 
 ### Data flow
 
@@ -631,17 +687,52 @@ records `ended_by` (`finish_stage`, `fail_stage`, `budget`, `iterations`,
 hard-stop sentence is chosen by, never by parsing `reason`. A running
 stage of an interrupted run reads `interrupted`, derived like the run;
 resume appends an `(INTERRUPTED)` section for the attempt the stop ended
-and a `[resume]` log line (BUG-010).
+and a `[resume]` log line (BUG-010). Each stage also keeps its latest
+attempt's own figures, `attempt_iterations` and `attempt_usage`, beside the
+stage totals, reset when an attempt starts; a report section's closing line
+gives both, labelled — `this attempt: …; stage total: …` — so a reader
+adding up a resumed stage's sections never counts an earlier attempt twice
+(BUG-033).
+
+**Stopping.** At shutdown `main.py`'s lifespan calls `RunManager.stop`
+(BUG-027): every live run's inner task is cancelled and the manager waits at
+most 5 s in total, sharing that bound with the watcher's own wait. Each
+run's supervisor appends a `[stop]` line to `run.log` and reconciles the
+workspace as a run's end always does; `run.json` is not rewritten, so the
+run reads back `interrupted` and resumes like any other. From the moment
+`stop` begins, `start` and `resume` refuse with `backend_stopping` (503) —
+an Assistant turn still in flight could otherwise start a run nothing would
+cancel.
 
 Per-stage loop context (`runtime/context.py`): `soul.md`, the stage's
 `rules.md`, a `Manifest` of input, upstream, prior-stage, run, workspace and
 stage-script files (**paths, not inlined content**), the agent's declared
 **deliverables** (name + description, read from the output template — Phase
 6, so the agent is told what it must produce, not left to infer it from the
-template alone), a working agreement, and the tool descriptions.
+template alone), a working agreement, and the tool descriptions. The
+`Manifest`'s run files come from `ProjectStore.walk_dir`: breadth first, at
+most 50 (`RUN_FILES_CAP`), a folder reached through a symlink named but
+never entered, and the section says so when the list was cut. The working
+agreement tells every stage to call `finish_stage` as soon as the rules'
+"Done when" is met. A resumed stage (attempt 2 and later) gets a
+`PreviousAttempt` — its number, `ended_by` (none when the backend stopped
+during it) and its message — rendered last, after the working agreement:
+the attempt number, how the last one ended, and the instruction to check
+what the run folder and workspace already hold before doing any work again
+(BUG-033; each attempt used to start blind and redo finished work). The
+`rules.md` stub `scaffold.py` writes names the output template's files in
+its "Done when", so the rules and the template start out naming the same
+files.
 
 Tools (`runtime/tools.py`), deliberately small: `read_file`, `write_file`,
-`list_files`, `run_script`, `finish_stage`, `fail_stage`. `runtime/scope.py`
+`list_files`, `run_script`, `finish_stage`, `fail_stage`. `read_file`
+returns a window, not the file (`read_window`, CR-008): at most 20 000
+characters (`READ_CAP_CHARS`) cut at a line boundary, `offset`/`limit` to
+page by line, and a note when cut that gives the file's size and the
+offset to read on from; a file over 50 MB (`READ_MAX_BYTES`) is refused as
+`file_too_large` before a byte of it is read (`ProjectStore.read_file`'s
+`max_bytes`). The Assistant's `read_file` shares the same window and adds
+`tail`, the last lines that fit (right for `run.log`). `runtime/scope.py`
 gates them with three verbs, not one — read (workspace, run folder, own
 workflow, and the exact wired inputs and upstream outputs), write (workspace
 and run folder, minus `RUNTIME_OWNED`), and execute, which is narrower than
@@ -673,10 +764,14 @@ Deleting the pinned run clears the pin, a template edit recorded in the same
 history entry as the `DeleteRun`. An in-memory **run index** (D3a,
 `ProjectStore`, per project and agent, built lazily from `run.json` files)
 serves this resolution and the run read model without a disk read per
-Output; it is dropped for an agent when the watcher reports a change under
-that agent's `runs/` and is a cache of files, never a source of truth —
-though it does not yet see a `run.json` edited **in place** by hand, since
-the watcher does not report modifications there (BUG-031, Low, Phase 7).
+Output. It is a cache of files, never a source of truth: each entry keeps
+a `(mtime_ns, size)` stamp of its `run.json`, and the index is refreshed
+once per agent per project read (`get_project`), re-reading every entry
+whose stamp changed — so a `run.json` edited in place by hand, one that
+vanishes, or one that comes back is seen (BUG-031). `apply` keeps it in
+step with the app's own writes (`WriteRunState` and `DeleteRun` in place;
+any other write under an agent's folder or `runs/` drops that agent's index
+to be rebuilt).
 
 **Self-recovery:** a script crash is a *tool result*, not a run failure. The
 traceback returns into the loop and the agent reacts freely — read the error,
@@ -733,7 +828,9 @@ Phase 4's transaction key. `assistant/prompt.py`'s `build_turn_context`
 builds the system message (identity, five object types as canvas nodes plus
 the Workflow rendered inside its agent, the house style inherited from
 Req_Extractor, the three edge types, the output template and how to declare
-one, stage outputs, the unplaced-files tray, the working agreement, the two
+one — keeping each stage's "Done when" naming exactly the template's file
+names, and leaving an agent's budgets unset unless the user asks — stage
+outputs, the unplaced-files tray, the working agreement, the two
 memory files, configured models, the project snapshot from `get_canvas`,
 attachment names) plus up to the last 20 prior turns as plain text and the
 new user message.
@@ -759,7 +856,12 @@ in `transcript.md`. `RecordAssistantTurn` and `AppendAssistantLog` in
 
 `api/assistant.py` exposes `GET /projects/{id}/assistant/turns` (paged:
 `before`/`limit`, default and max 50, newest page first, oldest first within
-it, plus `has_more` — TASK-050), `POST` on the same path (body gains
+it, plus `has_more` — TASK-050; `ProjectStore.list_turns_page` reads
+`transcript.jsonl` backwards in blocks and stops once the page is known,
+so opening the chat does not parse the whole transcript; lines are split on
+LF only, since a record's JSON may hold an unescaped U+2028, and a line that
+is not UTF-8 or does not parse is skipped — `transcript.parse_turn_line`),
+`POST` on the same path (body gains
 `attachments: string[]`, project-relative paths validated inside the
 project and already existing, capped at `ATTACHMENTS_CAP` = 20 — TASK-053),
 and `POST …/turns/{turn_id}/cancel`. An attachment is named in the turn's
@@ -823,7 +925,14 @@ collects `Conflict`s: a file whose bytes are not what the entry left
 on disk the history has not recorded yet"), a folder that still holds
 files, a node whose path moved on, an endpoint that is gone. A missing blob
 is not a conflict but `history_unavailable`. With `force`, the conflicting
-targets are skipped and recorded in the new entry's `skipped`. Undoing an
+targets are skipped and recorded in the new entry's `skipped`. A
+`canvas.json` write with no canvas ops whose earlier graph equals the graph
+the revert sees — a hand edit that changed only whitespace, key order or
+the order of the node and edge arrays — is skipped with a note in
+`skipped` rather than compared by bytes (`_formatting_only`, BUG-026); a
+graph changed outside the log still differs and fails closed. The dry run
+applies a whole-file restore to its simulated graph as the apply pass
+will, so both passes agree. Undoing an
 agent's creation while its `runs/` holds runs is refused; `DeleteRun` is the
 escape hatch.
 
@@ -892,7 +1001,11 @@ a file beside `models.json` (SPEC §8, amended 2026-09-03; it means a key
 already on disk is never copied into a second place). The frontend only ever
 sees `ModelView`, which carries `key_set` and `key_file` — no key, and
 deliberately no last-4 hint either, since a value the UI never receives is a
-value the UI can never leak.
+value the UI can never leak. Because `ModelView` shows `base_url` verbatim,
+`_validate_base_url` refuses one with a query, a fragment or user-info (the
+places a provider's `?key=` or a `user:token@` would sit), a scheme other
+than http/https, no host, or one `urlsplit` cannot parse —
+`invalid_base_url`, whose message never echoes the URL (BUG-025).
 
 `ConfigStore` is **deliberately not routed through `ProjectStore.apply`**, and
 that is a design constraint rather than an omission: `apply` writes inside a
@@ -959,6 +1072,13 @@ One more: `write_conflict` (409) — a `PUT /file` carried `base_sha` and the
 file's current hash does not match it (D8a's stale-save guard); nothing is
 written and no history entry is made.
 
+Phase 7 added two: `invalid_base_url` (400) — a model entry's `base_url`
+carries a query, a fragment or user-info, or is not an http(s) URL with a
+host (BUG-025) — and `backend_stopping` (503) — a run was started or
+resumed after `RunManager.stop` began (BUG-027). `file_too_large` (413),
+which `GET /raw` raises past its bound, is now also the code with which
+both `read_file` tools refuse a file over 50 MB.
+
 `main.py` also translates a small set of `OSError` errnos onto the existing
 codes, because a project folder is a bind mount a human is invited to edit.
 Anything else — EACCES, EIO, ENOSPC — is left to surface as a 500: that
@@ -1016,8 +1136,10 @@ These are the load-bearing rules. Full statements live in
    (CR-005 delta 1).
 4. **Path confinement.** Every path resolved and validated inside the owning
    project, and inside the agent's scope for agent tools — resolved-path
-   containment, not string matching. Fail closed. Known limit: BUG-005, a hard
-   link created inside a workspace resolves to a path that really is inside it.
+   containment, not string matching. Fail closed. Known limit, accepted
+   (BUG-005): a hard link a script creates inside a workspace resolves to a
+   path that really is inside it, so it widens an agent's read reach within
+   its own project; the fix is the SPEC §16 per-script sandbox.
 5. **No secrets in projects.** Keys live in `config/`, never reach the frontend,
    and cannot reach a project folder because config never goes through `apply`.
    The Assistant's memory files are text the model or the user writes, so
@@ -1055,7 +1177,8 @@ These are the load-bearing rules. Full statements live in
 9. **Reports are the trail.** Every stage attempt appends its own section to
    `run-report.md`, truthfully. A resumed stage adds a second section rather
    than replacing the first, so the trail shows what actually happened rather
-   than only how it ended.
+   than only how it ended; its closing line gives that attempt's own figures
+   and the stage total separately.
 
 ## Trust boundaries
 
@@ -1173,8 +1296,22 @@ code is written.
    file window) and the Assistant's replies surviving a reload, both against
    `frontend/e2e/happy-path.spec.ts` and `backend/tests/e2e_backend.py` — no
    discrepancy against application code found. v1 remains complete per SPEC
-   §15; SPEC §16 and the open Low bugs remain, plus BUG-030 and BUG-031
-   found during this phase's review.
+   §15.
+7. **Stabilization** — *built and exit-tested 2026-09-25*, to
+   [`.docs/plans/phase-7-stabilization.md`](plans/phase-7-stabilization.md)
+   (four workstreams — backend, runtime, interface pass, frontend
+   stabilization; the spec deltas applied as CR-008). Every bug open at the
+   end of Phase 6 closed or, for BUG-005, accepted; BUG-032 and BUG-033
+   found and fixed in the phase. The hashed backend lockfile, the
+   `base_url` check, the formatting-only `canvas.json` undo, the stop at
+   shutdown, the run index's stamps, `template_error`, the resume context
+   and the bounded `read_file`; the undrawable-edge banner, the modal
+   Settings, `useLoad` and `errorMessage`, the canvas's width floor; file
+   windows that open over the canvas, maximize and close on Escape, a
+   readable opening zoom, a type scale and brighter secondary text. The
+   exit record is
+   [`.docs/plans/phase-7-exit-test.md`](plans/phase-7-exit-test.md). No
+   bug is open; SPEC §16 and the post-v1 backlog remain.
 
 ## Testing strategy (SPEC.md §13)
 
@@ -1203,7 +1340,16 @@ code is written.
   (`test_transcript_store.py`, `test_assistant_service.py`,
   `test_assistant_api.py`), attachments (`test_assistant_authoring_tools.py`,
   `test_assistant_api.py`), and the OpenAPI dump matching `api/schema.py`
-  (`test_openapi_dump.py`).
+  (`test_openapi_dump.py`). Phase 7: the `base_url` check
+  (`test_config_store.py`, `test_config_api.py`), the formatting-only
+  `canvas.json` undo (`test_undo_redo.py`), `template_error` and the run
+  index's stamps (`test_read_model.py`), the transcript read from the end
+  (`test_transcript_store.py`, `test_assistant_service.py`), the `read_file`
+  window (`test_agent_tools.py`, `test_assistant_authoring_tools.py`), the
+  resume context (`test_stage_context.py`), the per-attempt report line
+  (`test_run_report.py`), `RunManager.stop` and `backend_stopping`
+  (`test_run_manager.py`), and the stub's "Done when"
+  (`test_scaffold.py`).
 - **Integration** — `tests/test_phase2_integration.py`: two tests that build a
   project through the real API and drive a multi-stage workflow — including a
   deliberately crashing script, to prove self-recovery — with
@@ -1222,7 +1368,7 @@ code is written.
   The host bind mount (what the container's watcher tests cannot reach) is
   checked by hand, recorded in each phase's exit-test record.
 - **Frontend** — store, pure-logic and component tests under Vitest (the
-  latter with `@testing-library/react`, added Phase 6): 411 across 38 files.
+  latter with `@testing-library/react`, added Phase 6): 495 across 44 files.
   The Playwright happy path (`frontend/e2e/happy-path.spec.ts`, `npm run
   e2e`, Chromium) drags an input drop and an agent through the palette,
   dockview and React Flow, declares an output through the inspector's
@@ -1243,9 +1389,11 @@ code is written.
 Production (built, Phase 5): `docker compose up` builds the `runtime` stage
 of the four-stage `Dockerfile` — `frontend-build` (`node:22-alpine`, `npm
 ci && npm run build`), `base` (`python:3.12-slim`, the `wocai` user), the
-unchanged `dev` target, and `runtime` (a non-editable `pip install
-".[scripts]"` of `backend/wocai/` and `pyproject.toml` only — never
-`backend/tests/` — the built UI at `/app/static`, `WOCAI_STATIC_ROOT`,
+`dev` target, and `runtime` (the dependencies from
+`backend/requirements.lock` with `--require-hashes`, then a non-editable
+`pip install --no-deps --no-build-isolation .` of `backend/wocai/` and
+`pyproject.toml` only — never `backend/tests/` — and `pip check`, the built
+UI at `/app/static`, `WOCAI_STATIC_ROOT`,
 uid 1000, `/app` root-owned, a Python healthcheck, `uvicorn` with
 `--timeout-graceful-shutdown 3` and no `--reload`). One process serves the
 API and the UI: `api/static.py` mounts `SpaStaticFiles` at `/` after both
@@ -1274,6 +1422,15 @@ edits (checked 2026-09-16, 2026-09-17 and 2026-09-18: nothing natively, an
 entry within about 2 s polling). BUG-007 (the dev reload wedge) is fixed:
 the hub closes every socket at lifespan exit and uvicorn's graceful cap
 ends what the drain cannot reach.
+
+Pinned dependencies (BUG-024, SPEC §10): `backend/requirements.lock` is a
+`pip-compile --generate-hashes` lock of the runtime dependencies, the
+`scripts` extra and setuptools (the build backend), never the `dev` extra
+and never wocai itself. Both image stages install it with
+`--require-hashes`; the `dev` stage then installs the package editable
+with the `dev` extra (the one set that still resolves afresh), and both
+run `pip check`, so a conflict fails the build. The lock is refreshed on
+purpose, not on every build; its header holds the command.
 
 ## Relationship to `archive/` (Req_Extractor)
 

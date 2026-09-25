@@ -103,8 +103,9 @@ export function AssistantPanel({ projectId, onOpenSettings }: {
 
   return (
     <section className="assistant" aria-label="Assistant">
+      {/* The dockview tab already names the panel; this row holds only
+          its controls. */}
       <header className="assistant-bar">
-        <span>Assistant</span>
         <button
           type="button"
           className={memoryOpen ? 'active' : ''}

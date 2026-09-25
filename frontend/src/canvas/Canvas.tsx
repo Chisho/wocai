@@ -4,6 +4,7 @@ import ReactFlow, {
   BackgroundVariant,
   Controls,
   ReactFlowProvider,
+  getNodesBounds,
   useNodesInitialized,
   useReactFlow,
   type Connection,
@@ -13,21 +14,23 @@ import ReactFlow, {
 } from 'reactflow'
 
 import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { MutationResponse, NodeType, NodeView } from '../api/types'
 import { primaryFilePath } from '../inspector/displayPath'
 import { useCanvasStore } from '../store/canvasStore'
 import { liveAgentKey, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
-import { useWindowStore } from '../store/windowStore'
 import { MinimizedFilesTray } from '../windows/MinimizedFilesTray'
-import { resolveEdgeEndpoints } from './edgeAnchors'
+import { useOpenWindow } from '../windows/useOpenWindow'
+import { resolveEdgeEndpoints, undrawableEdges } from './edgeAnchors'
 import { edgeTypeFor } from './edgeRules'
-import { FIT_VIEW_OPTIONS, shouldFitView } from './fitOnOpen'
+import { FIT_VIEW_OPTIONS, openingViewport, shouldFitView } from './fitOnOpen'
 import { AgentNode, type AgentNodeData } from './nodes/AgentNode'
 import { ObjectNode, type ObjectNodeData } from './nodes/ObjectNode'
 import { outputsOf } from './outputs'
 import { samePosition } from './positions'
 import { stagesOf } from './stages'
+import { UndrawableEdges } from './UndrawableEdges'
 
 const NODE_TYPES: NodeTypes = { object: ObjectNode, agent: AgentNode }
 
@@ -43,10 +46,6 @@ type CanvasNodeData = ObjectNodeData | AgentNodeData
 // land on the agent for the app to know whose child it is, but a node created
 // precisely on top of another can't be wired without first dragging it clear.
 const CHILD_OFFSET = { x: 200, y: 60 }
-
-function errorMessage(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /**
  * Resolves a React Flow connection endpoint back to its domain NodeView.
@@ -71,7 +70,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
   const setDragPosition = useCanvasStore((s) => s.setDragPosition)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const select = useCanvasStore((s) => s.select)
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
   const rf = useReactFlow()
   // Which agents run right now, as one string (see `liveAgentKey`): edges
@@ -127,7 +126,8 @@ function CanvasInner({ projectId }: { projectId: string }) {
       .map((edge): RFEdge | null => {
         const endpoints = resolveEdgeEndpoints(edge, nodeIds, rowOwner)
         // Both endpoints gone entirely (not just their rows — their agents
-        // too): there is nowhere left on the canvas to draw this edge.
+        // too): there is nowhere left on the canvas to draw this edge. It is
+        // listed in the `UndrawableEdges` banner instead (BUG-030).
         if (!endpoints) return null
         const broken = edge.status === 'missing'
         return {
@@ -148,10 +148,13 @@ function CanvasInner({ projectId }: { projectId: string }) {
       .filter((edge): edge is RFEdge => edge !== null)
   }, [edges, nodes, nodeIds, rowOwner, liveAgents])
 
+  const lostEdges = useMemo(() => undrawableEdges(edges, nodeIds, rowOwner), [edges, nodeIds, rowOwner])
+
   // Fit the nodes into the visible panel once per opened project, after
-  // dockview has given the panel its real size (TASK-059 fix round 1). The
-  // shell unmounts whenever the user goes back to the picker, so a ref here
-  // is "once per opened project".
+  // dockview has given the panel its real size (TASK-059 fix round 1), at a
+  // zoom that keeps node text readable (`openingViewport`). The shell
+  // unmounts whenever the user goes back to the picker, so a ref here is
+  // "once per opened project".
   const paneRef = useRef<HTMLElement | null>(null)
   const fitted = useRef(false)
   const [paneSize, setPaneSize] = useState({ width: 0, height: 0 })
@@ -172,7 +175,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
     const state = { fitted: fitted.current, ...paneSize, nodeCount: flowNodes.length, nodesMeasured }
     if (!shouldFitView(state)) return
     fitted.current = true
-    void rf.fitView(FIT_VIEW_OPTIONS)
+    rf.setViewport(openingViewport(getNodesBounds(rf.getNodes()), paneSize))
   }, [paneSize, flowNodes.length, nodesMeasured, rf])
 
   const submit = useCallback(
@@ -391,7 +394,9 @@ function CanvasInner({ projectId }: { projectId: string }) {
   )
 
   return (
-    <main ref={paneRef} className="canvas" data-testid="canvas" onDrop={onDrop} onDragOver={onDragOver}>
+    // `tabIndex={-1}`: focusable by script only — where focus lands when the
+    // last file window closes (`FileWindow.tsx`), never a Tab stop.
+    <main ref={paneRef} className="canvas" data-testid="canvas" tabIndex={-1} onDrop={onDrop} onDragOver={onDragOver}>
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
@@ -409,12 +414,13 @@ function CanvasInner({ projectId }: { projectId: string }) {
       >
         {/* Colours come from app.css (`.react-flow__background`), not props. */}
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
-        <Controls />
+        <Controls fitViewOptions={FIT_VIEW_OPTIONS} />
       </ReactFlow>
       {/* A plain child of this panel (not a portal): it moves and resizes
           with the canvas panel itself for free, docked to its top-left
           corner over the React Flow pane (D8). */}
       <MinimizedFilesTray />
+      <UndrawableEdges projectId={projectId} edges={lostEdges} />
     </main>
   )
 }

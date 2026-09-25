@@ -992,6 +992,61 @@ and WebSocket types come from the generated schema. One residual is
 BUG-032. Backend 874 passed, 1 skipped; frontend 425 passed; e2e 2 passed;
 the production image builds.
 
+### Phase 7 — Stabilization (complete, exit-tested 2026-09-25)
+
+#### TASK-061 — Define and deliver the Phase 7 (Stabilization) plan — *done 2026-09-25*
+
+The plan is `.docs/plans/phase-7-stabilization.md`, written by the
+controller from the open bugs, the items Phase 6's reviews deferred and a
+look at the running app; the user directed the work to go on without a stop
+for plan review, so its scope rulings are recorded there for the user to
+reverse. Four workstreams, run by the backend-developer (A),
+agent-runtime-specialist (B) and frontend-developer (C, D) agents, each
+reviewed by the code-reviewer agent and the backend by the security-expert
+agent, with every finding fixed:
+
+- **A — backend:** BUG-024, BUG-025, BUG-026, BUG-031; `NodeView.
+  template_error` for a missing or invalid `agent.json`;
+  `ProjectStore.list_turns_page` reads `transcript.jsonl` from the end
+  (transcript lines are split on LF only — pydantic leaves U+2028 unescaped,
+  which `splitlines()` broke in two; a non-UTF-8 line is skipped, and no
+  longer blocks recording later turns).
+- **B — runtime:** BUG-033 and BUG-027 (below).
+- **D — interface pass** (the user's brief: "the windows are still a bit
+  iffy, and the text is too hard to read in the menus"): the canvas opens at
+  a readable zoom (0.8–1, `canvas/fitOnOpen.ts`; it opened at 0.5, node text
+  5–6 px on screen); type-scale tokens `--text-xs`…`--text-xl` with a 12 px
+  floor and 14 px body; `--ink-2` 60 → 74 %, `--ink-3` 52 → 60 %; tabs,
+  panel headings and labels in sentence case. File windows open cascaded
+  inside the canvas panel (they drew at twice their stored position: the
+  `wocai-rise` keyframe's transform replaced react-rnd's translate at
+  mount — now an opacity fade), show the file name with the folder dimmed,
+  keep their buttons visible, maximize/restore (button or double-click),
+  mark the top window, and close on Escape (a dirty one asks, with focus on
+  the confirm). The View menu has larger rows and full keyboard support.
+  `.canvas .react-flow { overflow: clip }` stops the browser scrolling the
+  canvas box sideways on focus.
+- **C — frontend stabilization:** BUG-030, BUG-032; the agent node and the
+  inspector show `template_error`; `shell/useLoad.ts` replaces the repeated
+  load-once effects (lint `set-state-in-effect` warnings 8 → 0); one
+  `api/errorMessage.ts`; `colorLiterals.test.ts` catches the 148 named CSS
+  colours; the canvas panel keeps a 480 px minimum when the shell is wide
+  enough, and default widths palette 200 / inspector 300 / assistant 360
+  (layout key `wocai.layout.v3`, so a saved layout resets once); one
+  host-path dialog at a time and an attached anchor in `openVscodeLink`;
+  in-flight guards on "promote to template" and the template saves;
+  duplicate panel headings removed. The timing-sensitive unit test was
+  `FileWindow`'s dirty-state tests: `FileEditor` reported "clean" from a
+  passive effect that could run after the first keystroke under load — now
+  a layout effect, with a regression test.
+
+Accepted, not fixed: BUG-005 (below); the browser test still cannot drive an
+OS-level native drag (Playwright cannot synthesise one; unit tests cover the
+protected drag-data rule). Deferred to the post-v1 backlog in
+`.docs/todo.md`: TASK-062, TASK-063, TASK-064.
+
+---
+
 ### Cross-phase — test infrastructure
 
 #### TASK-008 — Build the fake-LLM test harness — *done 2026-09-03*
@@ -1488,6 +1543,80 @@ file boxes at the top-left of the canvas panel (type badge, name, dirty dot,
 close on hover, "+N" past six); click restores the window. The tray lets
 canvas clicks through between its boxes.
 
+### BUG-005 — A hard link inside the workspace defeats path-based scope confinement — *closed 2026-09-25, accepted*
+
+Found 2026-09-03 by the security-expert agent. `AgentScope` confines by
+resolving a path and checking containment, which sees through symlinks but
+not through a hard link an agent's script makes with `os.link`. It widens an
+agent's read reach inside a project it already runs in; it does not cross
+the project boundary. SPEC §11 already accepts the larger exposure (scripts
+are not isolated from the container in v1). Accepted by the Phase 7 plan:
+the honest fix is the SPEC §16 per-script sandbox, not a patch here.
+
+### BUG-024 — The backend has no lockfile — *fixed 2026-09-25*
+
+`backend/requirements.lock` is a hashed `pip-compile --generate-hashes`
+lock (setuptools pinned as the build backend); both image stages install it
+with `--require-hashes`, then the package with `--no-deps
+--no-build-isolation` (runtime) or the `dev` extra (dev), then run `pip
+check`. The lock header has the refresh command.
+
+### BUG-025 — A key the user embeds in a model's `base_url` is displayed as the URL — *fixed 2026-09-25*
+
+`_validate_base_url` (`store/config.py`) refuses a `base_url` with a query,
+a fragment or user-info, a scheme other than http/https, no host, or one
+`urlsplit` cannot parse (`invalid_base_url`, 400); the message never echoes
+the URL.
+
+### BUG-026 — A formatting-only hand edit of `canvas.json` still uses the byte path on undo — *fixed 2026-09-25*
+
+`revert.py`'s `_formatting_only`: an entry with no canvas ops whose graph
+equals the one on disk (whitespace, key order, list order) is skipped with a
+note instead of compared by bytes. A graph changed outside the log still
+fails closed. The dry run now applies a whole-file restore to its simulated
+graph, so both passes agree.
+
+### BUG-027 — A run in flight at shutdown is cancelled, not drained — *fixed 2026-09-25*
+
+`RunManager.stop(timeout_s=5)` cancels each live run and waits at most 5 s;
+the supervisor writes a `[stop]` line to `run.log`; `run.json` is not
+rewritten, so the run reads back `interrupted`. No run starts or resumes
+while stopping (`backend_stopping`, 503).
+
+### BUG-030 — A chain edge whose two ends are both gone is not drawn — *fixed 2026-09-25*
+
+`canvas/UndrawableEdges.tsx`: a banner at the top of the canvas lists every
+edge with no drawable end, each with a Delete through the normal disconnect
+path.
+
+### BUG-031 — The run index does not see a hand edit of `run.json` — *fixed 2026-09-25*
+
+The run index keeps every run folder with a `(mtime_ns, size)` stamp of its
+`run.json` and re-reads an entry whose stamp changed, including a file that
+appears, vanishes or comes back; it is refreshed once per agent per project
+read.
+
+### BUG-032 — The Settings overlay leaves the shell reachable by keyboard — *fixed 2026-09-25*
+
+While Settings is open, the shell and the window layer are `inert`; the
+overlay is a modal dialog that takes focus and returns it to the opener.
+
+### BUG-033 — Each resumed attempt re-does finished work, and a successful stage needs four attempts — *fixed 2026-09-25*
+
+A resumed stage's context states the attempt number, how the last attempt
+ended and its message, and the run folder's files (breadth first, at most
+50, symlinked folders not entered), and tells the agent to check what exists
+first. Every stage is told to call `finish_stage` as soon as "Done when" is
+met. `read_file` (agents and the Assistant) returns at most 20 000
+characters cut at a line boundary, with `offset`/`limit` paging and a note
+when cut, without a per-line copy of the file; a file over 50 MB is refused.
+The `rules.md` stub's "Done when" names the output template's files; the
+Assistant keeps the two in sync and leaves budgets unset unless asked. Each
+report section's closing line gives the attempt's own figures and the stage
+total; `run.json` adds `attempt_iterations`/`attempt_usage`. No loop
+detection: the run showed none. A live repeat of the run is left to the
+user.
+
 ## CR — Change Requests
 
 ### BUG-028 — `during_runs` carries bare run ids, unique only within an agent — *fixed 2026-09-23*
@@ -1722,6 +1851,20 @@ convention, and placeholder matching. No amendment needed.
 
 
 ---
+
+### CR-008 — Phase 7 spec deltas — *closed 2026-09-25, flagged for the user's review*
+
+Applied to `Wocai/SPEC.md` on 2026-09-25 by the controller, under the
+user's direction to finish Phase 7 without a stop for review: §5 what a
+resumed stage is told and the "finish as soon as Done when is met" rule;
+§5 `read_file`'s 20 000-character window, `offset`/`limit` paging and the
+50 MB refusal (§6: the Assistant's read shares them, plus `tail`); §5 the
+per-attempt report line and the attempt figures in `run.json`; §5 what a
+backend stop writes, and no run starting while it stops; §7 a
+formatting-only `canvas.json` edit skipped on undo; §8 a `base_url` with no
+query, fragment or user-info; §10 pinned backend dependencies; §12 the
+undrawable-edge banner and an agent's broken `agent.json`. Each follows a
+BUG fixed in Phase 7 (entries above).
 
 ### CR-007 — Loop rails optional and off by default — *closed 2026-09-24*
 

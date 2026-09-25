@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -58,6 +58,16 @@ stale-save guard and prominent "Open in VS Code" buttons (§4); Assistant
 attachments and paging (§6); the frontend stack (§9); tray sources and broken
 chain edges (§12); the browser test (§13); and Phases 6 and 7 (§15). The
 reasoning for each is recorded as CR-006 in `.docs/todo.md`.
+
+Amended 2026-09-25, under the user's direction to finish Phase 7 without a
+stop for review, and flagged for their review, for the points Phase 7's
+stabilization showed the original could not describe: what a resumed stage
+is told, the `read_file` limit and paging, and the per-attempt report line
+(§5); how a stop of the backend treats a live run (§5); a `base_url` that
+may not carry a query, a fragment or user-info (§8); a formatting-only hand
+edit of `canvas.json` as a no-op on undo (§7); an agent whose `agent.json`
+is broken (§12); and pinned backend dependencies (§10). The reasoning for
+each is recorded as CR-008 in `.docs/todo_done.md`.
 
 ---
 
@@ -323,7 +333,10 @@ Pressing Run on an agent (human button or Assistant tool):
    rewritten, so a resumed stage shows what actually happened rather than
    only how it ended. A heading carries `(FAILED)`, `(CANCELLED)` or
    `(INTERRUPTED)` when it did, and each section ends with a line
-   recording the stage's outputs, iteration count and token spend.
+   recording the stage's outputs, then that attempt's own iteration count
+   and token spend, then the stage's totals across all its attempts, each
+   labelled. `run.json` keeps each stage's iterations and spend cumulative
+   across attempts, with the latest attempt's own figures beside them.
 5. Runs do not change the canvas. The agent's template Outputs already
    exist and resolve through their pin policy once the run succeeds. Other
    files a stage **declared** through `finish_stage` are stage outputs,
@@ -344,11 +357,17 @@ Wocai builds the stage context — `soul.md`, the stage's `rules.md`, the
 manifest of input/upstream files and prior-stage outputs (paths, not
 inlined content), the agent's declared deliverables (the output template's
 names and descriptions), and a standing description of the tools — then loops
-against the agent's configured model. Tools, deliberately small:
+against the agent's configured model. A resumed stage's context also states
+the attempt number, how the previous attempt ended (its `ended_by` and its
+message) and what the run folder holds (at most 50 entries, saying when the
+list is cut), and tells the agent to check what already exists before it
+does work again. Every stage's context tells the agent to call
+`finish_stage` as soon as the rules' "Done when" is met; a check that passed
+is not run again. Tools, deliberately small:
 
 | Tool | Scope |
 |---|---|
-| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow rules |
+| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow rules. One read returns at most 20 000 characters, cut at a line boundary; optional `offset`/`limit` (in lines) read a part, and a cut result ends with a note giving the file's size and the `offset` to read on from; a file over 50 MB is refused — process it with a script |
 | `write_file` | workspace and run folder only — except the run's own `run.json`, `run-report.md` and `run.log`, which the runtime owns; the agent's account of a stage reaches the report through `finish_stage` |
 | `list_files` | same scopes as read |
 | `run_script` | execute a Python script (stage-attached or agent-written); cwd locked to the run folder; stdout/stderr returned to the loop; timeout + output-size caps |
@@ -380,7 +399,12 @@ the stage is the Assistant's or the user's call (§6).
 A run can also end without failing: the backend stopped while it was in
 progress. Such a run is reported as **interrupted** rather than left claiming
 to be running, and is resumable like a failed one. That status is derived when
-the run is read, never written over the record on disk. A stage that was
+the run is read, never written over the record on disk. When the backend
+stops, it cancels every run in progress and waits at most 5 s for them.
+Each such run appends a `run.log` line saying the backend stopped it, and
+records what its scripts wrote into the agent's workspace as the run's own,
+as every run does when it ends; its `run.json` and `run-report.md` are not
+written. No run starts or resumes while the backend is stopping. A stage that was
 running when the backend stopped reads as `interrupted`, derived like the
 run. When an interrupted run is resumed, the runtime first appends an
 `(INTERRUPTED)` section for the attempt the stop ended, with its iterations
@@ -404,7 +428,7 @@ tool-loop engine** as agents, with a builder's toolset:
 | Tool group | Tools |
 |---|---|
 | Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input, agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
-| Authoring | read/write any project file — souls, rules, scripts, inputs, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`, and `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager) |
+| Authoring | read/write any project file — souls, rules, scripts, inputs, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`, and `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager). Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
 | Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, read run reports, logs, and outputs |
 
 **It acts directly.** Objects appear and wiring changes live as it works.
@@ -507,7 +531,11 @@ works even on edits made in VS Code.
    including when it is made in VS Code; a removal made through the API
    also removes that Output's chain edges in the same entry. Runs never
    change the canvas.
-8. **A command that fails after it has written** records the writes it
+8. **A formatting-only hand edit of `canvas.json`** (whitespace, key
+   order, the order of the node or edge lists — no node or edge changed) is skipped on undo with a note, not
+   refused as a conflict, as long as the graph on disk is still the one
+   that edit left.
+9. **A command that fails after it has written** records the writes it
    made as an entry marked as a failed command, so the log never lags
    disk; undoing it is the rollback.
 
@@ -520,7 +548,9 @@ mounted `config/` volume — **never inside a project** (sharing a project
 must never leak keys).
 
 **A model entry:** label (what agents reference), base URL, API key,
-model name, default sampling settings (temperature, max tokens).
+model name, default sampling settings (temperature, max tokens). The base
+URL may not carry a query, a fragment or user-info — it is shown in
+Settings and in the Assistant's prompt, so a key belongs in the key field.
 
 **v1 adapter: OpenAI-compatible only.** One adapter type covers GLM
 (z.AI's OpenAI-compatible endpoint), Copilot-style work endpoints,
@@ -585,6 +615,8 @@ executor + project store (files) → WebSocket progress → canvas.
     editable on the host
   - `./config:/data/config` — app config incl. model keys
 - Browser to `http://localhost:8700`.
+- The backend's Python dependencies are pinned in a lockfile the image
+  installs from; it is refreshed on purpose, not on every build.
 - First-run: the app walks through configuring one model and selecting
   the Assistant's model.
 - The production compose file sets `WOCAI_WATCH_FORCE_POLLING=1`, because
@@ -661,7 +693,10 @@ straight to the right file via the configured host projects path.
   re-point it. Docked Outputs follow the output template instead: an
   Output whose pinned run or file is gone renders as missing, and a chain
   edge whose Output was removed from the template renders as broken until
-  the user deletes it. The unplaced-files tray lists files under `files/`
+  the user deletes it; a chain edge with neither end left to draw is
+  listed in a canvas banner with a delete action. An agent whose
+  `agent.json` is missing or not valid shows no Outputs, and its node says
+  what is wrong with the file. The unplaced-files tray lists files under `files/`
   with no node, and files in an agent's latest run that neither the output
   template nor any stage declared; they can be dragged onto the canvas or
   promoted to the template.
@@ -746,8 +781,10 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
    one agent node whose docked output resolves and opens in a file window;
    the Assistant's replies survive a reload.
 7. **Stabilization** — the bugs open at the end of Phase 6 and everything
-   its exit test and hands-on use turn up; its scope is fixed by its own
-   plan once Phase 6 is done.
+   its exit test and hands-on use turn up, plus an interface pass on file
+   windows and readability; its scope is fixed by its own plan. Exit test:
+   every automated suite green, a test for each fixed bug, and the
+   production image built from the pinned lockfile.
 
 ---
 

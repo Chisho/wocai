@@ -78,3 +78,18 @@ export function resolveEdgeEndpoints(
     target: target ?? { nodeId: source!.nodeId },
   }
 }
+
+/**
+ * The edges `resolveEdgeEndpoints` finds nothing to draw on (BUG-030): both
+ * ends gone, agents included — possible only through a hand edit of
+ * `canvas.json` or `agent.json`. React Flow cannot show them, so the canvas
+ * lists them in a banner instead (`UndrawableEdges.tsx`), where each can
+ * still be seen and deleted: the canvas never hides a broken edge.
+ */
+export function undrawableEdges<E extends { source: string; target: string }>(
+  edges: readonly E[],
+  nodeIds: ReadonlySet<string>,
+  rowOwner: ReadonlyMap<string, string>,
+): E[] {
+  return edges.filter((edge) => resolveEdgeEndpoints(edge, nodeIds, rowOwner) === null)
+}

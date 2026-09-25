@@ -1,18 +1,15 @@
 import { useState, type FormEvent } from 'react'
 
 import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { NodeView } from '../api/types'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
-import { useWindowStore } from '../store/windowStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
+import { useOpenWindow } from '../windows/useOpenWindow'
 import { AgentSettings } from './AgentSettings'
 import { displayPathFor, primaryFilePath } from './displayPath'
 import { OutputPin } from './OutputPin'
-
-function errorMessage(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /**
  * Reconcile controls for a node whose backing file vanished from disk
@@ -77,6 +74,29 @@ function MissingReconcile({ projectId, node }: { projectId: string; node: NodeVi
 }
 
 /**
+ * An agent whose `agent.json` does not parse or validate (the project view's
+ * `template_error`): its Outputs cannot be derived, and its settings cannot
+ * load, until the file is fixed — said here in words, with the server's
+ * reason and the one file to open, in place of `AgentSettings`. Drawn as the
+ * same error card as a missing backing file; a labelled region, not an
+ * alert — it is the state of the selection, not news.
+ */
+function TemplateError({ agent, reason }: { agent: NodeView; reason: string }) {
+  const openWindow = useOpenWindow()
+  return (
+    <section className="inspector-missing" aria-label="Settings file error">
+      <p>This agent's settings file cannot be read, so it has no Outputs.</p>
+      <code className="inspector-missing-path">{reason}</code>
+      <div className="inspector-missing-actions">
+        <button type="button" onClick={() => openWindow(`${agent.path}/agent.json`)}>
+          Open agent.json
+        </button>
+      </div>
+    </section>
+  )
+}
+
+/**
  * The selected object's header (D9, SPEC §4): name, type, path, status, an
  * Open button (a file window, D8) and "Open in VS Code" — the whole of what
  * every object type shares, before any type-specific summary below it.
@@ -86,7 +106,7 @@ function MissingReconcile({ projectId, node }: { projectId: string; node: NodeVi
  * makes.
  */
 function ObjectHeader({ projectId, node }: { projectId: string; node: NodeView }) {
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const headerPath = displayPathFor(node)
   const filePath = primaryFilePath(node)
 
@@ -180,7 +200,13 @@ export function Inspector({
         // user comes to this pane for; its `soul.md` opens in a window
         // instead (the header's Open button). Its stages (D1) render on the
         // canvas card itself, not here.
-        <AgentSettings projectId={projectId} agent={node} onOpenSettings={onOpenSettings} />
+        // A settings file the server cannot read has nothing to show in
+        // AgentSettings but a second failure: the card names the one problem.
+        node.template_error ? (
+          <TemplateError agent={node} reason={node.template_error} />
+        ) : (
+          <AgentSettings projectId={projectId} agent={node} onOpenSettings={onOpenSettings} />
+        )
       ) : null}
     </aside>
   )

@@ -1,16 +1,25 @@
 import { create } from 'zustand'
 
 import type { XY } from '../api/types'
+import { viewport, type OpenArea, type Rect, type Viewport } from '../windows/placement'
 
 export interface WindowSize {
   width: number
   height: number
 }
 
+export interface Geometry {
+  position: XY
+  size: WindowSize
+}
+
 export interface FileWindowState {
   path: string
   position: XY
   size: WindowSize
+  /** The geometry to go back to while the window is maximized; null when it
+   *  is not. Kept here rather than as a flag so restore never has to guess. */
+  restoreTo: Geometry | null
   /** Stacking order: the highest `z` paints on top. A plain counter, not an
    *  ordered array — `focus`/`open`/`restore` all just hand out the next
    *  value, so bringing one window to the front never has to touch the
@@ -24,28 +33,22 @@ export interface FileWindowState {
   dirty: boolean
 }
 
-const DEFAULT_SIZE: WindowSize = { width: 720, height: 540 }
+/** The size a window asks for (D8: "large"); less when the area it opens
+ *  in is smaller, but never under `MIN_OPEN_SIZE`. */
+const DEFAULT_SIZE: WindowSize = { width: 760, height: 620 }
+/** An editor narrower than this is hard to use: past this floor a window may
+ *  overhang the canvas panel rather than shrink further (the viewport still
+ *  bounds it). */
+const MIN_OPEN_SIZE: WindowSize = { width: 560, height: 400 }
 /** How far each newly opened window is offset from the last (D8: "large,
  *  cascaded"). */
 const CASCADE_STEP = 28
-/** Wraps the cascade back to the corner so the 11th window does not walk
- *  itself off the visible viewport on a long session. */
-const CASCADE_SLOTS = 10
-const CASCADE_ORIGIN = 40
-
-export interface Viewport {
-  width: number
-  height: number
-}
-
-/** jsdom (and a real, but tiny, window) still reports *something* for both —
- *  this only guards the pathological zero case, which would clamp every
- *  window to the same single point. */
-function viewport(): Viewport {
-  const width = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280
-  const height = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 800
-  return { width, height }
-}
+/** The cascade's length before it wraps back to the area's corner. */
+const CASCADE_SLOTS = 6
+/** The size leaves room for this many cascade steps inside the area. */
+const CASCADE_ROOM = 3
+/** Space between the area's edge and the first window. */
+const AREA_MARGIN = 16
 
 /**
  * Clamps one window's position/size so the whole box — not just its top-left
@@ -58,10 +61,7 @@ function viewport(): Viewport {
  * drag/resize gesture in progress, never a window already sitting somewhere
  * a shrunk viewport no longer covers).
  */
-export function clampGeometry(
-  geometry: { position: XY; size: WindowSize },
-  viewport: Viewport,
-): { position: XY; size: WindowSize } {
+export function clampGeometry(geometry: Geometry, viewport: Viewport): Geometry {
   const width = Math.min(geometry.size.width, viewport.width)
   const height = Math.min(geometry.size.height, viewport.height)
   const x = Math.min(Math.max(geometry.position.x, 0), Math.max(0, viewport.width - width))
@@ -71,15 +71,56 @@ export function clampGeometry(
 
 /**
  * Where a freshly opened window lands (D8: "a sensible default size/position
- * — large, cascaded, clamped into the viewport"): cascaded off however many
- * windows are already open, then run through `clampGeometry` so it lands
- * fully on screen even on a small viewport. Exported for its own test
- * coverage; `open` below is its only caller.
+ * — large, cascaded, clamped into the viewport"): inside `area` (the canvas
+ * panel, not the palette at the page's corner), sized to leave room for a few
+ * cascade steps, on the first cascade slot no open window occupies — so a new
+ * window is offset from the ones before it even after some were closed. Each
+ * slot is judged where it would really land, after `clampGeometry`: two
+ * slots that clamp to the same spot are one spot. `taken` is every open
+ * window's position, and a maximized one's `restoreTo` position too (where
+ * it goes back to). Exported for its own test coverage; `open` below is its
+ * only caller.
  */
-export function nextGeometry(openCount: number): { position: XY; size: WindowSize } {
-  const step = openCount % CASCADE_SLOTS
-  const position = { x: CASCADE_ORIGIN + step * CASCADE_STEP, y: CASCADE_ORIGIN + step * CASCADE_STEP }
-  return clampGeometry({ position, size: DEFAULT_SIZE }, viewport())
+export function nextGeometry(taken: readonly XY[], area: Rect, viewport: Viewport): Geometry {
+  const fit = (room: number, preferred: number, floor: number) =>
+    Math.max(floor, Math.min(preferred, room - 2 * AREA_MARGIN - CASCADE_ROOM * CASCADE_STEP))
+  const size = {
+    width: fit(area.width, DEFAULT_SIZE.width, MIN_OPEN_SIZE.width),
+    height: fit(area.height, DEFAULT_SIZE.height, MIN_OPEN_SIZE.height),
+  }
+  const slotGeometry = (slot: number): Geometry =>
+    clampGeometry(
+      {
+        position: {
+          x: Math.round(area.x + AREA_MARGIN + slot * CASCADE_STEP),
+          y: Math.round(area.y + AREA_MARGIN + slot * CASCADE_STEP),
+        },
+        size,
+      },
+      viewport,
+    )
+  const occupied = (at: XY) => taken.some((xy) => xy.x === at.x && xy.y === at.y)
+  let slot = 0
+  while (slot < CASCADE_SLOTS && occupied(slotGeometry(slot).position)) slot += 1
+  if (slot === CASCADE_SLOTS) slot = taken.length % CASCADE_SLOTS
+  return slotGeometry(slot)
+}
+
+/** A maximized window's box: the whole of `area`, within the viewport. */
+function fillArea(area: Rect, viewport: Viewport): Geometry {
+  return clampGeometry(
+    { position: { x: area.x, y: area.y }, size: { width: area.width, height: area.height } },
+    viewport,
+  )
+}
+
+function sameGeometry(a: Geometry, b: Geometry): boolean {
+  return (
+    a.position.x === b.position.x &&
+    a.position.y === b.position.y &&
+    a.size.width === b.size.width &&
+    a.size.height === b.size.height
+  )
 }
 
 interface WindowStoreState {
@@ -87,22 +128,27 @@ interface WindowStoreState {
    *  already-open path can never create a second entry. */
   windows: Record<string, FileWindowState>
   nextZ: number
-  /** Opens `path`, or brings its existing window to the front and un-minimizes
-   *  it if one is already open. */
-  open: (path: string) => void
+  /** Opens `path` inside `at` (the canvas panel, `placement.openArea`), or
+   *  brings its existing window to the front and un-minimizes it if one is
+   *  already open. */
+  open: (path: string, at: OpenArea) => void
   focus: (path: string) => void
   move: (path: string, position: XY) => void
   resize: (path: string, size: WindowSize, position?: XY) => void
   minimize: (path: string) => void
   restore: (path: string) => void
+  /** Maximizes the window into `area` (the shell under the header), or puts
+   *  a maximized one back where it was, clamped into the viewport. */
+  toggleMaximize: (path: string, area: Rect) => void
   close: (path: string) => void
   setDirty: (path: string, dirty: boolean) => void
   /** Re-clamps every window into a (possibly shrunk) viewport (fix round 1,
    *  Important 3) — `WindowLayer` calls this from a throttled `resize`
-   *  listener so a title bar can never end up permanently unreachable. A
-   *  no-op `set` (same object reference) when nothing actually needed to
-   *  move, so a resize that doesn't affect any window triggers no re-render. */
-  clampAll: (viewport: Viewport) => void
+   *  listener so a title bar can never end up permanently unreachable — and
+   *  re-fits a maximized one to `maximizedArea`. A no-op `set` (same object
+   *  reference) when nothing actually needed to move, so a resize that
+   *  doesn't affect any window triggers no re-render. */
+  clampAll: (viewport: Viewport, maximizedArea: Rect) => void
   /** Session state only (D8): dropped wholesale on a project switch, never
    *  persisted — a reload or a different project starts with no windows. */
   reset: () => void
@@ -112,17 +158,23 @@ export const useWindowStore = create<WindowStoreState>((set) => ({
   windows: {},
   nextZ: 1,
 
-  open: (path) =>
+  open: (path, at) =>
     set((state) => {
       const existing = state.windows[path]
       const z = state.nextZ
       if (existing) {
         return { nextZ: z + 1, windows: { ...state.windows, [path]: { ...existing, minimized: false, z } } }
       }
-      const { position, size } = nextGeometry(Object.keys(state.windows).length)
+      const taken = Object.values(state.windows).flatMap((win) =>
+        win.restoreTo ? [win.position, win.restoreTo.position] : [win.position],
+      )
+      const { position, size } = nextGeometry(taken, at.area, at.viewport)
       return {
         nextZ: z + 1,
-        windows: { ...state.windows, [path]: { path, position, size, z, minimized: false, dirty: false } },
+        windows: {
+          ...state.windows,
+          [path]: { path, position, size, restoreTo: null, z, minimized: false, dirty: false },
+        },
       }
     }),
 
@@ -165,6 +217,16 @@ export const useWindowStore = create<WindowStoreState>((set) => ({
       return { nextZ: z + 1, windows: { ...state.windows, [path]: { ...existing, minimized: false, z } } }
     }),
 
+  toggleMaximize: (path, area) =>
+    set((state) => {
+      const existing = state.windows[path]
+      if (!existing) return state
+      const next = existing.restoreTo
+        ? { ...clampGeometry(existing.restoreTo, viewport()), restoreTo: null }
+        : { ...fillArea(area, viewport()), restoreTo: { position: existing.position, size: existing.size } }
+      return { windows: { ...state.windows, [path]: { ...existing, ...next } } }
+    }),
+
   close: (path) =>
     set((state) => {
       if (!(path in state.windows)) return state
@@ -181,17 +243,17 @@ export const useWindowStore = create<WindowStoreState>((set) => ({
       return { windows: { ...state.windows, [path]: { ...existing, dirty } } }
     }),
 
-  clampAll: (viewport) =>
+  clampAll: (viewport, maximizedArea) =>
     set((state) => {
       let changed = false
       const windows: Record<string, FileWindowState> = {}
       for (const [path, win] of Object.entries(state.windows)) {
-        const { position, size } = clampGeometry(win, viewport)
-        if (position.x !== win.position.x || position.y !== win.position.y || size.width !== win.size.width || size.height !== win.size.height) {
-          changed = true
-          windows[path] = { ...win, position, size }
-        } else {
+        const next = win.restoreTo ? fillArea(maximizedArea, viewport) : clampGeometry(win, viewport)
+        if (sameGeometry(next, win)) {
           windows[path] = win
+        } else {
+          changed = true
+          windows[path] = { ...win, ...next }
         }
       }
       return changed ? { windows } : state
@@ -199,6 +261,16 @@ export const useWindowStore = create<WindowStoreState>((set) => ({
 
   reset: () => set({ windows: {}, nextZ: 1 }),
 }))
+
+/** The window that has focus: the highest `z` among those not minimized, or
+ *  null when none is showing. */
+export const topWindowPath = (state: { windows: Record<string, FileWindowState> }): string | null => {
+  let top: FileWindowState | null = null
+  for (const win of Object.values(state.windows)) {
+    if (!win.minimized && (top === null || win.z > top.z)) top = win
+  }
+  return top?.path ?? null
+}
 
 /** True when any open window holds unsaved text — what the project switch
  *  and the browser's `beforeunload` ask about before every window unmounts. */

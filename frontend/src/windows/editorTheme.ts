@@ -19,7 +19,7 @@ const chrome = EditorView.theme(
     '&': {
       color: 'var(--ink-1)',
       backgroundColor: 'var(--surface-2)',
-      fontSize: '13px',
+      fontSize: 'var(--text-m)',
       height: '100%',
     },
     '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.55' },

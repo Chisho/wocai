@@ -4,8 +4,8 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from wocai.models.types import ModelError
-from wocai.runtime.context import Deliverable, Manifest, build_stage_context
+from wocai.models.types import ModelError, Usage
+from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
 from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.report import log_line, report_header, stage_section
@@ -34,6 +34,11 @@ from wocai.store.store import ProjectStore
 log = logging.getLogger(__name__)
 
 RESUMABLE = {"failed", "interrupted", "cancelled"}
+
+RUN_FILES_CAP = 50
+"""Entries of the run folder named in a stage's context. A run folder can hold
+hundreds of extracted files; the context names the first ones, breadth
+first, and says the list was cut (BUG-033)."""
 
 _ENDED_BY: dict[str, str] = {
     "finished": "finish_stage",
@@ -93,6 +98,9 @@ class RunManager:
         # closed today only by `store.apply` happening not to suspend, which is
         # luck, not design.
         self._starting: set[str] = set()
+        # Set by `stop()`: a cancellation seen after it is the backend
+        # stopping, not the user cancelling (BUG-027).
+        self._stopping = False
 
     # -- public -------------------------------------------------------
 
@@ -190,6 +198,7 @@ class RunManager:
         self, project: str, agent: str, run_id: str, requested_by: Author
     ) -> RunState:
         author = _runtime_author(run_id)
+        self._refuse_while_stopping()
         if self.active_run_for(project, agent):
             raise PathError("run_in_progress", f"Agent {agent!r} already has a run in progress")
         state = self._store.read_run(project, agent, run_id, live=self.live_run_ids(project))
@@ -261,8 +270,9 @@ class RunManager:
             # Written now, at resume, because resume is the first moment the
             # runtime legitimately writes in this run folder again; a run
             # that is never resumed keeps its derived status and no section
-            # (CR-005 delta 6). Usage and iterations are cumulative, so the
-            # footer is honest thanks to the live persistence in _run_stage.
+            # (CR-005 delta 6). The attempt's own figures and the stage totals
+            # were both persisted live by _run_stage, so the closing line is
+            # honest after a restart.
             await self._append(
                 project, agent, run_id, RUN_REPORT_FILE,
                 "\n" + stage_section(
@@ -270,12 +280,16 @@ class RunManager:
                     when=_today(),
                     status="interrupted",
                     attempt=stage.attempts,
-                    report=f"The backend stopped during this attempt after {stage.iterations} iterations.",
+                    report=(
+                        "The backend stopped during this attempt after "
+                        f"{stage.attempt_iterations} iterations."
+                    ),
                     outputs=(),
-                    iterations=stage.iterations,
-                    usage=stage.usage,
+                    attempt_iterations=stage.attempt_iterations,
+                    attempt_usage=stage.attempt_usage,
+                    total_iterations=stage.iterations,
+                    total_usage=stage.usage,
                     usage_known=stage.usage_known,
-                    cumulative=stage.attempts > 1,
                 ),
                 author,
             )
@@ -304,6 +318,27 @@ class RunManager:
             await asyncio.wait([task])
         return self._store.read_run(project, agent, run_id, live=self.live_run_ids(project))
 
+    async def stop(self, timeout_s: float = 5.0) -> None:
+        """The backend is stopping (BUG-027): cancel every live run and wait
+        at most `timeout_s` in total for them to end.
+
+        Each run appends a run.log line saying the backend stopped it, and
+        records its scripts' workspace writes as its own (the reconcile every
+        run ends with; skipping it would let the next startup scan record
+        them as undoable disk edits). run.json and run-report.md are not
+        written: a run left `running` with no live task reads back as
+        `interrupted` (SPEC §5), derived on read, and resumes like a failed
+        run, when its attempt gets its (INTERRUPTED) section.
+        """
+        self._stopping = True
+        # Only the inner tasks: each supervisor writes the run.log line and
+        # reconciles the workspace. One whose inner task does not exist yet
+        # cancels it itself on creation.
+        for inner in list(self._inner.values()):
+            inner.cancel()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks.values()), timeout=timeout_s)
+
     async def wait(self, project: str, agent: str, run_id: str, timeout_s: float) -> RunState:
         """Block until this run's task ends or `timeout_s` passes, then read it.
 
@@ -320,12 +355,24 @@ class RunManager:
 
     # -- internals ----------------------------------------------------
 
+    def _refuse_while_stopping(self) -> None:
+        """No run starts once `stop()` has begun (W3): nothing would cancel
+        it, and it would end `failed` when the model client closes under it
+        — an Assistant turn still in flight can ask for one."""
+        if self._stopping:
+            raise PathError(
+                "backend_stopping",
+                "The backend is stopping, so no run can start now. Start it again "
+                "once the backend is back.",
+            )
+
     def _preflight(self, project: str, agent: str) -> tuple[Wiring, str]:
         """Everything that can refuse a run, before anything is created.
 
         Order matters: a run that fails its preflight must leave NO folder
         behind, or the run list fills with empty runs that never happened.
         """
+        self._refuse_while_stopping()
         settings = self._store.agent_settings(project, agent)
         if not settings.model:
             raise PathError(
@@ -356,9 +403,21 @@ class RunManager:
         async def supervise() -> None:
             inner = asyncio.create_task(self._drive(state, wiring, author, from_index))
             self._inner[key] = inner
+            if self._stopping:
+                # Spawned after `stop()` cancelled the live runs: this one
+                # stops the same way.
+                inner.cancel()
             try:
                 await inner
             except asyncio.CancelledError:
+                if self._stopping:
+                    # The backend is stopping (BUG-027). Logged here, not in
+                    # `_drive`: a task cancelled before its first step never
+                    # runs its own except arm, and this supervisor is never
+                    # the one cancelled. run.json is not rewritten: it reads
+                    # back as interrupted, a status derived on read.
+                    await self._log_stop(state, author)
+                    return
                 # The INNER task was cancelled by `cancel()`; this supervisor
                 # was not, so it can still await the writes that record it.
                 # Driving cancellation this way is what makes "cancelled"
@@ -424,15 +483,32 @@ class RunManager:
             )
             state.budget = budget
             state.script_limits = limits
+            # Read before the reset below: what a resumed stage is told about
+            # the attempt before it (BUG-033).
+            previous = (
+                PreviousAttempt(
+                    attempt=stage.attempts, ended_by=stage.ended_by, reason=stage.reason
+                )
+                if stage.attempts
+                else None
+            )
             stage.status = "running"
             stage.attempts += 1
             stage.started_at = _now()
+            # Both describe the latest attempt only (W2): a cancelled or
+            # interrupted attempt sets no reason of its own, and without the
+            # reset the next resume would report an older attempt's message
+            # as this one's. A stage that succeeds on a retry keeps none.
             stage.ended_by = None
+            stage.reason = None
+            stage.attempt_iterations = 0
+            stage.attempt_usage = Usage()
             await self._persist(state, author)
 
             try:
                 outcome = await self._run_stage(
-                    state, wiring, stage, index, budget, limits, adapter, produced, author, settings
+                    state, wiring, stage, index, budget, limits, adapter, produced, author,
+                    settings, previous,
                 )
             except ModelError as exc:
                 # SPEC §5's third failure cause. The cause is named, not
@@ -474,10 +550,6 @@ class RunManager:
             if outcome.status == "finished":
                 stage.status = "finished"
                 stage.outputs = outcome.outputs
-                # Cleared, or a stage that succeeded on its second attempt
-                # keeps the first attempt's "Tried … Needed …" forever and
-                # reads as though it had failed.
-                stage.reason = None
                 produced.extend(outcome.outputs)
                 await self._write_section(state, stage, outcome.report or "", author)
                 await self._persist(state, author)
@@ -494,13 +566,15 @@ class RunManager:
         await self._finish(state, "finished", None, author)
 
     async def _run_stage(
-        self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings
+        self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
+        previous: PreviousAttempt | None,
     ) -> LoopOutcome:
         """`settings` is the agent's settings `_drive` already read for this
         stage's budget — passed in rather than re-read, so one stage is
         driven by one version of `agent.json` (TASK-052 review finding)."""
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
+        run_files, run_files_cut = self._list_run_folder(state.project, run_folder)
         messages = build_stage_context(
             soul=self._store.read_file(state.project, f"agents/{state.agent}/soul.md").text or "",
             rules=self._store.read_file(state.project, f"{folder}/rules.md").text or "",
@@ -516,14 +590,14 @@ class RunManager:
                 inputs=tuple(wiring.inputs),
                 upstream=tuple(wiring.upstream),
                 prior_outputs=tuple(produced),
-                run_files=tuple(self._safe_list(state.project, run_folder)),
+                run_files=tuple(run_files),
+                run_files_cut=run_files_cut,
                 workspace_files=tuple(
                     self._safe_list(state.project, f"agents/{state.agent}/workspace")
                 ),
                 stage_scripts=tuple(self._safe_list(state.project, f"{folder}/scripts")),
             ),
-            attempt=stage.attempts,
-            previous_reason=stage.reason,
+            previous=previous,
         )
         toolset = AgentToolset(
             store=self._store,
@@ -571,6 +645,8 @@ class RunManager:
                 stage.usage = stage.usage + event.usage
                 stage.usage_known = stage.usage_known and event.usage_reported
                 stage.iterations = base_iterations + event.iteration
+                stage.attempt_usage = stage.attempt_usage + event.usage
+                stage.attempt_iterations = event.iteration
                 state.usage = state.usage + event.usage
                 state.usage_known = state.usage_known and event.usage_reported
                 await self._persist(state, author)
@@ -578,6 +654,15 @@ class RunManager:
         return await run_loop(
             adapter=adapter, messages=messages, toolset=toolset, budget=budget, observer=observe
         )
+
+    def _list_run_folder(self, project: str, run_folder: str) -> tuple[list[str], bool]:
+        """The run folder, breadth first, at most RUN_FILES_CAP entries; the
+        flag says whether the list stopped at the cap. `walk_dir` never
+        enters a symlinked folder."""
+        try:
+            return self._store.walk_dir(project, run_folder, max_entries=RUN_FILES_CAP)
+        except PathError:
+            return [], False
 
     def _safe_list(self, project: str, relpath: str) -> list[str]:
         try:
@@ -599,11 +684,21 @@ class RunManager:
                 attempt=stage.attempts,
                 report=report or "(the agent recorded no account of this stage)",
                 outputs=tuple(stage.outputs),
-                iterations=stage.iterations,
-                usage=stage.usage,
+                attempt_iterations=stage.attempt_iterations,
+                attempt_usage=stage.attempt_usage,
+                total_iterations=stage.iterations,
+                total_usage=stage.usage,
                 usage_known=stage.usage_known,
-                cumulative=stage.attempts > 1,
             ),
+            author,
+        )
+
+    async def _log_stop(self, state: RunState, author: Author) -> None:
+        running = next((stage.folder for stage in state.stages if stage.status == "running"), None)
+        where = f"during {running}" if running else "before its next stage began"
+        await self._append(
+            state.project, state.agent, state.run_id, RUN_LOG_FILE,
+            log_line(_now(), "stop", f"backend stopped {where}; run interrupted"),
             author,
         )
 
@@ -618,6 +713,7 @@ class RunManager:
                 if stage.status == "running":
                     stage.status = "cancelled"
                     stage.ended_by = "cancelled"
+                    stage.reason = reason
                     stage.finished_at = state.finished_at
                     # A cancelled stage gets its section like any other. The
                     # report is the trail (SPEC §5.4); a run that stops and

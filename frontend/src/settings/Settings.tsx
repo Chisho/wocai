@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { ApiError, api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { AppSettings, Defaults, ModelPayload, ModelView } from '../api/runTypes'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
@@ -59,10 +60,6 @@ const HISTORY_FIELDS: { key: HistoryKey; label: string; format: (value: number) 
     format: (value) => `${(value / (1024 * 1024)).toFixed(0)} MB`,
   },
 ]
-
-function errorMessage(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /** A delete the server refused with 409 `model_in_use`, awaiting a replacement. */
 interface InUse {

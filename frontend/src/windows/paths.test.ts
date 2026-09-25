@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isImagePath, isRunFile } from './paths'
+import { isImagePath, isRunFile, splitPath } from './paths'
 
 describe('isRunFile', () => {
   it('is true for a file anywhere inside a run folder', () => {
@@ -26,5 +26,15 @@ describe('isImagePath', () => {
   it('is false for a text file or an extensionless path', () => {
     expect(isImagePath('agents/a/soul.md')).toBe(false)
     expect(isImagePath('files/no-extension')).toBe(false)
+  })
+})
+
+describe('splitPath', () => {
+  it('splits a path into its folder and file name', () => {
+    expect(splitPath('agents/a/workflow/10-x/rules.md')).toEqual({ folder: 'agents/a/workflow/10-x', name: 'rules.md' })
+  })
+
+  it('has an empty folder for a file at the project root', () => {
+    expect(splitPath('canvas.json')).toEqual({ folder: '', name: 'canvas.json' })
   })
 })

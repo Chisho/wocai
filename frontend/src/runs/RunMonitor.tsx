@@ -58,7 +58,7 @@ export function RunMonitor({ projectId }: { projectId: string }) {
         aria-expanded={!collapsed}
         onClick={() => setCollapsed(!collapsed)}
       >
-        <span>Runs</span>
+        {/* The dockview tab already says "Runs". */}
         <span className="run-monitor-summary">{summary}</span>
         <span aria-hidden="true">{collapsed ? '▴' : '▾'}</span>
       </button>

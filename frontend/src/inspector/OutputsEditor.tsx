@@ -1,23 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { OutputEntry } from '../api/runTypes'
 import { outputId } from '../canvas/outputs'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { validateOutputs } from './outputsForm'
-
-/**
- * The whole of what the server said about a refusal — the same shape
- * `AgentSettings` reads, so a rejected template (a duplicate name, a reserved
- * one) shows the field the server named, not a bare "Bad Request".
- */
-function errorMessage(failure: unknown): string {
-  if (failure instanceof ApiError && failure.detail) {
-    return `${failure.message} — ${failure.detail}`
-  }
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /** One draft row: an `OutputEntry` plus the bookkeeping the editor itself
  *  needs. `key` is a stable React key across reorders (a plain array index
@@ -81,7 +70,21 @@ export function OutputsEditor({
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const pushToast = useToastStore((s) => s.push)
   const [draft, setDraft] = useState<DraftEntry[]>(() => toDraft(outputs))
-  const [saving, setSaving] = useState(false)
+  // One write of `agent.json` at a time from this editor — a template save
+  // or a pin clear. `busy` disables the controls; the ref refuses a second
+  // call made before that has rendered (a double click).
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const begin = () => {
+    if (busyRef.current) return false
+    busyRef.current = true
+    setBusy(true)
+    return true
+  }
+  const end = () => {
+    busyRef.current = false
+    setBusy(false)
+  }
   const [conflict, setConflict] = useState(false)
   // The last `outputs` this editor reconciled against — not necessarily what
   // is currently on the server if the user chose "Keep my edits": that only
@@ -130,9 +133,8 @@ export function OutputsEditor({
     })
 
   const save = () => {
-    if (problem) return
+    if (problem || !begin()) return
     const entries = toEntries(draft)
-    setSaving(true)
     api
       .updateAgentSettings(projectId, slug, { outputs: entries })
       .then((res) => {
@@ -147,12 +149,12 @@ export function OutputsEditor({
         baseline.current = entries
       })
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
-      .finally(() => setSaving(false))
+      .finally(end)
   }
 
   const clearPin = (index: number) => {
     const row = draft[index]
-    if (!row.originalName || row.pin === null) return
+    if (!row.originalName || row.pin === null || !begin()) return
     const name = row.originalName
     api
       .pinOutput(projectId, outputId(agentId, name), null)
@@ -171,6 +173,7 @@ export function OutputsEditor({
         setDraft((rows) => rows.map((r) => (r.key === row.key ? { ...r, pin: null } : r)))
       })
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
+      .finally(end)
   }
 
   const reloadTemplate = () => {
@@ -222,7 +225,7 @@ export function OutputsEditor({
               {entry.pin ? `📌 ${entry.pin}` : 'latest'}
             </span>
             {entry.pin !== null && entry.originalName !== null && (
-              <button type="button" onClick={() => clearPin(index)}>
+              <button type="button" disabled={busy} onClick={() => clearPin(index)}>
                 Clear pin
               </button>
             )}
@@ -256,7 +259,7 @@ export function OutputsEditor({
           type="button"
           className="primary"
           data-testid="output-save"
-          disabled={!dirty || problem !== null || saving}
+          disabled={!dirty || problem !== null || busy}
           onClick={save}
         >
           Save output template

@@ -1,33 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { AgentSettingsView, RunView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
 import { outputsOf, templateFromOutputNodes } from '../canvas/outputs'
 import { RunLinks } from '../runs/RunLinks'
 import { StageTimeline } from '../runs/StageTimelineView'
 import { LoadFailed } from '../shell/LoadFailed'
+import { useLoad } from '../shell/useLoad'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { runsForAgent, spendLabel, stageSummary, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
 import { budgetsPatch, modelPatch } from './agentSettingsForm'
 import { OutputsEditor } from './OutputsEditor'
-
-/**
- * The whole of what the server said about a refusal.
- *
- * `detail` is the envelope's third field: the server uses it when the message
- * alone is not actionable — which agents still reference a model, which
- * upstream file must be produced first. Dropping it here would make a run the
- * server refused for a nameable reason read as a bare sentence.
- */
-function errorMessage(failure: unknown): string {
-  if (failure instanceof ApiError && failure.detail) {
-    return `${failure.message} — ${failure.detail}`
-  }
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 const BUDGET_FIELDS = [
   { key: 'stage_token_budget', label: 'Stage token budget' },
@@ -53,38 +40,35 @@ export function AgentSettings({
   const models = useAppStore((s) => s.models)
   const defaults = useAppStore((s) => s.settings?.defaults ?? null)
   const pushToast = useToastStore((s) => s.push)
-  const [settings, setSettings] = useState<AgentSettingsView | null>(null)
-  // Distinct from `settings === null`: that also means "still loading", and
-  // `saveField`'s own re-fetch-on-failure below reuses `setSettings` without
-  // touching this — a save that fails must not blank the whole pane the
-  // initial load already filled in.
-  const [initialLoadFailed, setInitialLoadFailed] = useState(false)
-  // Bumped by the Retry button (`LoadFailed`) to re-run the load effect.
-  const [retryTick, setRetryTick] = useState(0)
   // Inline form validation only (D13a) — a budget typed below zero never
   // reaches the server, so it has no ApiError to show through the toast.
   const [validation, setValidation] = useState<string | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-    setInitialLoadFailed(false)
-    Promise.all([api.getAgentSettings(projectId, slug), api.listAgentRuns(projectId, slug)])
-      .then(([agentSettings, runList]) => {
-        if (cancelled) return
-        setSettings(agentSettings)
-        // Upsert, not replaceRuns: this is one agent's slice of a store that
-        // holds every agent's runs, and replacing would delete the rest.
-        runList.runs.forEach(upsertRun)
-      })
-      .catch((failure) => {
-        if (cancelled) return
-        pushToast({ kind: 'error', message: errorMessage(failure) })
-        setInitialLoadFailed(true)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, slug, upsertRun, pushToast, retryTick])
+  const load = useCallback(
+    () =>
+      Promise.all([api.getAgentSettings(projectId, slug), api.listAgentRuns(projectId, slug)]).then(
+        ([agentSettings, runList]) => {
+          // Upsert, not replaceRuns: this is one agent's slice of a store that
+          // holds every agent's runs, and replacing would delete the rest.
+          runList.runs.forEach(upsertRun)
+          return agentSettings
+        },
+      ),
+    [projectId, slug, upsertRun],
+  )
+  const onLoadError = useCallback(
+    (failure: unknown) => pushToast({ kind: 'error', message: errorMessage(failure) }),
+    [pushToast],
+  )
+  // `setSettings` changes a loaded pane only: `saveField`'s re-fetch after a
+  // refused save must never blank a pane the initial load already filled in.
+  // Loaded again when the agent's `template_error` changes: `agent.json`
+  // was broken or fixed in VS Code, by the Assistant or by an undo.
+  const { state, retry, set: setSettings } = useLoad(load, {
+    onError: onLoadError,
+    reloadOn: agent.template_error,
+  })
+  const settings = state.status === 'ready' ? state.value : null
 
   const mine = useMemo(() => runsForAgent(runs, agent.path), [runs, agent.path])
   // The current output template, read off the canvas view's own derived
@@ -104,7 +88,7 @@ export function AgentSettings({
   // model/budget) change made elsewhere — the Assistant, VS Code, the
   // watcher, or another pane — since this pane last loaded.
   const saveField = (patch: Partial<AgentSettingsView>) => {
-    setSettings((current) => (current ? { ...current, ...patch } : current))
+    setSettings((current) => ({ ...current, ...patch }))
     api
       .updateAgentSettings(projectId, slug, patch)
       .then((res) => replaceFromServer(res.project))
@@ -118,9 +102,7 @@ export function AgentSettings({
         api
           .getAgentSettings(projectId, slug)
           .then((fresh) =>
-            setSettings((current) =>
-              current ? { ...current, ...Object.fromEntries(keys.map((key) => [key, fresh[key]])) } : current,
-            ),
+            setSettings((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, fresh[key]])) })),
           )
           .catch(() => {})
       })
@@ -157,9 +139,7 @@ export function AgentSettings({
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
   }
 
-  if (initialLoadFailed) {
-    return <LoadFailed what="this agent's settings" onRetry={() => setRetryTick((tick) => tick + 1)} />
-  }
+  if (state.status === 'failed') return <LoadFailed what="this agent's settings" onRetry={retry} />
   if (!settings) return <div className="inspector-loading">Loading agent settings…</div>
 
   return (

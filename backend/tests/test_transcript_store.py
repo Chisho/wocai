@@ -187,3 +187,127 @@ async def test_a_running_record_is_superseded_by_its_final_line_and_reads_interr
     assert len(turns) == 1 and turns[0].status == "finished"
     md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
     assert md.count("## Turn 1 ") == 1
+
+
+# -- list_turns_page reads from the end (Phase 7) ----------------------------
+
+
+def _slice(turns: list[TurnRecord], before: str | None, limit: int):
+    """What list_turns_page returned when it sliced the whole list — the
+    behaviour the reader from the end must keep."""
+    if before is not None:
+        turns = turns[: [t.turn_id for t in turns].index(before)]
+    page = turns[-limit:] if limit > 0 else []
+    return page, len(turns) > len(page)
+
+
+async def _seed(store: ProjectStore, n: int) -> list[str]:
+    """`n` turns, each a running line, a line per reply and a terminal line
+    — the shape a real turn leaves — with multi-byte and U+2028 text so a
+    block boundary lands inside a character and splitlines would break."""
+    ids = [f"t{i:03d}" for i in range(n)]
+    for i, turn_id in enumerate(ids):
+        author = Author(kind="assistant", id=turn_id)
+        text = f"turn {i} — ünïcödé ✓ {'x' * (i * 37 % 300)}\u2028second line"
+        running = record(turn_id, status="running", user_text=text, reply_text=None, messages=[])
+        await store.apply(RecordAssistantTurn(project="demo", record=running), author)
+        await store.apply(
+            RecordAssistantTurn(
+                project="demo", record=running.model_copy(update={"messages": [text]})
+            ),
+            author,
+        )
+        if i != n - 1:  # the newest is still running: no task, so it reads interrupted
+            done = record(turn_id, user_text=text, messages=[text], reply_text=text)
+            await store.apply(RecordAssistantTurn(project="demo", record=done), author)
+    return ids
+
+
+@pytest.mark.parametrize("block", [7, 100, 64 * 1024])
+async def test_paging_from_the_end_matches_slicing_the_whole_list(store, monkeypatch, block):
+    import wocai.store.store as store_module
+
+    monkeypatch.setattr(store_module, "_TAIL_BLOCK", block)
+    ids = await _seed(store, 12)
+    everything = store.list_turns("demo")
+    assert [t.turn_id for t in everything] == ids
+    assert everything[-1].status == "interrupted"
+    assert "\u2028second line" in everything[0].user_text
+    for before in [None, *ids]:
+        for limit in (0, 1, 3, 5, 12, 50):
+            got = store.list_turns_page("demo", before=before, limit=limit)
+            assert got == _slice(everything, before, limit), (before, limit)
+    live = store.list_turns_page("demo", limit=1, live={ids[-1]})
+    assert live[0][0].status == "running"
+
+
+async def test_paging_stops_reading_once_the_page_is_full(store, monkeypatch):
+    import wocai.store.store as store_module
+
+    ids = await _seed(store, 30)
+    read: list[bytes] = []
+    original = store_module._lines_from_end
+
+    def counting(path):
+        for line in original(path):
+            read.append(line)
+            yield line
+
+    monkeypatch.setattr(store_module, "_lines_from_end", counting)
+    page, has_more = store.list_turns_page("demo", limit=3)
+    assert [t.turn_id for t in page] == ids[-3:] and has_more
+    # Three turns of three lines at most, the next turn's last line, the
+    # trailing empty line — never the 89 lines of the whole file.
+    assert 0 < len(read) <= 3 * 3 + 2
+
+
+async def test_paging_skips_broken_and_blank_lines_like_list_turns(store):
+    await _seed(store, 3)
+    jsonl = store.project_root("demo") / "assistant" / "transcript.jsonl"
+    lines = jsonl.read_bytes().split(b"\n")
+    lines.insert(2, b"{not json")
+    lines.insert(4, b"")
+    lines.insert(5, bytes([0xFF, 0xFE]) + b"{}")
+    jsonl.write_bytes(b"\n".join(lines))
+    everything = store.list_turns("demo")
+    assert len(everything) == 3
+    for limit in (1, 2, 3):
+        assert store.list_turns_page("demo", limit=limit) == _slice(everything, None, limit)
+
+
+async def test_a_turn_whose_lines_are_apart_is_ordered_by_its_first_line(store):
+    """A hand edit could put a turn's lines apart; within what is read, the
+    turn sits where its first line puts it, as in list_turns."""
+    for turn_id in ("a", "b", "a"):
+        await store.apply(
+            RecordAssistantTurn(project="demo", record=record(turn_id, user_text=turn_id)), ASSISTANT
+        )
+    everything = store.list_turns("demo")
+    assert [t.turn_id for t in everything] == ["a", "b"]
+    assert store.list_turns_page("demo", limit=5) == _slice(everything, None, 5)
+
+
+async def test_paging_an_unknown_before_or_an_empty_transcript(store):
+    assert store.list_turns_page("demo") == ([], False)
+    with pytest.raises(PathError) as exc:
+        store.list_turns_page("demo", before="ghost")
+    assert exc.value.code == "not_found"
+    await _seed(store, 2)
+    with pytest.raises(PathError) as exc:
+        store.list_turns_page("demo", before="ghost", limit=0)
+    assert exc.value.code == "not_found"
+
+
+async def test_a_non_utf8_line_does_not_stop_later_turns_being_recorded(store):
+    """One bad line in transcript.jsonl is skipped by every reader — the
+    recorder that counts the finished turns too, or no later turn could be
+    recorded at all."""
+    await store.apply(RecordAssistantTurn(project="demo", record=record("t1")), ASSISTANT)
+    root = store.project_root("demo")
+    jsonl = root / "assistant" / "transcript.jsonl"
+    jsonl.write_bytes(jsonl.read_bytes() + bytes([0xFF, 0xFE]) + b"{}\n")
+    await store.apply(RecordAssistantTurn(project="demo", record=record("t2")), ASSISTANT)
+    assert [t.turn_id for t in store.list_turns("demo")] == ["t1", "t2"]
+    assert [t.turn_id for t in store.list_turns_page("demo")[0]] == ["t1", "t2"]
+    md = (root / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert "## Turn 2 " in md

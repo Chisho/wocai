@@ -6,7 +6,7 @@ from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Awaitable, Callable, Literal
+from typing import Awaitable, Callable, Iterator, Literal, NamedTuple
 
 from pydantic import BaseModel, ValidationError
 
@@ -76,7 +76,7 @@ from wocai.store.runstate import (
     run_dir,
     runs_dir,
 )
-from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord
+from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord, parse_turn_line
 from wocai.store.tx import Tx
 
 ChangeListener = Callable[[str, dict], Awaitable[None]]
@@ -166,6 +166,10 @@ class NodeView(Node):
     resolved_path: str | None = None
     """Outputs only: the run file the Output shows (or, when `missing`, the
     file its pin names). None while it is a placeholder."""
+    template_error: str | None = None
+    """Agents only: why the output template could not be read — agent.json
+    is gone or does not parse or validate. The agent then shows no Outputs,
+    and this says why instead of an empty template saying nothing."""
 
 
 class EdgeView(Edge):
@@ -214,6 +218,71 @@ def _points_into_a_run(path: str) -> bool:
     """True for `agents/<a>/runs/<run-id>/<file…>`: a file of one run."""
     parts = PurePosixPath(path).parts
     return len(parts) > 4 and parts[0] == "agents" and parts[2] == "runs"
+
+
+class _IndexedRun(NamedTuple):
+    """One run folder in the run index: its run.json's stamp when it was
+    read or written (None: there was no run.json), and its state — None
+    when that file was missing or did not parse."""
+
+    stamp: tuple[int, int] | None
+    state: RunState | None
+
+
+def _stamp(state_file: Path) -> tuple[int, int] | None:
+    """(mtime in ns, size) of a run.json, or None when it is gone. The size
+    catches a same-tick rewrite on a coarse clock."""
+    try:
+        found = state_file.stat()
+    except FileNotFoundError:
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def _read_indexed(state_file: Path) -> _IndexedRun:
+    # Stamp first: a write landing between the stat and the read leaves an
+    # older stamp, so the next read looks again rather than missing it.
+    stamp = _stamp(state_file)
+    try:
+        state = RunState.model_validate_json(state_file.read_text(encoding="utf-8"))
+    except (ValidationError, UnicodeDecodeError, FileNotFoundError):
+        state = None
+    return _IndexedRun(stamp=stamp, state=state)
+
+
+_TAIL_BLOCK = 64 * 1024
+"""Bytes `_lines_from_end` reads at a time."""
+
+
+def _lines_from_end(path: Path) -> Iterator[bytes]:
+    """A JSONL file's lines, last first, read in blocks from the end and
+    split on LF alone, as `parse_turn_line` asks. Bytes, so a block edge
+    inside a multi-byte character is joined before anything decodes it."""
+    with path.open("rb") as handle:
+        position = handle.seek(0, 2)
+        tail = b""
+        while position > 0:
+            step = min(_TAIL_BLOCK, position)
+            position -= step
+            handle.seek(position)
+            lines = (handle.read(step) + tail).split(b"\n")
+            tail = lines.pop(0)  # may start mid-line; the next block completes it
+            yield from reversed(lines)
+        yield tail
+
+
+def _turn_as_read(record: TurnRecord, live: set[str] | None) -> TurnRecord:
+    """A record still `running` whose id is not in `live` reads back as
+    `interrupted` (the `read_run` rule, CR-002 delta H, applied to turns) —
+    derived here and never written back."""
+    if record.status == "running" and record.turn_id not in (live or set()):
+        return record.model_copy(
+            update={
+                "status": "interrupted",
+                "reason": "The backend stopped while this turn was in progress",
+            }
+        )
+    return record
 
 
 def _run_index_agents(paths: list[str]) -> set[str]:
@@ -280,10 +349,11 @@ class ProjectStore:
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._history_index: dict[str, HistoryIndex] = {}
         self._mirrors: dict[str, Mirror] = {}
-        self._runs: dict[tuple[str, str], dict[str, RunState]] = {}
+        self._runs: dict[tuple[str, str], dict[str, _IndexedRun]] = {}
         """The run index (D3a): per (project, agent), every run folder's
-        run.json as last read or written, by folder name. A cache of files,
-        never a source of truth — dropping it changes nothing but speed."""
+        run.json as last read or written, by folder name, with the file's
+        stamp at that moment. A cache of files, never a source of truth —
+        dropping it changes nothing but speed."""
 
     def project_root(self, project_id: str) -> Path:
         root = self.projects_root / validate_project_id(project_id)
@@ -303,14 +373,27 @@ class ProjectStore:
     def get_project(self, project_id: str) -> ProjectView:
         root = self.project_root(project_id)
         canvas = read_canvas(root)
-        templates = {slug: self._template(root, slug) for slug in self._agent_slugs(root)}
+        templates: dict[str, list[OutputEntry]] = {}
+        template_errors: dict[str, str] = {}
+        for slug in self._agent_slugs(root):
+            try:
+                templates[slug] = self._template(root, slug)
+            except PathError as exc:
+                templates[slug] = []
+                template_errors[slug] = exc.message
+        # Refreshed once per agent here, then handed down: every unpinned
+        # Output and the tray ask the same question of it, and each refresh
+        # stats every run.json the agent has.
+        runs = {slug: self._run_index(project_id, root, slug) for slug in templates}
         nodes: list[NodeView] = []
         for node in canvas.nodes:
-            nodes.append(self._node_view(root, node))
+            view = self._node_view(root, node)
+            nodes.append(view)
             slug = _agent_slug(node)
             if slug is not None:
+                view.template_error = template_errors.get(slug)
                 nodes += [
-                    self._output_view(project_id, root, node, slug, entry)
+                    self._output_view(root, node, slug, entry, runs.get(slug, {}))
                     for entry in templates.get(slug, [])
                 ]
         ids = {node.id for node in nodes}
@@ -326,7 +409,7 @@ class ProjectStore:
                     for edge in canvas.edges
                 ],
             ),
-            unplaced=self._unplaced(project_id, root, canvas, templates, nodes),
+            unplaced=self._unplaced(root, canvas, templates, runs, nodes),
         )
 
     def _node_view(self, root: Path, node: Node) -> NodeView:
@@ -337,20 +420,25 @@ class ProjectStore:
         )
 
     def _template(self, root: Path, slug: str) -> list[OutputEntry]:
-        """The agent's output template, or none when its agent.json is gone
-        or does not parse — the settings route names that error; the canvas
-        shows the agent with no Outputs rather than failing whole."""
+        """The agent's output template. Raises a PathError whose message is
+        the one line the agent node shows (`template_error`) when agent.json
+        is gone or does not parse — the canvas shows that agent with no
+        Outputs and says why, rather than failing whole or saying nothing."""
+        if not (root / "agents" / slug / "agent.json").is_file():
+            raise PathError("not_found", f"agents/{slug}/agent.json is missing")
         try:
             return read_agent_settings(root, slug).outputs
-        except PathError:
-            return []
+        except PathError as exc:
+            raise PathError(
+                exc.code, f"{exc.message}: {exc.detail}" if exc.detail else exc.message
+            ) from exc
 
     def _output_view(
-        self, project_id: str, root: Path, agent: Node, slug: str, entry: OutputEntry
+        self, root: Path, agent: Node, slug: str, entry: OutputEntry, runs: dict[str, RunState]
     ) -> NodeView:
         """SPEC §2, D3: a pinned entry shows its run's file; an unpinned one
-        the newest succeeded run's. One existence check per Output — the run
-        index answers which run that is."""
+        the newest succeeded run's. One existence check per Output — `runs`,
+        the agent's run index, answers which run that is."""
         status, resolved = "placeholder", None
         if entry.pin is not None:
             resolved = f"{run_dir(slug, entry.pin)}/{entry.name}"
@@ -358,7 +446,7 @@ class ProjectStore:
         else:
             succeeded = [
                 (state.created_at, run_id)
-                for run_id, state in self._run_index(project_id, root, slug).items()
+                for run_id, state in runs.items()
                 if state.status == "finished"
             ]
             if succeeded:
@@ -386,10 +474,10 @@ class ProjectStore:
 
     def _unplaced(
         self,
-        project_id: str,
         root: Path,
         canvas: Canvas,
         templates: dict[str, list[OutputEntry]],
+        runs: dict[str, dict[str, RunState]],
         views: list[NodeView],
     ) -> list[str]:
         """Files on disk that nothing on the canvas shows (SPEC §12, D5).
@@ -419,7 +507,7 @@ class ProjectStore:
             latest = self._latest_run_id(root, slug)
             if latest is None:
                 continue
-            state = self._run_index(project_id, root, slug).get(latest)
+            state = runs.get(slug, {}).get(latest)
             declared = {path for stage in state.stages for path in stage.outputs} if state else set()
             names = {entry.name for entry in template}
             folder = run_dir(slug, latest)
@@ -439,28 +527,36 @@ class ProjectStore:
     # -- the run index (D3a) -------------------------------------------
 
     def _run_index(self, project_id: str, root: Path, agent: str) -> dict[str, RunState]:
-        """Built on first use from the agent's run.json files; a folder with
-        no run.json, or one that does not parse, is not a run the index can
-        name."""
+        """Built on first use from the agent's run folders. A folder whose
+        run.json is missing or does not parse is not a run the index can
+        name — it is returned by nobody — but it stays indexed.
+
+        The watcher reports a run folder coming or going, never a file
+        changing under runs/ (SPEC §7.5), so a run.json edited by hand would
+        keep its old state here until a restart (BUG-031). Each call
+        therefore compares every indexed run.json's stamp with the one kept
+        and re-reads the entries that moved on — a stat per run, no parse.
+        Keeping the folders with no readable run.json is what lets a later
+        write be seen: a run.json written back after a delete, the first
+        run.json of a run whose folder came first, a fix to a broken one.
+        A call costs a stat per run folder, so a caller that asks many
+        questions of one agent calls this once (`get_project`)."""
         key = (project_id, agent)
         index = self._runs.get(key)
-        if index is not None:
-            return index
-        index = {}
-        runs_root = root / runs_dir(agent)
-        if runs_root.is_dir():
-            for entry in runs_root.iterdir():
-                state_file = entry / RUN_STATE_FILE
-                if not entry.is_dir() or not state_file.is_file():
-                    continue
-                try:
-                    index[entry.name] = RunState.model_validate_json(
-                        state_file.read_text(encoding="utf-8")
-                    )
-                except ValidationError:
-                    continue
-        self._runs[key] = index
-        return index
+        if index is None:
+            index = {}
+            runs_root = root / runs_dir(agent)
+            if runs_root.is_dir():
+                for entry in runs_root.iterdir():
+                    if entry.is_dir():
+                        index[entry.name] = _read_indexed(entry / RUN_STATE_FILE)
+            self._runs[key] = index
+        else:
+            for run_id, known in list(index.items()):
+                state_file = root / run_dir(agent, run_id) / RUN_STATE_FILE
+                if _stamp(state_file) != known.stamp:
+                    index[run_id] = _read_indexed(state_file)
+        return {run_id: known.state for run_id, known in index.items() if known.state is not None}
 
     def _drop_runs(self, project_id: str, agents: set[str] | None = None) -> None:
         """Forget the run index of these agents (every agent when None)."""
@@ -480,7 +576,10 @@ class ProjectStore:
         if isinstance(cmd, WriteRunState):
             index = self._runs.get((project_id, cmd.agent))
             if index is not None:
-                index[cmd.run_id] = cmd.state.model_copy(deep=True)
+                state_file = tx.root / run_dir(cmd.agent, cmd.run_id) / RUN_STATE_FILE
+                index[cmd.run_id] = _IndexedRun(
+                    stamp=_stamp(state_file), state=cmd.state.model_copy(deep=True)
+                )
             return
         if isinstance(cmd, DeleteRun):
             index = self._runs.get((project_id, cmd.agent))
@@ -519,11 +618,24 @@ class ProjectStore:
             project=project_id, agent=slug, pin=PinEdit(name=name, run_id=run_id)
         )
 
-    def read_file(self, project_id: str, relpath: str) -> FileContent:
+    def read_file(
+        self, project_id: str, relpath: str, *, max_bytes: int | None = None
+    ) -> FileContent:
+        """`max_bytes` refuses a larger file before a byte of it is read: the
+        agent and Assistant read tools pass it, since the whole file is held
+        in memory, decoded, on the event loop (security M-1)."""
         root = self.project_root(project_id)
         target = resolve_in_project(root, relpath)
         if not target.is_file():
             raise PathError("not_found", f"{relpath!r} is not a file in this project")
+        if max_bytes is not None:
+            size = target.stat().st_size
+            if size > max_bytes:
+                raise PathError(
+                    "file_too_large",
+                    f"{relpath} is {size} bytes, more than the {max_bytes} bytes read_file "
+                    "can open. Process it with a script instead.",
+                )
         raw = target.read_bytes()
         sha = sha256(raw)
         try:
@@ -617,35 +729,70 @@ class ProjectStore:
         is not in `live` is returned as `interrupted` (the `read_run` rule,
         CR-002 delta H, applied to turns) — derived here and never written
         back."""
-        root = self.project_root(project_id)
-        path = resolve_in_project(root, f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}")
+        path = self._transcript_path(project_id)
         if not path.is_file():
             return []
         order: list[str] = []
         by_id: dict[str, TurnRecord] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                parsed = TurnRecord.model_validate_json(line)
-            except ValidationError:
+        for line in path.read_bytes().split(b"\n"):
+            parsed = parse_turn_line(line)
+            if parsed is None:
                 continue
             if parsed.turn_id not in by_id:
                 order.append(parsed.turn_id)
             by_id[parsed.turn_id] = parsed
-        live_ids = live or set()
-        turns: list[TurnRecord] = []
-        for turn_id in order:
-            found = by_id[turn_id]
-            if found.status == "running" and turn_id not in live_ids:
-                found = found.model_copy(
-                    update={
-                        "status": "interrupted",
-                        "reason": "The backend stopped while this turn was in progress",
-                    }
-                )
-            turns.append(found)
-        return turns
+        return [_turn_as_read(by_id[turn_id], live) for turn_id in order]
+
+    def list_turns_page(
+        self,
+        project_id: str,
+        *,
+        before: str | None = None,
+        limit: int = 50,
+        live: set[str] | None = None,
+    ) -> tuple[list[TurnRecord], bool]:
+        """`list_turns` paged from the end: the `limit` turns just older than
+        `before` (the newest when None), oldest first, and whether older
+        turns remain. Reads transcript.jsonl backwards in blocks and stops
+        once the page and one turn past it are known, so opening the chat
+        on a long transcript does not parse the whole file.
+
+        The same answer as slicing `list_turns`, because a turn's lines sit
+        together in the file: `turn_in_progress` allows one turn per project
+        at a time, so meeting a new turn_id reading backwards means every
+        turn met so far is whole. A line for a turn already met, further
+        back, is an earlier line of it: the turn moves older, as `list_turns`
+        orders by first appearance. Only a hand edit of this store-owned
+        file could split a turn across a stop point."""
+        path = self._transcript_path(project_id)
+        order: list[str] = []  # newest first, by first appearance so far
+        by_id: dict[str, TurnRecord] = {}  # the newest line wins
+        if path.is_file():
+            for line in _lines_from_end(path):
+                parsed = parse_turn_line(line)
+                if parsed is None:
+                    continue
+                if parsed.turn_id in by_id:
+                    order.remove(parsed.turn_id)
+                    order.append(parsed.turn_id)
+                    continue
+                by_id[parsed.turn_id] = parsed
+                order.append(parsed.turn_id)
+                if before is None or before in by_id:
+                    start = 0 if before is None else order.index(before) + 1
+                    if len(order) - start > max(limit, 0):
+                        break
+        if before is not None and before not in by_id:
+            raise PathError("not_found", f"No turn {before!r} in this project")
+        older = order[order.index(before) + 1 :] if before is not None else order
+        page = older[:limit] if limit > 0 else []
+        turns = [_turn_as_read(by_id[turn_id], live) for turn_id in reversed(page)]
+        return turns, len(older) > len(page)
+
+    def _transcript_path(self, project_id: str) -> Path:
+        return resolve_in_project(
+            self.project_root(project_id), f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
+        )
 
     def agent_settings(self, project_id: str, agent: str) -> AgentSettings:
         return read_agent_settings(self.project_root(project_id), agent)
@@ -707,6 +854,34 @@ class ProjectStore:
             f"{prefix}{entry.name}" + ("/" if entry.is_dir() else "")
             for entry in target.iterdir()
         )
+
+    def walk_dir(
+        self, project_id: str, relpath: str, *, max_entries: int
+    ) -> tuple[list[str], bool]:
+        """A folder's contents breadth first, each level sorted and marked as
+        `list_dir` marks it, at most `max_entries`; the flag says whether the
+        walk stopped there. A folder reached through a symlink is listed by
+        its own name and never entered, so names from another scope never
+        come back (security L-4). For a stage context's run-folder list."""
+        root = self.project_root(project_id)
+        base = resolve_in_project(root, relpath)
+        if not base.is_dir():
+            raise PathError("not_found", f"{relpath!r} is not a folder in this project")
+        listed: list[str] = []
+        pending = [(base, normalize_relpath(relpath).as_posix())]
+        while pending:
+            folder, prefix = pending.pop(0)
+            children = sorted(
+                (f"{prefix}/{entry.name}" + ("/" if entry.is_dir() else ""), entry)
+                for entry in folder.iterdir()
+            )
+            for name, entry in children:
+                if len(listed) == max_entries:
+                    return listed, True
+                listed.append(name)
+                if name.endswith("/") and not entry.is_symlink():
+                    pending.append((entry, name.rstrip("/")))
+        return listed, False
 
     def file_exists(self, project_id: str, relpath: str) -> bool:
         root = self.project_root(project_id)

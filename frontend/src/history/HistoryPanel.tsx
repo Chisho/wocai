@@ -9,9 +9,6 @@ export function HistoryPanel() {
   const defaults = useAppStore((s) => s.settings?.defaults ?? null)
   return (
     <aside className="history-panel" aria-label="History">
-      <header className="history-bar">
-        <span>History</span>
-      </header>
       <ol className="history-list">
         {entries.length === 0 && <li className="history-empty">No changes yet.</li>}
         {entries.map((e) => (

@@ -19,12 +19,17 @@ WORKDIR /app/backend
 FROM base AS dev
 # Install against package metadata only, so the later bind mount of ./backend
 # overlays real source at the same path without needing a reinstall.
-COPY backend/pyproject.toml ./pyproject.toml
+COPY backend/pyproject.toml backend/requirements.lock ./
 # `scripts` is the curated library set agent-written Python may import
 # (SPEC §9): pandas, openpyxl, Pillow, pypdf. They belong in the dev image
-# because agent scripts run here; the runtime stage installs the same extra.
+# because agent scripts run here. The lock pins and hashes them, every
+# runtime dependency and the build backend, as the runtime stage installs
+# them (BUG-024, security L-3; its header says how to refresh it). Only the
+# `dev` extra resolves afresh; `pip check` fails the build on a conflict.
 RUN mkdir -p wocai && touch wocai/__init__.py \
-    && pip install --no-cache-dir -e ".[dev,scripts]"
+    && pip install --no-cache-dir --require-hashes -r requirements.lock \
+    && pip install --no-cache-dir --no-build-isolation -e ".[dev,scripts]" \
+    && pip check
 RUN mkdir -p /data/projects /data/config && chown -R wocai:wocai /data /app
 USER wocai
 # --timeout-graceful-shutdown: this uvicorn drains every open connection's
@@ -43,13 +48,20 @@ FROM base AS runtime
 # (mock_openai.py, fake_llm.py) must not ship, and pytest is not a runtime
 # dependency. A non-editable install: the source is site-packages content
 # and the only bind mounts are /data/*.
+# Dependencies first, from the lock (BUG-024, security L-3): every build
+# installs the same files, each checked against its hash. The package adds
+# none (`--no-deps`) and builds with the locked setuptools
+# (`--no-build-isolation`), so nothing unpinned is fetched at all.
+COPY backend/requirements.lock ./requirements.lock
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY backend/pyproject.toml ./pyproject.toml
 COPY backend/wocai/ ./wocai/
 # pip's own build step leaves a `build/` copy of the source tree and a
 # `wocai.egg-info/` metadata folder behind in the working directory; both go
 # too, so /app/backend ends up holding nothing once the install is done.
-RUN pip install --no-cache-dir ".[scripts]" \
-    && rm -rf ./wocai ./pyproject.toml ./build ./wocai.egg-info
+RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
+    && pip check \
+    && rm -rf ./wocai ./pyproject.toml ./requirements.lock ./build ./wocai.egg-info
 COPY --from=frontend-build /app/frontend/dist /app/static
 ENV WOCAI_STATIC_ROOT=/app/static
 # /data only: /app/static stays root-owned, so the served UI is not

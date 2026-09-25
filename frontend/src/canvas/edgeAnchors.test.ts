@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { BROKEN_EDGE_HANDLE, resolveEdgeAnchor, resolveEdgeEndpoints } from './edgeAnchors'
+import { BROKEN_EDGE_HANDLE, resolveEdgeAnchor, resolveEdgeEndpoints, undrawableEdges } from './edgeAnchors'
 
 describe('resolveEdgeAnchor', () => {
   it('anchors directly on a rendered top-level node (input/agent/script)', () => {
@@ -92,5 +92,19 @@ describe('resolveEdgeEndpoints', () => {
       new Map(),
     )
     expect(result).toBeNull()
+  })
+})
+
+describe('undrawableEdges', () => {
+  it('lists only the edges with neither end left to draw on (BUG-030)', () => {
+    const nodeIds = new Set(['agents/x', 'files/a.csv'])
+    const edges = [
+      { id: 'e1', source: 'files/a.csv', target: 'agents/x' },
+      // Broken but drawable: its Output left the template, its agent did not.
+      { id: 'e2', source: 'out:agents/x:gone.md', target: 'agents/y' },
+      // Both agents gone: nothing to anchor on.
+      { id: 'e3', source: 'out:agents/gone:r.md', target: 'agents/also-gone' },
+    ]
+    expect(undrawableEdges(edges, nodeIds, new Map()).map((edge) => edge.id)).toEqual(['e3'])
   })
 })

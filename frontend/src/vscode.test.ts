@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { hasHostPath, hostPathProblem, vscodeFileUrl } from './vscode'
+import { hasHostPath, hostPathProblem, openVscodeLink, vscodeFileUrl } from './vscode'
 
 describe('vscodeFileUrl', () => {
   it('turns a Windows host path into a vscode://file URL with forward slashes', () => {
@@ -69,5 +69,18 @@ describe('hostPathProblem', () => {
   })
   it('trims surrounding whitespace before judging it absolute', () => {
     expect(hostPathProblem('  /home/you/wocai/projects  ')).toBeNull()
+  })
+})
+
+describe('openVscodeLink', () => {
+  it('clicks an anchor that is in the document, then takes it out again', () => {
+    const seen: { href: string; connected: boolean }[] = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      seen.push({ href: this.href, connected: this.isConnected })
+    })
+    openVscodeLink('vscode://file/home/you/wocai/projects/demo')
+    expect(seen).toEqual([{ href: 'vscode://file/home/you/wocai/projects/demo', connected: true }])
+    expect(document.querySelectorAll('a[href^="vscode://"]')).toHaveLength(0)
+    click.mockRestore()
   })
 })

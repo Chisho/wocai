@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { ProjectListView } from '../api/types'
 
 /**
@@ -13,14 +14,16 @@ export function ProjectPicker({ onOpen }: { onOpen: (id: string) => void }) {
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
 
-  const refresh = useCallback(async () => {
-    try {
-      const listing = await api.listProjects()
-      setProjects(listing.projects)
-    } catch (failure) {
-      setError((failure as Error).message)
-    }
-  }, [])
+  // Every state change happens in the request's own callbacks, never
+  // synchronously in the effect that starts the first one.
+  const refresh = useCallback(
+    () =>
+      api.listProjects().then(
+        (listing) => setProjects(listing.projects),
+        (failure: unknown) => setError(errorMessage(failure)),
+      ),
+    [],
+  )
   useEffect(() => {
     void refresh()
   }, [refresh])
@@ -32,7 +35,7 @@ export function ProjectPicker({ onOpen }: { onOpen: (id: string) => void }) {
       await refresh()
       onOpen(id)
     } catch (failure) {
-      setError((failure as Error).message)
+      setError(errorMessage(failure))
     }
   }
 
@@ -42,7 +45,7 @@ export function ProjectPicker({ onOpen }: { onOpen: (id: string) => void }) {
       await api.deleteProject(id)
       await refresh()
     } catch (failure) {
-      setError((failure as Error).message)
+      setError(errorMessage(failure))
     }
   }
 
@@ -53,7 +56,7 @@ export function ProjectPicker({ onOpen }: { onOpen: (id: string) => void }) {
       await api.renameProject(id, next.trim())
       await refresh()
     } catch (failure) {
-      setError((failure as Error).message)
+      setError(errorMessage(failure))
     }
   }
 

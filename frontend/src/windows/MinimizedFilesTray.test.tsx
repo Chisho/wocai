@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useWindowStore } from '../store/windowStore'
 import { MinimizedFilesTray } from './MinimizedFilesTray'
+import { openArea } from './placement'
 
 function openAndMinimize(path: string, dirty = false) {
-  useWindowStore.getState().open(path)
+  useWindowStore.getState().open(path, openArea())
   useWindowStore.getState().minimize(path)
   if (dirty) useWindowStore.getState().setDirty(path, true)
 }
@@ -21,7 +22,7 @@ afterEach(() => {
 
 describe('MinimizedFilesTray', () => {
   it('renders nothing when no window is minimized', () => {
-    useWindowStore.getState().open('agents/a/soul.md')
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
     const { container } = render(<MinimizedFilesTray />)
     expect(container.firstChild).toBeNull()
   })
@@ -29,7 +30,7 @@ describe('MinimizedFilesTray', () => {
   it('renders one box per minimized window, named for the file, with the group labelled', () => {
     openAndMinimize('agents/a/soul.md')
     openAndMinimize('agents/a/stages/10-extract/rules.md')
-    useWindowStore.getState().open('scripts/keep-open.py') // not minimized — no box
+    useWindowStore.getState().open('scripts/keep-open.py', openArea()) // not minimized — no box
 
     render(<MinimizedFilesTray />)
 

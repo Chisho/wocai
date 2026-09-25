@@ -270,7 +270,7 @@ describe('AssistantPanel', () => {
         id: 'demo',
         canvas: {
           nodes: [
-            { id: 'n1', type: 'input', label: 'photo.png', path: 'files/photo-1.png', status: 'ok', description: null, parent: null, pin: null, position: { x: 80, y: 80 }, resolved_path: null },
+            { id: 'n1', type: 'input', label: 'photo.png', path: 'files/photo-1.png', status: 'ok', description: null, parent: null, pin: null, position: { x: 80, y: 80 }, resolved_path: null, template_error: null },
           ],
           edges: [],
         },

@@ -60,7 +60,9 @@ class CommandResult(BaseModel):
     watcher saw appear or vanish. Broadcast as `file.changed` like
     `changed_paths`, never in the entry's paths or summary."""
     skipped: list[str] = Field(default_factory=list)
-    """Paths and ids a forced Revert left alone because they had changed since."""
+    """Paths and ids a Revert left alone: changed since (under force), a
+    folder that still holds files, or canvas.json when the reverted edit
+    changed its formatting only (BUG-026)."""
 
 
 # Handlers that act on the projects root and have no canvas of their own.

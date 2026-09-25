@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  CANVAS_MIN_WIDTH,
   CANVAS_PANEL_ID,
+  DOCKVIEW_GROUP_MIN_WIDTH,
+  canvasMinimumWidth,
   DEFAULT_PLACEMENTS,
   LAYOUT_KEY,
   defaultRowWidths,
@@ -89,9 +92,9 @@ describe('DEFAULT_PLACEMENTS sizes (TASK-059 fix round 1)', () => {
   }
 
   it('gives each side panel its default width and a usable minimum', () => {
-    expect(split('palette')).toMatchObject({ initialWidth: 220, minimumWidth: 180 })
-    expect(split('inspector')).toMatchObject({ initialWidth: 340, minimumWidth: 280 })
-    expect(split('assistant')).toMatchObject({ initialWidth: 380, minimumWidth: 300 })
+    expect(split('palette')).toMatchObject({ initialWidth: 200, minimumWidth: 160 })
+    expect(split('inspector')).toMatchObject({ initialWidth: 300, minimumWidth: 260 })
+    expect(split('assistant')).toMatchObject({ initialWidth: 360, minimumWidth: 300 })
   })
 
   it('keeps the bottom group short, so the canvas gets the height', () => {
@@ -101,15 +104,49 @@ describe('DEFAULT_PLACEMENTS sizes (TASK-059 fix round 1)', () => {
 
   it('lays the main row out left to right, the canvas taking the rest', () => {
     expect(defaultRowWidths(1600)).toEqual([
-      { id: 'palette', width: 220 },
-      { id: CANVAS_PANEL_ID, width: 660 },
-      { id: 'inspector', width: 340 },
-      { id: 'assistant', width: 380 },
+      { id: 'palette', width: 200 },
+      { id: CANVAS_PANEL_ID, width: 740 },
+      { id: 'inspector', width: 300 },
+      { id: 'assistant', width: 360 },
     ])
   })
 
-  it('never gives the canvas a negative width on a narrow shell', () => {
-    expect(defaultRowWidths(800).find((cell) => cell.id === CANVAS_PANEL_ID)?.width).toBe(0)
+  it('narrows the side panels toward their minimums before the canvas goes under its own', () => {
+    const row = defaultRowWidths(1200)
+    expect(row.find((cell) => cell.id === CANVAS_PANEL_ID)?.width).toBe(CANVAS_MIN_WIDTH)
+    expect(row.reduce((sum, cell) => sum + cell.width, 0)).toBe(1200)
+    for (const cell of row) {
+      if (cell.id === CANVAS_PANEL_ID) continue
+      expect(cell.width).toBeGreaterThanOrEqual(split(cell.id).minimumWidth ?? 0)
+    }
+  })
+
+  it('on a shell too narrow for the canvas floor, puts every side panel at its own and gives the canvas the rest', () => {
+    // A 1024 px window: the side floors are 720 px, so the canvas gets 304.
+    const row = defaultRowWidths(1024)
+    expect(row.filter((cell) => cell.id !== CANVAS_PANEL_ID).map((cell) => cell.width)).toEqual([160, 260, 300])
+    expect(row.find((cell) => cell.id === CANVAS_PANEL_ID)?.width).toBe(304)
+    // Dockview can lay that out: the canvas is above its narrow-shell floor.
+    expect(304).toBeGreaterThanOrEqual(canvasMinimumWidth(1024, new Set(['palette', 'inspector', 'assistant'])))
+  })
+})
+
+describe('canvasMinimumWidth', () => {
+  const all = new Set(['palette', 'inspector', 'assistant', 'runs'])
+
+  it('holds the canvas at 480 px while the shell has room for it beside the side floors', () => {
+    expect(canvasMinimumWidth(1600, all)).toBe(CANVAS_MIN_WIDTH)
+    expect(canvasMinimumWidth(1200, all)).toBe(CANVAS_MIN_WIDTH)
+  })
+
+  it("drops to dockview's own floor when 480 px would push the Assistant off the shell", () => {
+    expect(canvasMinimumWidth(1100, all)).toBe(DOCKVIEW_GROUP_MIN_WIDTH)
+    expect(canvasMinimumWidth(1000, all)).toBe(DOCKVIEW_GROUP_MIN_WIDTH)
+  })
+
+  it('counts only the side panels that are open', () => {
+    // Palette and Assistant closed: 260 + 480 fits in 1000 px.
+    expect(canvasMinimumWidth(1000, new Set(['inspector']))).toBe(CANVAS_MIN_WIDTH)
   })
 
   it('never starts a panel below its own minimum', () => {
@@ -171,9 +208,10 @@ describe('loadLayout / saveLayout', () => {
     expect(loadLayout()).toBeNull()
   })
 
-  it('ignores a layout saved under the old v1 key (its proportions are dropped, not migrated)', () => {
-    expect(LAYOUT_KEY).toBe('wocai.layout.v2')
+  it('ignores a layout saved under an older key (its proportions are dropped, not migrated)', () => {
+    expect(LAYOUT_KEY).toBe('wocai.layout.v3')
     window.localStorage.setItem('wocai.layout.v1', JSON.stringify(layout([CANVAS_PANEL_ID, 'palette'])))
+    window.localStorage.setItem('wocai.layout.v2', JSON.stringify(layout([CANVAS_PANEL_ID, 'palette'])))
     expect(loadLayout()).toBeNull()
   })
 

@@ -7,7 +7,7 @@ import { ConflictDialog } from '../history/ConflictDialog'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
 import { useToastStore } from '../store/toastStore'
-import { useWindowStore } from '../store/windowStore'
+import { useOpenWindow } from '../windows/useOpenWindow'
 import { AttachmentChip } from './AttachmentChip'
 import { stepLabel, turnStatusLabel } from './format'
 import { Markdown } from './Markdown'
@@ -19,15 +19,19 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
   const live = turn.status === 'running'
   const [showSteps, setShowSteps] = useState(live)
   // Expanded while the turn runs; collapse once it finishes, so a manual
-  // toggle back open on a past turn doesn't get undone by this effect.
-  useEffect(() => {
+  // toggle back open on a past turn is not undone later. Adjusted during
+  // render when `live` flips (React's pattern for state that follows a
+  // prop), not in an effect.
+  const [wasLive, setWasLive] = useState(live)
+  if (wasLive !== live) {
+    setWasLive(live)
     if (!live) setShowSteps(false)
-  }, [live])
+  }
   const open = live || showSteps
 
   const cursor = useHistoryStore((s) => s.cursor)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
   const [conflicts, setConflicts] = useState<HistoryConflict[] | null>(null)
   const [range, setRange] = useState<TurnRange | null>(null)

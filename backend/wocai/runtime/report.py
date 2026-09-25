@@ -26,32 +26,44 @@ def stage_section(
     attempt: int,
     report: str,
     outputs: tuple[str, ...] | list[str],
-    iterations: int,
-    usage: Usage,
+    attempt_iterations: int,
+    attempt_usage: Usage,
+    total_iterations: int,
+    total_usage: Usage,
     usage_known: bool,
-    cumulative: bool = False,
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
 
     Appended once per ATTEMPT, never rewritten: a resumed stage adds a second
     section rather than replacing the first, so the trail shows what actually
     happened rather than only how it ended (CR-002 deltas E and F).
+
+    The closing line gives this attempt's own iterations and spend, then the
+    stage's total so far, each labelled (BUG-033): a reader adding up the
+    sections of a resumed stage must not count earlier attempts twice.
     """
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
     listed = ", ".join(path.rsplit("/", 1)[-1] for path in outputs) or "none"
+    unknown = "" if usage_known else " (this provider does not report token usage)"
+    return (
+        f"## Stage {number} — {when}{_SUFFIX.get(status, '')}{retry}\n\n"
+        f"{report.strip()}\n\n"
+        f"outputs: {listed}; "
+        f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known)}; "
+        f"stage total: {_figures(total_iterations, total_usage, usage_known)}{unknown}\n"
+    )
+
+
+def _figures(iterations: int, usage: Usage, usage_known: bool) -> str:
     spend = (
         f"{usage.prompt_tokens} prompt / {usage.completion_tokens} completion tokens"
         if usage_known
         # Not "0": the provider never reported usage, and a report that prints
         # a confident zero is worse than one that admits the gap.
-        else "spend unknown (this provider does not report token usage)"
+        else "spend unknown"
     )
-    return (
-        f"## Stage {number} — {when}{_SUFFIX.get(status, '')}{retry}\n\n"
-        f"{report.strip()}\n\n"
-        f"outputs: {listed}; {iterations} iterations; {spend}\n"
-    )
+    return f"{iterations} iterations, {spend}"
 
 
 def log_line(when: str, kind: str, detail: str) -> str:

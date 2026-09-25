@@ -15,6 +15,7 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   description: null,
   pin: null,
   resolved_path: null,
+  template_error: null,
   ...overrides,
 })
 
@@ -27,6 +28,8 @@ const stageState = (folder: string, outputs: string[] = []): StageState => ({
   iterations: 0,
   usage: { prompt_tokens: 0, completion_tokens: 0 },
   usage_known: true,
+  attempt_iterations: 0,
+  attempt_usage: { prompt_tokens: 0, completion_tokens: 0 },
   outputs,
   reason: null,
   ended_by: null,

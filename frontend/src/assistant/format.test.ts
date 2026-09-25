@@ -117,6 +117,7 @@ describe('newlyImportedPaths', () => {
     pin: null,
     position: null,
     resolved_path: null,
+    template_error: null,
     ...overrides,
   })
 

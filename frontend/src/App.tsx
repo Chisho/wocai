@@ -63,11 +63,30 @@ export function App() {
   const appSettings = useAppStore((s) => s.settings)
   const appLoaded = useAppStore((s) => s.loaded)
   const layoutRef = useRef<LayoutHandle>(null)
+  const settingsRef = useRef<HTMLDivElement>(null)
+  // Where focus was when Settings opened, so closing it can put focus back.
+  const settingsOpener = useRef<HTMLElement | null>(null)
   // Stable across renders (`setShowSettings` itself is, per React's own
   // guarantee) so `Layout`'s `components` map — memoized on this — is not
   // rebuilt, and every dockview panel's content remounted, on every render
   // of `App` (fix round 1, Minor).
-  const openSettings = useCallback(() => setShowSettings(true), [])
+  const openSettings = useCallback(() => {
+    settingsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setShowSettings(true)
+  }, [])
+
+  // BUG-032: focus goes into the overlay when it opens — everything under it
+  // is `inert` — and back to where it was when it closes (after the shell is
+  // no longer inert, or the focus call would be refused).
+  useEffect(() => {
+    if (showSettings) {
+      settingsRef.current?.focus()
+      return
+    }
+    const opener = settingsOpener.current
+    settingsOpener.current = null
+    if (opener?.isConnected) opener.focus()
+  }, [showSettings])
 
   useEffect(() => {
     void loadApp()
@@ -133,9 +152,18 @@ export function App() {
 
   // Settings is an overlay, never a screen of its own: the shell, the file
   // windows (and any unsaved draft in one) and the socket all stay mounted
-  // beneath it, so closing it finds everything exactly as it was.
+  // beneath it, so closing it finds everything exactly as it was. While it
+  // is open, what lies beneath is `inert` (BUG-032): no Tab stop, no click,
+  // so the header's Undo/Redo cannot change the project behind it.
   const settingsOverlay = showSettings && (
-    <div className="settings-overlay">
+    <div
+      ref={settingsRef}
+      className="settings-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+      tabIndex={-1}
+    >
       <Settings
         onClose={() => {
           setShowSettings(false)
@@ -166,8 +194,8 @@ export function App() {
     }
     return (
       <>
-        <div className="picker-shell">
-          <FirstRunBar onOpenSettings={() => setShowSettings(true)} />
+        <div className="picker-shell" inert={showSettings}>
+          <FirstRunBar onOpenSettings={openSettings} />
           <ProjectPicker onOpen={setProjectId} />
         </div>
         {settingsOverlay}
@@ -178,7 +206,7 @@ export function App() {
 
   return (
     <>
-      <div className="app-shell">
+      <div className="app-shell" inert={showSettings}>
         <header>
           <button onClick={leaveProject}>← Projects</button>
           <span className="app-title">{projectId}</span>
@@ -196,7 +224,7 @@ export function App() {
         </header>
         <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />
       </div>
-      <WindowLayer projectId={projectId} />
+      <WindowLayer projectId={projectId} inert={showSettings} />
       {settingsOverlay}
       <Toasts />
     </>

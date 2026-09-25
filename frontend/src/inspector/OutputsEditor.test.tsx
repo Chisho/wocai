@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
@@ -156,6 +156,36 @@ describe('OutputsEditor', () => {
     expect((screen.getByTestId('output-description-1') as HTMLInputElement).value).toBe('unsaved')
     expect(screen.queryByText('Template changed elsewhere.')).toBeNull()
     expect((screen.getByTestId('output-save') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('sends one write of agent.json at a time: Save and Clear pin wait for the answer', async () => {
+    let answer!: (value: MutationResponse) => void
+    const updateSpy = vi
+      .spyOn(api, 'updateAgentSettings')
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const pinSpy = vi.spyOn(api, 'pinOutput').mockResolvedValue(emptyMutation)
+    render(
+      <OutputsEditor
+        projectId="demo"
+        agentId="agents/a"
+        slug="a"
+        outputs={[entry({ name: 'a.md', pin: 'r1' }), entry({ name: 'b.md' })]}
+      />,
+    )
+
+    fireEvent.click(screen.getByLabelText('Move a.md down'))
+    const save = screen.getByTestId('output-save') as HTMLButtonElement
+    fireEvent.click(save)
+    fireEvent.click(save)
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(save.disabled).toBe(true)
+    const clear = screen.getByText('Clear pin') as HTMLButtonElement
+    expect(clear.disabled).toBe(true)
+    fireEvent.click(clear)
+    expect(pinSpy).not.toHaveBeenCalled()
+
+    await act(async () => answer(emptyMutation))
+    expect((screen.getByText('Clear pin') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('offers no "Clear pin" for a freshly added, unsaved row', () => {

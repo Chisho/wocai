@@ -34,8 +34,18 @@ What this stage must accomplish.
 
 ## Done when
 
-The conditions that let this stage call finish_stage.
+{done_when}
 """
+
+DONE_WHEN_TEMPLATE = """\
+The run folder holds this stage's output file, named in finish_stage. The
+agent's output template declares {names}: name here the ones this stage
+writes, with exactly those file names."""
+
+DONE_WHEN_NO_TEMPLATE = """\
+The run folder holds this stage's output file, named in finish_stage. The
+agent's output template declares no file yet: name the file here, and
+declare it in the template with the same name."""
 
 AGENT_JSON_STUB = {
     "model": None,
@@ -63,11 +73,26 @@ def scaffold_agent(tx: Tx, agent: str) -> None:
     )
 
 
-def scaffold_stage(tx: Tx, agent: str, folder: str, title: str) -> None:
+def scaffold_stage(
+    tx: Tx, agent: str, folder: str, title: str, deliverables: list[str]
+) -> None:
+    """`deliverables` are the output template's file names. The stub's "Done
+    when" names them, so the rules and the template start out naming the
+    same files (BUG-033: a "Done when" naming index.md against a template
+    naming 10-index.md cost a live run an amendment and a retry)."""
     number, _ = parse_stage_folder(folder)
     stage = f"agents/{agent}/{WORKFLOW_DIR}/{folder}"
     tx.mkdir(f"{stage}/scripts")
-    _write_if_absent(tx, f"{stage}/rules.md", RULES_STUB.format(number=number, title=title))
+    done_when = (
+        DONE_WHEN_TEMPLATE.format(names=", ".join(f"`{name}`" for name in deliverables))
+        if deliverables
+        else DONE_WHEN_NO_TEMPLATE
+    )
+    _write_if_absent(
+        tx,
+        f"{stage}/rules.md",
+        RULES_STUB.format(number=number, title=title, done_when=done_when),
+    )
 
 
 def _write_if_absent(tx: Tx, relpath: str, content: str) -> None:

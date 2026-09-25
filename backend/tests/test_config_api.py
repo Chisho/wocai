@@ -351,3 +351,30 @@ async def test_pointing_an_agent_at_an_unknown_model_is_refused(app_and_mock):
             json={"model": "ghost", "budgets": {}},
         )
     assert response.status_code == 404
+
+
+async def test_a_base_url_carrying_a_key_is_refused_on_create_and_update(app_and_mock):
+    """BUG-025: the base URL is displayed verbatim, so it may not hold a key."""
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post(
+            "/api/config/models", json=model_body(base_url=f"http://mock/v1?key={SECRET}")
+        )
+        await http.post("/api/config/models", json=model_body())
+        patched = await http.patch(
+            "/api/config/models/glm", json={"base_url": f"http://{SECRET}@mock/v1"}
+        )
+        listed = await http.get("/api/config/models")
+    for response in (created, patched):
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_base_url"
+        assert SECRET not in response.text
+    assert listed.json()["models"][0]["base_url"] == "http://mock"
+
+
+async def test_a_malformed_base_url_is_a_400_not_a_500(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        response = await http.post("/api/config/models", json=model_body(base_url="http://[::1"))
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_base_url"

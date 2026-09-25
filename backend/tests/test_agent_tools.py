@@ -1,5 +1,6 @@
 import json
 import os
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,8 @@ import pytest
 from wocai.models.types import ToolCall
 from wocai.runtime.executor import ScriptExecutor
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.tools import TOOL_SPECS, AgentToolset
+from wocai.runtime import tools as tools_module
+from wocai.runtime.tools import READ_CAP_CHARS, TOOL_SPECS, AgentToolset, read_window
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
 from wocai.store.runstate import ScriptLimits
@@ -146,14 +148,115 @@ async def test_reading_a_file_that_is_not_there_is_a_tool_error(toolset):
     assert result.terminal is None
 
 
-async def test_a_large_file_is_truncated_with_a_visible_marker(toolset):
+async def test_a_large_file_is_cut_at_a_line_with_a_note_that_says_how_to_read_on(toolset):
     """Without a cap, one big input becomes a provider 400 the agent cannot
-    recover from — the context window is a rail like any other."""
-    await toolset.dispatch(call("write_file", {"path": f"{RUN}/big.txt", "text": "x" * 200_000}))
+    recover from — and a big read stays in every later prompt of the stage:
+    one 67 KB read made each later call cost about 24 000 tokens (BUG-033)."""
+    text = "".join(f"row {n:05}\n" for n in range(10_000))  # 100 000 characters
+    await toolset.dispatch(call("write_file", {"path": f"{RUN}/big.txt", "text": text}))
     result = await toolset.dispatch(call("read_file", {"path": f"{RUN}/big.txt"}))
     assert result.is_error is False
-    assert len(result.content) < 200_000
-    assert "truncated" in result.content.lower()
+    body, note = result.content.split("\n[cut: ")
+    assert len(body) == READ_CAP_CHARS  # 2 000 whole lines of 10 characters
+    assert body.endswith("row 01999\n")
+    assert note == (
+        f"{RUN}/big.txt is 100000 characters in 10000 lines; this shows lines 1-2000. "
+        "For the rest, call read_file with offset=2001. "
+        "To work on the whole file at once, use a script.]"
+    )
+
+    rest = await toolset.dispatch(call("read_file", {"path": f"{RUN}/big.txt", "offset": 2001}))
+    assert rest.content.startswith("row 02000\n")
+    assert "this shows lines 2001-4000" in rest.content
+
+
+async def test_offset_and_limit_read_a_part_by_line(toolset):
+    text = "".join(f"line {n}\n" for n in range(1, 11))
+    await toolset.dispatch(call("write_file", {"path": f"{RUN}/ten.txt", "text": text}))
+    part = await toolset.dispatch(
+        call("read_file", {"path": f"{RUN}/ten.txt", "offset": 4, "limit": 3})
+    )
+    assert part.content.startswith("line 4\nline 5\nline 6\n\n[cut:")
+    assert "this shows lines 4-6. For the rest, call read_file with offset=7." in part.content
+    end = await toolset.dispatch(call("read_file", {"path": f"{RUN}/ten.txt", "offset": 9}))
+    assert end.content.startswith("line 9\nline 10\n\n[cut:")
+    assert "For the rest" not in end.content
+    whole = await toolset.dispatch(call("read_file", {"path": f"{RUN}/ten.txt", "limit": 10}))
+    assert whole.content == text
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"offset": 0}, "'offset' must be a line number"),
+        ({"limit": "5"}, "'limit' must be a line number"),
+        ({"offset": True}, "'offset' must be a line number"),
+        ({"offset": 12}, "has 10 lines, so offset 12 is past its end"),
+    ],
+)
+async def test_a_bad_offset_or_limit_is_a_tool_error_that_says_why(toolset, arguments, message):
+    text = "".join(f"line {n}\n" for n in range(1, 11))
+    await toolset.dispatch(call("write_file", {"path": f"{RUN}/ten.txt", "text": text}))
+    result = await toolset.dispatch(call("read_file", {"path": f"{RUN}/ten.txt", **arguments}))
+    assert result.is_error is True
+    assert message in result.content
+
+
+async def test_a_line_longer_than_the_cap_is_cut_and_says_so(toolset):
+    await toolset.dispatch(
+        call("write_file", {"path": f"{RUN}/wide.txt", "text": "x" * (READ_CAP_CHARS + 5) + "\nend\n"})
+    )
+    result = await toolset.dispatch(call("read_file", {"path": f"{RUN}/wide.txt"}))
+    body, note = result.content.split("\n\n[cut: ")
+    assert body == "x" * READ_CAP_CHARS  # no newline after a cut line: the gap adds one
+    assert f"Line 1 alone is over {READ_CAP_CHARS} characters" in note
+    assert "offset=2" in note
+
+
+def test_a_window_of_a_huge_file_of_short_lines_allocates_about_one_window():
+    """Security M-1: a list of every line of 20 MB of "1\\n" peaked at 688 MB,
+    on every paging call. The window is found by scanning the text, so a
+    read allocates about what it returns."""
+    text = "1\n" * 2_500_000  # 5 MB, 2.5 million lines
+    for arguments, tail in (({}, False), ({"offset": 2_400_000}, False), ({}, True)):
+        tracemalloc.start()
+        try:
+            result = read_window("big.txt", text, arguments, tail=tail)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < 1_000_000, (arguments, tail, peak)
+        assert "2500000 lines" in result
+    assert read_window("big.txt", text, {"offset": 2_400_000}).startswith("1\n")
+    assert "lines 2400001-2410000" in read_window("big.txt", text, {"offset": 2_400_001})
+    assert "lines 2490001-2500000" in read_window("big.txt", text, {}, tail=True)
+
+
+def test_the_window_matches_line_numbers_on_awkward_text():
+    text = "a\n\nccc\r\nd"  # an empty line, a CRLF line, no final newline
+    assert read_window("t", text, {}) == text
+    assert read_window("t", text, {"offset": 2, "limit": 1}).startswith(
+        "\n\n[cut: t is 9 characters in 4 lines; this shows line 2."
+    )
+    assert read_window("t", text, {"offset": 4}).startswith("d\n\n[cut:")
+    assert read_window("t", "", {}) == ""
+
+
+async def test_a_file_over_the_read_limit_is_refused_before_it_is_read(toolset, monkeypatch):
+    """Security M-1: the whole file is read and decoded before a window is
+    cut, so read_file does not open one over READ_MAX_BYTES at all."""
+    monkeypatch.setattr(tools_module, "READ_MAX_BYTES", 100)
+    await toolset.dispatch(call("write_file", {"path": f"{RUN}/big.txt", "text": "x" * 101}))
+    result = await toolset.dispatch(call("read_file", {"path": f"{RUN}/big.txt"}))
+    assert result.is_error is True
+    assert "101 bytes, more than the 100 bytes read_file can open" in result.content
+    assert "script" in result.content
+
+
+def test_read_file_offers_offset_and_limit_in_its_schema():
+    spec = next(spec for spec in TOOL_SPECS if spec.name == "read_file")
+    assert set(spec.parameters["properties"]) == {"path", "offset", "limit"}
+    assert spec.parameters["required"] == ["path"]
 
 
 async def test_a_binary_file_is_reported_not_mangled(toolset):

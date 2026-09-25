@@ -88,24 +88,18 @@ class AssistantService:
         """The newest `limit` turns, oldest first — older than `before` when
         given, otherwise the newest overall — plus whether older turns
         remain (SPEC §6, "the chat shows the newest turns and loads older
-        ones on demand"; D10 Paging A8). Pages the same live-adjusted list
-        `list_turns` returns, so the live turn slots in wherever its
-        position in that list puts it. The caller (the API route) is the
-        one place `limit` is bounded to 1..50 — this reads that bound, it
-        does not enforce it.
+        ones on demand"; D10 Paging A8). A page of the same live-adjusted
+        list `list_turns` returns, so the live turn slots in wherever its
+        position in that list puts it — read from the end of the
+        transcript, not whole (`ProjectStore.list_turns_page`). The caller
+        (the API route) is the one place `limit` is bounded to 1..50 — this
+        reads that bound, it does not enforce it.
         """
-        everything = self.list_turns(project)
-        if before is None:
-            candidates = everything
-        else:
-            try:
-                cursor = next(i for i, t in enumerate(everything) if t.turn_id == before)
-            except StopIteration:
-                raise PathError("not_found", f"No turn {before!r} in this project") from None
-            candidates = everything[:cursor]
-        page = candidates[-limit:] if limit > 0 else []
-        has_more = len(candidates) > len(page)
-        return page, has_more
+        live = self._live.get(project)
+        turns, has_more = self._store.list_turns_page(
+            project, before=before, limit=limit, live={live.turn_id} if live else set()
+        )
+        return [TurnView(**t.model_dump()) for t in turns], has_more
 
     async def start(
         self,

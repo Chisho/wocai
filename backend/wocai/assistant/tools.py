@@ -30,7 +30,14 @@ from pydantic import ValidationError
 from wocai.assistant.placement import next_position
 from wocai.models.types import ToolCall, ToolSpec
 from wocai.runtime.runs import RunManager
-from wocai.runtime.tools import READ_CAP_CHARS, ToolResult
+from wocai.runtime.tools import (
+    LINE_LIMIT,
+    LINE_OFFSET,
+    READ_CAP_CHARS,
+    READ_MAX_BYTES,
+    ToolResult,
+    read_window,
+)
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -213,13 +220,20 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
         name="read_file",
         description=(
             "Read any text file in the project: souls, rules, scripts, inputs, every "
-            "agent's workspace and run folders, run reports and logs. Large files come "
-            "back truncated to the first part; pass tail=true to get the last part "
-            "instead (right for run.log). Binary files do not come back."
+            "agent's workspace and run folders, run reports and logs. One read returns "
+            f"at most {READ_CAP_CHARS} characters, cut at a line, with a note that gives "
+            "the file's size and the offset to read on from. 'offset' and 'limit' read "
+            "a part, by line; tail=true reads the last part instead (right for "
+            "run.log). Binary files do not come back."
         ),
         parameters={
             "type": "object",
-            "properties": {"path": {"type": "string"}, "tail": {"type": "boolean"}},
+            "properties": {
+                "path": {"type": "string"},
+                "offset": LINE_OFFSET,
+                "limit": LINE_LIMIT,
+                "tail": {"type": "boolean"},
+            },
             "required": ["path"],
         },
     ),
@@ -676,23 +690,14 @@ class AssistantToolset:
 
     async def _tool_read_file(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "read_file")
-        tail = bool(arguments.get("tail", False))
-        content = self._store.read_file(self._project, path)
+        tail = arguments.get("tail", False)
+        if not isinstance(tail, bool):
+            # "false" as a string is truthy: only a real boolean decides (L-5).
+            return _error("read_file's 'tail' must be true or false.")
+        content = self._store.read_file(self._project, path, max_bytes=READ_MAX_BYTES)
         if content.binary or content.text is None:
             return ToolResult(content=f"{path} is a binary file, so it cannot be read as text.")
-        text = content.text
-        if len(text) <= READ_CAP_CHARS:
-            return ToolResult(content=text)
-        if tail:
-            return ToolResult(
-                content=f"[truncated: {path} is {len(text)} characters, showing the last "
-                f"{READ_CAP_CHARS}.]\n\n" + text[-READ_CAP_CHARS:]
-            )
-        return ToolResult(
-            content=text[:READ_CAP_CHARS]
-            + f"\n\n[truncated: {path} is {len(text)} characters, showing the first "
-            f"{READ_CAP_CHARS}. Pass tail=true for the end.]"
-        )
+        return ToolResult(content=read_window(path, content.text, arguments, tail=tail))
 
     async def _tool_write_file(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "write_file")

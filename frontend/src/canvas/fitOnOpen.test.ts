@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldFitView, type FitState } from './fitOnOpen'
+import { OPEN_MAX_ZOOM, OPEN_MIN_ZOOM, openingViewport, shouldFitView, type FitState } from './fitOnOpen'
 
 const ready: FitState = { fitted: false, width: 900, height: 600, nodeCount: 3, nodesMeasured: true }
 
@@ -21,5 +21,38 @@ describe('shouldFitView', () => {
 
   it('fits only once per opened project', () => {
     expect(shouldFitView({ ...ready, fitted: true })).toBe(false)
+  })
+})
+
+describe('openingViewport', () => {
+  const pane = { width: 660, height: 705 }
+
+  it('fits and centres a graph that fits at a readable zoom', () => {
+    const view = openingViewport({ x: 0, y: 0, width: 500, height: 300 }, pane)
+    expect(view.zoom).toBe(OPEN_MAX_ZOOM)
+    // Centred on both axes: the graph's middle lands on the pane's middle.
+    expect(view.x + 250 * view.zoom).toBeCloseTo(pane.width / 2)
+    expect(view.y + 150 * view.zoom).toBeCloseTo(pane.height / 2)
+  })
+
+  it('never zooms in past 100 %, however small the graph', () => {
+    expect(openingViewport({ x: 0, y: 0, width: 50, height: 20 }, pane).zoom).toBe(OPEN_MAX_ZOOM)
+  })
+
+  it('zooms out to fit, but not under the readable floor', () => {
+    const between = openingViewport({ x: 0, y: 0, width: 680, height: 300 }, pane)
+    expect(between.zoom).toBeGreaterThan(OPEN_MIN_ZOOM)
+    expect(between.zoom).toBeLessThan(OPEN_MAX_ZOOM)
+    // The screenshot case: a graph ~1400 flow units wide in a 660 px pane.
+    expect(openingViewport({ x: -292, y: 20, width: 1420, height: 500 }, pane).zoom).toBe(OPEN_MIN_ZOOM)
+  })
+
+  it('shows the start of a graph too wide to fit, and still centres the axis that fits', () => {
+    const view = openingViewport({ x: -292, y: 20, width: 1420, height: 500 }, pane)
+    // The left edge (the inputs) sits just inside the pane, not off it.
+    const left = view.x + -292 * view.zoom
+    expect(left).toBeGreaterThan(0)
+    expect(left).toBeLessThan(64)
+    expect(view.y + (20 + 250) * view.zoom).toBeCloseTo(pane.height / 2)
   })
 })

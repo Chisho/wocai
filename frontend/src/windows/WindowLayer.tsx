@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 
 import { useWindowStore } from '../store/windowStore'
 import { FileWindow } from './FileWindow'
+import { shellArea, viewport } from './placement'
 
 /**
  * Every open file window, rendered once through a portal straight onto
@@ -16,7 +17,7 @@ import { FileWindow } from './FileWindow'
  * so its unsaved draft survives the round trip, but has no visible chrome of
  * its own.
  */
-export function WindowLayer({ projectId }: { projectId: string }) {
+export function WindowLayer({ projectId, inert = false }: { projectId: string; inert?: boolean }) {
   const paths = Object.keys(useWindowStore((s) => s.windows))
   const clampAll = useWindowStore((s) => s.clampAll)
 
@@ -33,7 +34,7 @@ export function WindowLayer({ projectId }: { projectId: string }) {
       if (frame !== null) return
       frame = requestAnimationFrame(() => {
         frame = null
-        clampAll({ width: window.innerWidth, height: window.innerHeight })
+        clampAll(viewport(), shellArea())
       })
     }
     window.addEventListener('resize', onResize)
@@ -44,7 +45,8 @@ export function WindowLayer({ projectId }: { projectId: string }) {
   }, [clampAll])
 
   return createPortal(
-    <div className="window-layer">
+    // `inert` while the Settings overlay covers the screen (BUG-032).
+    <div className="window-layer" inert={inert}>
       {paths.map((path) => (
         <FileWindow key={path} projectId={projectId} path={path} />
       ))}

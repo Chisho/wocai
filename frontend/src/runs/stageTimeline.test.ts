@@ -12,6 +12,8 @@ const stage = (over: Partial<StageState>): StageState => ({
   iterations: 0,
   usage: { prompt_tokens: 0, completion_tokens: 0 },
   usage_known: true,
+  attempt_iterations: 0,
+  attempt_usage: { prompt_tokens: 0, completion_tokens: 0 },
   outputs: [],
   reason: null,
   ended_by: null,

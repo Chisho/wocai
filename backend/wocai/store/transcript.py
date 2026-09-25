@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
 from wocai.store.author import Author
@@ -92,6 +92,31 @@ class TurnView(TurnRecord):
     """A turn as the panel sees it: the record plus the live steps."""
 
     steps: list[Step] = Field(default_factory=list)
+
+
+def parse_turn_line(line: bytes) -> TurnRecord | None:
+    """One transcript.jsonl line, or None for a blank or broken one — a line
+    that does not parse, or is not UTF-8, is skipped, not repaired: the file
+    is the record, and one bad line must not hide the others. Callers split
+    the file's bytes on LF alone, the one separator the writer appends:
+    `str.splitlines` would also break a record at a U+2028 or a U+0085 that
+    its JSON text holds unescaped."""
+    text = _decoded(line)
+    if not text.strip():
+        return None
+    try:
+        return TurnRecord.model_validate_json(text)
+    except ValidationError:
+        return None
+
+
+def _decoded(line: bytes) -> str:
+    """A line's text, or "" for one that is not UTF-8 — it does not parse,
+    like any other broken line."""
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
 
 
 def assistant_dir() -> str:

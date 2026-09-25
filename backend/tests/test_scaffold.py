@@ -3,9 +3,17 @@ from pathlib import Path
 
 import pytest
 
-from wocai.store.canvas import read_canvas
+from wocai.store.canvas import Position, read_canvas
+from wocai.store.commands import (
+    Author,
+    CreateAgent,
+    CreateProject,
+    CreateStage,
+    UpdateAgentSettings,
+)
 from wocai.store.history import BlobStore
 from wocai.store.scaffold import scaffold_agent, scaffold_project, scaffold_stage
+from wocai.store.store import ProjectStore
 from wocai.store.tx import Tx
 
 
@@ -65,7 +73,7 @@ def test_the_agent_config_records_no_model_no_budgets_and_no_outputs_yet(project
 
 def test_a_new_stage_has_rules_and_a_scripts_folder(project):
     scaffold_agent(tx(project), "extractor")
-    scaffold_stage(tx(project), "extractor", "10-extract", "extract")
+    scaffold_stage(tx(project), "extractor", "10-extract", "extract", [])
     stage = project / "agents" / "extractor" / "workflow" / "10-extract"
     assert (stage / "rules.md").is_file()
     assert (stage / "scripts").is_dir()
@@ -73,7 +81,7 @@ def test_a_new_stage_has_rules_and_a_scripts_folder(project):
 
 def test_the_rules_stub_titles_the_stage_and_carries_no_todo_marker(project):
     scaffold_agent(tx(project), "extractor")
-    scaffold_stage(tx(project), "extractor", "10-extract", "extract")
+    scaffold_stage(tx(project), "extractor", "10-extract", "extract", [])
     rules = (
         project / "agents" / "extractor" / "workflow" / "10-extract" / "rules.md"
     ).read_text(encoding="utf-8")
@@ -85,7 +93,7 @@ def test_generated_files_use_lf_line_endings_on_every_platform(project):
     """SPEC §3: a project folder travels between machines. Its line endings
     must not depend on which OS scaffolded it."""
     scaffold_agent(tx(project), "extractor")
-    scaffold_stage(tx(project), "extractor", "10-extract", "extract")
+    scaffold_stage(tx(project), "extractor", "10-extract", "extract", [])
     for relative in (
         "canvas.json",
         "agents/extractor/soul.md",
@@ -94,6 +102,44 @@ def test_generated_files_use_lf_line_endings_on_every_platform(project):
     ):
         raw = (project / relative).read_bytes()
         assert b"\r\n" not in raw, f"{relative} was written with CRLF"
+
+
+def test_the_rules_stub_done_when_names_the_output_templates_files(project):
+    """BUG-033: a "Done when" naming index.md against a template naming
+    10-index.md cost a live run an amendment and a retry. The stub starts
+    out naming the template's files."""
+    scaffold_agent(tx(project), "extractor")
+    scaffold_stage(tx(project), "extractor", "10-extract", "extract", ["10-index.md", "out/items.csv"])
+    rules = (
+        project / "agents" / "extractor" / "workflow" / "10-extract" / "rules.md"
+    ).read_text(encoding="utf-8")
+    done_when = rules.split("## Done when\n")[1]
+    assert "`10-index.md`, `out/items.csv`" in done_when
+    assert "finish_stage" in done_when
+
+
+def test_with_no_template_the_done_when_says_to_declare_the_file(project):
+    scaffold_agent(tx(project), "extractor")
+    scaffold_stage(tx(project), "extractor", "10-extract", "extract", [])
+    rules = (
+        project / "agents" / "extractor" / "workflow" / "10-extract" / "rules.md"
+    ).read_text(encoding="utf-8")
+    assert "declares no file yet" in rules.split("## Done when\n")[1]
+
+
+async def test_a_stage_added_through_the_store_names_the_agents_template(tmp_path: Path):
+    store = ProjectStore(projects_root=tmp_path)
+    await store.apply(CreateProject(name="demo"), Author())
+    await store.apply(
+        CreateAgent(project="demo", name="unpacker", position=Position(x=0, y=0)), Author()
+    )
+    await store.apply(
+        UpdateAgentSettings(project="demo", agent="unpacker", outputs=[{"name": "10-index.md"}]),
+        Author(),
+    )
+    await store.apply(CreateStage(project="demo", agent="unpacker", name="extract"), Author())
+    rules = store.read_file("demo", "agents/unpacker/workflow/10-extract/rules.md").text
+    assert "`10-index.md`" in rules.split("## Done when\n")[1]
 
 
 def test_scaffolding_does_not_overwrite_an_existing_soul(project):

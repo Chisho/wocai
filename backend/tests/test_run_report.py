@@ -10,8 +10,10 @@ def section(**overrides) -> str:
         attempt=1,
         report="Read 10 pages and wrote 175 items.",
         outputs=("agents/extractor/runs/r1/10-items.csv",),
-        iterations=6,
-        usage=Usage(prompt_tokens=9000, completion_tokens=1200),
+        attempt_iterations=6,
+        attempt_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
+        total_iterations=6,
+        total_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
         usage_known=True,
     )
     fields.update(overrides)
@@ -52,11 +54,29 @@ def test_the_footer_records_outputs_iterations_and_spend():
     assert "9000" in footer and "1200" in footer
 
 
+def test_the_footer_gives_the_attempts_own_figures_and_the_stage_total_each_labelled():
+    """BUG-033: the line used to give the stage total under each attempt's
+    section, so attempt 3 read "14 iterations" for its own 7. Both figures
+    now, each said for what it is."""
+    footer = section(
+        attempt=3,
+        attempt_iterations=7,
+        attempt_usage=Usage(prompt_tokens=114_000, completion_tokens=229),
+        total_iterations=14,
+        total_usage=Usage(prompt_tokens=179_601, completion_tokens=3_000),
+    ).strip().splitlines()[-1]
+    assert footer == (
+        "outputs: 10-items.csv; "
+        "this attempt: 7 iterations, 114000 prompt / 229 completion tokens; "
+        "stage total: 14 iterations, 179601 prompt / 3000 completion tokens"
+    )
+
+
 def test_an_unmetered_run_reports_unknown_rather_than_zero():
     """CR-002 delta I. A spend line reading "0 tokens" for a provider that
     never reported any is the report lying, which is the one thing it may
     not do."""
-    footer = section(usage=Usage(), usage_known=False).strip().splitlines()[-1]
+    footer = section(attempt_usage=Usage(), total_usage=Usage(), usage_known=False).strip().splitlines()[-1]
     assert "unknown" in footer.lower()
     assert "0 prompt" not in footer
 

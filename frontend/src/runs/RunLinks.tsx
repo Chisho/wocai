@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { api } from '../api/client'
 import type { RunView } from '../api/runTypes'
 import { useToastStore } from '../store/toastStore'
-import { useWindowStore } from '../store/windowStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
+import { useOpenWindow } from '../windows/useOpenWindow'
 
 /**
  * Quick links into a run (SPEC §4, TASK-045): the report and log, the run
@@ -15,7 +15,7 @@ import { OpenInVsCode } from '../vscode/OpenInVsCode'
  * any more.
  */
 export function RunLinks({ projectId, run }: { projectId: string; run: RunView }) {
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
   const [entries, setEntries] = useState<string[] | null>(null)
   const folder = `${run.agent_path}/runs/${run.run_id}`

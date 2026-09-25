@@ -1,15 +1,12 @@
 import { useState } from 'react'
 
 import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { ModelPayload } from '../api/runTypes'
 import { ModelForm } from '../settings/ModelForm.tsx'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
 import { setupStep } from './setup'
-
-function errorMessage(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /**
  * SPEC §14: add one model, test the connection, choose the Assistant's

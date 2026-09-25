@@ -12,6 +12,9 @@ A hand edit of `canvas.json` with parsed deltas is reverted through them;
 only an unparsable or uncaptured one falls back to the whole-file blob
 (BUG-022): a later `write_canvas` re-serializes the file, so its bytes are
 never what the entry left, while the graph the deltas describe still is.
+One with no deltas whose earlier graph is the graph the revert sees — a
+whitespace or key-order edit — has nothing to reverse, so it is skipped and
+named in `skipped` instead of being held to its bytes (BUG-026).
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from wocai.store.canvas import Canvas, Edge, Node, endpoint_exists
-from wocai.store.history import BlobStore, CanvasOp, HistoryEntry, sha256
+from wocai.store.history import BlobStore, CanvasOp, HistoryEntry, canvas_diff, sha256
 from wocai.store.paths import CANVAS_FILE, PathError, assert_writable, resolve_in_project
 from wocai.store.transcript import ASSISTANT_DIR
 from wocai.store.tx import Tx
@@ -164,12 +167,17 @@ def dry_run(
                             Conflict(target=op.path, why="the canvas file cannot be removed by an undo")
                         )
                         continue
-                    _canvas_from_blob(blobs, op.before)
+                    restored = _canvas_from_blob(blobs, op.before)
+                    if _formatting_only(entry, restored, sim):
+                        seen_paths.add(op.path)
+                        continue
                 if op.path in seen_paths:
                     # A newer op on this path was already checked; the older
                     # one still decides whether the path exists once both
                     # are reversed (a create under an edit leaves nothing).
                     view.state[op.path] = op.before is not None
+                    if op.path == CANVAS_FILE:
+                        _set_graph(sim, restored)  # as the apply pass will
                     continue
                 seen_paths.add(op.path)
                 if not op.captured and op.before is not None:
@@ -187,6 +195,10 @@ def dry_run(
                     )
                     continue
                 view.state[op.path] = op.before is not None
+                if op.path == CANVAS_FILE:
+                    # The whole-file fallback: the apply pass puts this graph
+                    # back, so every check after this one must see it too.
+                    _set_graph(sim, restored)
             elif op.op == "dir" and op.after == "1":
                 left = view.children_left(op.path)
                 if left and op.path == ASSISTANT_DIR:
@@ -296,13 +308,34 @@ def _canvas_from_blob(blobs: BlobStore, sha: str) -> Canvas:
         ) from exc
 
 
+def _formatting_only(entry: HistoryEntry, before: Canvas, current: Canvas) -> bool:
+    """A canvas.json write with no canvas ops whose earlier graph is the
+    graph the revert sees: the edit changed how the file reads, not a node
+    or an edge, so reversing it changes nothing (BUG-026). Both passes ask
+    at the same point of the walk, on the same graph, so they agree. An
+    unrecorded graph change since makes the graphs differ, and the byte
+    check then names it.
+
+    "The same graph" is `canvas_diff`'s: nodes and edges by id, so an edit
+    that only reordered the nodes or edges arrays counts as formatting too.
+    Their order draws nothing and means nothing — it is file layout, like
+    whitespace — so the undo skips it rather than put the old order back."""
+    return not entry.canvas and not canvas_diff(before, current)
+
+
+def _set_graph(canvas: Canvas, restored: Canvas) -> None:
+    canvas.version = restored.version
+    canvas.nodes = restored.nodes
+    canvas.edges = restored.edges
+
+
 def apply_reverse(
     tx: Tx, canvas: Canvas, entries: list[HistoryEntry], skip: set[str]
 ) -> list[str]:
-    """Returns the folders it had to leave in place: a `dir` reverse whose
-    folder holds something at apply time (a skipped file under force).
-    Writes only through `tx`; the canvas is changed in memory and `apply`
-    writes it."""
+    """Returns what it had to leave in place: a `dir` reverse whose folder
+    holds something at apply time (a skipped file under force), and
+    canvas.json for a formatting-only edit (`_formatting_only`). Writes only
+    through `tx`; the canvas is changed in memory and `apply` writes it."""
     left: list[str] = []
     for entry in reversed(entries):
         graph_edit = any(op.path == CANVAS_FILE for op in entry.files) and bool(entry.canvas)
@@ -321,9 +354,10 @@ def apply_reverse(
                     # be overwritten. Restore the graph itself: `write_canvas`
                     # serializes it and `canvas_diff` records what came back.
                     restored = _canvas_from_blob(tx.blobs, op.before)
-                    canvas.version = restored.version
-                    canvas.nodes = restored.nodes
-                    canvas.edges = restored.edges
+                    if _formatting_only(entry, restored, canvas):
+                        left.append(op.path)
+                        continue
+                    _set_graph(canvas, restored)
                 else:
                     tx.write_bytes(op.path, tx.blobs.get(op.before))
             elif op.op == "dir":
@@ -385,7 +419,7 @@ def revert(tx: Tx, canvas: Canvas, cmd) -> "CommandResult":
     # file.changed frame can honestly name.
     written = {op.path for e in cmd.entries for op in e.files if op.op == "write"}
     return CommandResult(
-        changed_paths=sorted(written - skip),
+        changed_paths=sorted(written - skip - set(left)),
         canvas_changed=True,
         skipped=sorted(skip | set(left)),
     )

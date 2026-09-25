@@ -1,18 +1,12 @@
 import { useState } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import type { OutputEntry } from '../api/runTypes'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
-import { useWindowStore } from '../store/windowStore'
+import { useOpenWindow } from '../windows/useOpenWindow'
 import { runFileEntry } from './unplaced'
-
-function errorMessage(failure: unknown): string {
-  if (failure instanceof ApiError && failure.detail) {
-    return `${failure.message} — ${failure.detail}`
-  }
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
 
 /**
  * Files on disk with no node pointing at them (SPEC §12). Two sources:
@@ -39,7 +33,7 @@ export function UnplacedTray() {
   const projectId = useCanvasStore((s) => s.projectId)
   const unplaced = useCanvasStore((s) => s.unplaced)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
   const [promoting, setPromoting] = useState<string | null>(null)
 

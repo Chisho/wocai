@@ -9,6 +9,17 @@ export type PanelId = 'palette' | 'inspector' | 'assistant' | 'runs' | 'unplaced
 
 export const CANVAS_PANEL_ID = 'canvas'
 
+/** The canvas panel's floor (Phase 7): a sash drag, a window resize or a
+ *  reopened side panel may not squeeze the canvas — the product — below a
+ *  width where an agent card and its wiring still fit side by side. Only
+ *  while the shell has room for it (`canvasMinimumWidth`). */
+export const CANVAS_MIN_WIDTH = 480
+
+/** Dockview's own floor for any group (`MINIMUM_DOCKVIEW_GROUP_PANEL_WIDTH`
+ *  in dockview-core): the canvas's floor on a shell too narrow for
+ *  `CANVAS_MIN_WIDTH`. */
+export const DOCKVIEW_GROUP_MIN_WIDTH = 100
+
 export const PANEL_IDS: readonly PanelId[] = ['palette', 'inspector', 'assistant', 'runs', 'unplaced', 'history']
 
 export const PANEL_LABELS: Readonly<Record<PanelId, string>> = {
@@ -73,8 +84,8 @@ export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
     kind: 'split',
     direction: 'left',
     referencePanel: CANVAS_PANEL_ID,
-    initialWidth: 220,
-    minimumWidth: 180,
+    initialWidth: 200,
+    minimumWidth: 160,
   },
   {
     id: 'inspector',
@@ -82,8 +93,8 @@ export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
     kind: 'split',
     direction: 'right',
     referencePanel: CANVAS_PANEL_ID,
-    initialWidth: 340,
-    minimumWidth: 280,
+    initialWidth: 300,
+    minimumWidth: 260,
   },
   {
     id: 'assistant',
@@ -91,7 +102,7 @@ export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
     kind: 'split',
     direction: 'right',
     referencePanel: 'inspector',
-    initialWidth: 380,
+    initialWidth: 360,
     minimumWidth: 300,
   },
   { id: 'runs', title: 'Runs', kind: 'split', direction: 'below', initialHeight: 170, minimumHeight: 110 },
@@ -103,13 +114,33 @@ export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
  * The main row's widths, left to right, for a shell `totalWidth` wide: each
  * side panel at its `initialWidth` (left-docked ones before the canvas, the
  * rest after it, in placement order) and the canvas taking what is left.
- * Left to right on purpose — `Layout.tsx` applies them in this order, and
- * dockview takes a resized group's space from its right-hand neighbour.
+ * When that leaves the canvas under `CANVAS_MIN_WIDTH`, the side panels
+ * give up the difference, each in proportion to what it has above its own
+ * `minimumWidth` and never below it; on a shell too narrow even for that,
+ * the canvas takes what remains once every side panel is at its floor.
+ * Meant for a shell at least as wide as the side floors plus dockview's
+ * group floor (820 px); anything narrower overflows in dockview whatever
+ * is asked. Left to right on purpose — `Layout.tsx` applies them in this
+ * order, and dockview takes a resized group's space from its right-hand
+ * neighbour.
  */
 export function defaultRowWidths(totalWidth: number): { id: AnchorId; width: number }[] {
   const sides = DEFAULT_PLACEMENTS.flatMap((p) =>
-    p.kind === 'split' && p.initialWidth !== undefined ? [{ id: p.id, width: p.initialWidth, left: p.direction === 'left' }] : [],
+    p.kind === 'split' && p.initialWidth !== undefined
+      ? [
+          {
+            id: p.id,
+            width: p.initialWidth,
+            slack: p.initialWidth - (p.minimumWidth ?? p.initialWidth),
+            left: p.direction === 'left',
+          },
+        ]
+      : [],
   )
+  const sideTotal = sides.reduce((sum, side) => sum + side.width, 0)
+  const slack = sides.reduce((sum, side) => sum + side.slack, 0)
+  const shortfall = Math.min(slack, Math.max(0, CANVAS_MIN_WIDTH - (totalWidth - sideTotal)))
+  for (const side of sides) side.width -= slack === 0 ? 0 : Math.round((shortfall * side.slack) / slack)
   const canvas = Math.max(0, totalWidth - sides.reduce((sum, side) => sum + side.width, 0))
   const strip = (side: { id: PanelId; width: number }) => ({ id: side.id, width: side.width })
   return [
@@ -117,6 +148,29 @@ export function defaultRowWidths(totalWidth: number): { id: AnchorId; width: num
     { id: CANVAS_PANEL_ID, width: canvas },
     ...sides.filter((side) => !side.left).map(strip),
   ]
+}
+
+/** The side panels' own floors, summed over the ones open in the shell's
+ *  main row (the split placements with a width: palette, inspector,
+ *  Assistant). */
+function sideMinimums(present: ReadonlySet<string>): number {
+  return DEFAULT_PLACEMENTS.reduce(
+    (sum, p) =>
+      p.kind === 'split' && p.initialWidth !== undefined && present.has(p.id) ? sum + (p.minimumWidth ?? 0) : sum,
+    0,
+  )
+}
+
+/**
+ * The canvas panel's floor for a shell `shellWidth` wide with the panels
+ * `present`: `CANVAS_MIN_WIDTH` when it fits beside the open side panels'
+ * own floors, dockview's group floor otherwise. Dockview does not shrink a
+ * group below its floor; when the floors add up to more than the shell, the
+ * row overflows and the right-most panel (the Assistant) is cut off — so a
+ * floor that cannot be met is not set.
+ */
+export function canvasMinimumWidth(shellWidth: number, present: ReadonlySet<string>): number {
+  return shellWidth >= sideMinimums(present) + CANVAS_MIN_WIDTH ? CANVAS_MIN_WIDTH : DOCKVIEW_GROUP_MIN_WIDTH
 }
 
 /** A dockview `AddPanelOptions.position` — kept as our own small shape
@@ -146,9 +200,10 @@ export function resolvePosition(placement: DefaultPlacement, present: ReadonlySe
   return { direction: placement.direction }
 }
 
-// v2 (TASK-059 fix round 1): a v1 layout carries the squeezed default
-// proportions (a ~100 px inspector); it is dropped, not migrated.
-export const LAYOUT_KEY = 'wocai.layout.v2'
+// v3 (Phase 7): a v2 layout carries the old default proportions (a 660 px
+// canvas beside a 340 px inspector at 1600 px); like v1's squeezed ones
+// before it, it is dropped, not migrated.
+export const LAYOUT_KEY = 'wocai.layout.v3'
 
 function hasContentComponent(value: unknown): value is { contentComponent?: unknown } {
   return typeof value === 'object' && value !== null

@@ -8,6 +8,7 @@ from tests.fake_llm import ScriptedModel, finish
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.runstate import RunState
 
 
 class OneModel(ModelManager):
@@ -130,3 +131,49 @@ async def test_no_run_response_ever_carries_a_key_or_a_base_url(running_app):
     assert "api_key" not in body
     assert "base_url" not in body
     assert "http://mock" not in body
+
+
+async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interrupted(
+    tmp_path: Path, monkeypatch
+):
+    """BUG-027, through the real lifespan: its exit asks the RunManager to
+    stop, the run logs that the backend stopped it, and run.json is left for
+    the read to derive `interrupted` from (SPEC §5)."""
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "config").mkdir()
+    config = ConfigStore(config_root=tmp_path / "config")
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="k"))
+    started = asyncio.Event()
+
+    class Hanging:
+        label = "fake"
+
+        async def complete(self, messages, tools):
+            started.set()
+            await asyncio.sleep(3600)
+
+    app = create_app(model_manager=OneModel(config, Hanging()))
+    async with app.router.lifespan_context(app):
+        http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        async with http:
+            await http.post("/api/projects", json={"name": "demo"})
+            await http.post(
+                "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
+            )
+            await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
+            await http.patch("/api/projects/demo/agents/extractor/settings", json={"model": "fake"})
+            run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
+            await asyncio.wait_for(started.wait(), timeout=5)
+
+    store = app.state.store
+    assert app.state.runs.live_run_ids("demo") == set()
+    folder = f"agents/extractor/runs/{run_id}"
+    assert "[stop] backend stopped during 10-extract; run interrupted" in (
+        store.read_file("demo", f"{folder}/run.log").text
+    )
+    on_disk = RunState.model_validate_json(store.read_file("demo", f"{folder}/run.json").text)
+    assert on_disk.status == "running"
+    assert store.read_run("demo", "extractor", run_id, live=set()).status == "interrupted"

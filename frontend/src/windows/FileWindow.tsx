@@ -1,60 +1,46 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
 import { Rnd } from 'react-rnd'
 
 import { ApiError, api } from '../api/client'
-import type { FileContent } from '../api/types'
+import { errorMessage } from '../api/errorMessage'
 import { LoadFailed } from '../shell/LoadFailed'
-import { FAILED, LOADING, ready, type LoadState } from '../shell/loadState'
+import { useLoad } from '../shell/useLoad'
 import { fileChangeSeq, useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
-import { useWindowStore } from '../store/windowStore'
+import { topWindowPath, useWindowStore } from '../store/windowStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
 import { FileEditor } from './FileEditor'
-import { isImagePath, isRunFile } from './paths'
-
-function errorMessage(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'Something went wrong'
-}
+import { isImagePath, isRunFile, splitPath } from './paths'
+import { shellArea } from './placement'
 
 /**
  * A raster image (D8): fetched through `readRaw` and shown as an object URL,
- * revoked on unmount or a path change. A 413 (too large) or 415 (not one of
- * the four served types) shows inline (D8a) rather than through the toast.
+ * made and revoked by the effect that puts it on the `<img>` — so a URL
+ * exists only while that image shows it. A 413 (too large) or 415 (not one
+ * of the four served types) shows inline (D8a) rather than through the toast.
  */
 function ImagePane({ projectId, path }: { projectId: string; path: string }) {
-  const [state, setState] = useState<LoadState<string>>(LOADING)
   const [message, setMessage] = useState<string | null>(null)
-  const [retryTick, setRetryTick] = useState(0)
+  const load = useCallback(() => api.readRaw(projectId, path), [projectId, path])
+  const { state, retry } = useLoad(load, { onError: (failure) => setMessage(errorMessage(failure)) })
+  const imageRef = useRef<HTMLImageElement>(null)
 
-  useEffect(() => {
-    let cancelled = false
-    let url: string | null = null
-    setState(LOADING)
-    setMessage(null)
-    api
-      .readRaw(projectId, path)
-      .then((blob) => {
-        if (cancelled) return
-        url = URL.createObjectURL(blob)
-        setState(ready(url))
-      })
-      .catch((failure) => {
-        if (cancelled) return
-        setMessage(failure instanceof ApiError ? failure.message : errorMessage(failure))
-        setState(FAILED)
-      })
-    return () => {
-      cancelled = true
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [projectId, path, retryTick])
+  // A layout effect: the URL is on the `<img>` before the first paint, so
+  // the alt text never flashes in its place.
+  useLayoutEffect(() => {
+    const image = imageRef.current
+    if (state.status !== 'ready' || !image) return
+    const url = URL.createObjectURL(state.value)
+    image.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [state])
 
   if (state.status === 'failed') {
     return (
       <div className="inspector-error load-failed" role="alert">
         <span>{message ?? "Couldn't load this image."}</span>
-        <button type="button" onClick={() => setRetryTick((tick) => tick + 1)}>
+        <button type="button" onClick={retry}>
           Retry
         </button>
       </div>
@@ -63,15 +49,16 @@ function ImagePane({ projectId, path }: { projectId: string; path: string }) {
   if (state.status === 'loading') return <div className="inspector-loading">Loading…</div>
   return (
     <div className="file-window-image">
-      <img src={state.value} alt={path} />
+      <img ref={imageRef} alt={path} />
     </div>
   )
 }
 
 /**
- * The window's content: loads `path` once, decides which of the four panes
- * (image, binary, read-only text, editable text) to show, and owns the whole
- * of D8a's stale-save guard — the sha this window loaded, the save that
+ * A text window's content: loads `path` once, decides which of the three
+ * panes (binary, read-only text, editable text) to show — an image never
+ * comes here (`FileWindow` renders `ImagePane` for it instead) — and owns
+ * the whole of D8a's stale-save guard: the sha this window loaded, the save that
  * carries it, the 409 it can come back with, and the proactive conflict a
  * live `file.changed` raises while the draft is dirty. `dirtyRef`/`draftRef`
  * are owned by the enclosing `FileWindow`: this writes them on every
@@ -95,8 +82,12 @@ function FileWindowBody({
   // the window is already in its first read, so only a larger one reloads.
   const openedAtSeq = useRef(changeSeq)
   const pushToast = useToastStore((s) => s.push)
-  const [state, setState] = useState<LoadState<FileContent>>(LOADING)
-  const [retryTick, setRetryTick] = useState(0)
+  const load = useCallback(() => api.readFile(projectId, path), [projectId, path])
+  const onLoadError = useCallback(
+    (failure: unknown) => pushToast({ kind: 'error', message: errorMessage(failure) }),
+    [pushToast],
+  )
+  const { state, retry, set: setContent } = useLoad(load, { onError: onLoadError })
   const [conflict, setConflict] = useState<{ proactive: boolean } | null>(null)
   // True from the moment `save`/`overwrite` sends the request until its own
   // follow-up `readFile` has rebased `state` on the new sha (fix round 1,
@@ -130,25 +121,6 @@ function FileWindowBody({
     }
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    setState(LOADING)
-    setConflict(null)
-    api
-      .readFile(projectId, path)
-      .then((c) => {
-        if (!cancelled) setState(ready(c))
-      })
-      .catch((failure) => {
-        if (cancelled) return
-        pushToast({ kind: 'error', message: errorMessage(failure) })
-        setState(FAILED)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, path, pushToast, retryTick])
-
   // SPEC §4: a disk edit, a run or the Assistant animates in. Clean draft:
   // adopt silently (the window is not a place the user was mid-edit). Dirty:
   // the ConflictBar shows proactively — before a save is even attempted
@@ -168,7 +140,7 @@ function FileWindowBody({
     api
       .readFile(projectId, path)
       .then((c) => {
-        if (!cancelled) setState(ready(c))
+        if (!cancelled) setContent(c)
       })
       .catch(() => {})
     return () => {
@@ -177,7 +149,7 @@ function FileWindowBody({
     // `dirtyRef`/`savingRef` are listed for the linter only: a ref's identity
     // is always stable, so including it never changes when this effect
     // re-runs.
-  }, [changeSeq, projectId, path, dirtyRef, savingRef])
+  }, [changeSeq, projectId, path, dirtyRef, savingRef, setContent])
 
   // Guards against a fast double Ctrl+S (fix round 1, Important 1): a second
   // call while the first is still in flight is a no-op rather than a second
@@ -199,7 +171,7 @@ function FileWindowBody({
       })
       .then((c) => {
         if (!c || !mountedRef.current) return
-        setState(ready(c))
+        setContent(c)
         setConflict(null)
       })
       .catch((failure) => {
@@ -220,7 +192,7 @@ function FileWindowBody({
     api
       .readFile(projectId, path)
       .then((c) => {
-        if (mountedRef.current) setState(ready(c))
+        if (mountedRef.current) setContent(c)
       })
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
   }
@@ -246,7 +218,7 @@ function FileWindowBody({
       })
       .then((c) => {
         if (!c || !mountedRef.current) return
-        setState(ready(c))
+        setContent(c)
         setConflict(null)
       })
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
@@ -257,10 +229,8 @@ function FileWindowBody({
 
   const fetchDiff = () => api.readFile(projectId, path).then((c) => ({ disk: c.text ?? '', draft: draftRef.current }))
 
-  if (isImagePath(path)) return <ImagePane projectId={projectId} path={path} />
-
   if (state.status === 'failed') {
-    return <LoadFailed what="this file" onRetry={() => setRetryTick((tick) => tick + 1)} />
+    return <LoadFailed what="this file" onRetry={retry} />
   }
   if (state.status === 'loading') return <div className="inspector-loading">Loading…</div>
 
@@ -297,12 +267,41 @@ function FileWindowBody({
   )
 }
 
+/** The window's own element for `path`, found by its test id (a path may
+ *  hold any character, so no selector is built from it). */
+function windowElement(path: string): HTMLElement | null {
+  const wanted = `file-window-${path}`
+  for (const element of document.querySelectorAll<HTMLElement>('.file-window-wrapper')) {
+    if (element.dataset.testid === wanted) return element
+  }
+  return null
+}
+
+/**
+ * Where focus goes once a window closes from the inside (Escape, its close
+ * button, "Discard & close"): into the window now on top — its editor, else
+ * its first button — or, with none left, the canvas pane. Never `<body>`,
+ * where the next key press would reach nothing.
+ */
+function focusAfterClose(): void {
+  const next = topWindowPath(useWindowStore.getState())
+  const element = next ? windowElement(next) : null
+  const target = element
+    ? element.querySelector<HTMLElement>('.cm-content, textarea') ?? element.querySelector<HTMLElement>('button')
+    : document.querySelector<HTMLElement>('[data-testid="canvas"]')
+  target?.focus()
+}
+
 /**
  * One floating file window (D8): a `react-rnd` box — drag by its title bar,
  * resize, bounded to the browser window, brought to the front on any click
- * inside it. Rendered once per open path by `WindowLayer`, and kept mounted
- * (just `hidden`) while minimized so an unsaved draft survives the round trip
- * to the canvas panel's minimized-file tray and back (`MinimizedFilesTray.tsx`).
+ * inside it. Maximize (the button, or a double-click on the title bar) fills
+ * the shell under the header; the window on top carries the accent border.
+ * Escape asks to close, the same as the close button — so a dirty window only
+ * ever shows its confirm. Rendered once per open path by `WindowLayer`, and
+ * kept mounted (just `hidden`) while minimized so an unsaved draft survives
+ * the round trip to the canvas panel's minimized-file tray and back
+ * (`MinimizedFilesTray.tsx`).
  */
 export function FileWindow({ projectId, path }: { projectId: string; path: string }) {
   const win = useWindowStore((s) => s.windows[path])
@@ -310,28 +309,63 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const move = useWindowStore((s) => s.move)
   const resize = useWindowStore((s) => s.resize)
   const minimize = useWindowStore((s) => s.minimize)
+  const toggleMaximize = useWindowStore((s) => s.toggleMaximize)
   const close = useWindowStore((s) => s.close)
+  const focused = useWindowStore((s) => topWindowPath(s) === path)
   const dirtyRef = useRef(false)
   const draftRef = useRef('')
   const [confirmClose, setConfirmClose] = useState(false)
+  // The discard question takes focus when it opens, so Tab and Enter act on
+  // it rather than on the editor behind it; Cancel puts focus back here.
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const focusBeforeConfirm = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (confirmClose) cancelRef.current?.focus()
+  }, [confirmClose])
 
   if (!win) return null
 
+  const closeWindow = () => {
+    close(path)
+    focusAfterClose()
+  }
+
   const requestClose = () => {
     if (dirtyRef.current) {
+      focusBeforeConfirm.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setConfirmClose(true)
       return
     }
-    close(path)
+    closeWindow()
   }
+
+  const cancelClose = () => {
+    setConfirmClose(false)
+    focusBeforeConfirm.current?.focus()
+    focusBeforeConfirm.current = null
+  }
+
+  const maximized = win.restoreTo !== null
+  const { folder, name } = splitPath(path)
 
   return (
     <div
-      className="file-window-wrapper"
+      className={`file-window-wrapper${focused ? ' file-window-focused' : ''}${maximized ? ' file-window-maximized' : ''}`}
       data-testid={`file-window-${path}`}
       hidden={win.minimized}
       style={{ zIndex: win.z }}
       onMouseDownCapture={() => focus(path)}
+      onFocusCapture={() => {
+        if (!focused) focus(path)
+      }}
+      onKeyDown={(event) => {
+        // An editor that used the key itself (closing its search panel or a
+        // completion list) has already called preventDefault.
+        if (event.key !== 'Escape' || event.defaultPrevented) return
+        event.preventDefault()
+        if (confirmClose) cancelClose()
+        else requestClose()
+      }}
     >
       <Rnd
         className="file-window"
@@ -351,21 +385,38 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
         bounds="window"
         minWidth={320}
         minHeight={200}
+        disableDragging={maximized}
+        enableResizing={!maximized}
         dragHandleClassName="file-window-titlebar"
         onDragStop={(_event, data) => move(path, { x: data.x, y: data.y })}
         onResizeStop={(_event, _direction, ref, _delta, position) =>
           resize(path, { width: ref.offsetWidth, height: ref.offsetHeight }, position)
         }
       >
-        <div className="file-window-titlebar">
-          <span className="file-window-path" title={path}>
-            {path}
+        <div
+          className="file-window-titlebar"
+          onDoubleClick={(event) => {
+            if ((event.target as HTMLElement).closest('button, a, input')) return
+            toggleMaximize(path, shellArea())
+          }}
+        >
+          <span className="file-window-title" title={path}>
+            <span className="file-window-name">{name}</span>
+            {folder && <span className="file-window-folder">{folder}</span>}
           </span>
           <OpenInVsCode projectId={projectId} relpath={path} label="VS Code" />
-          <button type="button" aria-label="Minimize" onClick={() => minimize(path)}>
+          <button type="button" aria-label="Minimize" title="Minimize" onClick={() => minimize(path)}>
             —
           </button>
-          <button type="button" aria-label="Close" onClick={requestClose}>
+          <button
+            type="button"
+            aria-label={maximized ? 'Restore size' : 'Maximize'}
+            title={maximized ? 'Restore size' : 'Maximize'}
+            onClick={() => toggleMaximize(path, shellArea())}
+          >
+            {maximized ? '❐' : '□'}
+          </button>
+          <button type="button" aria-label="Close" title="Close" onClick={requestClose}>
             ×
           </button>
         </div>
@@ -376,18 +427,23 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
               type="button"
               onClick={() => {
                 setConfirmClose(false)
-                close(path)
+                closeWindow()
               }}
             >
               Discard &amp; close
             </button>
-            <button type="button" onClick={() => setConfirmClose(false)}>
+            <button type="button" ref={cancelRef} onClick={cancelClose}>
               Cancel
             </button>
           </div>
         )}
         <div className="file-window-body">
-          <FileWindowBody projectId={projectId} path={path} dirtyRef={dirtyRef} draftRef={draftRef} />
+          {/* An image never goes through the text read (or its error toast). */}
+          {isImagePath(path) ? (
+            <ImagePane projectId={projectId} path={path} />
+          ) : (
+            <FileWindowBody projectId={projectId} path={path} dirtyRef={dirtyRef} draftRef={draftRef} />
+          )}
         </div>
       </Rnd>
     </div>

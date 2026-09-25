@@ -146,9 +146,33 @@ async def test_read_file_caps_from_the_front_or_the_tail(world):
     assert len(big) > READ_CAP_CHARS
     payload(await call(toolset, "write_file", path="agents/extractor/workspace/big.log", text=big))
     head = (await call(toolset, "read_file", path="agents/extractor/workspace/big.log")).content
-    assert head.startswith("line 0\n") and "[truncated" in head
+    assert head.startswith("line 0\n") and "[cut:" in head
+    assert len(head) < READ_CAP_CHARS + 500
     tail = (await call(toolset, "read_file", path="agents/extractor/workspace/big.log", tail=True)).content
-    assert tail.rstrip().endswith("line 19999") and "[truncated" in tail
+    body, note = tail.split("\n[cut:")
+    assert body.endswith("line 19999\n")
+    assert "For earlier lines, call read_file with offset=1" in note
+
+
+async def test_read_file_shares_the_agents_line_window(world):
+    """The Assistant's read_file is the agents' read_window with `tail`
+    added (BUG-033): offset/limit read a part, by line."""
+    store, make = world
+    _, toolset = make(ScriptedModel([]))
+    text = "".join(f"line {i}\n" for i in range(1, 11))
+    payload(await call(toolset, "write_file", path="agents/extractor/workspace/ten.txt", text=text))
+    part = (
+        await call(toolset, "read_file", path="agents/extractor/workspace/ten.txt", offset=3, limit=2)
+    ).content
+    assert part.startswith("line 3\nline 4\n\n[cut:")
+    assert "offset=5" in part
+    both = await call(
+        toolset, "read_file", path="agents/extractor/workspace/ten.txt", offset=3, tail=True
+    )
+    assert both.is_error and "not both" in both.content
+    # L-5: the string "false" is not a boolean, and would have read as true.
+    quoted = await call(toolset, "read_file", path="agents/extractor/workspace/ten.txt", tail="false")
+    assert quoted.is_error and "'tail' must be true or false" in quoted.content
 
 
 async def test_start_wait_and_status_round_trip(world):

@@ -54,14 +54,20 @@ class StageState(BaseModel):
     folder: str
     status: StageStatus = "pending"
     attempts: int = 0
-    """Incremented per resume. Usage and iterations below are CUMULATIVE across
-    attempts; `reason` describes the most recent one. A resume that overwrote
+    """Incremented per resume. `usage` and `iterations` below are CUMULATIVE
+    across attempts; `reason` and `ended_by` describe the most recent one. A resume that overwrote
     them would erase the spend of the attempt that failed."""
     started_at: str | None = None
     finished_at: str | None = None
     iterations: int = 0
     usage: Usage = Field(default_factory=Usage)
     usage_known: bool = True
+    attempt_iterations: int = 0
+    attempt_usage: Usage = Field(default_factory=Usage)
+    """The latest attempt's own share of `iterations` and `usage`, reset at
+    each attempt's start and kept live with them (BUG-033). The report's
+    closing line gives both figures; an attempt the backend stop ended gets
+    its section at resume, after a restart, so these live on disk."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None

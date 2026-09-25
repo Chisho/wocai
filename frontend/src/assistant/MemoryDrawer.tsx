@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError, api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import { LoadFailed } from '../shell/LoadFailed'
-import { FAILED, LOADING, ready, type LoadState } from '../shell/loadState'
+import { useLoad } from '../shell/useLoad'
 import { fileChangeSeq, useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 
@@ -56,7 +57,7 @@ function MemoryEditor({ initial, placeholder, onSave }: {
       savedRef.current = null
       // The server's sentence verbatim: a text holding a configured key is
       // refused with `invalid_name`, and the reason is what the user needs.
-      pushToast({ kind: 'error', message: (failure as Error).message })
+      pushToast({ kind: 'error', message: errorMessage(failure) })
     } finally {
       setSaving(false)
     }
@@ -89,32 +90,16 @@ function MemoryEditor({ initial, placeholder, onSave }: {
  */
 export function AppMemoryEditor() {
   const pushToast = useToastStore((s) => s.push)
-  const [state, setState] = useState<LoadState<string>>(LOADING)
-  const [retryTick, setRetryTick] = useState(0)
+  const load = useCallback(() => api.getMemory().then((res) => res.text), [])
+  const onError = useCallback(
+    (failure: unknown) => pushToast({ kind: 'error', message: errorMessage(failure) }),
+    [pushToast],
+  )
+  const { state, retry, set } = useLoad(load, { onError })
 
-  useEffect(() => {
-    let cancelled = false
-    setState(LOADING)
-    api
-      .getMemory()
-      .then((res) => {
-        if (!cancelled) setState(ready(res.text))
-      })
-      .catch((failure: ApiError) => {
-        if (cancelled) return
-        pushToast({ kind: 'error', message: failure.message })
-        setState(FAILED)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [pushToast, retryTick])
+  const save = (draft: string) => api.saveMemory(draft).then((res) => set(res.text))
 
-  const save = (draft: string) => api.saveMemory(draft).then((res) => setState(ready(res.text)))
-
-  if (state.status === 'failed') {
-    return <LoadFailed what="the app-wide memory" onRetry={() => setRetryTick((tick) => tick + 1)} />
-  }
+  if (state.status === 'failed') return <LoadFailed what="the app-wide memory" onRetry={retry} />
 
   return (
     <div className="memory-scope">
@@ -140,40 +125,31 @@ function ProjectMemoryEditor({ projectId }: { projectId: string }) {
   // A `file.changed` for THIS path re-fetches; any other path is ignored.
   const changeSeq = useCanvasStore(fileChangeSeq(PROJECT_MEMORY_PATH))
   const pushToast = useToastStore((s) => s.push)
-  const [state, setState] = useState<LoadState<string>>(LOADING)
-  const [retryTick, setRetryTick] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-    setState(LOADING)
-    api
-      .readFile(projectId, PROJECT_MEMORY_PATH)
-      .then((content) => {
-        if (!cancelled) setState(ready(content.text ?? ''))
-      })
-      .catch((failure: ApiError) => {
-        if (cancelled) return
-        // A 404 here means "no memory yet", a real ready state, not a failure.
-        if (failure.code === 'not_found') setState(ready(''))
-        else {
-          pushToast({ kind: 'error', message: failure.message })
-          setState(FAILED)
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, changeSeq, pushToast, retryTick])
+  const load = useCallback(
+    () =>
+      api.readFile(projectId, PROJECT_MEMORY_PATH).then(
+        (content) => content.text ?? '',
+        (failure: unknown) => {
+          // A 404 here means "no memory yet", a real ready state, not a failure.
+          if (failure instanceof ApiError && failure.code === 'not_found') return ''
+          throw failure
+        },
+      ),
+    [projectId],
+  )
+  const onError = useCallback(
+    (failure: unknown) => pushToast({ kind: 'error', message: errorMessage(failure) }),
+    [pushToast],
+  )
+  const { state, retry, set } = useLoad(load, { reloadOn: changeSeq, onError })
 
   const save = (draft: string) =>
     api.writeFile(projectId, PROJECT_MEMORY_PATH, draft).then((res) => {
       replaceFromServer(res.project)
-      setState(ready(draft))
+      set(draft)
     })
 
-  if (state.status === 'failed') {
-    return <LoadFailed what="this project's memory" onRetry={() => setRetryTick((tick) => tick + 1)} />
-  }
+  if (state.status === 'failed') return <LoadFailed what="this project's memory" onRetry={retry} />
 
   return (
     <div className="memory-scope">

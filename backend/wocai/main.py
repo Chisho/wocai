@@ -71,6 +71,10 @@ _STATUS_FOR_CODE = {
     "write_conflict": 409,
     "unsupported_media_type": 415,
     "file_too_large": 413,
+    # Phase 7 (BUG-025).
+    "invalid_base_url": 400,
+    # Phase 7 (BUG-027 review W3): no run starts while the backend stops.
+    "backend_stopping": 503,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -195,7 +199,10 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             # the shutdown until uvicorn gives up on it (BUG-007).
             hub.close()
             stop.set()
-            await asyncio.wait([task], timeout=5)
+            # Live runs are cancelled, each with a run.log line, and read back
+            # as interrupted (BUG-027). Both waits share one 5 s bound. Before
+            # models.aclose: a run's last model call uses that client.
+            await asyncio.gather(runs.stop(timeout_s=5), asyncio.wait([task], timeout=5))
             # One shared httpx client for the process, so it is closed once
             # here rather than per request. Lifespan rather than the
             # deprecated on_event hook, so the test suite's output stays clean.

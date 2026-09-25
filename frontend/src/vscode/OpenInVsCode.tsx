@@ -1,13 +1,10 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import { useAppStore } from '../store/appStore'
+import { useHostPathDialogStore } from '../store/hostPathDialogStore'
 import { hasHostPath, hostPathProblem, openVscodeLink, vscodeFileUrl } from '../vscode'
-
-function errorMessage(failure: unknown): string {
-  if (failure instanceof ApiError) return failure.message
-  return failure instanceof Error ? failure.message : 'Could not save the host projects path'
-}
 
 /**
  * "Open in VS Code" (D12, SPEC §4/§10): always enabled, everywhere it is
@@ -26,7 +23,8 @@ function errorMessage(failure: unknown): string {
  * the moment it does — and finally opens the very link this press asked for
  * (`openVscodeLink`, since there is no real anchor here for the click to
  * have opened already). A later press skips the dialog entirely: the store
- * now holds a path, so the component takes the branch above instead.
+ * now holds a path, so the component takes the branch above instead. Only
+ * one such dialog is open on the page at a time (`hostPathDialogStore`).
  */
 export function OpenInVsCode({
   projectId,
@@ -39,10 +37,14 @@ export function OpenInVsCode({
 }) {
   const host = useAppStore((s) => s.settings?.host_projects_path ?? null)
   const setSettings = useAppStore((s) => s.setSettings)
-  const [open, setOpen] = useState(false)
+  const id = useId()
+  const open = useHostPathDialogStore((s) => s.openId === id)
+  const saving = useHostPathDialogStore((s) => s.openId === id && s.saving)
+  const openDialog = useHostPathDialogStore((s) => s.open)
+  const closeDialog = useHostPathDialogStore((s) => s.close)
+  const setSaving = useHostPathDialogStore((s) => s.setSaving)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   // Fix round 1, Important: identifies which `save()` attempt a pending
   // promise chain belongs to. Incremented at the start of every attempt and
@@ -53,6 +55,10 @@ export function OpenInVsCode({
   // request is still outstanding. `saving` alone (a single boolean) cannot
   // tell two such attempts apart; this can.
   const saveTokenRef = useRef(0)
+
+  // A button that unmounts (its row deleted, the project left) takes its
+  // dialog with it, so no other button is kept waiting on it.
+  useEffect(() => () => closeDialog(id), [closeDialog, id])
 
   if (hasHostPath(host)) {
     return (
@@ -68,7 +74,7 @@ export function OpenInVsCode({
     // settles, so there is never an abandoned request whose late callback
     // finds the dialog already closed, or reopened for a different path.
     if (saving) return
-    setOpen(false)
+    closeDialog(id)
     setDraft('')
     setError(null)
     // SPEC §4/D12: keyboard-accessible means Escape/Cancel return focus to
@@ -85,7 +91,7 @@ export function OpenInVsCode({
     }
     const trimmed = draft.trim()
     const token = ++saveTokenRef.current
-    setSaving(true)
+    setSaving(id, true)
     setError(null)
     api
       .getAppSettings()
@@ -93,16 +99,24 @@ export function OpenInVsCode({
       .then((saved) => {
         if (saveTokenRef.current !== token) return
         setSettings(saved)
-        setOpen(false)
+        closeDialog(id)
         openVscodeLink(vscodeFileUrl(trimmed, projectId, relpath))
       })
       .catch((failure) => {
         if (saveTokenRef.current !== token) return
-        setError(errorMessage(failure))
+        setError(errorMessage(failure, 'Could not save the host projects path'))
       })
       .finally(() => {
-        if (saveTokenRef.current === token) setSaving(false)
+        if (saveTokenRef.current === token) setSaving(id, false)
       })
+  }
+
+  // Another button's dialog closes, unless its save is in flight — then
+  // this press does nothing (`hostPathDialogStore`). This one starts empty.
+  const openHere = () => {
+    setDraft('')
+    setError(null)
+    openDialog(id)
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -114,7 +128,7 @@ export function OpenInVsCode({
 
   return (
     <span className="vscode-dialog-anchor">
-      <button type="button" ref={buttonRef} className="vscode-link vscode-link-button" onClick={() => setOpen(true)}>
+      <button type="button" ref={buttonRef} className="vscode-link vscode-link-button" onClick={openHere}>
         {label}
       </button>
       {open && (

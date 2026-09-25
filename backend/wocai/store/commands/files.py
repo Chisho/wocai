@@ -9,7 +9,7 @@ import os
 import shutil
 from pathlib import Path
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from wocai.store.canvas import Canvas, Node, Position, new_id
 from wocai.store.commands.base import (
@@ -36,6 +36,7 @@ from wocai.store.transcript import (
     TRANSCRIPT_JSONL,
     TRANSCRIPT_MD,
     TurnRecord,
+    parse_turn_line,
     turn_section,
 )
 from wocai.store.tx import Tx
@@ -245,14 +246,9 @@ def _record_assistant_turn(tx: Tx, cmd: "RecordAssistantTurn") -> CommandResult:
     if cmd.record.status != "running":
         terminal_ids: set[str] = set()
         if jsonl.is_file():
-            for line in jsonl.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    parsed = TurnRecord.model_validate_json(line)
-                except ValidationError:
-                    continue
-                if parsed.status != "running":
+            for line in jsonl.read_bytes().split(b"\n"):
+                parsed = parse_turn_line(line)
+                if parsed is not None and parsed.status != "running":
                     terminal_ids.add(parsed.turn_id)
         number = len(terminal_ids) + 1
         md = folder / TRANSCRIPT_MD

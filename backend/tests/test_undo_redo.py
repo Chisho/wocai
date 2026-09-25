@@ -1,10 +1,13 @@
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
 from wocai.store.author import Author
 from wocai.store.canvas import Position, output_id, read_canvas
+from wocai.store.history import FileOp, HistoryEntry, undone_ids
+from wocai.store.revert import dry_run
 from wocai.store.commands import (
     Connect,
     CreateAgent,
@@ -358,6 +361,144 @@ async def test_a_hand_edit_of_canvas_json_can_be_undone_after_a_later_canvas_com
     assert canvas.node(a).position == Position(x=0, y=0)
     await store.redo("demo", USER)
     assert read_canvas(root).node(a).position == Position(x=500, y=500)
+
+
+async def test_a_formatting_only_hand_edit_of_canvas_json_is_skipped_on_undo(store):
+    """BUG-026: whitespace and key order change no node or edge, so the
+    entry has no canvas ops. A later canvas command re-serializes the file;
+    held to its bytes, the entry's undo would be a conflict. It has nothing
+    to reverse, so the undo skips it and says so."""
+    root = store.project_root("demo")
+    a = await make_agent(store, "a")
+    b = await make_agent(store, "b")
+    graph = read_canvas(root)
+    reformatted = json.dumps(
+        json.loads(graph.model_dump_json(exclude_none=True)), indent=4, sort_keys=True
+    )
+    (root / "canvas.json").write_text(reformatted, encoding="utf-8")
+    await store.apply(ReconcileDiskChange(project="demo", paths=["canvas.json"]), DISK)
+    disk_edit = store.history("demo").entries[-1]
+    assert disk_edit.reversible and disk_edit.canvas == []
+    await store.apply(MoveNode(project="demo", node=b, position=Position(x=9, y=9)), USER)
+    await store.undo("demo", USER)  # the move
+    entry, _ = await store.undo("demo", USER)  # the hand edit — skipped, not a conflict
+    assert entry.undo_of == [disk_edit.id] and entry.skipped == ["canvas.json"]
+    assert disk_edit.id in undone_ids(store.history("demo").entries)
+    canvas = read_canvas(root)
+    assert canvas.node(a).position == Position(x=0, y=0)
+    assert canvas.node(b).position == Position(x=0, y=0)
+    await store.redo("demo", USER)  # the hand edit again: nothing to put back either
+    assert disk_edit.id not in undone_ids(store.history("demo").entries)
+    assert read_canvas(root).node(a).position == Position(x=0, y=0)
+
+
+async def test_a_formatting_only_canvas_edit_still_conflicts_after_an_unrecorded_graph_change(store):
+    """The skip holds only while the graph is the one the edit left: a node
+    moved outside the log since is named, not silently kept."""
+    root = store.project_root("demo")
+    a = await make_agent(store, "a")
+    graph = read_canvas(root)
+    (root / "canvas.json").write_text(graph.model_dump_json(indent=4), encoding="utf-8")
+    await store.apply(ReconcileDiskChange(project="demo", paths=["canvas.json"]), DISK)
+    graph.node(a).position = Position(x=3, y=3)
+    (root / "canvas.json").write_text(graph.model_dump_json(indent=2), encoding="utf-8")
+    with pytest.raises(PathError) as exc:
+        await store.undo("demo", USER)
+    assert exc.value.code == "history_conflict" and "canvas.json" in exc.value.message
+    assert read_canvas(root).node(a).position == Position(x=3, y=3)
+
+
+async def test_a_hand_edit_that_only_reorders_the_nodes_array_is_skipped_on_undo(store):
+    """The order of the arrays draws nothing: file layout, like whitespace
+    (`_formatting_only`). Its undo is skipped, not a conflict."""
+    root = store.project_root("demo")
+    await make_agent(store, "a")
+    await make_agent(store, "b")
+    graph = read_canvas(root)
+    graph.nodes.reverse()
+    (root / "canvas.json").write_text(graph.model_dump_json(indent=2), encoding="utf-8")
+    await store.apply(ReconcileDiskChange(project="demo", paths=["canvas.json"]), DISK)
+    assert store.history("demo").entries[-1].canvas == []
+    await store.apply(MoveNode(project="demo", node=graph.nodes[0].id, position=Position(x=1, y=1)), USER)
+    await store.undo("demo", USER)
+    entry, _ = await store.undo("demo", USER)
+    assert entry.skipped == ["canvas.json"]
+
+
+def _whole_file_canvas_entry(store, before: bytes, seq: int) -> HistoryEntry:
+    """A canvas.json write with no canvas ops whose graph changed — what a
+    hand edit leaves when one side did not parse: reverted by its blob."""
+    root = store.project_root("demo")
+    blobs = store.history("demo").blobs
+    return HistoryEntry(
+        id=f"h_fallback{seq}",
+        seq=seq,
+        at="2026-09-25T00:00:00Z",
+        author=DISK,
+        command="ReconcileDiskChange",
+        summary="hand edit",
+        files=[
+            FileOp(
+                op="write",
+                path="canvas.json",
+                before=blobs.put(before),
+                after=hashlib.sha256((root / "canvas.json").read_bytes()).hexdigest(),
+                captured=True,
+            )
+        ],
+        reversible=True,
+    )
+
+
+async def test_the_dry_run_sees_the_graph_a_whole_file_restore_puts_back(store):
+    """The dry run walks the graph the apply pass will see: an older entry's
+    node ops are checked against the graph a newer whole-file restore puts
+    back — not against today's, where the node it moves is gone."""
+    root = store.project_root("demo")
+    a = await make_agent(store, "a")
+    await store.apply(MoveNode(project="demo", node=a, position=Position(x=5, y=5)), USER)
+    move = store.history("demo").entries[-1]
+    before = (root / "canvas.json").read_bytes()
+    graph = read_canvas(root)
+    graph.nodes = []
+    (root / "canvas.json").write_text(graph.model_dump_json(indent=2), encoding="utf-8")
+    fallback = _whole_file_canvas_entry(store, before, move.seq + 1)
+    blobs = store.history("demo").blobs
+    entries = [move, fallback]
+    assert dry_run(root, read_canvas(root), entries, [], blobs) == []
+
+
+async def test_both_passes_agree_on_a_formatting_only_edit_under_a_whole_file_restore(
+    store, monkeypatch
+):
+    """Newest first: the fallback puts the graph back to the one the
+    formatting-only edit left, so the apply pass skips that edit — and the
+    dry run, walking the same graph, must reach the same answer rather than
+    compare the edit with today's graph."""
+    import wocai.store.revert as revert_module
+
+    root = store.project_root("demo")
+    a = await make_agent(store, "a")
+    graph = read_canvas(root)
+    (root / "canvas.json").write_text(graph.model_dump_json(indent=4), encoding="utf-8")
+    await store.apply(ReconcileDiskChange(project="demo", paths=["canvas.json"]), DISK)
+    formatting = store.history("demo").entries[-1]
+    assert formatting.canvas == []
+    before = (root / "canvas.json").read_bytes()
+    graph.node(a).position = Position(x=8, y=8)
+    (root / "canvas.json").write_text(graph.model_dump_json(indent=2), encoding="utf-8")
+    fallback = _whole_file_canvas_entry(store, before, formatting.seq + 1)
+    seen = []
+    real = revert_module._formatting_only
+
+    def spy(entry, before_graph, current):
+        seen.append((entry.id, real(entry, before_graph, current)))
+        return seen[-1][1]
+
+    monkeypatch.setattr(revert_module, "_formatting_only", spy)
+    entries = [formatting, fallback]
+    assert dry_run(root, read_canvas(root), entries, [], store.history("demo").blobs) == []
+    assert seen == [(fallback.id, False), (formatting.id, True)]
 
 
 async def test_undo_range_over_a_hand_edit_and_a_later_move_restores_both(store):

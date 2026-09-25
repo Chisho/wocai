@@ -6,6 +6,7 @@ import { App } from './App'
 import { api } from './api/client'
 import type { AppSettings, ModelView } from './api/runTypes'
 import { useWindowStore } from './store/windowStore'
+import { openArea } from './windows/placement'
 
 // dockview (and React Flow, inside the canvas panel) size themselves off a
 // `ResizeObserver`, which jsdom does not implement — the one thing this
@@ -131,7 +132,7 @@ describe('App', () => {
     vi.spyOn(api, 'readFile').mockResolvedValue({ path: 'notes.md', text: 'hello', binary: false, sha: 's' })
     render(<App />)
     await screen.findByTestId('canvas')
-    act(() => useWindowStore.getState().open('notes.md'))
+    act(() => useWindowStore.getState().open('notes.md', openArea()))
     expect(await screen.findByTestId('file-window-notes.md')).toBeTruthy()
     await screen.findByDisplayValue('hello')
     act(() => useWindowStore.getState().setDirty('notes.md', true))
@@ -147,12 +148,37 @@ describe('App', () => {
     expect(useWindowStore.getState().windows['notes.md'].dirty).toBe(true)
   })
 
+  it('makes the shell and the windows inert under Settings, and moves focus in and back (BUG-032)', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'readFile').mockResolvedValue({ path: 'notes.md', text: 'hello', binary: false, sha: 's' })
+    render(<App />)
+    await screen.findByTestId('canvas')
+    act(() => useWindowStore.getState().open('notes.md', openArea()))
+    await screen.findByDisplayValue('hello')
+    const shell = document.querySelector('.app-shell')!
+    const windows = document.querySelector('.window-layer')!
+    expect(shell.hasAttribute('inert')).toBe(false)
+
+    const opener = screen.getByRole('button', { name: 'Settings' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(shell.hasAttribute('inert')).toBe(true)
+    expect(windows.hasAttribute('inert')).toBe(true)
+    expect(document.activeElement).toBe(dialog)
+
+    fireEvent.click(screen.getByRole('button', { name: '← Back' }))
+    expect(shell.hasAttribute('inert')).toBe(false)
+    expect(windows.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('asks before leaving the project while a window is dirty (I-3)', async () => {
     mockAppLoad()
     vi.spyOn(api, 'readFile').mockResolvedValue({ path: 'notes.md', text: 'hello', binary: false, sha: 's' })
     render(<App />)
     await screen.findByTestId('canvas')
-    act(() => useWindowStore.getState().open('notes.md'))
+    act(() => useWindowStore.getState().open('notes.md', openArea()))
     await screen.findByDisplayValue('hello')
     act(() => useWindowStore.getState().setDirty('notes.md', true))
 

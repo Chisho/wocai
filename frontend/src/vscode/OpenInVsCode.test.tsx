@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { AppSettings } from '../api/runTypes'
 import { useAppStore } from '../store/appStore'
+import { useHostPathDialogStore } from '../store/hostPathDialogStore'
 import { OpenInVsCode } from './OpenInVsCode'
 
 // `openVscodeLink` drives a real DOM click that a browser would hand off to
@@ -28,6 +29,7 @@ function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
 
 beforeEach(() => {
   useAppStore.setState({ settings: null, models: [], loaded: false })
+  useHostPathDialogStore.setState({ openId: null, saving: false })
   vi.clearAllMocks()
 })
 
@@ -121,6 +123,52 @@ describe('OpenInVsCode', () => {
     await vi.waitFor(() => expect(useAppStore.getState().settings).toEqual(saved))
     expect(openVscodeLink).toHaveBeenCalledWith('vscode://file/home/you/wocai/projects/demo/files/in.csv')
     expect(screen.queryByRole('dialog', { name: 'Host projects path' })).toBeNull()
+  })
+
+  it('keeps one host-path dialog open at a time: opening a second closes the first', () => {
+    useAppStore.setState({ settings: appSettings({ host_projects_path: null }) })
+    render(
+      <>
+        <OpenInVsCode projectId="demo" relpath="agents/a" label="First" />
+        <OpenInVsCode projectId="demo" relpath="agents/b" label="Second" />
+      </>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'First' }))
+    fireEvent.change(screen.getByPlaceholderText('D:\\Wocai\\projects'), { target: { value: 'half-typed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Second' }))
+
+    const dialogs = screen.getAllByRole('dialog', { name: 'Host projects path' })
+    expect(dialogs).toHaveLength(1)
+    expect(dialogs[0].closest('.vscode-dialog-anchor')?.textContent).toContain('Second')
+    expect((screen.getByPlaceholderText('D:\\Wocai\\projects') as HTMLInputElement).value).toBe('')
+  })
+
+  it('does not open a second dialog while the first one is saving', async () => {
+    useAppStore.setState({ settings: appSettings({ host_projects_path: null }) })
+    let resolveGet: (value: AppSettings) => void = () => {}
+    vi.spyOn(api, 'getAppSettings').mockImplementation(() => new Promise((resolve) => (resolveGet = resolve)))
+    const saveSpy = vi.spyOn(api, 'saveAppSettings').mockRejectedValue(new Error('refused'))
+    render(
+      <>
+        <OpenInVsCode projectId="demo" relpath="agents/a" label="First" />
+        <OpenInVsCode projectId="demo" relpath="agents/b" label="Second" />
+      </>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'First' }))
+    fireEvent.change(screen.getByPlaceholderText('D:\\Wocai\\projects'), {
+      target: { value: '/home/you/wocai/projects' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Second' }))
+    const dialog = screen.getByRole('dialog', { name: 'Host projects path' })
+    expect(dialog.closest('.vscode-dialog-anchor')?.textContent).toContain('First')
+
+    // Settle the save (refused, so the dialog stays) before the test ends.
+    resolveGet(appSettings({ host_projects_path: null }))
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalled())
+    expect(await screen.findByRole('alert')).toBeTruthy()
   })
 
   it('Escape (and Cancel) do nothing while a save is in flight', async () => {

@@ -1,16 +1,17 @@
-import { useEffect, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { Handle, Position, type NodeProps } from 'reactflow'
 
 import { api } from '../../api/client'
+import { errorMessage } from '../../api/errorMessage'
 import type { MutationResponse, NodeView } from '../../api/types'
 import { fileChangeSeq, useCanvasStore } from '../../store/canvasStore'
 import { latestRun, stageSummary, useRunStore } from '../../store/runStore'
 import { useToastStore } from '../../store/toastStore'
-import { useWindowStore } from '../../store/windowStore'
 import { OpenInVsCode } from '../../vscode/OpenInVsCode'
 import { BROKEN_EDGE_HANDLE } from '../edgeAnchors'
 import { nameInRun, templateFromOutputNodes } from '../outputs'
 import { stageFolder, stageNumber, stageOutputsOf } from '../stages'
+import { useOpenWindow } from '../../windows/useOpenWindow'
 import { MissingBadge } from './MissingBadge'
 import type { ObjectNodeData } from './ObjectNode'
 
@@ -24,10 +25,6 @@ import type { ObjectNodeData } from './ObjectNode'
 export interface AgentNodeData extends ObjectNodeData {
   stages: NodeView[]
   outputs: NodeView[]
-}
-
-function errorMessage(failure: unknown): string {
-  return failure instanceof Error ? failure.message : 'Something went wrong'
 }
 
 /**
@@ -51,7 +48,7 @@ function runOf(resolvedPath: string | null): string | null {
  */
 function OutputRow({ output }: { output: NodeView }) {
   const select = useCanvasStore((s) => s.select)
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const missing = output.status === 'missing'
   const placeholder = output.status === 'placeholder'
   const runId = runOf(output.resolved_path)
@@ -98,13 +95,17 @@ function OutputRow({ output }: { output: NodeView }) {
 function StageOutputRow({
   path,
   templateNames,
+  blocked,
   onPromote,
 }: {
   path: string
   templateNames: ReadonlySet<string>
+  /** Why no promote may be sent now — a promote still in flight, or an
+   *  `agent.json` the server cannot read — or null when one may. */
+  blocked: string | null
   onPromote: (path: string) => void
 }) {
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const name = nameInRun(path)
   const alreadyTemplated = name !== null && templateNames.has(name.toLowerCase())
 
@@ -125,8 +126,8 @@ function StageOutputRow({
         <button
           type="button"
           className="wf-stage-output-promote"
-          disabled={alreadyTemplated}
-          title={alreadyTemplated ? 'Already in the output template' : 'Add to the output template'}
+          disabled={alreadyTemplated || blocked !== null}
+          title={alreadyTemplated ? 'Already in the output template' : (blocked ?? 'Add to the output template')}
           onClick={(event) => {
             event.stopPropagation()
             onPromote(path)
@@ -161,10 +162,15 @@ function AgentStages({
   const projectId = useCanvasStore((s) => s.projectId)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const select = useCanvasStore((s) => s.select)
-  const openWindow = useWindowStore((s) => s.open)
+  const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
   const run = useRunStore((s) => latestRun(s.runs, agent.path))
   const [dragOverStageId, setDragOverStageId] = useState<string | null>(null)
+  // One promote at a time: each sends the whole template, so a second one
+  // sent before the first's answer would drop the first's entry. The ref
+  // refuses a double click before the disabled state has rendered.
+  const [promoting, setPromoting] = useState(false)
+  const promotingRef = useRef(false)
 
   if (!projectId) return null
   const slug = agent.path.split('/')[1]
@@ -179,13 +185,25 @@ function AgentStages({
 
   const promote = (path: string) => {
     const name = nameInRun(path)
-    if (!name) return
-    submit(
-      api.updateAgentSettings(projectId, slug, {
+    if (!name || promotingRef.current || agent.template_error) return
+    promotingRef.current = true
+    setPromoting(true)
+    api
+      .updateAgentSettings(projectId, slug, {
         outputs: [...templateFromOutputNodes(outputs), { name, description: '', pin: null }],
-      }),
-    )
+      })
+      .then((res) => replaceFromServer(res.project))
+      .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
+      .finally(() => {
+        promotingRef.current = false
+        setPromoting(false)
+      })
   }
+  const promoteBlocked = agent.template_error
+    ? 'Fix agent.json first: the output template cannot be read'
+    : promoting
+      ? 'Adding to the output template…'
+      : null
 
   // Stage rows aren't React Flow nodes of their own — a Script dropped here
   // goes straight into that stage's own `scripts/` folder rather than
@@ -317,7 +335,13 @@ function AgentStages({
             {stageOutputs.length > 0 && (
               <ul className="wf-stage-outputs">
                 {stageOutputs.map((path) => (
-                  <StageOutputRow key={path} path={path} templateNames={templateNames} onPromote={promote} />
+                  <StageOutputRow
+                    key={path}
+                    path={path}
+                    templateNames={templateNames}
+                    blocked={promoteBlocked}
+                    onPromote={promote}
+                  />
                 ))}
               </ul>
             )}
@@ -425,7 +449,16 @@ export function AgentNode({ data }: NodeProps<AgentNodeData>) {
         </div>
       )}
       <AgentStages agent={node} stages={stages} outputs={outputs} />
-      {outputs.length > 0 && (
+      {node.template_error ? (
+        // The agent's `agent.json` does not parse or validate, so the server
+        // derived no Outputs from it (SPEC §12: the canvas never lies). Said
+        // in words where the Outputs would be, never by colour alone; the
+        // full reason is the hover title when it is too long for the card.
+        <div className="wf-template-error" role="note" title={node.template_error}>
+          <span className="wf-template-error-head">Outputs unavailable</span>
+          <span className="wf-template-error-text">{node.template_error}</span>
+        </div>
+      ) : outputs.length > 0 && (
         <ol className="wf-stages">
           {outputs.map((output) => (
             <li key={output.id} className="wf-stage-row-wrapper">

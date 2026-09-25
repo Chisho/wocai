@@ -229,7 +229,13 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
     folder = stage_folder(number, slug)
     if (workflow_dir(root, cmd.agent) / folder).exists():
         raise PathError("name_conflict", f"Stage folder {folder!r} already exists")
-    scaffold_stage(tx, cmd.agent, folder, slug)
+    try:
+        deliverables = [entry.name for entry in read_agent_settings(root, cmd.agent).outputs]
+    except PathError:
+        # An agent.json that does not read is reported where it is read;
+        # the stub then says the template declares nothing yet.
+        deliverables = []
+    scaffold_stage(tx, cmd.agent, folder, slug, deliverables)
     node = Node(
         id=new_id("n"),
         type="stage",
@@ -451,6 +457,10 @@ def read_agent_settings(root: Path, agent: str) -> AgentSettings:
         return AgentSettings.model_validate_json(path.read_text(encoding="utf-8"))
     except ValidationError as exc:
         raise _invalid_settings("not_found", agent, exc) from exc
+    except UnicodeDecodeError as exc:
+        raise PathError(
+            "not_found", f"agents/{agent}/agent.json is not valid settings", detail="not UTF-8 text"
+        ) from exc
 
 
 class PinEdit(BaseModel):

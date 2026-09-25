@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReactFlowProvider, type NodeProps } from 'reactflow'
 
@@ -21,6 +21,7 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   description: null,
   pin: null,
   resolved_path: null,
+  template_error: null,
   ...overrides,
 })
 
@@ -63,6 +64,8 @@ const stageState = (folder: string, status: StageState['status'], outputs: strin
   iterations: 0,
   usage: { prompt_tokens: 0, completion_tokens: 0 },
   usage_known: true,
+  attempt_iterations: 0,
+  attempt_usage: { prompt_tokens: 0, completion_tokens: 0 },
   outputs,
   reason: null,
   ended_by: status === 'finished' ? 'finish_stage' : null,
@@ -184,5 +187,42 @@ describe('AgentNode', () => {
     expect(await screen.findByText('in template')).toBeTruthy()
     const button = screen.getByText('in template').closest('button')
     expect(button?.disabled).toBe(true)
+  })
+
+  it('shows a broken agent.json in words where the Outputs would be, and blocks promote', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    const updateSpy = vi.spyOn(api, 'updateAgentSettings')
+    useRunStore.getState().upsertRun(run)
+    const message = 'agents/a/agent.json is not valid settings: outputs.0.name: field required'
+    renderNode({ node: { ...agent, template_error: message }, stages, outputs: [] })
+
+    expect(await screen.findByText('Outputs unavailable')).toBeTruthy()
+    expect(screen.getByText(message)).toBeTruthy()
+    const promote = screen.getByText('+ template').closest('button')
+    expect(promote?.disabled).toBe(true)
+    expect(promote?.title).toMatch(/Fix agent.json first/)
+    fireEvent.click(promote!)
+    expect(updateSpy).not.toHaveBeenCalled()
+  })
+
+  it('sends one promote at a time: the button is disabled until the answer lands', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    let answer!: (value: Awaited<ReturnType<typeof api.updateAgentSettings>>) => void
+    const updateSpy = vi
+      .spyOn(api, 'updateAgentSettings')
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    useRunStore.getState().upsertRun(run)
+    renderNode({ node: agent, stages, outputs: [] })
+
+    const promote = (await screen.findByText('+ template')).closest('button')!
+    fireEvent.click(promote)
+    fireEvent.click(promote)
+    expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(promote.disabled).toBe(true)
+
+    await act(async () =>
+      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] }, edge_id: null, node_id: null }),
+    )
+    expect(promote.disabled).toBe(false)
   })
 })
