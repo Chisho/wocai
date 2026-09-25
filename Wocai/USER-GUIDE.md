@@ -63,7 +63,10 @@ Back up all projects into one file:
 docker run --rm -v wocai-projects:/data:ro -v "${PWD}:/backup" alpine tar czf /backup/wocai-projects.tgz -C /data .
 ```
 
-Restore that file into the volume (as uid 1000, the app's user):
+Restore that file into the volume (as uid 1000, the app's user). Run
+`docker compose up -d` one time before, so that the volume exists and
+belongs to that user, then `docker compose stop` until the restore is
+done:
 
 ```
 docker run --rm -u 1000:1000 -v wocai-projects:/data -v "${PWD}:/backup" alpine tar xzf /backup/wocai-projects.tgz -C /data
@@ -76,12 +79,15 @@ Before this version, projects were in a `./projects` folder next to
 
 ```
 docker compose up -d
-docker run --rm -u 1000:1000 -v wocai-projects:/data -v "${PWD}/projects:/src:ro" alpine sh -c "cp -a /src/. /data/"
-docker compose restart
+docker compose stop
+docker run --rm -u 1000:1000 -v wocai-projects:/data -v "${PWD}/projects:/src:ro" alpine sh -c "cp -R /src/. /data/"
+docker compose start
 ```
 
-Then make sure that the projects show in the picker, and delete the old
-folder.
+The first command makes the volume and gives it to the app's user
+(uid 1000). Stop the app before the copy: the file watcher must not see
+a project that is only partly copied. Then make sure that the projects
+show in the picker, and delete the old folder.
 
 ## Models and keys
 

@@ -234,9 +234,19 @@ palette over the same actions. Confirm with the user before it is scheduled.
 
 ## BUG — Defects
 
-All bugs are fixed or closed — see `.docs/todo_done.md`.
+### BUG-036 — The watcher fails on a project that arrives before its `canvas.json` — **Low**
 
-*Tally: 35 total (0 open, 35 done)*
+Found 2026-09-25 in the Phase 8A exit check: a project folder copied into a
+running app's projects volume (the old user-guide migration order) gave
+`file watcher: reconciling N path(s) of 'test' ... failed`, with
+`FileNotFoundError: /data/projects/test/canvas.json` from
+`main.on_change` → `store.get_project`. The pass wrote no history entry and
+the next start read the project normally. Fix: the change notice must treat
+a project with no `canvas.json` yet as "not a project yet", not raise. The
+user guide now stops the app before a copy, so the documented procedure
+does not trigger it.
+
+*Tally: 36 total (1 open, 35 done)*
 
 ---
 
