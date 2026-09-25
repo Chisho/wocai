@@ -23,11 +23,11 @@ export function hardStop(stage: StageState, run: RunView): string | null {
   const budget = run.budget
   if (stage.ended_by === 'budget') {
     const spent = (stage.usage.prompt_tokens + stage.usage.completion_tokens).toLocaleString()
-    const cap = budget ? ` of ${budget.stage_token_budget.toLocaleString()} tokens (its budget)` : ' tokens and reached its budget'
+    const cap = budget?.stage_token_budget != null ? ` of ${budget.stage_token_budget.toLocaleString()} tokens (its budget)` : ' tokens and reached its budget'
     return `Hard stop — this stage used ${spent}${cap}. Raise the budget in the agent’s settings, then resume.`
   }
   if (stage.ended_by === 'iterations') {
-    const cap = budget ? ` of ${budget.max_iterations}` : ''
+    const cap = budget?.max_iterations != null ? ` of ${budget.max_iterations}` : ''
     return `Hard stop — this stage made ${stage.iterations}${cap} model calls (its limit). Raise the limit in the agent’s settings, then resume.`
   }
   return null

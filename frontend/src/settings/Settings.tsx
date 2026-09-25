@@ -15,16 +15,20 @@ import { AppMemoryEditor } from '../assistant/MemoryDrawer'
 
 const NEW_MODEL = '\u0000new'
 
-const DEFAULT_FIELDS: { key: keyof Defaults; label: string; hint: string }[] = [
+// The two loop rails are optional: a blank field is null, "no limit"
+// (the app default). The script and history caps always hold a number.
+const DEFAULT_FIELDS: { key: keyof Defaults; label: string; hint: string; optional?: boolean }[] = [
   {
     key: 'stage_token_budget',
     label: 'Stage token budget',
-    hint: 'Prompt + completion tokens one stage may spend before the run stops.',
+    hint: 'Prompt + completion tokens one stage may spend before the run stops. Blank: no limit.',
+    optional: true,
   },
   {
     key: 'max_iterations',
     label: 'Max loop iterations',
-    hint: 'How many model calls one stage may make before the run stops.',
+    hint: 'How many model calls one stage may make before the run stops. Blank: no limit.',
+    optional: true,
   },
   { key: 'script_timeout_s', label: 'Script timeout (s)', hint: 'Per script run.' },
   { key: 'script_memory_cap_mb', label: 'Script memory cap (MB)', hint: 'Per script run.' },
@@ -35,7 +39,9 @@ const DEFAULT_FIELDS: { key: keyof Defaults; label: string; hint: string }[] = [
   },
 ]
 
-const HISTORY_FIELDS: { key: keyof Defaults; label: string; format: (value: number) => string }[] = [
+// The history caps always hold a number; only the two loop rails above may be null.
+type HistoryKey = 'history_max_entries' | 'history_max_bytes' | 'history_blob_cap_bytes' | 'history_mirror_cap_bytes'
+const HISTORY_FIELDS: { key: HistoryKey; label: string; format: (value: number) => string }[] = [
   { key: 'history_max_entries', label: 'Max entries', format: (value) => String(value) },
   {
     key: 'history_max_bytes',
@@ -324,11 +330,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
               <input
                 type="number"
                 min={1}
-                value={appDraft.defaults[field.key]}
+                value={appDraft.defaults[field.key] ?? ''}
+                placeholder={field.optional ? 'no limit' : undefined}
                 onChange={(event) =>
                   setAppDraft({
                     ...appDraft,
-                    defaults: { ...appDraft.defaults, [field.key]: Number(event.target.value) },
+                    defaults: {
+                      ...appDraft.defaults,
+                      [field.key]:
+                        field.optional && event.target.value.trim() === '' ? null : Number(event.target.value),
+                    },
                   })
                 }
               />

@@ -34,11 +34,12 @@ edit its own trail, and the trail is the point.
 
 
 class Budget(BaseModel):
-    """SPEC §11's two rails. App defaults, overridable per agent. Lives with
-    the run record: run.json says what its stages ran under."""
+    """SPEC §11's two rails. App defaults, overridable per agent; `None` is
+    "no limit" and the loop does not check that rail. Lives with the run
+    record: run.json says what its stages ran under."""
 
-    max_iterations: int
-    stage_token_budget: int
+    max_iterations: int | None
+    stage_token_budget: int | None
 
 
 class ScriptLimits(BaseModel):

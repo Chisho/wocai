@@ -111,6 +111,21 @@ async def test_the_iteration_limit_stops_a_runaway_loop():
     assert "3" in outcome.reason
 
 
+async def test_an_unset_rail_never_stops_the_loop():
+    """`None` is "no limit": the loop runs past what any number would allow
+    and ends only when the model finishes the stage."""
+    model = ScriptedModel([say("thinking")] * 12 + [finish([], "Done.")])
+    tools = RecordingToolset({"finish_stage": ToolResult(content="Stage finished.", terminal="finish")})
+    outcome = await run_loop(
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        budget=Budget(max_iterations=None, stage_token_budget=None),
+    )
+    assert outcome.status == "finished"
+    assert outcome.iterations == 13
+
+
 async def test_the_token_budget_stops_the_loop_before_the_next_call():
     """Checked BEFORE calling, so a breach costs nothing extra — the point of a
     budget is not to notice overspending after paying for it."""

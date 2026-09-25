@@ -110,7 +110,8 @@ def test_deleting_a_model_removes_it(config):
 def test_app_settings_have_working_defaults_before_any_file_exists(config):
     settings = config.app_settings()
     assert settings.assistant_model is None
-    assert settings.defaults.max_iterations > 0
+    assert settings.defaults.max_iterations is None  # no loop rail unless set
+    assert settings.defaults.stage_token_budget is None
     assert settings.defaults.script_timeout_s > 0
 
 

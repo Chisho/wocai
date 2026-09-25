@@ -388,7 +388,7 @@ projects/<project>/
   files/                   # user-dropped input files
   agents/<agent>/
     soul.md                # who the agent is, its job, its style, standing constraints
-    agent.json             # model label, budgets ({stage_token_budget, max_iterations}), and the
+    agent.json             # model label, budgets ({stage_token_budget, max_iterations}, null = app default, itself no limit unless set), and the
                            #   output template: outputs: [{name, description, pin}] — the only source
                            #   of Output nodes, derived onto the canvas at read time (D2)
     workflow/
@@ -623,7 +623,7 @@ accumulator of a stage's usage and iterations: every model call adds to the
 stage and the run and persists `run.json` (a trail write, no history
 entry), so `run.changed` carries the spend mid-stage (BUG-012). At every
 stage's start the manager resolves the `Budget` (agent overrides over the
-app defaults) and the `ScriptLimits` from `app.json` and writes both into
+app defaults; `None` on a rail means no limit, and the loop skips it) and the `ScriptLimits` from `app.json` and writes both into
 `run.json` — the denominator the UI shows is what the loop enforces, and a
 limit edited in Settings applies to the next stage (BUG-006). Each stage
 records `ended_by` (`finish_stage`, `fail_stage`, `budget`, `iterations`,

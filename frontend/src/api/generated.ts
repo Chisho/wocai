@@ -736,19 +736,20 @@ export interface components {
         };
         /**
          * Budget
-         * @description SPEC §11's two rails. App defaults, overridable per agent. Lives with
-         *     the run record: run.json says what its stages ran under.
+         * @description SPEC §11's two rails. App defaults, overridable per agent; `None` is
+         *     "no limit" and the loop does not check that rail. Lives with the run
+         *     record: run.json says what its stages ran under.
          */
         Budget: {
             /** Max Iterations */
-            max_iterations: number;
+            max_iterations: number | null;
             /** Stage Token Budget */
-            stage_token_budget: number;
+            stage_token_budget: number | null;
         };
         /**
          * Budgets
          * @description Bounded like `Defaults` (security M-5): null is "use the app
-         *     default"; a number must be a real rail.
+         *     default" (itself "no limit" unless set); a number must be a real rail.
          */
         Budgets: {
             /** Max Iterations */
@@ -799,11 +800,14 @@ export interface components {
          * Defaults
          * @description App-level rails (SPEC §11). `agent.json` may override the first two.
          *
-         *     Every rail is bounded (security M-5): a zero or negative rail is a rail
-         *     that lies — a timeout of 0 kills every script "after the time limit",
-         *     a negative budget ends every stage at its first check — so the API
-         *     refuses it with the field named. The memory cap alone accepts 0, which
-         *     `_memory_cap_hook` documents as "no cap".
+         *     The two loop rails are off by default: `None` is "no limit", so a stage
+         *     ends only through finish_stage, fail_stage, a model error or a cancel.
+         *     A number is a real cap. Every set rail is bounded (security M-5): a
+         *     zero or negative rail is a rail that lies — a timeout of 0 kills every
+         *     script "after the time limit", a negative budget ends every stage at
+         *     its first check — so the API refuses it with the field named. The
+         *     memory cap alone accepts 0, which `_memory_cap_hook` documents as
+         *     "no cap".
          */
         Defaults: {
             /**
@@ -826,11 +830,8 @@ export interface components {
              * @default 1048576
              */
             history_mirror_cap_bytes: number;
-            /**
-             * Max Iterations
-             * @default 40
-             */
-            max_iterations: number;
+            /** Max Iterations */
+            max_iterations?: number | null;
             /**
              * Script Memory Cap Mb
              * @default 1024
@@ -846,11 +847,8 @@ export interface components {
              * @default 120
              */
             script_timeout_s: number;
-            /**
-             * Stage Token Budget
-             * @default 200000
-             */
-            stage_token_budget: number;
+            /** Stage Token Budget */
+            stage_token_budget?: number | null;
         };
         /** DirListing */
         DirListing: {

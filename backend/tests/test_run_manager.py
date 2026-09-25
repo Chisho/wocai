@@ -169,7 +169,7 @@ async def test_spend_is_live_per_iteration_and_never_double_counted(world):
     mid = [f.stages[0].usage.total for f in frames if f.stages[0].status == "running"]
     assert 110 in mid and 330 in mid
     assert final.usage.total == sum(s.usage.total for s in final.stages)
-    assert final.budget is not None and final.budget.stage_token_budget == 200_000
+    assert final.budget is not None and final.budget.stage_token_budget is None  # no limit by default
     assert final.script_limits is not None and final.script_limits.timeout_s == 120
     assert [s.ended_by for s in final.stages] == ["finish_stage", "finish_stage"]
 

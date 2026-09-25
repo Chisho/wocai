@@ -100,7 +100,7 @@ async def run_loop(
             )
 
     while True:
-        if iterations >= budget.max_iterations:
+        if budget.max_iterations is not None and iterations >= budget.max_iterations:
             reason = (
                 f"Stopped after {iterations} iterations, the limit for this stage. "
                 "The stage was not finished."
@@ -117,8 +117,13 @@ async def run_loop(
         # Checked BEFORE the call: a budget that only notices a breach after
         # paying for it is a report, not a rail. Skipped entirely when the
         # provider reports no usage — enforcing a token limit on numbers we do
-        # not have would stop runs at an arbitrary point (CR-002 delta I).
-        if usage_known and usage.total >= budget.stage_token_budget:
+        # not have would stop runs at an arbitrary point (CR-002 delta I) —
+        # and when no budget is set (None: no limit).
+        if (
+            budget.stage_token_budget is not None
+            and usage_known
+            and usage.total >= budget.stage_token_budget
+        ):
             reason = (
                 f"Stopped after spending {usage.total} tokens, reaching the "
                 f"{budget.stage_token_budget}-token budget for this stage."

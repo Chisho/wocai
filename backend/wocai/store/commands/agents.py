@@ -368,7 +368,7 @@ CANVAS_HANDLERS[CreateScript] = _create_script
 
 class Budgets(BaseModel):
     """Bounded like `Defaults` (security M-5): null is "use the app
-    default"; a number must be a real rail."""
+    default" (itself "no limit" unless set); a number must be a real rail."""
 
     stage_token_budget: int | None = Field(default=None, gt=0)
     max_iterations: int | None = Field(default=None, gt=0)

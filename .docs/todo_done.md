@@ -1723,6 +1723,22 @@ convention, and placeholder matching. No amendment needed.
 
 ---
 
+### CR-007 — Loop rails optional and off by default — *closed 2026-09-24*
+
+Requested by the user on 2026-09-24: the per-stage token budget and the
+max-iteration limit stopped test runs on a cheap model (GLM 5.3) at
+artificial points; the provider's own usage limit is the stop the user
+wants. Ruling: both loop rails stay available, but they are optional and
+**off by default** ("no limit"). `Defaults.stage_token_budget` and
+`Defaults.max_iterations` are `int | None = None`; `Budget` in `run.json`
+records `None` on a rail the stage did not run under; `run_loop` skips a
+rail that is `None`. An agent's `budgets` still override the app default
+(null = app default, itself no limit unless set). Applied to
+`Wocai/SPEC.md` §2, §5 and §11 the same day. The Settings screen and the
+agent settings accept a blank field as "no limit"; the stage timeline
+shows a denominator only for a rail that was set. The script rails and
+the history caps are unchanged.
+
 ### CR-006 — Phase 6 spec deltas — *closed 2026-09-24*
 
 Raised 2026-09-23 by the Phase 6 plan

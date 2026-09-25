@@ -75,15 +75,18 @@ class ModelView(BaseModel):
 class Defaults(BaseModel):
     """App-level rails (SPEC §11). `agent.json` may override the first two.
 
-    Every rail is bounded (security M-5): a zero or negative rail is a rail
-    that lies — a timeout of 0 kills every script "after the time limit",
-    a negative budget ends every stage at its first check — so the API
-    refuses it with the field named. The memory cap alone accepts 0, which
-    `_memory_cap_hook` documents as "no cap".
+    The two loop rails are off by default: `None` is "no limit", so a stage
+    ends only through finish_stage, fail_stage, a model error or a cancel.
+    A number is a real cap. Every set rail is bounded (security M-5): a
+    zero or negative rail is a rail that lies — a timeout of 0 kills every
+    script "after the time limit", a negative budget ends every stage at
+    its first check — so the API refuses it with the field named. The
+    memory cap alone accepts 0, which `_memory_cap_hook` documents as
+    "no cap".
     """
 
-    stage_token_budget: int = Field(default=200_000, gt=0)
-    max_iterations: int = Field(default=40, gt=0)
+    stage_token_budget: int | None = Field(default=None, gt=0)
+    max_iterations: int | None = Field(default=None, gt=0)
     script_timeout_s: int = Field(default=120, gt=0)
     script_memory_cap_mb: int = Field(default=1024, ge=0)
     script_output_cap_bytes: int = Field(default=65_536, gt=0)

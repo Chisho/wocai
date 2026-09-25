@@ -26,7 +26,7 @@ export function StageTimeline({ run }: { run: RunView }) {
             {stage.attempts > 1 && <span className="stage-attempt">attempt {stage.attempts}</span>}
             <span className="stage-iterations" title="model calls, of the run's current limit">
               {stage.iterations}
-              {run.budget ? ` / ${run.budget.max_iterations}` : ''} calls
+              {run.budget?.max_iterations != null ? ` / ${run.budget.max_iterations}` : ''} calls
             </span>
             <span className="stage-spend" title="tokens spent, of the run's current budget">
               {spendLabel(stage.usage, stage.usage_known, run.budget?.stage_token_budget)}

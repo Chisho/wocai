@@ -140,7 +140,8 @@ files a run receives.
 **Agent.** `soul.md` is the agent's identity: who it is, its job, its
 style, its standing constraints. The agent also carries a **model
 reference** (a label from the model manager, §8) and budget settings
-(per-stage token budget, max loop iterations — with app-level defaults).
+(per-stage token budget, max loop iterations — with app-level defaults;
+both are off, "no limit", unless a number is set).
 Its `workspace/` is free scratch space it fully controls. Its `runs/`
 folder accumulates one subfolder per run.
 
@@ -373,7 +374,7 @@ the stage is the Assistant's or the user's call (§6).
 - the agent calls `fail_stage` (it must state what it tried and what it
   needs);
 - hard limits hit: per-stage token budget or max loop iterations
-  exhausted (runaway protection);
+  exhausted (runaway protection, only when that limit is set);
 - infrastructure breaks: model unreachable, auth failure.
 
 A run can also end without failing: the backend stopped while it was in
@@ -628,8 +629,8 @@ straight to the right file via the configured host projects path.
   isolated from the container — full per-script sandbox isolation is
   deferred hardening (§16). Wocai v1 trusts its single user.
 - **Budget rails:** per-stage token budget and max loop iterations, with
-  app defaults and per-agent overrides; a visible spend counter and hard
-  stop. The spend counter shows a stage's spend against its budget while
+  app defaults and per-agent overrides; both are optional and off by
+  default (no limit), a visible spend counter and a hard stop when set. The spend counter shows a stage's spend against its budget while
   it runs; a hard stop names the rail (budget or iterations) and both
   numbers.
 - **Secrets:** keys only in `config/`, masked in UI, never in projects,

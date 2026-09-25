@@ -131,7 +131,7 @@ export function AgentSettings({
     const trimmed = raw.trim()
     const value = trimmed === '' ? null : Number(trimmed)
     if (value !== null && (!Number.isInteger(value) || value <= 0)) {
-      setValidation('A budget must be a whole number above zero, or blank to use the app default.')
+      setValidation('A budget must be a whole number above zero, or blank to use the app default (no limit unless set).')
       return
     }
     setValidation(null)
@@ -197,7 +197,7 @@ export function AgentSettings({
               // Blank means null means "use the app default", and the
               // placeholder shows what that default actually is — a blank box
               // with no number is a setting the user cannot reason about.
-              placeholder={defaults ? String(defaults[field.key]) : 'app default'}
+              placeholder={defaults ? String(defaults[field.key] ?? 'no limit') : 'app default'}
               onBlur={(event) => commitBudget(field.key, event.target.value)}
             />
           </label>
