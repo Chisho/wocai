@@ -82,8 +82,8 @@ second backend on a temporary root.
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
 TASK-062 (vision attachments), TASK-063 (a light theme) and TASK-064
 (keyboard shortcuts and a command palette). Three checks stay manual
-for the user: the `vscode://` link after the host-path dialog's
-asynchronous save, a live smoke test against a real model, and the look
+for the user: the "Open in VS Code" link into the container (Phase 8A),
+a live smoke test against a real model, and the look
 of a running agent under a live run.
 
 ---
@@ -109,13 +109,13 @@ never modified).
 │                            #   runtime (non-editable install of wocai + the script libs, the built UI at /app/static,
 │                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3); dev and runtime both install
 │                            #   backend/requirements.lock with --require-hashes, then run pip check
-├── docker-compose.yml       # PRODUCTION: the runtime image, 127.0.0.1:8700, ./projects + ./config mounted,
-│                            #   WOCAI_WATCH_FORCE_POLLING=1, init, no-new-privileges, cap_drop ALL
-├── docker-compose.dev.yml   # backend service: bind-mounted source, uvicorn --reload, port 8700,
+├── docker-compose.yml       # PRODUCTION: the runtime image, container `wocai`, 127.0.0.1:8700, the wocai-projects
+│                            #   and wocai-home volumes + ./config mounted, init, no-new-privileges, cap_drop ALL
+├── docker-compose.dev.yml   # backend service `wocai-dev`: bind-mounted source, uvicorn --reload, port 8700,
 │                            #   WOCAI_WATCH_FORCE_POLLING=1 (the Windows bind mount delivers no inotify events)
 ├── .dockerignore
 ├── config/                  # bind-mounted /data/config — models.json, app.json, key files
-├── projects/                # bind-mounted /data/projects — project folders live here
+├── projects/                # dev only: bind-mounted /data/projects (production uses the wocai-projects volume)
 ├── backend/
 │   ├── pyproject.toml       # + httpx, watchfiles; the `scripts` extra = pandas, openpyxl, Pillow, pypdf
 │   ├── requirements.lock    # pip-compile --generate-hashes: runtime deps, the `scripts` extra and setuptools
@@ -139,6 +139,7 @@ never modified).
 │   │   │   │                  #   (a thin template-pin edit, D2; the Output id rides in the body)
 │   │   │   ├── config.py      # model registry CRUD, connection test, app defaults, agent settings incl. the
 │   │   │   │                  #   output template (PATCH .../agents/{a}/settings), GET/PUT /config/memory
+│   │   │   ├── runtime.py     # GET /runtime: the container name and the projects root (Phase 8A)
 │   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; RunView
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
@@ -279,7 +280,7 @@ never modified).
         │   ├── errorMessage.ts # errorMessage: an ApiError's message plus its detail, for a toast or an inline
         │   │                   #   message — the one place a failure becomes text (+ .test.ts)
         │   └── ws.ts           # WebSocket client, backoff reconnect, resync trigger (+ ws.test.ts)
-        ├── vscode.ts           # vscodeFileUrl: the one place a host path becomes a vscode://file/ link (+ .test.ts)
+        ├── vscode.ts           # vscodeUrl: the one place a container path becomes a Dev Containers link (+ .test.ts)
         ├── vscode/
         │   └── OpenInVsCode.tsx  # always enabled (D12): with no host path, the first press opens an inline
         │                        #   dialog that saves it (PUT /config/app), then opens the link
@@ -481,7 +482,9 @@ are written once per distinct content and unlinked only by the pruner's
 `BlobStore.collect`. The watcher never writes; the mirror is saved by `apply`
 after the write it describes.
 
-Mounted volumes: `./projects → /data/projects`, `./config → /data/config`.
+Mounted volumes: production `wocai-projects → /data/projects` (a named
+volume), `./config → /data/config`, `wocai-home → /home/wocai`;
+development `./projects → /data/projects` and `./config → /data/config`.
 `config/` holds `models.json`, `app.json`, `assistant-memory.md` (the
 Assistant's app-wide memory) and any key file a model entry names.
 **Config holds API keys; projects never do** — a project folder is portable,
@@ -1401,23 +1404,23 @@ routers (a client route falls back to `index.html`; `index.html` is
 `no-cache`, `assets/*` immutable). `docker-compose.yml` publishes
 `127.0.0.1:8700:8700` (SPEC §11's localhost bind; reaching the app from
 another machine needs `0.0.0.0` on the left AND `WOCAI_ALLOWED_HOSTS`
-naming that host), mounts `./projects` and `./config`, sets
-`WOCAI_WATCH_FORCE_POLLING=1` (CR-005 delta 2 — the wrong default must
-fail visibly; on a Linux host where native events work, delete the line),
-and runs with `init`, `no-new-privileges` and every capability dropped.
-The backend logs `file watcher: polling every 2000 ms` or `native events`
-at startup. On a Linux host whose `./projects` is owned by another uid,
-add `user: "${UID}:${GID}"` to the service.
+naming that host), names the container `wocai` (`WOCAI_CONTAINER_NAME`
+must be equal), mounts the `wocai-projects` volume, `./config` and the
+`wocai-home` volume (it keeps the VS Code server), and runs with `init`,
+`no-new-privileges` and every capability dropped. A named volume delivers
+native file events, so production does not poll; the backend logs
+`file watcher: polling every 2000 ms` or `native events` at startup.
 
 Development: `docker-compose.dev.yml` bind-mounts
 `./backend`, `./projects` and `./config`, runs uvicorn with `--reload` as the
 non-root `wocai` user, and publishes `127.0.0.1:8700`. The Vite dev server on
 5173 proxies `/api` and `/ws` to it (`WOCAI_BACKEND` points it elsewhere —
-the e2e uses 8701). Because `projects/` is a bind mount, project files are
-ordinary host files — the in-app "Open in VS Code" buttons deep-link to
-them through the `host_projects_path` setting in `app.json`, given in the
-host's own form. Both compose files set `WOCAI_WATCH_FORCE_POLLING=1`
-because the Windows bind mount delivers no inotify events for host-side
+the e2e uses 8701). The dev container is named `wocai-dev`. "Open in VS
+Code" (Phase 8A) builds `vscode://vscode-remote/attached-container+<hex
+name>/<container path>` links (`:1` for a file) from `GET /api/runtime`,
+which returns `WOCAI_CONTAINER_NAME` and the projects root; outside Docker
+the buttons are disabled. The dev compose file sets
+`WOCAI_WATCH_FORCE_POLLING=1` because the Windows bind mount delivers no inotify events for host-side
 edits (checked 2026-09-16, 2026-09-17 and 2026-09-18: nothing natively, an
 entry within about 2 s polling). BUG-007 (the dev reload wedge) is fixed:
 the hub closes every socket at lifespan exit and uvicorn's graceful cap

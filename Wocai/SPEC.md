@@ -69,6 +69,14 @@ edit of `canvas.json` as a no-op on undo (§7); an agent whose `agent.json`
 is broken (§12); and pinned backend dependencies (§10). The reasoning for
 each is recorded as CR-008 in `.docs/todo_done.md`.
 
+Amended 2026-09-25, with the user's approval, for Phase 8A: the projects
+live in the named volume `wocai-projects` (§3, §10); "Open in VS Code"
+opens the item inside the container through Dev Containers, with no host
+projects path setting (§4, §10, §14); a remote Docker host is future work
+(§16); and Phase 8 on the roadmap (§15). The designs are
+`.docs/plans/phase-8a…8d-*-design.md`; the deltas are CR-009 in
+`.docs/todo.md`.
+
 ---
 
 ## 1. Vision
@@ -189,8 +197,10 @@ template — and is never a node of its own.
 
 ## 3. A project on disk (the file-first contract)
 
-A project is one folder under the mounted `projects/` volume. Everything
-except `canvas.json` and `history/` is plain, human-editable content.
+A project is one folder under the mounted `projects/` volume. In
+production that volume is the named Docker volume `wocai-projects` (§10).
+Everything except `canvas.json` and `history/` is plain, human-editable
+content.
 
 ```
 projects/<project>/
@@ -299,18 +309,17 @@ a stage declares appear on its stage row,
 Assistant edits animate in as they happen, watcher-detected disk edits
 refresh the affected node.
 
-**Open in VS Code:** the container knows only container paths, so settings
-holds one field — **host projects path** (e.g. `D:\Wocai\projects`). The
-UI maps container paths to host paths and renders `vscode://file/...`
-links: an "Open in VS Code" button on the project, on any agent folder,
-and on any file in the inspector (opening `soul.md`, a `rules.md`, or a
-script directly at the right file). One click from canvas to editor. The
-host projects path is given in the host's own form (`D:\Wocai\projects`
-on Windows, an absolute POSIX path elsewhere); the UI builds
-`vscode://file/…` from it. The buttons are always shown and enabled —
-in the header, the inspector, the agent node, stage rows, file windows and
-run rows; while the host projects path is unset, the first press asks for it
-inline and saves it.
+**Open in VS Code:** the buttons open the item inside the running
+container, through VS Code's Dev Containers extension. The backend names
+the container (`WOCAI_CONTAINER_NAME`, returned by `GET /api/runtime` with
+the projects root); there is no setting. The link is
+`vscode://vscode-remote/attached-container+<hex of the container name>`
+followed by the container path, each segment percent-encoded, plus `:1` for
+a file (VS Code opens a path that ends with `:<line>` as a file, any other
+path as a folder). The buttons are in the header, the inspector, the agent
+node, stage rows, file windows and run rows. When the app does not run in
+Docker they are disabled, with the reason as their title. The prerequisites
+are in `Wocai/USER-GUIDE.md`.
 
 ---
 
@@ -610,20 +619,17 @@ executor + project store (files) → WebSocket progress → canvas.
 - **One image**, multi-stage Dockerfile: stage 1 builds the frontend;
   the final image is Python + curated libs + built static frontend, a
   single FastAPI process serving both API and UI.
-- **Run:** `docker compose up`, two bind mounts:
-  - `./projects:/data/projects` — all project folders, visible and
-    editable on the host
-  - `./config:/data/config` — app config incl. model keys
+- **Run:** `docker compose up`. The container is named `wocai`
+  (`WOCAI_CONTAINER_NAME` must be equal). Mounts:
+  - `wocai-projects:/data/projects` — a named volume with all project
+    folders; it delivers native file events, so the watcher does not poll
+  - `./config:/data/config` — a bind mount for app config incl. model keys
+  - `wocai-home:/home/wocai` — keeps the VS Code server between containers
 - Browser to `http://localhost:8700`.
 - The backend's Python dependencies are pinned in a lockfile the image
   installs from; it is refreshed on purpose, not on every build.
 - First-run: the app walks through configuring one model and selecting
   the Assistant's model.
-- The production compose file sets `WOCAI_WATCH_FORCE_POLLING=1`, because
-  the common Windows bind mount delivers no file events; on a host where
-  native events work, the variable can be removed. `WOCAI_WATCH_POLL_MS`
-  (2000) sets the interval. The backend logs which mode it runs at
-  startup.
 - To reach the app from another machine, publish on `0.0.0.0` AND name that
   host in `WOCAI_ALLOWED_HOSTS` — the Host and Origin checks (§11) refuse
   everything else; there is no authentication in v1.
@@ -633,6 +639,7 @@ executor + project store (files) → WebSocket progress → canvas.
 - A compose override (`docker-compose.dev.yml`): backend container with
   source bind-mounted and uvicorn auto-reload; Vite dev server with HMR
   proxying API/WebSocket to the backend. Day-to-day dev happens here.
+- The dev container is named `wocai-dev`; its projects stay a bind mount.
 - VS Code **Dev Containers → Attach to Running Container** works for
   in-container debugging.
 - On a bind mount that delivers no file events to the container (a
@@ -641,10 +648,11 @@ executor + project store (files) → WebSocket progress → canvas.
 
 ### Accessing project files from the host
 
-Because `projects/` is a bind mount, files physically live on the host
-disk: open the folder in VS Code like any folder — no container
-attachment needed. The in-app "Open in VS Code" buttons (§4) deep-link
-straight to the right file via the configured host projects path.
+The projects are in a Docker volume, not in a host folder. Reach them
+through the container: the "Open in VS Code" buttons (§4), `docker cp`, or
+the volume browser of Docker Desktop. `Wocai/USER-GUIDE.md` gives the
+backup and restore commands. A host-folder option comes back with the
+remote-host work (§16).
 
 ---
 
@@ -738,8 +746,7 @@ straight to the right file via the configured host projects path.
 
 1. `docker compose up`, open `localhost:8700`.
 2. Setup screen: add one model (label, base URL, key, model name), test
-   connection, set it as the Assistant's model, optionally set the host
-   projects path (enables "Open in VS Code").
+   connection, set it as the Assistant's model.
 3. Create the first project (the setup screen asks for a name) and land
    on its empty canvas with the Assistant greeting; either drag from the
    palette or tell the Assistant what to build. The setup can be skipped
@@ -785,6 +792,11 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
    windows and readability; its scope is fixed by its own plan. Exit test:
    every automated suite green, a test for each fixed bug, and the
    production image built from the pinned lockfile.
+8. **Containers, environment, token economy** — four items with their own
+   spec → plan → build cycles (`.docs/plans/phase-8a…8d`): projects in a
+   named volume with "Open in VS Code" into the container; scripts in a
+   worker container with no keys; a uv environment per project with script
+   runs; prompt caching and masking of old tool results.
 
 ---
 
@@ -799,5 +811,8 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
 - **Sandbox hardening:** per-script isolated execution (subcontainers or
   microVMs), resource quotas per project.
 - **More adapters:** native Anthropic, others as needed.
+- **Remote Docker host** (a NAS such as TrueNAS): a host-folder volume
+  option for projects, the Docker host in the "Open in VS Code" link (Dev
+  Containers over SSH — probe first), authentication and HTTPS.
 - **Richer canvas objects** (notes, groups/frames), branching history,
   scheduled runs — only if real use demands them.

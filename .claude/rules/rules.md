@@ -42,7 +42,7 @@ When the user makes a request, check whether `.docs/` files or `.claude/CLAUDE.m
 
 ## No Hardcoded User Paths
 
-Use `~` or `$HOME`, never absolute paths with username. Inside the container, paths are `/data/projects` and `/data/config`; the host projects path is a single configurable setting used only to render `vscode://file/...` deep links.
+Use `~` or `$HOME`, never absolute paths with username. Inside the container, paths are `/data/projects` and `/data/config`; the container name (`WOCAI_CONTAINER_NAME`) is used only to render `vscode://vscode-remote/attached-container+…` links.
 
 ## Agents
 

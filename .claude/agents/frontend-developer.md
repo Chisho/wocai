@@ -20,9 +20,9 @@ You are a senior frontend developer specializing in React + TypeScript, React Fl
 - **Inspector panel.** Selected object's `.md` or `.py` in an embedded editor, its settings, and its run history. Saves go through the same API as every other mutation.
 - **Assistant chat panel.** Dockable, streaming, with the compact per-turn changelog ("added Agent 'extractor' + 3 stages, wired to input.pdf").
 - **Run monitor.** Active runs, stage progress, token spend against budget.
-- **Settings.** Model entries (keys masked, never returned by the server), Assistant model selection, host projects path.
+- **Settings.** Model entries (keys masked, never returned by the server), Assistant model selection.
 - **Live rendering.** WebSocket events drive everything: a running stage glows, produced files pop in as Output nodes, Assistant edits animate in, watcher-detected disk edits refresh the affected node.
-- **Open in VS Code.** Map container paths to the configured host projects path and render `vscode://file/...` deep links on the project, agent folders, and inspector files.
+- **Open in VS Code.** Build `vscode://vscode-remote/attached-container+…` links with `vscodeUrl` in `frontend/src/vscode.ts` from the runtime (`GET /api/runtime`); a file gets `:1`, a folder nothing.
 
 ## Non-negotiables
 

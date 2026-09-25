@@ -118,9 +118,8 @@ Tests:
 ```
 
 **First run:** with no model configured, the app opens on the setup screen —
-add one model, test the connection, choose the Assistant's model, set the
-host projects path if you want the "Open in VS Code" buttons, create the
-first project. Skipping it lands on the picker; Settings offers the same
+add one model, test the connection, choose the Assistant's model, create
+the first project. Skipping it lands on the picker; Settings offers the same
 steps later.
 
 **Before an agent can run, configure at least one model.** Open the Settings
@@ -144,20 +143,21 @@ configured key stops the Assistant until it is removed.
 
 **Production** is `docker-compose.yml`: the `runtime` image (non-root, the
 built UI served by the one FastAPI process, `init`, `no-new-privileges`,
-every capability dropped), `./projects` and `./config` mounted, published on
+every capability dropped), the `wocai-projects` volume, `./config` and the
+`wocai-home` volume mounted, the container named `wocai`, published on
 `127.0.0.1:8700` only. To reach the app from another machine, change the
 left side of `ports` to `0.0.0.0` AND set `WOCAI_ALLOWED_HOSTS` to that
 host name — the Host and Origin guards refuse everything else (there is no
-authentication in v1). On a Linux host whose `./projects` is owned by
-another uid, add `user: "${UID}:${GID}"`.
+authentication in v1). The user documentation — the prerequisites for
+"Open in VS Code" (VS Code and the Dev Containers extension), where the
+projects are, backup and restore — is `Wocai/USER-GUIDE.md`.
 
-Both compose files set `WOCAI_WATCH_FORCE_POLLING: "1"`: the file watcher
-polls the projects folder every 2 s (`WOCAI_WATCH_POLL_MS`) instead of
-using inotify, because a Windows bind mount delivers no inotify events for
-edits made on the host — checked on 2026-09-16, 2026-09-17 and 2026-09-18.
-Without it, an edit made in VS Code is recorded only by the startup scan at
-the next restart. On a Linux host where native events work, delete the
-line; the backend logs `file watcher: polling every 2000 ms` or
+The development compose file sets `WOCAI_WATCH_FORCE_POLLING: "1"`: its
+projects are a Windows bind mount, which delivers no inotify events for
+edits made on the host (checked on 2026-09-16, 2026-09-17 and 2026-09-18),
+so the watcher polls every 2 s (`WOCAI_WATCH_POLL_MS`). Production keeps
+the projects in a named volume, which delivers native events (checked
+2026-09-25). The backend logs `file watcher: polling every 2000 ms` or
 `file watcher: native events` at startup.
 
 `npm run e2e` starts a second backend in the dev container on a temporary
@@ -188,6 +188,7 @@ Available in `.claude/agents/`:
 ## Context Files (load on demand)
 
 - [Wocai/SPEC.md](../Wocai/SPEC.md) — **the design spec.** Authoritative for anything about intended behavior
+- [Wocai/USER-GUIDE.md](../Wocai/USER-GUIDE.md) — the user documentation: prerequisites, where the projects are, backup
 - `.docs/architecture.md` — component map, on-disk contracts, invariants, repo layout
 - `.docs/todo.md` — open tasks, bugs, change requests, docs work
 - `.docs/todo_done.md` — completed archive

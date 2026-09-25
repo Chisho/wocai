@@ -5,7 +5,10 @@ services:
       context: .
       dockerfile: Dockerfile
       target: dev
+    # The two names must be equal (see docker-compose.yml).
+    container_name: wocai-dev
     environment:
+      WOCAI_CONTAINER_NAME: wocai-dev
       WOCAI_PROJECTS_ROOT: /data/projects
       WOCAI_CONFIG_ROOT: /data/config
       # A Windows bind mount delivers no inotify events for host-side edits
