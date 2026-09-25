@@ -1,19 +1,22 @@
 import { create } from 'zustand'
 
 import { api } from '../api/client'
-import type { AppSettings, ModelView } from '../api/runTypes'
+import type { AppSettings, ModelView, RuntimeView } from '../api/runTypes'
 
 /**
- * The app settings and the model list, loaded once and shared: the setup
- * flow, the Settings screen, the agent pane, the history panel's footer
- * (BUG-016) and every "Open in VS Code" button read here instead of each
- * fetching for itself. The server is authoritative: this holds the last
+ * The app settings, the model list and the runtime, loaded once and shared:
+ * the setup flow, the Settings screen, the agent pane, the history panel's
+ * footer (BUG-016) and every "Open in VS Code" button read here instead of
+ * each fetching for itself. The server is authoritative: this holds the last
  * response, never a draft — Settings keeps its own draft and writes the
  * saved response back through `setSettings`.
  */
 interface AppState {
   settings: AppSettings | null
   models: ModelView[]
+  /** Where the app runs (Phase 8A). Null until loaded, or when the call
+   *  failed: then only the "Open in VS Code" buttons are disabled. */
+  runtime: RuntimeView | null
   /** True once a load has completed at least once, even when a later one fails. */
   loaded: boolean
   load: () => Promise<void>
@@ -24,9 +27,17 @@ interface AppState {
 export const useAppStore = create<AppState>((set) => ({
   settings: null,
   models: [],
+  runtime: null,
   loaded: false,
 
   load: async () => {
+    // The runtime is loaded on its own: a failure there — including a call
+    // that throws before it returns a promise — must not keep the settings
+    // and the models from loading.
+    void Promise.resolve()
+      .then(() => api.getRuntime())
+      .then((runtime) => set({ runtime }))
+      .catch(() => set({ runtime: null }))
     try {
       const [settings, models] = await Promise.all([api.getAppSettings(), api.listModels()])
       set({ settings, models: models.models, loaded: true })

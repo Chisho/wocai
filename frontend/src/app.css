@@ -118,8 +118,7 @@ kbd {
   font-size: var(--text-s);
 }
 
-p code,
-.vscode-dialog-hint code {
+p code {
   background: var(--surface-3);
   border-radius: var(--radius-s);
   padding: 0 var(--space-xs);
@@ -2645,25 +2644,8 @@ input[type='checkbox'] {
   text-decoration: underline;
 }
 
-/* The button OpenInVsCode renders instead of the `<a>` above while the host
-   projects path is still unset (D12) — same look, but it opens the inline
-   dialog below rather than a link. */
-.vscode-link-button {
-  min-height: 0;
-  background: none;
-  border: none;
-  padding: 0;
-  font: inherit;
-  font-size: var(--text-s);
-  cursor: pointer;
-}
-
-.vscode-link-button:hover:not(:disabled) {
-  background: none;
-  color: var(--accent-text);
-}
-
-/* Nothing to open yet (a placeholder Output): the label, quiet. */
+/* Nothing to open: a placeholder Output, or the app does not run in Docker
+   (Phase 8A). The label, quiet. */
 .vscode-link-disabled {
   color: var(--ink-3);
   text-decoration: none;
@@ -2672,56 +2654,6 @@ input[type='checkbox'] {
 
 .vscode-link-disabled:hover {
   text-decoration: none;
-}
-
-/* D12's ask-once host path dialog: a small popover anchored to the button
-   that opened it. */
-.vscode-dialog-anchor {
-  position: relative;
-  display: inline-block;
-}
-
-.vscode-dialog {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: var(--space-xs);
-  width: min(360px, 90vw);
-  box-sizing: border-box;
-  padding: 14px;
-  color: var(--ink-1);
-  background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-m);
-  box-shadow: var(--shadow-l);
-  z-index: var(--z-overlay);
-  font-size: var(--text-m);
-  text-align: left;
-  white-space: normal;
-  cursor: default;
-}
-
-.vscode-dialog input {
-  width: 100%;
-}
-
-.vscode-dialog-hint {
-  margin: 0 0 10px;
-  color: var(--ink-2);
-  font-size: var(--text-s);
-}
-
-.vscode-dialog-error {
-  margin: var(--space-xs) 0 0;
-  color: var(--state-error);
-  font-size: var(--text-s);
-}
-
-.vscode-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-s);
-  margin-top: var(--space-s);
 }
 
 /* -- Toasts: the one error/confirmation channel (D13a/B3) ----------------- */
@@ -2878,12 +2810,11 @@ input[type='checkbox'] {
   color: var(--ink-3);
 }
 
-.file-window-titlebar > .vscode-link,
-.file-window-titlebar > .vscode-dialog-anchor {
+.file-window-titlebar > .vscode-link {
   margin-right: var(--space-xs);
 }
 
-.file-window-titlebar button:not(.vscode-link-button) {
+.file-window-titlebar button {
   min-height: 28px;
   min-width: 28px;
   padding: 0 6px;

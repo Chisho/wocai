@@ -8,7 +8,7 @@ import { useToastStore } from '../store/toastStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AgentSettings } from './AgentSettings'
-import { displayPathFor, primaryFilePath } from './displayPath'
+import { displayPathFor, primaryFilePath, vscodeKindFor } from './displayPath'
 import { OutputPin } from './OutputPin'
 
 /**
@@ -133,7 +133,7 @@ function ObjectHeader({ projectId, node }: { projectId: string; node: NodeView }
           </span>
         )}
         {headerPath ? (
-          <OpenInVsCode projectId={projectId} relpath={headerPath} label="VS Code" />
+          <OpenInVsCode projectId={projectId} relpath={headerPath} kind={vscodeKindFor(node.type)} label="VS Code" />
         ) : (
           <span className="vscode-link vscode-link-disabled" title="Not produced yet — there is nothing to open">
             VS Code

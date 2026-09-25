@@ -291,12 +291,11 @@ function AgentStages({
                   on the selected node (D13/A7) — hidden by opacity only, so
                   every one of them stays in the Tab order. */}
               <span className="wf-row-actions">
-                {/* D12: the stage's own folder, always enabled — stopPropagation
-                    keeps a click inside it (including the ask-once host-path
-                    dialog's own fields) from also selecting the stage row the
+                {/* D12: the stage's own folder — stopPropagation keeps a
+                    click on the link from also selecting the stage row, the
                     way every other embedded control here already does. */}
                 <span onClick={(event) => event.stopPropagation()}>
-                  <OpenInVsCode projectId={projectId} relpath={stage.path} label="VS Code" />
+                  <OpenInVsCode projectId={projectId} relpath={stage.path} kind="folder" label="VS Code" />
                 </span>
                 <button
                   type="button"
@@ -430,7 +429,7 @@ export function AgentNode({ data }: NodeProps<AgentNodeData>) {
           {model === undefined ? '' : model === null ? 'no model' : model}
         </span>
         <span className="wf-row-actions">
-          <OpenInVsCode projectId={projectId ?? ''} relpath={node.path} label="VS Code" />
+          <OpenInVsCode projectId={projectId ?? ''} relpath={node.path} kind="folder" label="VS Code" />
         </span>
       </div>
       {missing && <MissingBadge />}

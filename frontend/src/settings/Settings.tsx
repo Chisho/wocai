@@ -304,22 +304,6 @@ export function Settings({ onClose }: { onClose: () => void }) {
             </p>
           )}
 
-          <label className="settings-field">
-            <span>Host projects path</span>
-            <input
-              value={appDraft.host_projects_path ?? ''}
-              onChange={(event) =>
-                setAppDraft({ ...appDraft, host_projects_path: event.target.value || null })
-              }
-              placeholder="D:\Wocai\projects"
-            />
-          </label>
-          <p className="settings-hint">
-            Where the projects folder lives on this machine, in the host's own form
-            (<code>D:\Wocai\projects</code> on Windows, <code>/home/you/wocai/projects</code> on
-            Linux or macOS). Used to build the "Open in VS Code" links.
-          </p>
-
           <h3>Defaults</h3>
           {DEFAULT_FIELDS.map((field) => (
             <label className="settings-field" key={field.key}>

@@ -47,7 +47,7 @@ export function RunLinks({ projectId, run }: { projectId: string; run: RunView }
       <button type="button" onClick={listFiles}>
         {entries ? 'Hide files' : 'Files'}
       </button>
-      <OpenInVsCode projectId={projectId} relpath={folder} label="Open run folder in VS Code" />
+      <OpenInVsCode projectId={projectId} relpath={folder} kind="folder" label="Open run folder in VS Code" />
       {entries && (
         <ul className="run-files">
           {entries.length === 0 && <li className="settings-empty">The run folder is empty.</li>}

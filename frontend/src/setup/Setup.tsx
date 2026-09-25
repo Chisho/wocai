@@ -25,7 +25,6 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
   const pushToast = useToastStore((s) => s.push)
   const [test, setTest] = useState<string | null>(null)
   const [assistant, setAssistant] = useState<string>(models[0]?.label ?? '')
-  const [hostPath, setHostPath] = useState<string>(settings?.host_projects_path ?? '')
   const [projectName, setProjectName] = useState('first-project')
 
   const addModel = async (payload: ModelPayload) => {
@@ -60,7 +59,6 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
       const saved = await api.saveAppSettings({
         ...settings,
         assistant_model: assistant,
-        host_projects_path: hostPath.trim() || null,
       })
       setSettings(saved)
     } catch (failure) {
@@ -123,19 +121,6 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
             ))}
           </select>
         </label>
-        <label className="settings-field">
-          <span>Host projects path (optional)</span>
-          <input
-            value={hostPath}
-            onChange={(event) => setHostPath(event.target.value)}
-            placeholder="D:\Wocai\projects  or  /home/you/wocai/projects"
-            disabled={models.length === 0}
-          />
-        </label>
-        <p className="settings-hint">
-          Where the projects folder lives on this machine, in the host’s own form. It enables the
-          “Open in VS Code” buttons; leave it empty to set it later in Settings.
-        </p>
         <button type="button" className="primary" onClick={() => void saveAssistant()} disabled={!assistant || step === 'project'}>
           {step === 'project' ? 'Saved' : 'Save'}
         </button>

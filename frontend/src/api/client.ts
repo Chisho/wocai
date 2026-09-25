@@ -16,6 +16,7 @@ import type {
   ModelView,
   RunListView,
   RunView,
+  RuntimeView,
   TestConnectionResult,
 } from './runTypes'
 import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
@@ -172,6 +173,7 @@ export const api = {
       method: 'POST',
     }),
   getAppSettings: () => request<AppSettings>('/api/config/app'),
+  getRuntime: () => request<RuntimeView>('/api/runtime'),
   saveAppSettings: (settings: AppSettings) =>
     request<AppSettings>('/api/config/app', { method: 'PUT', body: JSON.stringify(settings) }),
   // The Assistant's app-wide memory (TASK-048): one Markdown file in the

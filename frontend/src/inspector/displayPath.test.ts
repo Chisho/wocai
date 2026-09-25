@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { displayPathFor, primaryFilePath } from './displayPath'
+import { displayPathFor, primaryFilePath, vscodeKindFor } from './displayPath'
 
 describe('displayPathFor', () => {
   it('is the node\'s own path for every non-Output type', () => {
@@ -53,5 +53,15 @@ describe('primaryFilePath', () => {
       }),
     ).toBe('agents/x/runs/r1/report.md')
     expect(primaryFilePath({ type: 'output', path: 'agents/x/agent.json', resolved_path: null })).toBeNull()
+  })
+})
+
+describe('vscodeKindFor', () => {
+  it('names a folder for an agent and a stage, a file for every other node', () => {
+    expect(vscodeKindFor('agent')).toBe('folder')
+    expect(vscodeKindFor('stage')).toBe('folder')
+    expect(vscodeKindFor('input')).toBe('file')
+    expect(vscodeKindFor('script')).toBe('file')
+    expect(vscodeKindFor('output')).toBe('file')
   })
 })

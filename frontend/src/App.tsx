@@ -210,7 +210,7 @@ export function App() {
         <header>
           <button onClick={leaveProject}>← Projects</button>
           <span className="app-title">{projectId}</span>
-          <OpenInVsCode projectId={projectId} label="Open project in VS Code" />
+          <OpenInVsCode projectId={projectId} kind="folder" label="Open project in VS Code" />
           <span className={`conn conn-${connection}`}>{connection}</span>
           <ViewMenu layout={layoutRef} />
           <HistoryControls

@@ -54,7 +54,6 @@ const model: ModelView = {
 const settings: AppSettings = {
   version: 1,
   assistant_model: 'zai',
-  host_projects_path: null,
   defaults: {
     stage_token_budget: 1,
     max_iterations: 1,

@@ -23,6 +23,7 @@ export type ModelPayload = components['schemas']['ModelRequest']
 
 export type Defaults = Wire<components['schemas']['Defaults']>
 export type AppSettings = Wire<components['schemas']['AppSettings']>
+export type RuntimeView = Wire<components['schemas']['RuntimeView']>
 export type Usage = Wire<components['schemas']['Usage']>
 
 export type StageStatus = components['schemas']['StageState']['status']

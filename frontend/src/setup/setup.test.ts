@@ -7,7 +7,6 @@ const model: ModelView = { label: 'zai', base_url: 'https://x', model: 'glm', ke
 const settings = (assistant: string | null): AppSettings => ({
   version: 1,
   assistant_model: assistant,
-  host_projects_path: null,
   defaults: { stage_token_budget: 1, max_iterations: 1, script_timeout_s: 1, script_memory_cap_mb: 1, script_output_cap_bytes: 1, history_max_entries: 1, history_max_bytes: 1, history_blob_cap_bytes: 1, history_mirror_cap_bytes: 1 },
 })
 

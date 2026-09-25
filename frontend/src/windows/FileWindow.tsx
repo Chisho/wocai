@@ -404,7 +404,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
             <span className="file-window-name">{name}</span>
             {folder && <span className="file-window-folder">{folder}</span>}
           </span>
-          <OpenInVsCode projectId={projectId} relpath={path} label="VS Code" />
+          <OpenInVsCode projectId={projectId} relpath={path} kind="file" label="VS Code" />
           <button type="button" aria-label="Minimize" title="Minimize" onClick={() => minimize(path)}>
             —
           </button>
