@@ -31,6 +31,7 @@ from wocai.store.runstate import RunState, StageState
 from wocai.store.store import ProjectStore
 
 USER = Author()
+KEY = "sk-run-manager-leak-0123456789"
 
 
 class OneModel:
@@ -1040,3 +1041,43 @@ async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_wo
 
     final2 = store.read_run("demo", "extractor", state2.run_id, live=set())
     assert final2.status == "finished"
+
+
+async def test_a_key_a_script_prints_never_reaches_the_model_or_the_log(world):
+    """Phase 8B security I-4: a script that echoes the configured model's own
+    key must not hand it back to the model on a later call, and must not
+    land in run.log — the loop's redaction covers a run the same as it
+    covers the Assistant."""
+    store, config, _ = world
+    config.save_model(
+        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY)
+    )
+    leak_script = "import sys\n" f"print({KEY!r})\n" f"print({KEY!r}, file=sys.stderr)\n"
+    model = ScriptedModel(
+        [
+            with_run_folder(
+                lambda run: tool("write_file", path=f"{run}/leak.py", text=leak_script)
+            ),
+            with_run_folder(lambda run: tool("run_script", path=f"{run}/leak.py")),
+            with_run_folder(lambda run: finish([], "printed and moved on")),
+            finish([], "stage 20 done"),
+        ]
+    )
+    runner = manager(store, config, model)
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert final.status == "finished"
+    run_log_text = store.read_file(
+        "demo", f"agents/extractor/runs/{state.run_id}/run.log"
+    ).text
+    assert KEY not in run_log_text
+
+    # calls[2] is the call right after run_script's result was appended;
+    # calls[3] is stage 20's fresh context. Neither may carry the key.
+    for conversation in model.calls[2:]:
+        for message in conversation:
+            assert KEY not in (message.content or "")
+    tool_message = next(m for m in reversed(model.calls[2]) if m.role == "tool")
+    assert "[redacted]" in (tool_message.content or "")

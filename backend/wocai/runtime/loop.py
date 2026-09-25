@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Awaitable, Callable, Literal
+from collections.abc import Callable
+from typing import Awaitable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -54,6 +55,7 @@ async def run_loop(
     adapter: ModelAdapter,
     messages: list[Message],
     toolset: Toolset,
+    redact: Callable[[str], str],
     budget: Budget,
     observer: Observer | None = None,
     text_ends_loop: bool = False,
@@ -68,6 +70,10 @@ async def run_loop(
     `messages` is mutated in place: the caller owns the conversation and may
     want it after a failure. A ModelError propagates untouched — infrastructure
     breakage is a run-level decision (SPEC §5), not this function's.
+
+    Every tool result and every emitted tool line passes through `redact`
+    first (Phase 8B): a key a project file happens to hold must never reach
+    the model or a log.
 
     `text_ends_loop` is the one place agents and the Assistant differ inside
     the engine. A stage ends through finish_stage or fail_stage, so a reply
@@ -167,12 +173,13 @@ async def run_loop(
 
         calls = response.message.tool_calls
         for index, call in enumerate(calls):
-            await emit("tool_call", f"{call.name} {call.arguments[:200]}")
+            await emit("tool_call", redact(f"{call.name} {call.arguments[:200]}"))
             result = await toolset.dispatch(call)
-            messages.append(Message(role="tool", tool_call_id=call.id, content=result.content))
+            content = redact(result.content)
+            messages.append(Message(role="tool", tool_call_id=call.id, content=content))
             await emit(
                 "tool_result",
-                f"{call.name}: {'error' if result.is_error else 'ok'} — {result.content[:200]}",
+                f"{call.name}: {'error' if result.is_error else 'ok'} — {content[:200]}",
             )
 
             if result.terminal is not None:
@@ -190,5 +197,5 @@ async def run_loop(
                     usage=usage,
                     usage_known=usage_known,
                     iterations=iterations,
-                    reason=None if status == "finished" else (result.report or result.content),
+                    reason=None if status == "finished" else (result.report or content),
                 )

@@ -261,17 +261,29 @@ class ConfigStore:
             self.write_memory(text)
         return removed
 
-    def contains_secret(self, text: str) -> bool:
-        """True when `text` holds any configured key. The keys are resolved
-        here and compared here; nothing but a bool leaves."""
+    def _keys(self) -> list[str]:
+        keys = []
         for model in self._read_models().models:
             try:
                 key = self.resolve_key(model)
             except PathError:
                 continue
-            if key and key in text:
-                return True
-        return False
+            if key:
+                keys.append(key)
+        return keys
+
+    def contains_secret(self, text: str) -> bool:
+        """True when `text` holds any configured key. The keys are resolved
+        here and compared here; nothing but a bool leaves."""
+        return any(key in text for key in self._keys())
+
+    def redact(self, text: str) -> str:
+        """`text` with every configured key replaced by `[redacted]`
+        (Phase 8B). Applied to every tool result and every log line the loop
+        emits: a key a human put into a project file must not reach a model."""
+        for key in sorted(self._keys(), key=len, reverse=True):
+            text = text.replace(key, "[redacted]")
+        return text
 
     def _refuse_secret(self, text: str) -> None:
         if self.contains_secret(text):

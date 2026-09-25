@@ -667,7 +667,12 @@ class RunManager:
                 await self._persist(state, author)
 
         return await run_loop(
-            adapter=adapter, messages=messages, toolset=toolset, budget=budget, observer=observe
+            adapter=adapter,
+            messages=messages,
+            toolset=toolset,
+            redact=self._config.redact,
+            budget=budget,
+            observer=observe,
         )
 
     def _list_run_folder(self, project: str, run_folder: str) -> tuple[list[str], bool]:

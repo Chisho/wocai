@@ -15,6 +15,7 @@ from wocai.worker.schema import ScriptLimits
 
 RUN = "agents/extractor/runs/r1"
 START = [Message(role="user", content="Run stage 10.")]
+KEY = "sk-loop-leak-0123456789"
 
 
 class RecordingToolset:
@@ -55,7 +56,11 @@ async def test_the_loop_ends_when_the_model_finishes_the_stage():
         }
     )
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=tools, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
     assert outcome.status == "finished"
     assert outcome.outputs == [f"{RUN}/out.csv"]
@@ -75,7 +80,11 @@ async def test_the_loop_ends_when_the_model_fails_the_stage():
         }
     )
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=tools, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
     assert outcome.status == "failed"
     assert "text-layer PDF" in outcome.reason
@@ -89,7 +98,11 @@ async def test_a_reply_with_no_tool_call_is_nudged_rather_than_ending_the_stage(
         {"finish_stage": ToolResult(content="ok", terminal="finish", outputs=[], report="Done.")}
     )
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=tools, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
     assert outcome.status == "finished"
     assert outcome.iterations == 2
@@ -104,6 +117,7 @@ async def test_the_iteration_limit_stops_a_runaway_loop():
         adapter=model,
         messages=list(START),
         toolset=RecordingToolset({}),
+        redact=lambda text: text,
         budget=plain_budget(max_iterations=3),
     )
     assert outcome.status == "iterations_exhausted"
@@ -120,6 +134,7 @@ async def test_an_unset_rail_never_stops_the_loop():
         adapter=model,
         messages=list(START),
         toolset=tools,
+        redact=lambda text: text,
         budget=Budget(max_iterations=None, stage_token_budget=None),
     )
     assert outcome.status == "finished"
@@ -134,6 +149,7 @@ async def test_the_token_budget_stops_the_loop_before_the_next_call():
         adapter=model,
         messages=list(START),
         toolset=RecordingToolset({}),
+        redact=lambda text: text,
         budget=plain_budget(stage_token_budget=100),
     )
     assert outcome.status == "budget_exhausted"
@@ -148,7 +164,11 @@ async def test_usage_is_summed_across_every_call():
         {"finish_stage": ToolResult(content="ok", terminal="finish", outputs=[], report="done")}
     )
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=tools, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
     assert outcome.usage.prompt_tokens == 20
     assert outcome.usage.completion_tokens == 10
@@ -164,6 +184,7 @@ async def test_an_unmetered_provider_says_so_and_falls_back_to_the_iteration_rai
         adapter=model,
         messages=list(START),
         toolset=RecordingToolset({}),
+        redact=lambda text: text,
         budget=plain_budget(max_iterations=2, stage_token_budget=1),
     )
     assert outcome.usage_known is False
@@ -181,7 +202,13 @@ async def test_several_tool_calls_in_one_reply_run_in_order():
             "finish_stage": ToolResult(content="ok", terminal="finish", outputs=[], report="d"),
         }
     )
-    await run_loop(adapter=model, messages=list(START), toolset=tools, budget=plain_budget())
+    await run_loop(
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
+    )
     assert tools.dispatched == ["read_file", "read_file", "finish_stage"]
 
 
@@ -197,7 +224,11 @@ async def test_a_terminal_tool_ends_the_batch_and_later_calls_are_not_run():
         }
     )
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=tools, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
     assert tools.dispatched == ["finish_stage"]
     assert outcome.status == "finished"
@@ -212,6 +243,7 @@ async def test_a_model_error_is_not_swallowed():
             adapter=model,
             messages=list(START),
             toolset=RecordingToolset({}),
+            redact=lambda text: text,
             budget=plain_budget(),
         )
     assert exc.value.kind == "unreachable"
@@ -234,6 +266,7 @@ async def test_the_observer_sees_the_loop_as_it_happens():
         adapter=model,
         messages=list(START),
         toolset=tools,
+        redact=lambda text: text,
         budget=plain_budget(),
         observer=observer,
     )
@@ -298,7 +331,11 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
     )
 
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=toolset, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=toolset,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
 
     assert outcome.status == "finished"
@@ -320,6 +357,7 @@ async def test_a_text_reply_ends_the_loop_when_the_caller_asks_for_that():
         adapter=model,
         messages=list(START),
         toolset=tools,
+        redact=lambda text: text,
         budget=plain_budget(),
         text_ends_loop=True,
     )
@@ -335,7 +373,11 @@ async def test_the_flag_defaults_off_so_agents_are_still_nudged():
         {"finish_stage": ToolResult(content="ok", terminal="finish", outputs=[], report="Done.")}
     )
     outcome = await run_loop(
-        adapter=model, messages=list(START), toolset=tools, budget=plain_budget()
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
     )
     assert outcome.status == "finished"
     assert outcome.iterations == 2
@@ -354,6 +396,7 @@ async def test_the_replied_event_carries_the_reply_text():
         adapter=model,
         messages=list(START),
         toolset=RecordingToolset({}),
+        redact=lambda text: text,
         budget=plain_budget(),
         observer=observer,
         text_ends_loop=True,
@@ -363,3 +406,38 @@ async def test_the_replied_event_carries_the_reply_text():
     assert replied[0].content == "I will read the report first."
     calling = [e for e in seen if e.kind == "iteration" and "calling" in e.detail]
     assert calling[0].content is None
+
+
+async def test_every_tool_result_and_emitted_line_is_redacted():
+    """Phase 8B security I-4: a configured key must not reach the model, and
+    must not appear in a line the loop emits — whether it arrived in a tool
+    result's stdout/stderr or in a tool call's own arguments."""
+    model = ScriptedModel([tool("leak", path=KEY), finish([], "done")])
+    tools = RecordingToolset(
+        {
+            "leak": ToolResult(content=f"stdout:\n{KEY}\nstderr:\n{KEY}"),
+            "finish_stage": ToolResult(content="ok", terminal="finish", outputs=[], report="done"),
+        }
+    )
+    lines: list[str] = []
+
+    async def observer(event) -> None:
+        lines.append(event.detail)
+
+    messages = list(START)
+    await run_loop(
+        adapter=model,
+        messages=messages,
+        toolset=tools,
+        redact=lambda text: text.replace(KEY, "[redacted]"),
+        budget=plain_budget(),
+        observer=observer,
+    )
+
+    for message in messages:
+        assert KEY not in (message.content or "")
+    assert not any(KEY in line for line in lines)
+    leak_result = next(m for m in messages if m.role == "tool" and "[redacted]" in (m.content or ""))
+    assert leak_result.content == "stdout:\n[redacted]\nstderr:\n[redacted]"
+    tool_call_lines = [line for line in lines if line.startswith("leak ")]
+    assert tool_call_lines and "[redacted]" in tool_call_lines[0]
