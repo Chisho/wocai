@@ -1,0 +1,166 @@
+"""The worker service over its real socket (Phase 8B)."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.worker_harness import post, start_worker
+from wocai.worker.schema import RunRequest, ScriptLimits, ScriptResult
+
+LIMITS = ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=8192)
+
+
+def run_body(script: Path, cwd: Path, *args: str, limits: ScriptLimits = LIMITS) -> bytes:
+    return RunRequest(script=str(script), cwd=str(cwd), args=list(args), limits=limits).model_dump_json().encode()
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    run = tmp_path / "proj ü" / "runs" / "r 1"
+    run.mkdir(parents=True)
+    return run
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def wait_file(path: Path, timeout: float = 10) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        time.sleep(0.05)
+    raise AssertionError(f"{path} was not written")
+
+
+def test_health(script_worker):
+    assert post(script_worker, "/health", None) == (200, b'{"ok":true}')
+
+
+def test_a_script_runs_in_a_folder_with_a_space_and_non_ascii_letters(script_worker, folder):
+    script = folder.parent.parent / "s ü.py"
+    script.write_text("import os, sys; print(os.getcwd(), sys.argv[1])", encoding="utf-8")
+    status, body = post(script_worker, "/run", run_body(script, folder, "x y"))
+    assert status == 200
+    result = ScriptResult.model_validate_json(body)
+    assert result.exit_code == 0 and result.stdout.strip() == f"{folder} x y"
+
+
+def test_a_missing_script_is_a_result_not_a_refusal(script_worker, folder):
+    status, body = post(script_worker, "/run", run_body(folder / "nope.py", folder))
+    assert status == 200
+    result = ScriptResult.model_validate_json(body)
+    assert result.exit_code == 2 and "can't open file" in result.stderr
+
+
+def test_invalid_utf8_and_too_much_output_stay_valid_json_within_the_cap(script_worker, folder):
+    script = folder / "noise.py"
+    script.write_text("import sys; sys.stdout.buffer.write(b'\\xff\\xfe' * 50000)", encoding="utf-8")
+    status, body = post(script_worker, "/run", run_body(script, folder))
+    assert status == 200
+    result = ScriptResult.model_validate_json(body)
+    assert result.stdout_truncated and "output truncated" in result.stdout
+    assert len(body) < 16 * LIMITS.output_cap_bytes
+
+
+@pytest.mark.parametrize(
+    "body, code",
+    [
+        (b"not json", "bad_request"),
+        (json.dumps({"script": "/x", "cwd": "/x", "args": [], "limits": LIMITS.model_dump(), "python": "/bin/sh"}).encode(), "bad_request"),
+    ],
+)
+def test_a_bad_body_is_refused(script_worker, body, code):
+    status, answer = post(script_worker, "/run", body)
+    assert (status, json.loads(answer)) == (400, {"error": code})
+
+
+def test_a_path_outside_the_root_is_refused(script_worker, folder):
+    status, answer = post(script_worker, "/run", run_body(Path("/etc/hostname"), folder))
+    assert (status, json.loads(answer)) == (400, {"error": "path_outside_projects"})
+
+
+def test_an_unknown_route_is_404(script_worker):
+    assert post(script_worker, "/nope", None)[0] == 404
+
+
+def test_a_client_disconnect_kills_the_script_group(script_worker, folder):
+    pidfile = folder / "pid"
+    script = folder / "sleep.py"
+    script.write_text(
+        "import os, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    code = (
+        "import socket, sys, time\n"
+        "s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])\n"
+        "body = open(sys.argv[2], 'rb').read()\n"
+        "s.sendall(b'POST /run HTTP/1.1\\r\\nHost: w\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\n\\r\\n' + body)\n"
+        "time.sleep(60)\n"
+    )
+    request = folder / "request.json"
+    request.write_bytes(run_body(script, folder))
+    client = subprocess.Popen([sys.executable, "-c", code, str(script_worker), str(request)])
+    pids = [int(p) for p in wait_file(pidfile).split()]
+    client.kill()
+    client.wait()
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and any(alive(p) for p in pids):
+        time.sleep(0.1)
+    assert not any(alive(p) for p in pids)
+
+
+def test_a_worker_shutdown_kills_a_running_script(tmp_path):
+    root = tmp_path / "root"
+    folder = root / "run"
+    folder.mkdir(parents=True)
+    sock = tmp_path / "w.sock"
+    proc = start_worker(sock, root)
+    pidfile = folder / "pid"
+    script = folder / "sleep.py"
+    script.write_text(f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(60)", encoding="utf-8")
+    (folder / "req.json").write_bytes(run_body(script, folder))
+    client = subprocess.Popen(
+        [sys.executable, "-c", "import sys; from tests.worker_harness import post; post(__import__('pathlib').Path(sys.argv[1]), '/run', open(sys.argv[2], 'rb').read())", str(sock), str(folder / "req.json")],
+    )
+    pid = int(wait_file(pidfile))
+    proc.send_signal(signal.SIGTERM)
+    proc.wait(timeout=15)
+    client.kill()
+    assert not alive(pid)
+
+
+def test_the_worker_loads_nothing_that_can_read_the_config():
+    code = (
+        "import sys, wocai.worker.app, wocai.worker.__main__, wocai.worker.health\n"
+        "bad = sorted(m for m in sys.modules if m.startswith(('wocai.store', 'wocai.models', 'wocai.settings', 'wocai.runtime', 'wocai.api', 'wocai.assistant')))\n"
+        "print(bad)"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+def test_the_health_probe_exits_0_on_a_healthy_worker_and_1_without_one(script_worker, tmp_path):
+    ok = subprocess.run([sys.executable, "-m", "wocai.worker.health"], env={**os.environ, "WOCAI_WORKER_SOCKET": str(script_worker)})
+    down = subprocess.run([sys.executable, "-m", "wocai.worker.health"], env={**os.environ, "WOCAI_WORKER_SOCKET": str(tmp_path / "none.sock")})
+    assert (ok.returncode, down.returncode) == (0, 1)
+
+
+def test_the_socket_is_mode_0600(script_worker):
+    assert (script_worker.stat().st_mode & 0o777) == 0o600

@@ -12,3 +12,21 @@ variable again to test the default.
 import os
 
 os.environ["WOCAI_ALLOWED_HOSTS"] = "test,testserver"
+
+import pytest
+
+from tests.worker_harness import start_worker
+
+
+@pytest.fixture(scope="session", autouse=True)
+def script_worker(tmp_path_factory):
+    """One real worker for the session (Phase 8B). Its projects root is the
+    session's base temp folder, so every test's tmp_path is inside it. The
+    app side finds it through WOCAI_WORKER_SOCKET, as in production."""
+    root = tmp_path_factory.getbasetemp()
+    sock = root / "worker.sock"
+    proc = start_worker(sock, root)
+    os.environ["WOCAI_WORKER_SOCKET"] = str(sock)
+    yield sock
+    proc.terminate()
+    proc.wait(timeout=10)
