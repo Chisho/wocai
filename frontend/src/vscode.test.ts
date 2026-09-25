@@ -1,86 +1,52 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { hasHostPath, hostPathProblem, openVscodeLink, vscodeFileUrl } from './vscode'
+import { vscodeUrl, type VscodeTarget } from './vscode'
 
-describe('vscodeFileUrl', () => {
-  it('turns a Windows host path into a vscode://file URL with forward slashes', () => {
-    expect(vscodeFileUrl('D:\\Wocai\\projects', 'demo', 'agents/extractor/soul.md')).toBe(
-      'vscode://file/D:/Wocai/projects/demo/agents/extractor/soul.md',
+const target: VscodeTarget = { containerName: 'wocai', projectsRoot: '/data/projects' }
+const PREFIX = 'vscode://vscode-remote/attached-container+776f636169'
+
+describe('vscodeUrl', () => {
+  it('encodes the container name as lowercase UTF-8 hex', () => {
+    expect(vscodeUrl({ ...target, containerName: 'wocai-probe' }, 'demo', '', 'folder')).toBe(
+      'vscode://vscode-remote/attached-container+776f6361692d70726f6265/data/projects/demo',
     )
   })
-  it('keeps a POSIX host path absolute', () => {
-    expect(vscodeFileUrl('/home/u/wocai/projects', 'demo', 'files/in.csv')).toBe(
-      'vscode://file/home/u/wocai/projects/demo/files/in.csv',
+
+  it('adds :1 to a file, so VS Code opens it as a file', () => {
+    expect(vscodeUrl(target, 'demo', 'agents/extractor/soul.md', 'file')).toBe(
+      `${PREFIX}/data/projects/demo/agents/extractor/soul.md:1`,
     )
   })
-  it('points at the project folder when relpath is empty', () => {
-    expect(vscodeFileUrl('D:\\Wocai\\projects\\', 'demo')).toBe('vscode://file/D:/Wocai/projects/demo')
+
+  it('adds nothing to a folder, so VS Code opens it as a folder', () => {
+    expect(vscodeUrl(target, 'demo', 'agents/extractor', 'folder')).toBe(`${PREFIX}/data/projects/demo/agents/extractor`)
   })
-  it('percent-encodes each segment and keeps the slashes', () => {
-    expect(vscodeFileUrl('/p', 'demo', 'files/a b#1.csv')).toBe('vscode://file/p/demo/files/a%20b%231.csv')
+
+  it('links the project root when there is no relpath', () => {
+    expect(vscodeUrl(target, 'demo', '', 'folder')).toBe(`${PREFIX}/data/projects/demo`)
   })
-  it('cannot be turned into another scheme by the setting', () => {
-    const url = vscodeFileUrl('javascript:alert(1)//', 'demo', 'x')
-    expect(url.startsWith('vscode://file/')).toBe(true)
-  })
-  it('drops . and .. segments from relpath', () => {
-    expect(vscodeFileUrl('/p', 'demo', '../a/./b')).toBe('vscode://file/p/demo/a/b')
-  })
-  it('percent-encodes a # in the host path so it cannot start a fragment', () => {
-    expect(vscodeFileUrl('/home/u#hack/projects', 'demo', 'x')).toBe(
-      'vscode://file/home/u%23hack/projects/demo/x',
+
+  it('percent-encodes space, #, ? and % in a segment', () => {
+    expect(vscodeUrl(target, 'demo', 'files/a b#1?x%2.csv', 'file')).toBe(
+      `${PREFIX}/data/projects/demo/files/a%20b%231%3Fx%252.csv:1`,
     )
   })
-  it('keeps a drive-letter colon literal on the host path’s first segment only', () => {
-    expect(vscodeFileUrl('D:\\Wocai\\projects', 'demo', 'x')).toBe('vscode://file/D:/Wocai/projects/demo/x')
-  })
-})
 
-describe('hasHostPath', () => {
-  it('is false for null', () => {
-    expect(hasHostPath(null)).toBe(false)
+  it('encodes a non-ASCII project name and file name', () => {
+    expect(vscodeUrl(target, 'Café', 'files/naïve.md', 'file')).toBe(
+      `${PREFIX}/data/projects/Caf%C3%A9/files/na%C3%AFve.md:1`,
+    )
   })
-  it('is false for a whitespace-only value', () => {
-    expect(hasHostPath('   ')).toBe(false)
-  })
-  it('is true for a real path', () => {
-    expect(hasHostPath('D:\\Wocai\\projects')).toBe(true)
-  })
-})
 
-describe('hostPathProblem', () => {
-  it('refuses a blank value', () => {
-    expect(hostPathProblem('')).toBe('Enter the host projects path.')
+  it('drops ., .. and empty segments from every part', () => {
+    expect(vscodeUrl({ ...target, projectsRoot: '/data//projects/' }, 'demo', '../a/./b//c.md', 'file')).toBe(
+      `${PREFIX}/data/projects/demo/a/b/c.md:1`,
+    )
   })
-  it('refuses a whitespace-only value', () => {
-    expect(hostPathProblem('   ')).toBe('Enter the host projects path.')
-  })
-  it('refuses a relative path', () => {
-    expect(hostPathProblem('Wocai/projects')).toMatch(/absolute/)
-  })
-  it('accepts a POSIX absolute path', () => {
-    expect(hostPathProblem('/home/you/wocai/projects')).toBeNull()
-  })
-  it('accepts a Windows drive path with a backslash', () => {
-    expect(hostPathProblem('D:\\Wocai\\projects')).toBeNull()
-  })
-  it('accepts a Windows drive path with a forward slash', () => {
-    expect(hostPathProblem('D:/Wocai/projects')).toBeNull()
-  })
-  it('trims surrounding whitespace before judging it absolute', () => {
-    expect(hostPathProblem('  /home/you/wocai/projects  ')).toBeNull()
-  })
-})
 
-describe('openVscodeLink', () => {
-  it('clicks an anchor that is in the document, then takes it out again', () => {
-    const seen: { href: string; connected: boolean }[] = []
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      seen.push({ href: this.href, connected: this.isConnected })
-    })
-    openVscodeLink('vscode://file/home/you/wocai/projects/demo')
-    expect(seen).toEqual([{ href: 'vscode://file/home/you/wocai/projects/demo', connected: true }])
-    expect(document.querySelectorAll('a[href^="vscode://"]')).toHaveLength(0)
-    click.mockRestore()
+  it('hex-encodes a non-ASCII container name as UTF-8 bytes', () => {
+    expect(vscodeUrl({ ...target, containerName: 'é' }, 'demo', '', 'folder')).toBe(
+      'vscode://vscode-remote/attached-container+c3a9/data/projects/demo',
+    )
   })
 })
