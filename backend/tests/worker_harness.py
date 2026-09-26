@@ -34,8 +34,10 @@ def start_worker(sock: Path, projects_root: Path, *, envs_root: Path, wheels: Pa
     raise RuntimeError("the worker did not become healthy in 15 s")
 
 
-def post(sock: Path, path: str, body: bytes | None) -> tuple[int, bytes]:
-    """One HTTP/1.1 request over the socket, stdlib only. GET when body is None."""
+def post(sock: Path, path: str, body: bytes | None, *, timeout: float = 30) -> tuple[int, bytes]:
+    """One HTTP/1.1 request over the socket, stdlib only. GET when body is None.
+    It sends `Connection: close` and reads until EOF, so a chunked answer
+    arrives whole (`post_ndjson` removes the chunk frames)."""
     method = "GET" if body is None else "POST"
     payload = body or b""
     head = (
@@ -44,7 +46,7 @@ def post(sock: Path, path: str, body: bytes | None) -> tuple[int, bytes]:
     ).encode()
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(30)
+            s.settimeout(timeout)
             s.connect(str(sock))
             s.sendall(head + payload)
             data = b""
@@ -59,6 +61,41 @@ def post(sock: Path, path: str, body: bytes | None) -> tuple[int, bytes]:
         return 0, b""
     status = int(data.split(b" ", 2)[1])
     return status, data.split(b"\r\n\r\n", 1)[1]
+
+
+CRLF = b"\r\n"
+
+
+def _dechunk(body: bytes) -> bytes:
+    out = b""
+    while body:
+        size_line, _, rest = body.partition(CRLF)
+        size = int(size_line.split(b";")[0], 16)
+        if size == 0:
+            break
+        out += rest[:size]
+        body = rest[size + 2:]
+    return out
+
+
+def post_ndjson(sock: Path, path: str, payload: dict) -> tuple[list[str], dict]:
+    """POST, read the whole NDJSON answer: the log lines and the result.
+    Asserts the status is 200 — a refusal is tested with `post`."""
+    import json
+
+    status, raw = post(sock, path, json.dumps(payload).encode(), timeout=120)
+    assert status == 200, raw
+    frames = [json.loads(line) for line in _dechunk(raw).splitlines() if line.strip()]
+    assert "result" in frames[-1]
+    return [frame["line"] for frame in frames[:-1]], frames[-1]["result"]
+
+
+def ready_venv(sock: Path, project_root: Path) -> None:
+    """An empty environment for a test that only needs /run to work."""
+    (project_root / "environment").mkdir(parents=True, exist_ok=True)
+    (project_root / "environment" / "requirements.in").write_text("", encoding="utf-8")
+    _, result = post_ndjson(sock, "/env/sync", {"project_root": str(project_root), "mode": "sync"})
+    assert result["status"] == "ok", result
 
 
 def worker_client():

@@ -19,7 +19,6 @@ import os
 import resource
 import signal
 import stat
-import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -120,12 +119,40 @@ class RequestRefused(Exception):
         self.code = code
 
 
-def check_paths(*, script: str, cwd: str, projects_root: Path) -> tuple[Path, Path]:
+def check_project(
+    project_root: str, *, projects_root: Path, envs_root: Path, must_exist: bool = True
+) -> tuple[Path, str]:
+    """The project folder and its venv key (the path relative to the
+    projects root, R3). Absolute; under the projects root, not equal to
+    it; not under the envs root. `must_exist=False` is for /env/delete: a
+    project that was deleted or renamed still has a venv to remove, so the
+    path is normalized without resolving it."""
+    if not Path(project_root).is_absolute():
+        raise RequestRefused("path_not_absolute")
+    root = projects_root.resolve(strict=True)
+    envs = envs_root.resolve()
+    path = Path(project_root).resolve() if must_exist else Path(os.path.normpath(project_root))
+    if os.path.commonpath([root, path]) != str(root) or path == root:
+        raise RequestRefused("project_outside_projects")
+    if os.path.commonpath([envs, path]) == str(envs):
+        raise RequestRefused("project_outside_projects")
+    if must_exist and not path.is_dir():
+        raise RequestRefused("project_not_a_folder")
+    return path, path.relative_to(root).as_posix()
+
+
+def venv_dir(envs_root: Path, key: str) -> Path:
+    """The venv of the project with this key (Phase 8C)."""
+    return envs_root / "venvs" / key
+
+
+def check_paths(*, script: str, cwd: str, projects_root: Path, project: Path) -> tuple[Path, Path]:
     """The worker's second line of path confinement (the app's scope gate is
     the first). Both paths must be absolute and resolve under the projects
-    root. The run folder must exist. A script that does not exist is let
-    through, so Python reports it to the agent as a tool result; one that
-    exists must be a regular file (not a FIFO, not a link to /proc)."""
+    root, and inside `project` (a resolved folder from `check_project`). The
+    run folder must exist. A script that does not exist is let through, so
+    Python reports it to the agent as a tool result; one that exists must be
+    a regular file (not a FIFO, not a link to /proc)."""
     root = projects_root.resolve(strict=True)
     if not Path(script).is_absolute() or not Path(cwd).is_absolute():
         raise RequestRefused("path_not_absolute")
@@ -138,13 +165,20 @@ def check_paths(*, script: str, cwd: str, projects_root: Path) -> tuple[Path, Pa
         raise RequestRefused("cwd_not_a_folder")
     if resolved_script.exists() and not stat.S_ISREG(resolved_script.stat().st_mode):
         raise RequestRefused("script_not_a_file")
+    for path in (resolved_script, resolved_cwd):
+        if os.path.commonpath([project, path]) != str(project):
+            raise RequestRefused("script_outside_project")
     return resolved_script, resolved_cwd
 
 
 async def run_script(
-    *, script: Path, cwd: Path, args: Sequence[str], limits: ScriptLimits
+    *, python: Path, script: Path, cwd: Path, args: Sequence[str], limits: ScriptLimits
 ) -> ScriptResult:
     """Spawn a script under the SPEC §11 rails and report what happened.
+
+    `python` is the interpreter of the project's venv (Phase 8C). It is not
+    resolved: a uv venv's bin/python is a symlink to the base interpreter,
+    and a resolved path would run the script outside the venv.
 
     Never raises for anything the script did — a crash, a non-zero exit, a
     missing file, an exhausted memory cap and a timeout all come back as a
@@ -159,7 +193,7 @@ async def run_script(
     """
     started = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
-        sys.executable,
+        str(python),
         str(script),
         *args,
         cwd=str(cwd),

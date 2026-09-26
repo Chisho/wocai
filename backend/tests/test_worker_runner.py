@@ -1,13 +1,18 @@
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 from textwrap import dedent
 
 import pytest
 
-from wocai.worker.runner import RequestRefused, check_paths, run_script
+from wocai.worker.runner import RequestRefused, check_paths, check_project, run_script, venv_dir
 from wocai.worker.schema import ScriptLimits, ScriptResult
+
+# The rails do not depend on the interpreter: these tests run the backend's
+# own. The worker tests (test_worker_app.py) run a project's venv.
+PYTHON = Path(sys.executable)
 
 posix_only = pytest.mark.skipif(
     os.name != "posix",
@@ -56,7 +61,7 @@ async def test_a_script_runs_in_the_run_folder_not_in_its_own_directory(run_fold
         print(os.getcwd())
         """,
     )
-    result = await run_script(script=script, cwd=run_folder, args=(), limits=limits())
+    result = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     assert result.exit_code == 0
     assert Path(result.stdout.strip()) == run_folder.resolve()
 
@@ -70,7 +75,7 @@ async def test_a_relative_write_from_a_script_lands_in_the_run_folder(run_folder
         Path("table.csv").write_text("a,b\\n1,2\\n", encoding="utf-8")
         """,
     )
-    result = await run_script(script=script, cwd=run_folder, args=(), limits=limits())
+    result = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     assert result.exit_code == 0
     assert (run_folder / "table.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
 
@@ -85,6 +90,7 @@ async def test_arguments_reach_the_script(run_folder, scripts):
         """,
     )
     result = await run_script(
+        python=PYTHON,
         script=script, cwd=run_folder, args=("alpha", "beta"), limits=limits()
     )
     assert result.stdout.strip() == "alpha beta"
@@ -100,7 +106,7 @@ async def test_a_crashing_script_is_a_result_not_an_exception(run_folder, script
         raise ValueError("boom")
         """,
     )
-    result = await run_script(script=script, cwd=run_folder, args=(), limits=limits())
+    result = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     assert isinstance(result, ScriptResult)
     assert result.exit_code == 1
     assert result.killed is False
@@ -113,6 +119,7 @@ async def test_a_script_that_does_not_exist_is_a_result_not_an_exception(run_fol
     """The agent asking to run a file it has not written yet is an ordinary
     mistake with an obvious fix, so it gets the same treatment as a crash."""
     result = await run_script(
+        python=PYTHON,
         script=scripts / "absent.py", cwd=run_folder, args=(), limits=limits()
     )
     assert result.exit_code != 0
@@ -130,6 +137,7 @@ async def test_a_slow_script_is_killed_at_the_timeout(run_folder, scripts):
         """,
     )
     result = await run_script(
+        python=PYTHON,
         script=script, cwd=run_folder, args=(), limits=limits(timeout_s=0.5)
     )
     assert result.timed_out is True
@@ -141,10 +149,11 @@ async def test_a_slow_script_is_killed_at_the_timeout(run_folder, scripts):
 async def test_two_calls_on_one_executor_use_their_own_limits(run_folder, scripts):
     script = write_script(scripts, "sleep.py", "import time\ntime.sleep(1.5)\n")
     quick = await run_script(
+        python=PYTHON,
         script=script, cwd=run_folder, args=(), limits=limits(timeout_s=0.3)
     )
     assert quick.timed_out
-    slow = await run_script(script=script, cwd=run_folder, args=(), limits=limits(timeout_s=5))
+    slow = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits(timeout_s=5))
     assert not slow.timed_out and slow.exit_code == 0
 
 
@@ -175,6 +184,7 @@ async def test_a_child_the_script_spawned_does_not_outlive_the_timeout(run_folde
         """,
     )
     result = await run_script(
+        python=PYTHON,
         script=script, cwd=run_folder, args=(), limits=limits(timeout_s=0.5)
     )
     assert result.timed_out is True
@@ -201,6 +211,7 @@ async def test_an_orphan_that_holds_the_output_is_killed_and_reported_honestly(r
         """,
     )
     result = await run_script(
+        python=PYTHON,
         script=script, cwd=run_folder, args=(), limits=limits(timeout_s=2.0)
     )
     # The timeout itself is spent (the pipe stays open until the kill), and
@@ -232,7 +243,7 @@ async def test_cancelling_the_call_kills_the_script_before_it_propagates(run_fol
         """,
     )
     task = asyncio.create_task(
-        run_script(script=script, cwd=run_folder, args=(), limits=limits())
+        run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     )
     await asyncio.sleep(0.5)
     task.cancel()
@@ -257,6 +268,7 @@ async def test_a_chatty_script_is_truncated_and_does_not_deadlock(run_folder, sc
     )
     result = await asyncio.wait_for(
         run_script(
+            python=PYTHON,
             script=script,
             cwd=run_folder,
             args=(),
@@ -284,6 +296,7 @@ async def test_stderr_is_capped_on_its_own(run_folder, scripts):
         """,
     )
     result = await run_script(
+        python=PYTHON,
         script=script,
         cwd=run_folder,
         args=(),
@@ -310,7 +323,7 @@ async def test_the_child_environment_carries_no_wocai_variables(run_folder, scri
             print(name)
         """,
     )
-    result = await run_script(script=script, cwd=run_folder, args=(), limits=limits())
+    result = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     names = result.stdout.split()
     assert [n for n in names if n.upper().startswith("WOCAI_")] == []
     assert "sk-must-not-leak" not in result.stdout
@@ -322,7 +335,7 @@ async def test_the_result_says_whether_the_memory_cap_was_actually_applied(run_f
     """`memory_capped` is a claim about this platform, not a setting echoed
     back. RLIMIT does not exist off posix, and the report must not pretend."""
     script = write_script(scripts, "quiet.py", "print('ok')")
-    result = await run_script(script=script, cwd=run_folder, args=(), limits=limits())
+    result = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     assert result.memory_capped is (os.name == "posix")
 
 
@@ -338,6 +351,7 @@ async def test_a_runaway_allocation_dies_under_the_memory_cap(run_folder, script
         """,
     )
     result = await run_script(
+        python=PYTHON,
         script=script,
         cwd=run_folder,
         args=(),
@@ -356,7 +370,7 @@ async def test_the_child_gets_the_proxy_variables_and_nothing_else_new(run_folde
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", "/data/config")
     script = scripts / "env.py"
     script.write_text("import json, os; print(json.dumps(dict(os.environ)))", encoding="utf-8")
-    result = await run_script(script=script, cwd=run_folder, args=(), limits=limits())
+    result = await run_script(python=PYTHON, script=script, cwd=run_folder, args=(), limits=limits())
     env = json.loads(result.stdout)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         assert env[name] == "http://wocai-egress:3128"
@@ -368,14 +382,14 @@ def test_check_paths_accepts_a_script_and_a_folder_under_the_root(tmp_path):
     (tmp_path / "p" / "a b ü").mkdir(parents=True)
     script = tmp_path / "p" / "a b ü" / "s.py"
     script.write_text("print(1)", encoding="utf-8")
-    assert check_paths(script=str(script), cwd=str(tmp_path / "p"), projects_root=tmp_path) == (
+    assert check_paths(script=str(script), cwd=str(tmp_path / "p"), projects_root=tmp_path, project=tmp_path / "p") == (
         script.resolve(), (tmp_path / "p").resolve())
 
 
 def test_check_paths_lets_a_missing_script_through_so_python_reports_it(tmp_path):
     (tmp_path / "p").mkdir()
     missing = tmp_path / "p" / "nope.py"
-    got, _ = check_paths(script=str(missing), cwd=str(tmp_path / "p"), projects_root=tmp_path)
+    got, _ = check_paths(script=str(missing), cwd=str(tmp_path / "p"), projects_root=tmp_path, project=tmp_path / "p")
     assert got == missing.resolve()
 
 
@@ -389,11 +403,15 @@ def test_check_paths_lets_a_missing_script_through_so_python_reports_it(tmp_path
         (lambda root, out: (str(root / "p" / "fifo.py"), str(root / "p")), "script_not_a_file"),
         (lambda root, out: (str(root / "p" / "s.py"), str(root / "p" / "missing")), "cwd_not_a_folder"),
         (lambda root, out: (str(root / "p" / "s.py"), str(out)), "path_outside_projects"),
+        (lambda root, out: (str(root / "q" / "s.py"), str(root / "p")), "script_outside_project"),
+        (lambda root, out: (str(root / "p" / "s.py"), str(root / "q")), "script_outside_project"),
     ],
 )
 def test_check_paths_refuses(tmp_path, make, code):
     root, out = tmp_path / "root", tmp_path / "outside"
     (root / "p").mkdir(parents=True)
+    (root / "q").mkdir()
+    (root / "q" / "s.py").write_text("print(1)", encoding="utf-8")
     out.mkdir()
     (out / "s.py").write_text("print(1)", encoding="utf-8")
     (root / "p" / "s.py").write_text("print(1)", encoding="utf-8")
@@ -402,5 +420,55 @@ def test_check_paths_refuses(tmp_path, make, code):
     os.mkfifo(root / "p" / "fifo.py")
     script, cwd = make(root, out)
     with pytest.raises(RequestRefused) as exc:
-        check_paths(script=script, cwd=cwd, projects_root=root)
+        check_paths(script=script, cwd=cwd, projects_root=root, project=(root / "p").resolve())
     assert exc.value.code == code
+
+
+def test_check_project_gives_the_folder_and_its_venv_key(tmp_path):
+    (tmp_path / "root" / "a" / "demo ü").mkdir(parents=True)
+    project, key = check_project(
+        str(tmp_path / "root" / "a" / "demo ü"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs"
+    )
+    assert (project, key) == ((tmp_path / "root" / "a" / "demo ü").resolve(), "a/demo ü")
+    assert venv_dir(tmp_path / "envs", key) == tmp_path / "envs" / "venvs" / "a" / "demo ü"
+
+
+@pytest.mark.parametrize(
+    "make, code",
+    [
+        (lambda root, envs: "demo", "path_not_absolute"),
+        (lambda root, envs: str(root), "project_outside_projects"),
+        (lambda root, envs: str(root / ".." / "outside"), "project_outside_projects"),
+        (lambda root, envs: str(root / "link"), "project_outside_projects"),
+        (lambda root, envs: str(envs / "venvs" / "x"), "project_outside_projects"),
+        (lambda root, envs: str(root / "gone"), "project_not_a_folder"),
+        (lambda root, envs: str(root / "file"), "project_not_a_folder"),
+    ],
+)
+def test_check_project_refuses(tmp_path, make, code):
+    root = tmp_path / "root"
+    envs = root / "envs"
+    (envs / "venvs" / "x").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (root / "link").symlink_to(tmp_path / "outside")
+    (root / "file").write_text("", encoding="utf-8")
+    with pytest.raises(RequestRefused) as exc:
+        check_project(make(root, envs), projects_root=root, envs_root=envs)
+    assert exc.value.code == code
+
+
+def test_check_project_for_delete_accepts_a_project_that_is_gone(tmp_path):
+    (tmp_path / "root").mkdir()
+    project, key = check_project(
+        str(tmp_path / "root" / "gone"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs", must_exist=False
+    )
+    assert key == "gone"
+
+
+def test_check_project_for_delete_still_refuses_a_path_that_leaves_the_root(tmp_path):
+    (tmp_path / "root").mkdir()
+    with pytest.raises(RequestRefused) as exc:
+        check_project(
+            str(tmp_path / "root" / ".." / "x"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs", must_exist=False
+        )
+    assert exc.value.code == "project_outside_projects"

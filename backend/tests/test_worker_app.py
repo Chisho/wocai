@@ -12,20 +12,26 @@ from pathlib import Path
 
 import pytest
 
-from tests.worker_harness import post, start_worker
+from tests.worker_harness import post, ready_venv, start_worker
 from wocai.worker.schema import RunRequest, ScriptLimits, ScriptResult
 
 LIMITS = ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=8192)
 
 
-def run_body(script: Path, cwd: Path, *args: str, limits: ScriptLimits = LIMITS) -> bytes:
-    return RunRequest(script=str(script), cwd=str(cwd), args=list(args), limits=limits).model_dump_json().encode()
+def run_body(script: Path, cwd: Path, *args: str, limits: ScriptLimits = LIMITS, project_root: Path | None = None) -> bytes:
+    """A /run body. The project is the run folder's parent unless named."""
+    project = cwd.parent if project_root is None else project_root
+    return RunRequest(
+        project_root=str(project), script=str(script), cwd=str(cwd), args=list(args), limits=limits
+    ).model_dump_json().encode()
 
 
 @pytest.fixture
-def folder(tmp_path: Path) -> Path:
-    run = tmp_path / "proj ü" / "runs" / "r 1"
+def folder(script_worker, tmp_path: Path) -> Path:
+    """A run folder "r 1" in the project "proj ü", with a built environment."""
+    run = tmp_path / "proj ü" / "r 1"
     run.mkdir(parents=True)
+    ready_venv(script_worker, run.parent)
     return run
 
 
@@ -51,7 +57,7 @@ def test_health(script_worker):
 
 
 def test_a_script_runs_in_a_folder_with_a_space_and_non_ascii_letters(script_worker, folder):
-    script = folder.parent.parent / "s ü.py"
+    script = folder.parent / "s ü.py"
     script.write_text("import os, sys; print(os.getcwd(), sys.argv[1])", encoding="utf-8")
     status, body = post(script_worker, "/run", run_body(script, folder, "x y"))
     assert status == 200
@@ -80,7 +86,8 @@ def test_invalid_utf8_and_too_much_output_stay_valid_json_within_the_cap(script_
     "body, code",
     [
         (b"not json", "bad_request"),
-        (json.dumps({"script": "/x", "cwd": "/x", "args": [], "limits": LIMITS.model_dump(), "python": "/bin/sh"}).encode(), "bad_request"),
+        (json.dumps({"project_root": "/x", "script": "/x", "cwd": "/x", "args": [], "limits": LIMITS.model_dump(), "python": "/bin/sh"}).encode(), "bad_request"),
+        (json.dumps({"script": "/x", "cwd": "/x", "args": [], "limits": LIMITS.model_dump()}).encode(), "bad_request"),
     ],
 )
 def test_a_bad_body_is_refused(script_worker, body, code):
@@ -91,6 +98,47 @@ def test_a_bad_body_is_refused(script_worker, body, code):
 def test_a_path_outside_the_root_is_refused(script_worker, folder):
     status, answer = post(script_worker, "/run", run_body(Path("/etc/hostname"), folder))
     assert (status, json.loads(answer)) == (400, {"error": "path_outside_projects"})
+
+
+def test_a_script_outside_its_project_is_refused(script_worker, tmp_path):
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    (a / "run").mkdir(parents=True)
+    b.mkdir()
+    script = b / "x.py"
+    script.write_text("print(1)", encoding="utf-8")
+    body = run_body(script, a / "run", project_root=a)
+    status, answer = post(script_worker, "/run", body)
+    assert (status, json.loads(answer)) == (400, {"error": "script_outside_project"})
+
+
+def test_a_cwd_outside_its_project_is_refused(script_worker, tmp_path):
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    (b / "run").mkdir(parents=True)
+    a.mkdir()
+    script = a / "x.py"
+    script.write_text("print(1)", encoding="utf-8")
+    status, answer = post(script_worker, "/run", run_body(script, b / "run", project_root=a))
+    assert (status, json.loads(answer)) == (400, {"error": "script_outside_project"})
+
+
+def test_run_needs_a_built_environment(script_worker, tmp_path):
+    project = tmp_path / "p"
+    (project / "run").mkdir(parents=True)
+    script = project / "x.py"
+    script.write_text("print(1)", encoding="utf-8")
+    status, answer = post(script_worker, "/run", run_body(script, project / "run", project_root=project))
+    assert (status, json.loads(answer)) == (400, {"error": "env_not_built"})
+
+
+def test_a_script_runs_with_its_project_venv_interpreter(script_worker, folder):
+    script = folder / "which.py"
+    script.write_text("import sys; print(sys.prefix)", encoding="utf-8")
+    status, body = post(script_worker, "/run", run_body(script, folder))
+    assert status == 200
+    prefix = ScriptResult.model_validate_json(body).stdout.strip()
+    assert prefix.endswith("/venvs/" + folder.parent.relative_to(script_worker.parent).as_posix())
 
 
 def test_an_unknown_route_is_404(script_worker):
@@ -155,10 +203,11 @@ def test_a_client_disconnect_kills_a_script_that_ignores_sigterm_at_once(script_
 
 def test_a_worker_shutdown_kills_a_running_script(tmp_path):
     root = tmp_path / "root"
-    folder = root / "run"
+    folder = root / "proj" / "run"
     folder.mkdir(parents=True)
     sock = tmp_path / "w.sock"
     proc = start_worker(sock, root, envs_root=tmp_path / "envs", wheels=Path(os.environ["WOCAI_WHEELS"]))
+    ready_venv(sock, folder.parent)
     pidfile = folder / "pid"
     script = folder / "sleep.py"
     # The script ignores the soft signal, so the worker's kill path must
