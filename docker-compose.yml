@@ -80,6 +80,7 @@ services:
       interval: 10s
       timeout: 3s
       start_period: 5s
+      start_interval: 2s
       retries: 3
     # The first cap on a script's whole process tree, and a fork-bomb guard.
     mem_limit: 2g
