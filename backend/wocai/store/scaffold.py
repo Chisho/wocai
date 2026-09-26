@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from wocai.store import confined
 from wocai.store.canvas import Canvas, write_canvas
 from wocai.store.layout import WORKFLOW_DIR, parse_stage_folder
 from wocai.store.tx import Tx
@@ -55,12 +56,14 @@ AGENT_JSON_STUB = {
 
 
 def scaffold_project(project_root: Path) -> None:
-    """Project-level, before a Tx exists: plain Path writes. history/ is
-    created here and stays empty until the first entry."""
-    (project_root / "files").mkdir(parents=True, exist_ok=True)
-    (project_root / "agents").mkdir(parents=True, exist_ok=True)
-    (project_root / "history").mkdir(parents=True, exist_ok=True)
-    if not (project_root / "canvas.json").exists():
+    """Project-level, before a Tx exists. The project folder itself sits in
+    the projects root the app owns; everything inside it is made through
+    `confined`. history/ is created here and stays empty until the first
+    entry."""
+    project_root.mkdir(parents=True, exist_ok=True)
+    for folder in ("files", "agents", "history"):
+        confined.ensure_folder(project_root, folder)
+    if not confined.exists(project_root, "canvas.json"):
         write_canvas(project_root, Canvas())
 
 
@@ -98,5 +101,5 @@ def scaffold_stage(
 def _write_if_absent(tx: Tx, relpath: str, content: str) -> None:
     """Scaffolding never clobbers work a human already did. LF is pinned by
     Tx.write_text for the reason stated on that method."""
-    if not (tx.root / relpath).exists():
+    if not confined.exists(tx.root, relpath):
         tx.write_text(relpath, content)

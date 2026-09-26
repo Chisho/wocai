@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Awaitable, Callable, Iterator, Literal, NamedTuple
+from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple
 
 from pydantic import BaseModel, ValidationError
 
+from wocai.store import confined
 from wocai.store.canvas import (
     Canvas,
     Edge,
@@ -82,6 +84,8 @@ from wocai.store.tx import Tx
 ChangeListener = Callable[[str, dict], Awaitable[None]]
 
 log = logging.getLogger(__name__)
+
+TRANSCRIPT = f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
 
 # Commands whose writes are the trail itself. Logging them would be a log of
 # the log (CR-004 delta 1).
@@ -207,11 +211,16 @@ def _status_for(root: Path, node: Node) -> str:
     operate on that folder and must not change what it points at), but SPEC
     §2 says a stage IS its `rules.md` (+ optional scripts) — so a stage whose
     folder survives with `rules.md` gone is broken, not "ok" (BUG-002).
+
+    A link on the way is "missing": the store does not follow links, so
+    it cannot show what the node stands for.
     """
-    target = root / node.path
-    if node.type == "stage":
-        return "ok" if (target / "rules.md").is_file() else "missing"
-    return "ok" if target.exists() else "missing"
+    try:
+        if node.type == "stage":
+            return "ok" if confined.is_file(root, f"{node.path}/rules.md") else "missing"
+        return "ok" if confined.kind(root, node.path) in ("file", "dir") else "missing"
+    except PathError:
+        return "missing"
 
 
 def _points_into_a_run(path: str) -> bool:
@@ -229,23 +238,25 @@ class _IndexedRun(NamedTuple):
     state: RunState | None
 
 
-def _stamp(state_file: Path) -> tuple[int, int] | None:
-    """(mtime in ns, size) of a run.json, or None when it is gone. The size
-    catches a same-tick rewrite on a coarse clock."""
+def _stamp(root: Path, state_file: str) -> tuple[int, int] | None:
+    """(mtime in ns, size) of a run.json, or None when it is gone or is not
+    a regular file. The size catches a same-tick rewrite on a coarse clock."""
     try:
-        found = state_file.stat()
-    except FileNotFoundError:
+        found = confined.lstat(root, state_file)
+    except PathError:
+        return None
+    if found is None or confined.kind(root, state_file) != "file":
         return None
     return found.st_mtime_ns, found.st_size
 
 
-def _read_indexed(state_file: Path) -> _IndexedRun:
+def _read_indexed(root: Path, state_file: str) -> _IndexedRun:
     # Stamp first: a write landing between the stat and the read leaves an
     # older stamp, so the next read looks again rather than missing it.
-    stamp = _stamp(state_file)
+    stamp = _stamp(root, state_file)
     try:
-        state = RunState.model_validate_json(state_file.read_text(encoding="utf-8"))
-    except (ValidationError, UnicodeDecodeError, FileNotFoundError):
+        state = RunState.model_validate_json(confined.read_text(root, state_file))
+    except (ValidationError, UnicodeDecodeError, FileNotFoundError, NotADirectoryError, PathError):
         state = None
     return _IndexedRun(stamp=stamp, state=state)
 
@@ -254,21 +265,20 @@ _TAIL_BLOCK = 64 * 1024
 """Bytes `_lines_from_end` reads at a time."""
 
 
-def _lines_from_end(path: Path) -> Iterator[bytes]:
+def _lines_from_end(handle: BinaryIO) -> Iterator[bytes]:
     """A JSONL file's lines, last first, read in blocks from the end and
     split on LF alone, as `parse_turn_line` asks. Bytes, so a block edge
     inside a multi-byte character is joined before anything decodes it."""
-    with path.open("rb") as handle:
-        position = handle.seek(0, 2)
-        tail = b""
-        while position > 0:
-            step = min(_TAIL_BLOCK, position)
-            position -= step
-            handle.seek(position)
-            lines = (handle.read(step) + tail).split(b"\n")
-            tail = lines.pop(0)  # may start mid-line; the next block completes it
-            yield from reversed(lines)
-        yield tail
+    position = handle.seek(0, 2)
+    tail = b""
+    while position > 0:
+        step = min(_TAIL_BLOCK, position)
+        position -= step
+        handle.seek(position)
+        lines = (handle.read(step) + tail).split(b"\n")
+        tail = lines.pop(0)  # may start mid-line; the next block completes it
+        yield from reversed(lines)
+    yield tail
 
 
 def _turn_as_read(record: TurnRecord, live: set[str] | None) -> TurnRecord:
@@ -357,17 +367,19 @@ class ProjectStore:
 
     def project_root(self, project_id: str) -> Path:
         root = self.projects_root / validate_project_id(project_id)
-        if not root.is_dir():
+        if not confined.folder_exists(root):
             raise PathError("not_found", f"No project named {project_id!r}")
         return root
 
     def list_projects(self) -> list[ProjectSummary]:
+        """Real folders of the projects root that hold a canvas.json. A link
+        in the projects root is not a project."""
         if not self.projects_root.is_dir():
             return []
         return [
             ProjectSummary(id=entry.name)
             for entry in sorted(self.projects_root.iterdir(), key=lambda p: p.name)
-            if entry.is_dir() and (entry / "canvas.json").is_file()
+            if confined.folder_exists(entry) and confined.is_file(entry, CANVAS_FILE)
         ]
 
     def get_project(self, project_id: str) -> ProjectView:
@@ -424,7 +436,7 @@ class ProjectStore:
         the one line the agent node shows (`template_error`) when agent.json
         is gone or does not parse — the canvas shows that agent with no
         Outputs and says why, rather than failing whole or saying nothing."""
-        if not (root / "agents" / slug / "agent.json").is_file():
+        if not confined.is_file(root, f"agents/{slug}/agent.json"):
             raise PathError("not_found", f"agents/{slug}/agent.json is missing")
         try:
             return read_agent_settings(root, slug).outputs
@@ -468,7 +480,8 @@ class ProjectStore:
     @staticmethod
     def _is_file(root: Path, relpath: str) -> bool:
         try:
-            return resolve_in_project(root, relpath).is_file()
+            resolve_in_project(root, relpath)
+            return confined.is_file(root, relpath)
         except PathError:
             return False
 
@@ -496,13 +509,8 @@ class ProjectStore:
         older runs are reachable from the run list anyway.
         """
         found: list[str] = []
-        files_dir = root / "files"
-        if files_dir.is_dir():
-            found += [
-                entry.relative_to(root).as_posix()
-                for entry in files_dir.rglob("*")
-                if entry.is_file()
-            ]
+        if confined.is_dir(root, "files"):
+            found += confined.walk_files(root, "files")
         for slug, template in templates.items():
             latest = self._latest_run_id(root, slug)
             if latest is None:
@@ -512,12 +520,12 @@ class ProjectStore:
             names = {entry.name for entry in template}
             folder = run_dir(slug, latest)
             found += [
-                f"{folder}/{entry.name}"
-                for entry in (root / folder).iterdir()
-                if entry.is_file()
-                and entry.name not in RUNTIME_OWNED
-                and entry.name not in names
-                and f"{folder}/{entry.name}" not in declared
+                f"{folder}/{name}"
+                for name, what in confined.listdir(root, folder)
+                if what == "file"
+                and name not in RUNTIME_OWNED
+                and name not in names
+                and f"{folder}/{name}" not in declared
             ]
         shown = {node.path for node in canvas.nodes} | {
             view.resolved_path for view in views if view.resolved_path is not None
@@ -545,17 +553,17 @@ class ProjectStore:
         index = self._runs.get(key)
         if index is None:
             index = {}
-            runs_root = root / runs_dir(agent)
-            if runs_root.is_dir():
-                for entry in runs_root.iterdir():
-                    if entry.is_dir():
-                        index[entry.name] = _read_indexed(entry / RUN_STATE_FILE)
+            runs_root = runs_dir(agent)
+            if confined.is_dir(root, runs_root):
+                for name, what in confined.listdir(root, runs_root):
+                    if what == "dir":
+                        index[name] = _read_indexed(root, f"{run_dir(agent, name)}/{RUN_STATE_FILE}")
             self._runs[key] = index
         else:
             for run_id, known in list(index.items()):
-                state_file = root / run_dir(agent, run_id) / RUN_STATE_FILE
-                if _stamp(state_file) != known.stamp:
-                    index[run_id] = _read_indexed(state_file)
+                state_file = f"{run_dir(agent, run_id)}/{RUN_STATE_FILE}"
+                if _stamp(root, state_file) != known.stamp:
+                    index[run_id] = _read_indexed(root, state_file)
         return {run_id: known.state for run_id, known in index.items() if known.state is not None}
 
     def _drop_runs(self, project_id: str, agents: set[str] | None = None) -> None:
@@ -576,9 +584,9 @@ class ProjectStore:
         if isinstance(cmd, WriteRunState):
             index = self._runs.get((project_id, cmd.agent))
             if index is not None:
-                state_file = tx.root / run_dir(cmd.agent, cmd.run_id) / RUN_STATE_FILE
+                state_file = f"{run_dir(cmd.agent, cmd.run_id)}/{RUN_STATE_FILE}"
                 index[cmd.run_id] = _IndexedRun(
-                    stamp=_stamp(state_file), state=cmd.state.model_copy(deep=True)
+                    stamp=_stamp(tx.root, state_file), state=cmd.state.model_copy(deep=True)
                 )
             return
         if isinstance(cmd, DeleteRun):
@@ -623,20 +631,23 @@ class ProjectStore:
     ) -> FileContent:
         """`max_bytes` refuses a larger file before a byte of it is read: the
         agent and Assistant read tools pass it, since the whole file is held
-        in memory, decoded, on the event loop (security M-1)."""
+        in memory, decoded, on the event loop (security M-1).
+
+        The size and the bytes come from one descriptor that `confined`
+        opened without following a link (security C1)."""
         root = self.project_root(project_id)
-        target = resolve_in_project(root, relpath)
-        if not target.is_file():
+        resolve_in_project(root, relpath)
+        if confined.kind(root, relpath) not in ("file", "link"):
             raise PathError("not_found", f"{relpath!r} is not a file in this project")
-        if max_bytes is not None:
-            size = target.stat().st_size
-            if size > max_bytes:
+        with confined.open_file(root, relpath) as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if max_bytes is not None and size > max_bytes:
                 raise PathError(
                     "file_too_large",
                     f"{relpath} is {size} bytes, more than the {max_bytes} bytes read_file "
                     "can open. Process it with a script instead.",
                 )
-        raw = target.read_bytes()
+            raw = handle.read()
         sha = sha256(raw)
         try:
             return FileContent(path=relpath, text=raw.decode("utf-8"), binary=False, sha=sha)
@@ -649,22 +660,22 @@ class ProjectStore:
 
         `max_bytes` bounds the read so a hostile or merely huge file is never
         pulled fully into memory before its size is judged.
-        `stat()` is the cheap gate that catches the ordinary case without
-        opening the file at all; the read itself is then capped at
-        `max_bytes + 1` bytes from an open handle, so a file that grows
-        between the stat and the read (or any other way the stat could lie)
-        is still caught rather than trusted past the limit.
+        `fstat` is the cheap gate that catches the ordinary case; the read
+        itself is then capped at `max_bytes + 1` bytes from the same handle,
+        so a file that grows between the stat and the read (or any other way
+        the stat could lie) is still caught rather than trusted past the
+        limit. `confined` opened the handle without following a link.
         """
         root = self.project_root(project_id)
-        target = resolve_in_project(root, relpath)
-        if not target.is_file():
+        resolve_in_project(root, relpath)
+        if confined.kind(root, relpath) not in ("file", "link"):
             raise PathError("not_found", f"{relpath!r} is not a file in this project")
         oversize = PathError(
             "file_too_large", f"{relpath!r} is larger than the {max_bytes} byte limit"
         )
-        if target.stat().st_size > max_bytes:
-            raise oversize
-        with target.open("rb") as handle:
+        with confined.open_file(root, relpath) as handle:
+            if os.fstat(handle.fileno()).st_size > max_bytes:
+                raise oversize
             data = handle.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise oversize
@@ -688,11 +699,12 @@ class ProjectStore:
         root = self.project_root(project_id)
         validate_segment(agent)
         validate_segment(run_id)
-        path = resolve_in_project(root, f"{run_dir(agent, run_id)}/{RUN_STATE_FILE}")
-        if not path.is_file():
+        state_file = f"{run_dir(agent, run_id)}/{RUN_STATE_FILE}"
+        resolve_in_project(root, state_file)
+        if not confined.is_file(root, state_file):
             raise PathError("not_found", f"No run {run_id!r} for agent {agent!r}")
         try:
-            state = RunState.model_validate_json(path.read_text(encoding="utf-8"))
+            state = RunState.model_validate_json(confined.read_text(root, state_file))
         except ValidationError as exc:
             raise PathError(
                 "not_found", f"{run_id}/{RUN_STATE_FILE} is not valid run state"
@@ -729,12 +741,12 @@ class ProjectStore:
         is not in `live` is returned as `interrupted` (the `read_run` rule,
         CR-002 delta H, applied to turns) — derived here and never written
         back."""
-        path = self._transcript_path(project_id)
-        if not path.is_file():
+        root = self.project_root(project_id)
+        if not confined.is_file(root, TRANSCRIPT):
             return []
         order: list[str] = []
         by_id: dict[str, TurnRecord] = {}
-        for line in path.read_bytes().split(b"\n"):
+        for line in confined.read_bytes(root, TRANSCRIPT).split(b"\n"):
             parsed = parse_turn_line(line)
             if parsed is None:
                 continue
@@ -764,35 +776,31 @@ class ProjectStore:
         back, is an earlier line of it: the turn moves older, as `list_turns`
         orders by first appearance. Only a hand edit of this store-owned
         file could split a turn across a stop point."""
-        path = self._transcript_path(project_id)
+        root = self.project_root(project_id)
         order: list[str] = []  # newest first, by first appearance so far
         by_id: dict[str, TurnRecord] = {}  # the newest line wins
-        if path.is_file():
-            for line in _lines_from_end(path):
-                parsed = parse_turn_line(line)
-                if parsed is None:
-                    continue
-                if parsed.turn_id in by_id:
-                    order.remove(parsed.turn_id)
+        if confined.is_file(root, TRANSCRIPT):
+            with confined.open_file(root, TRANSCRIPT) as handle:
+                for line in _lines_from_end(handle):
+                    parsed = parse_turn_line(line)
+                    if parsed is None:
+                        continue
+                    if parsed.turn_id in by_id:
+                        order.remove(parsed.turn_id)
+                        order.append(parsed.turn_id)
+                        continue
+                    by_id[parsed.turn_id] = parsed
                     order.append(parsed.turn_id)
-                    continue
-                by_id[parsed.turn_id] = parsed
-                order.append(parsed.turn_id)
-                if before is None or before in by_id:
-                    start = 0 if before is None else order.index(before) + 1
-                    if len(order) - start > max(limit, 0):
-                        break
+                    if before is None or before in by_id:
+                        start = 0 if before is None else order.index(before) + 1
+                        if len(order) - start > max(limit, 0):
+                            break
         if before is not None and before not in by_id:
             raise PathError("not_found", f"No turn {before!r} in this project")
         older = order[order.index(before) + 1 :] if before is not None else order
         page = older[:limit] if limit > 0 else []
         turns = [_turn_as_read(by_id[turn_id], live) for turn_id in reversed(page)]
         return turns, len(older) > len(page)
-
-    def _transcript_path(self, project_id: str) -> Path:
-        return resolve_in_project(
-            self.project_root(project_id), f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
-        )
 
     def agent_settings(self, project_id: str, agent: str) -> AgentSettings:
         return read_agent_settings(self.project_root(project_id), agent)
@@ -825,15 +833,15 @@ class ProjectStore:
         """
         root = self.project_root(project_id)
         validate_segment(agent)
-        workflow = root / "agents" / agent / WORKFLOW_DIR
-        if not workflow.is_dir():
+        workflow = f"agents/{agent}/{WORKFLOW_DIR}"
+        if not confined.is_dir(root, workflow):
             raise PathError("not_found", f"Agent {agent!r} has no workflow")
         return [
             name
             for _, name in sorted(
-                (parse_stage_folder(entry.name)[0], entry.name)
-                for entry in workflow.iterdir()
-                if entry.is_dir()
+                (parse_stage_folder(entry)[0], entry)
+                for entry, what in confined.listdir(root, workflow)
+                if what == "dir"
             )
         ]
 
@@ -843,16 +851,16 @@ class ProjectStore:
         should be one it can read, and a workspace after ten iterations is not.
         """
         root = self.project_root(project_id)
-        target = resolve_in_project(root, relpath)
-        if not target.is_dir():
+        resolve_in_project(root, relpath)
+        if not confined.is_dir(root, relpath):
             raise PathError("not_found", f"{relpath!r} is not a folder in this project")
         # From the normalized path, not the caller's string: `agents/a/` and
         # `.` would otherwise yield `agents/a//x` and `./x`.
         normalized = normalize_relpath(relpath).as_posix()
         prefix = "" if normalized == "." else f"{normalized}/"
         return sorted(
-            f"{prefix}{entry.name}" + ("/" if entry.is_dir() else "")
-            for entry in target.iterdir()
+            f"{prefix}{name}" + ("/" if what == "dir" else "")
+            for name, what in confined.listdir(root, relpath)
         )
 
     def walk_dir(
@@ -862,30 +870,33 @@ class ProjectStore:
         `list_dir` marks it, at most `max_entries`; the flag says whether the
         walk stopped there. A folder reached through a symlink is listed by
         its own name and never entered, so names from another scope never
-        come back (security L-4). For a stage context's run-folder list."""
+        come back (security L-4). For a stage context's run-folder list.
+        A link is listed without the folder mark: the store does not look
+        through it to see what it points at."""
         root = self.project_root(project_id)
-        base = resolve_in_project(root, relpath)
-        if not base.is_dir():
+        resolve_in_project(root, relpath)
+        if not confined.is_dir(root, relpath):
             raise PathError("not_found", f"{relpath!r} is not a folder in this project")
         listed: list[str] = []
-        pending = [(base, normalize_relpath(relpath).as_posix())]
+        pending = [normalize_relpath(relpath).as_posix()]
         while pending:
-            folder, prefix = pending.pop(0)
-            children = sorted(
-                (f"{prefix}/{entry.name}" + ("/" if entry.is_dir() else ""), entry)
-                for entry in folder.iterdir()
-            )
-            for name, entry in children:
+            prefix = pending.pop(0)
+            try:
+                children = confined.listdir(root, prefix)
+            except (PathError, FileNotFoundError, NotADirectoryError):
+                continue  # became a link or went away since it was listed
+            for name, what in children:
                 if len(listed) == max_entries:
                     return listed, True
-                listed.append(name)
-                if name.endswith("/") and not entry.is_symlink():
-                    pending.append((entry, name.rstrip("/")))
+                listed.append(f"{prefix}/{name}" + ("/" if what == "dir" else ""))
+                if what == "dir":
+                    pending.append(f"{prefix}/{name}")
         return listed, False
 
     def file_exists(self, project_id: str, relpath: str) -> bool:
         root = self.project_root(project_id)
-        return resolve_in_project(root, relpath).is_file()
+        resolve_in_project(root, relpath)
+        return confined.is_file(root, relpath)
 
     # -- history --------------------------------------------------------
 
@@ -1028,19 +1039,19 @@ class ProjectStore:
 
         Run ids are `YYYYMMDD-HHMMSS`, so lexical order is chronological order.
         """
-        runs_root = root / runs_dir(agent)
-        if not runs_root.is_dir():
+        runs_root = runs_dir(agent)
+        if not confined.is_dir(root, runs_root):
             return None
         names = sorted(
-            (entry.name for entry in runs_root.iterdir() if entry.is_dir()), reverse=True
+            (name for name, what in confined.listdir(root, runs_root) if what == "dir"),
+            reverse=True,
         )
         return names[0] if names else None
 
     def _agent_slugs(self, root: Path) -> list[str]:
-        agents = root / "agents"
-        if not agents.is_dir():
+        if not confined.is_dir(root, "agents"):
             return []
-        return sorted(entry.name for entry in agents.iterdir() if entry.is_dir())
+        return [name for name, what in confined.listdir(root, "agents") if what == "dir"]
 
     @asynccontextmanager
     async def _hold(self, project_ids: tuple[str, ...]):

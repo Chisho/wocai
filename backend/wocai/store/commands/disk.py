@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 
 from pydantic import Field
 
+from wocai.store import confined
 from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult, shapes_the_canvas
 from wocai.store.mirror import is_temp_path, on_surface
 from wocai.store.paths import PathError, normalize_relpath, resolve_in_project
@@ -47,17 +48,17 @@ def _under_disk_path(tx: Tx, relpath: str) -> set[str]:
     except PathError:
         return set()
     try:
-        target = resolve_in_project(tx.root, relpath)
+        resolve_in_project(tx.root, relpath)
+        what = confined.kind(tx.root, relpath)
     except PathError:
         return {key for key in tx.mirror.state if key == relpath or key.startswith(relpath + "/")}
     found: set[str] = set()
-    if target.is_dir():
+    if what == "dir":
         try:
-            inside = [file for file in target.rglob("*") if file.is_file()]
-        except OSError:
+            inside = confined.walk_files(tx.root, relpath)
+        except (OSError, PathError):
             inside = []
-        for file in inside:
-            candidate = f"{relpath}/{file.relative_to(target).as_posix()}"
+        for candidate in inside:
             try:
                 normalize_relpath(candidate)
             except PathError:

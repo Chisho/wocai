@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from wocai.store.canvas import Position
 from wocai.store.paths import PathError
@@ -25,12 +24,9 @@ def child_position(agent: Position, index: int) -> Position:
     return Position(x=agent.x + CHILD_X, y=agent.y + CHILD_Y + CHILD_STACK * index)
 
 
-def agent_dir(project_root: Path, agent: str) -> Path:
-    return project_root / "agents" / agent
-
-
-def workflow_dir(project_root: Path, agent: str) -> Path:
-    return agent_dir(project_root, agent) / WORKFLOW_DIR
+def workflow_relpath(agent: str) -> str:
+    """The agent's workflow folder, project-relative."""
+    return f"agents/{agent}/{WORKFLOW_DIR}"
 
 
 def parse_stage_folder(name: str) -> tuple[int, str]:

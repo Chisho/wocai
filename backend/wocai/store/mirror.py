@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field
 
+from wocai.store import confined
 from wocai.store.history import HISTORY_DIR, BlobStore, FileOp, sha256
 from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, resolve_in_project
@@ -60,7 +61,7 @@ def on_surface(relpath: str) -> bool:
 
 class MirrorEntry(BaseModel):
     # A sha and nothing else: mirror.json is a file a human can edit, and the
-    # sha is looked up as a path in history/blobs/ (`BlobStore.path` gates
+    # sha is looked up as a path in history/blobs/ (`BlobStore.relpath` gates
     # it too). An entry that fails this makes the whole file unreadable.
     sha: str = Field(pattern=r"^[0-9a-f]{64}$")
     size: int
@@ -72,7 +73,7 @@ class Mirror:
         self.root = project_root
         self.blobs = blobs
         self.cap = cap
-        self.path = project_root / HISTORY_DIR / MIRROR_FILE
+        self.relpath = f"{HISTORY_DIR}/{MIRROR_FILE}"
         self.state: dict[str, MirrorEntry] = {}
         self.dirty = False
         self.superseded_since_collect = 0
@@ -85,11 +86,16 @@ class Mirror:
         """mirror.json was there but did not parse: the last-known state is
         lost, and the next scan must treat the project as never seen."""
 
+    def exists(self) -> bool:
+        """history/mirror.json is on disk. A project with none has never
+        been scanned."""
+        return confined.is_file(self.root, self.relpath)
+
     def load(self) -> None:
-        if not self.path.is_file():
+        if not self.exists():
             return
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = json.loads(confined.read_text(self.root, self.relpath))
             self.state = {}
             for key, value in raw.items():
                 try:
@@ -97,19 +103,17 @@ class Mirror:
                 except PathError:
                     continue  # a key a human mangled: drop it, keep the rest
                 self.state[rel] = MirrorEntry(**value)
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, PathError):
             self.state = {}
             self.unreadable = True
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.parent / f".{MIRROR_FILE}.tmp"
-        tmp.write_text(
+        confined.ensure_folder(self.root, HISTORY_DIR)
+        confined.write_text(
+            self.root,
+            self.relpath,
             json.dumps({k: v.model_dump() for k, v in self.state.items()}, indent=0),
-            encoding="utf-8",
-            newline="\n",
         )
-        os.replace(tmp, self.path)
         self.dirty = False
         self.unreadable = False
 
@@ -120,14 +124,25 @@ class Mirror:
         A read that fails between the existence check and the bytes (an
         editor's tmp-and-rename save, a permission hiccup on a bind mount)
         leaves the mirror as it was and reports the mirror's own sha: to the
-        caller that is "no change", and the next event tells the truth."""
-        target = resolve_in_project(self.root, relpath)
-        if not target.is_file():
+        caller that is "no change", and the next event tells the truth.
+
+        The bytes and the stat come from one descriptor that `confined`
+        opened without following a link: a link at any component raises
+        PathError, also when a script put it there after the check
+        (security C1)."""
+        resolve_in_project(self.root, relpath)
+        if confined.kind(self.root, relpath) not in ("file", "link"):
             self.forget(relpath)
             return None, True
         try:
-            data = target.read_bytes()
-            stat = target.stat()
+            with confined.open_file(self.root, relpath) as handle:
+                data = handle.read()
+                stat = os.fstat(handle.fileno())
+        except PathError as exc:
+            if exc.code == "path_outside_project":
+                raise
+            self.forget(relpath)  # no longer a regular file
+            return None, True
         except OSError:
             known = self.state.get(relpath)
             return (known.sha if known else None), known is not None and self.blobs.has(known.sha)
@@ -154,14 +169,12 @@ class Mirror:
                     self.refresh(op.path)
             elif op.op == "move" and op.to is not None:
                 self._forget_under(op.path, include_self=True)
-                moved = resolve_in_project(self.root, op.to)
-                if moved.is_file():
+                what = confined.kind(self.root, op.to)
+                if what == "file":
                     if on_surface(op.to):
                         self.refresh(op.to)
-                    continue
-                for file in moved.rglob("*"):
-                    if file.is_file():
-                        rel = file.resolve().relative_to(self.root.resolve()).as_posix()
+                elif what == "dir":
+                    for rel in confined.walk_files(self.root, op.to):
                         if on_surface(rel):
                             self.refresh(rel)
             elif op.op == "dir" and op.after == "0":
@@ -169,8 +182,8 @@ class Mirror:
 
     def forget(self, relpath: str) -> None:
         """Drop one path's last-known state: the file is gone, or it became
-        something the store may not read (a link out of the project). Its
-        copy in the blob store is then garbage unless an entry cites it."""
+        something the store may not read (a link). Its copy in the blob
+        store is then garbage unless an entry cites it."""
         if self.state.pop(relpath, None) is not None:
             self.dirty = True
             self.superseded_since_collect += 1
@@ -184,28 +197,20 @@ class Mirror:
         """Surface paths whose size or mtime differ from the mirror, plus
         mirrored paths that are gone. Cheap: stat only, no hashing.
 
-        A link that does not resolve inside the project (security M-4) is
-        not reported: `refresh` would refuse it, and reporting it on every
-        scan would only repeat that refusal. Only a link is resolved: rglob
-        does not descend a directory link, so a plain file it yields sits
-        under real folders, and resolving every file on a bind mount with
-        thousands of them is a visible startup cost."""
+        A link is not reported (security M-4, C1): `refresh` refuses every
+        link, and reporting it on every scan would only repeat that
+        refusal. The walk never enters a folder link, so every file it
+        yields sits under real folders."""
         changed: list[str] = []
         seen: set[str] = set()
-        for file in self.root.rglob("*"):
-            if not file.is_file():
-                continue
-            rel = file.relative_to(self.root).as_posix()
+        for rel in confined.walk_files(self.root, "."):
             if not on_surface(rel):
                 continue
-            if file.is_symlink():
-                try:
-                    resolve_in_project(self.root, rel)
-                except PathError:
-                    continue
+            stat = confined.lstat(self.root, rel)
+            if stat is None:
+                continue  # gone since the walk
             seen.add(rel)
             known = self.state.get(rel)
-            stat = file.stat()
             if known is None or known.size != stat.st_size or known.mtime_ns != stat.st_mtime_ns:
                 changed.append(rel)
         changed.extend(k for k in self.state if k not in seen)

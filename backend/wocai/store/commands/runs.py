@@ -5,6 +5,7 @@ their pin when the canvas is read (SPEC §5 step 5)."""
 
 from __future__ import annotations
 
+from wocai.store import confined
 from wocai.store.commands.agents import read_agent_settings
 from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
@@ -34,11 +35,11 @@ class DeleteRun(Command):
 def _create_run_folder(tx: Tx, cmd: "CreateRunFolder") -> CommandResult:
     validate_segment(cmd.agent)
     validate_segment(cmd.run_id)
-    if not (tx.root / "agents" / cmd.agent).is_dir():
+    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
         raise PathError("not_found", f"No agent named {cmd.agent!r}")
     relpath = run_dir(cmd.agent, cmd.run_id)
-    target = resolve_in_project(tx.root, relpath)
-    if target.exists():
+    resolve_in_project(tx.root, relpath)
+    if confined.exists(tx.root, relpath):
         raise PathError("name_conflict", f"Run {cmd.run_id!r} already exists")
     tx.mkdir(relpath)
     return CommandResult(changed_paths=[relpath], canvas_changed=True)
@@ -54,13 +55,13 @@ def _write_run_state(tx: Tx, cmd: "WriteRunState") -> CommandResult:
     validate_segment(cmd.agent)
     validate_segment(cmd.run_id)
     relpath = f"{run_dir(cmd.agent, cmd.run_id)}/{RUN_STATE_FILE}"
-    target = resolve_in_project(tx.root, relpath)
-    if not target.parent.is_dir():
+    resolve_in_project(tx.root, relpath)
+    if not confined.is_dir(tx.root, run_dir(cmd.agent, cmd.run_id)):
         raise PathError("not_found", f"Run folder for {cmd.run_id!r} does not exist")
-    created = not target.exists()
-    # Atomic, same reason as canvas.json: the run monitor polls this file
+    created = not confined.exists(tx.root, relpath)
+    # Tx writes are atomic (tmp + rename): the run monitor polls this file
     # while the run is writing it, and must never read half of one.
-    tx.write_atomic(relpath, cmd.state.model_dump_json(indent=2) + "\n")
+    tx.write_text(relpath, cmd.state.model_dump_json(indent=2) + "\n")
     # A run that ends changes what its agent's Outputs resolve to, so the
     # canvas refreshes then — and not on every model call's spend update.
     return CommandResult(
@@ -81,8 +82,8 @@ def _delete_run(tx: Tx, cmd: DeleteRun) -> CommandResult:
     validate_segment(cmd.agent)
     validate_segment(cmd.run_id)
     relpath = run_dir(cmd.agent, cmd.run_id)
-    target = resolve_in_project(tx.root, relpath)
-    if not target.is_dir():
+    resolve_in_project(tx.root, relpath)
+    if not confined.is_dir(tx.root, relpath):
         raise PathError("not_found", f"No run {cmd.run_id!r} for agent {cmd.agent!r}")
     tx.rmtree(relpath)
     changed = [relpath]

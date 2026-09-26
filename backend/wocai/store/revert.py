@@ -24,6 +24,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from wocai.store import confined
 from wocai.store.canvas import Canvas, Edge, Node, endpoint_exists
 from wocai.store.history import BlobStore, CanvasOp, HistoryEntry, canvas_diff, sha256
 from wocai.store.paths import CANVAS_FILE, PathError, assert_writable, resolve_in_project
@@ -56,31 +57,46 @@ class _View:
         self.state: dict[str, bool] = {}  # logical path -> exists, for paths the walk touched
         self.moves: list[tuple[str, str]] = []  # (logical, on disk) for reversed moves
 
-    def on_disk(self, logical: str) -> Path:
+    def on_disk(self, logical: str) -> str:
+        """The project-relative path where `logical` sits now, checked."""
         actual = logical
         for src, dst in reversed(self.moves):
             if actual == src:
                 actual = dst
             elif actual.startswith(src + "/"):
                 actual = dst + actual[len(src) :]
-        return resolve_in_project(self.root, actual)
+        resolve_in_project(self.root, actual)
+        return actual
 
     def exists(self, logical: str) -> bool:
         if logical in self.state:
             return self.state[logical]
-        return self.on_disk(logical).exists()
+        return confined.exists(self.root, self.on_disk(logical))
+
+    def is_dir(self, logical: str) -> bool:
+        return confined.is_dir(self.root, self.on_disk(logical))
 
     def sha(self, logical: str) -> str | None:
+        """The content's sha; None when no file is there. A link is never
+        read (security C1): it is `LINK`, which matches no recorded sha, so
+        the check reports the path as changed."""
         if self.state.get(logical) is False:
             return None
-        target = self.on_disk(logical)
-        return sha256(target.read_bytes()) if target.is_file() else None
+        actual = self.on_disk(logical)
+        what = confined.kind(self.root, actual)
+        if what == "link":
+            return LINK
+        return sha256(confined.read_bytes(self.root, actual)) if what == "file" else None
 
     def children_left(self, folder: str) -> list[str]:
         actual = self.on_disk(folder)
-        if not actual.is_dir():
+        if not confined.is_dir(self.root, actual):
             return []
-        return sorted(p.name for p in actual.iterdir() if self.exists(f"{folder}/{p.name}"))
+        return [
+            name
+            for name, _ in confined.listdir(self.root, actual)
+            if self.exists(f"{folder}/{name}")
+        ]
 
     def move(self, src: str, dst: str) -> None:
         """Reverse of a recorded move: what is at `src` will sit at `dst`."""
@@ -104,6 +120,8 @@ def _touches(candidate: str, path: str) -> bool:
 
 
 UNRECORDED = "a change on disk the history has not recorded yet"
+LINK = "a symbolic link"
+"""What `_View.sha` reports for a link: not a sha, so it matches no op."""
 
 
 def _changed_by(entries_after: list[HistoryEntry], path: str, current: str | None) -> str:
@@ -220,7 +238,7 @@ def dry_run(
                     continue
                 view.state[op.path] = False
             elif op.op == "dir":
-                if view.exists(op.path) and not view.on_disk(op.path).is_dir():
+                if view.exists(op.path) and not view.is_dir(op.path):
                     conflicts.append(Conflict(target=op.path, why="a file sits where the folder was"))
                     continue
                 view.state[op.path] = True
@@ -346,7 +364,7 @@ def apply_reverse(
                 if op.path == CANVAS_FILE and graph_edit:
                     continue  # reverted through the entry's canvas ops (BUG-022)
                 if op.before is None:
-                    if resolve_in_project(tx.root, op.path).is_file():
+                    if confined.is_file(tx.root, op.path):
                         tx.unlink(op.path)
                 elif op.path == CANVAS_FILE:
                     # canvas.json is written by `apply` from the in-memory
@@ -361,13 +379,13 @@ def apply_reverse(
                 else:
                     tx.write_bytes(op.path, tx.blobs.get(op.before))
             elif op.op == "dir":
-                folder = resolve_in_project(tx.root, op.path)
-                if op.after == "1" and folder.is_dir():
-                    if any(folder.iterdir()):
+                resolve_in_project(tx.root, op.path)
+                if op.after == "1" and confined.is_dir(tx.root, op.path):
+                    if confined.listdir(tx.root, op.path):
                         left.append(op.path)
                     else:
                         tx.rmdir(op.path)  # emptied by the ops before it — the dry run checked
-                elif op.after == "0" and not folder.exists():
+                elif op.after == "0" and not confined.exists(tx.root, op.path):
                     tx.mkdir(op.path)
             elif op.op == "move":
                 tx.move(op.to or "", op.path)

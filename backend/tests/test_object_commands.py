@@ -184,11 +184,11 @@ async def test_a_failed_reorder_leaves_the_workflow_exactly_as_it_was(store, mon
     real_replace = os.replace
     calls = {"n": 0}
 
-    def flaky_replace(src, dst):
+    def flaky_replace(src, dst, **fds):
         calls["n"] += 1
         if calls["n"] == 5:  # part-way through the second pass
             raise PermissionError(32, "The process cannot access the file")
-        return real_replace(src, dst)
+        return real_replace(src, dst, **fds)
 
     monkeypatch.setattr(os, "replace", flaky_replace)
     with pytest.raises(PermissionError):

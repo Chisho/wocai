@@ -122,9 +122,9 @@ def test_append_captures_the_whole_file_before_and_after(root):
     assert (root / "files" / "log.txt").read_bytes() == b"a\nb\n"
 
 
-def test_write_atomic_replaces_in_one_step_and_records_one_op(root):
+def test_a_write_replaces_in_one_step_and_records_one_op(root):
     t = tx(root)
-    t.write_atomic("agents/x/runs/r1/run.json", "{}\n")
+    t.write_text("agents/x/runs/r1/run.json", "{}\n")
     assert (root / "agents" / "x" / "runs" / "r1" / "run.json").read_text() == "{}\n"
     assert not list((root / "agents" / "x" / "runs" / "r1").glob(".*.tmp"))
     assert t.ops[-1].op == "write" and t.ops[-1].after == sha(b"{}\n")

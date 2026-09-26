@@ -8,13 +8,13 @@ entries, and `tx.py` is the one writer of blobs.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from pathlib import Path
 from typing import Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Canvas, Edge, Node, new_id
 from wocai.store.paths import PathError, relpath_for_model
@@ -55,7 +55,7 @@ class FileOp(BaseModel):
         input: `before`/`after` are a blob id or None for a write, a 0/1
         flag for a dir, absent for a move. A line that says otherwise is
         dropped by `LogFile.read` rather than loaded — a blob id is used as
-        a path, and `BlobStore.path` is the one gate that keeps it inside
+        a path, and `BlobStore.relpath` is the one gate that keeps it inside
         history/blobs/. Paths are project-relative or the line is dropped
         (BUG-019): a path from the log reaches `resolve_in_project`
         (confined) but must never be trusted further than that."""
@@ -127,50 +127,59 @@ class Cursor(BaseModel):
 
 
 class BlobStore:
-    """Content-addressed before-content under history/blobs/."""
+    """Content-addressed before-content under history/blobs/. Every read and
+    write goes through `confined`: history/ is in the volume the worker
+    writes, so a link there must not take a blob out of the project."""
 
     def __init__(self, project_root: Path) -> None:
+        self.project_root = project_root
         self.root = project_root / HISTORY_DIR / BLOBS_DIR
 
-    def path(self, sha: str) -> Path:
+    def relpath(self, sha: str) -> str:
         """The one gate: every consumer of a blob id from the log or the
         mirror resolves it here, and nothing but a sha passes."""
         if not _SHA.fullmatch(sha):
             raise PathError("history_unavailable", "history references an invalid blob id")
-        return self.root / sha
+        return f"{HISTORY_DIR}/{BLOBS_DIR}/{sha}"
 
     def has(self, sha: str) -> bool:
-        return self.path(sha).is_file()
+        return confined.is_file(self.project_root, self.relpath(sha))
+
+    def size(self, sha: str) -> int:
+        found = confined.lstat(self.project_root, self.relpath(sha))
+        return found.st_size if found is not None else 0
 
     def put(self, data: bytes) -> str:
         sha = sha256(data)
-        target = self.path(sha)
-        if not target.exists():
-            self.root.mkdir(parents=True, exist_ok=True)
-            tmp = self.root / f".{sha}.tmp"
-            tmp.write_bytes(data)
-            os.replace(tmp, target)
+        relpath = self.relpath(sha)
+        if not confined.exists(self.project_root, relpath):
+            confined.ensure_folder(self.project_root, f"{HISTORY_DIR}/{BLOBS_DIR}")
+            confined.write_bytes(self.project_root, relpath, data)
         return sha
 
     def get(self, sha: str) -> bytes:
-        return self.path(sha).read_bytes()
+        return confined.read_bytes(self.project_root, self.relpath(sha))
+
+    def _files(self) -> list[str]:
+        folder = f"{HISTORY_DIR}/{BLOBS_DIR}"
+        if not confined.is_dir(self.project_root, folder):
+            return []
+        return [name for name, what in confined.listdir(self.project_root, folder) if what == "file"]
 
     def total_bytes(self) -> int:
-        if not self.root.is_dir():
-            return 0
-        return sum(p.stat().st_size for p in self.root.iterdir() if p.is_file())
+        folder = f"{HISTORY_DIR}/{BLOBS_DIR}"
+        sizes = (confined.lstat(self.project_root, f"{folder}/{name}") for name in self._files())
+        return sum(found.st_size for found in sizes if found is not None)
 
     def collect(self, keep: set[str]) -> int:
         """Delete every blob not named in `keep` (a not-in-use before-blob,
         or a superseded mirror copy). Returns the count removed. The one
         place under history/ that unlinks a blob file — `HistoryIndex.prune`
         calls this rather than touching `self.root` itself."""
-        if not self.root.is_dir():
-            return 0
         removed = 0
-        for blob in self.root.iterdir():
-            if blob.is_file() and blob.name not in keep and not blob.name.startswith("."):
-                blob.unlink()
+        for name in self._files():
+            if name not in keep and not name.startswith("."):
+                confined.unlink(self.project_root, f"{HISTORY_DIR}/{BLOBS_DIR}/{name}")
                 removed += 1
         return removed
 
@@ -179,8 +188,10 @@ class LogFile:
     """history/log.jsonl: one entry per line, append-only. Pruning (Task 5)
     is the one rewrite, tmp + replace like canvas.json."""
 
+    RELPATH = f"{HISTORY_DIR}/{LOG_FILE}"
+
     def __init__(self, project_root: Path) -> None:
-        self.path = project_root / HISTORY_DIR / LOG_FILE
+        self.project_root = project_root
 
     def read(self) -> list[HistoryEntry]:
         """A line that does not parse is skipped, not repaired — it is the
@@ -188,10 +199,10 @@ class LogFile:
         Read line by line with a bound: a line whose content (the newline
         not counted) is over `MAX_LOG_LINE` bytes is skipped in chunks and
         never held whole (security M1)."""
-        if not self.path.is_file():
+        if not confined.is_file(self.project_root, self.RELPATH):
             return []
         entries: list[HistoryEntry] = []
-        with open(self.path, "rb") as handle:
+        with confined.open_file(self.project_root, self.RELPATH) as handle:
             while chunk := handle.readline(MAX_LOG_LINE + 1):
                 if len(chunk.rstrip(b"\n")) > MAX_LOG_LINE:
                     # Oversized: drop the rest of the line without keeping it.
@@ -207,17 +218,15 @@ class LogFile:
         return entries
 
     def append(self, entry: HistoryEntry) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8", newline="") as handle:
-            handle.write(entry.model_dump_json() + "\n")
-            handle.flush()
+        confined.ensure_folder(self.project_root, HISTORY_DIR)
+        confined.append_bytes(
+            self.project_root, self.RELPATH, (entry.model_dump_json() + "\n").encode("utf-8")
+        )
 
     def rewrite(self, entries: list[HistoryEntry]) -> None:
-        tmp = self.path.parent / f".{LOG_FILE}.tmp"
-        tmp.write_text(
-            "".join(e.model_dump_json() + "\n" for e in entries), encoding="utf-8", newline=""
+        confined.write_text(
+            self.project_root, self.RELPATH, "".join(e.model_dump_json() + "\n" for e in entries)
         )
-        os.replace(tmp, self.path)
 
 
 def derive(entries: list[HistoryEntry]) -> Cursor:
@@ -300,7 +309,7 @@ class HistoryIndex:
         for sha in blob_refs(entry) - self._counted_shas:
             self._counted_shas.add(sha)
             if self.blobs.has(sha):
-                self._entry_bytes += self.blobs.path(sha).stat().st_size
+                self._entry_bytes += self.blobs.size(sha)
 
     def cursor(self) -> Cursor:
         return derive(self.entries)
@@ -350,7 +359,7 @@ class HistoryIndex:
         for e in keep:
             for sha in blob_refs(e):
                 refcount[sha] = refcount.get(sha, 0) + 1
-        sizes = {sha: self.blobs.path(sha).stat().st_size for sha in refcount if self.blobs.has(sha)}
+        sizes = {sha: self.blobs.size(sha) for sha in refcount if self.blobs.has(sha)}
         total = sum(sizes.values())
         while keep and total > max_bytes:
             popped = keep.pop(0)
@@ -371,7 +380,7 @@ class HistoryIndex:
 
     def _bytes_of(self, entries: list[HistoryEntry]) -> int:
         shas = set().union(*(blob_refs(e) for e in entries))
-        return sum(self.blobs.path(s).stat().st_size for s in shas if self.blobs.has(s))
+        return sum(self.blobs.size(s) for s in shas if self.blobs.has(s))
 
 
 def canvas_diff(before: Canvas, after: Canvas) -> list[CanvasOp]:

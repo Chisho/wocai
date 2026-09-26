@@ -1002,7 +1002,10 @@ async def test_the_run_folder_list_does_not_enter_a_symlinked_folder(world):
     await settle(runner)
 
     listing = seen[0].split("Already in this run's folder:")[1].split("In your workspace")[0]
-    assert f"agents/extractor/runs/{state.run_id}/elsewhere/" in listing
+    # Listed by its own name, without the folder mark: the store does not
+    # look through a link to see what it points at (security C1).
+    assert f"agents/extractor/runs/{state.run_id}/elsewhere " in listing
+    assert f"agents/extractor/runs/{state.run_id}/elsewhere/" not in listing
     assert "input.csv" not in listing
 
 

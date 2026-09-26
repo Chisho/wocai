@@ -147,41 +147,39 @@ async def test_read_bytes_never_reads_more_than_the_cap_plus_one(demo, monkeypat
     handle is asked for exactly `max_bytes + 1` bytes, never the file's real
     size, and the read-time check still catches what the (faked) stat did
     not."""
-    import os
-    import stat as stat_module
+    from contextlib import contextmanager
+
+    from wocai.store import confined
 
     root = demo.project_root("demo")
-    target = root / "files" / "big.bin"
-    target.write_bytes(b"x" * 1_000_000)
+    (root / "files" / "big.bin").write_bytes(b"x" * 1_000_000)
+    # The (faked) stat: the handle's fileno is a 5-byte file's.
+    (root / "files" / "small.bin").write_bytes(b"x" * 5)
     requested: list[int] = []
-    real_stat = Path.stat
-    real_open = Path.open
-
-    def fake_stat(self, *args, **kwargs):
-        if self.name == "big.bin":
-            return os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, 5, 0, 0, 0))
-        return real_stat(self, *args, **kwargs)
+    real_open_file = confined.open_file
 
     class SpyHandle:
-        def __init__(self, real):
+        def __init__(self, real, stat_from):
             self._real = real
+            self._stat_from = stat_from
+
+        def fileno(self):
+            return self._stat_from.fileno()
 
         def read(self, n=-1):
             requested.append(n)
             return self._real.read(n)
 
-        def __enter__(self):
-            return self
+    @contextmanager
+    def spying_open_file(project_root, relpath):
+        with real_open_file(project_root, relpath) as handle:
+            if relpath != "files/big.bin":
+                yield handle
+                return
+            with real_open_file(project_root, "files/small.bin") as small:
+                yield SpyHandle(handle, small)
 
-        def __exit__(self, *exc_info):
-            return self._real.__exit__(*exc_info)
-
-    def spying_open(self, *args, **kwargs):
-        handle = real_open(self, *args, **kwargs)
-        return SpyHandle(handle) if self.name == "big.bin" else handle
-
-    monkeypatch.setattr(Path, "stat", fake_stat)
-    monkeypatch.setattr(Path, "open", spying_open)
+    monkeypatch.setattr(confined, "open_file", spying_open_file)
     with pytest.raises(PathError) as exc:
         demo.read_bytes("demo", "files/big.bin", max_bytes=10)
     assert exc.value.code == "file_too_large"
@@ -464,12 +462,12 @@ async def test_one_project_read_stats_each_run_json_once(demo, agent, monkeypatc
     for run_id in ("r1", "r2", "r3"):
         await make_run(demo, run_id, {"out0.md": "x"})
     demo.get_project("demo")  # builds the index
-    stamped: list[Path] = []
+    stamped: list[str] = []
     real = store_module._stamp
 
-    def counting(path):
+    def counting(root, path):
         stamped.append(path)
-        return real(path)
+        return real(root, path)
 
     monkeypatch.setattr(store_module, "_stamp", counting)
     view = demo.get_project("demo")

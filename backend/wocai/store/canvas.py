@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import os
 import uuid
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from wocai.store import confined
 from wocai.store.paths import CANVAS_FILE, CANVAS_TMP_FILE, PathError, relpath_for_model
 
 NodeType = Literal["input", "agent", "stage", "script"]
@@ -109,9 +109,7 @@ def read_canvas(project_root: Path) -> Canvas:
     as a 404 blaming the user's file.
     """
     try:
-        return Canvas.model_validate_json(
-            (project_root / CANVAS_FILE).read_text(encoding="utf-8")
-        )
+        return Canvas.model_validate_json(confined.read_text(project_root, CANVAS_FILE))
     except FileNotFoundError as exc:
         # A folder that is not a project yet — one being copied in, whose
         # canvas.json has not arrived (BUG-036). The same named error as a
@@ -136,19 +134,18 @@ def write_canvas(project_root: Path, canvas: Canvas) -> None:
     The temp file must live in the same directory as the target so that
     os.replace is a same-filesystem rename — the only way the replace is
     atomic. A reader (or a dropped-and-reconnected WebSocket resync) never
-    observes a partially written canvas.json.
+    observes a partially written canvas.json. `confined` writes both relative
+    to the project folder's descriptor, so neither follows a link.
     """
-    target = project_root / CANVAS_FILE
-    tmp = project_root / CANVAS_TMP_FILE
-    # newline="\n" pins LF regardless of host OS: a project folder is meant to be
-    # zipped, copied and git-ed between machines (SPEC §3), so its files must not
+    # model_dump_json writes LF only: a project folder is meant to be zipped,
+    # copied and git-ed between machines (SPEC §3), so its files must not
     # change line endings depending on where they were written.
-    tmp.write_text(
+    confined.write_text(
+        project_root,
+        CANVAS_FILE,
         canvas.model_dump_json(indent=2, exclude_none=True),
-        encoding="utf-8",
-        newline="\n",
+        tmp_name=CANVAS_TMP_FILE,
     )
-    os.replace(tmp, target)
 
 
 def endpoint_exists(canvas: Canvas, endpoint: str) -> bool:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
+from wocai.store import confined
 from wocai.store.canvas import (
     Canvas,
     Edge,
@@ -146,11 +147,12 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
     changed: list[str] = []
     if cmd.delete_backing:
         assert_writable(tx.root, node.path)
-        target = resolve_in_project(tx.root, node.path)
-        if target.is_dir():
+        resolve_in_project(tx.root, node.path)
+        what = confined.kind(tx.root, node.path)
+        if what == "dir":
             tx.rmtree(node.path)
             changed.append(node.path)
-        elif target.is_file():
+        elif what in ("file", "link"):
             tx.unlink(node.path)
             changed.append(node.path)
     _drop_subtree(canvas, node.path)
@@ -159,8 +161,8 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
 
 def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
     path = normalize_relpath(cmd.path).as_posix()
-    target = resolve_in_project(tx.root, path)
-    if not target.is_file():
+    resolve_in_project(tx.root, path)
+    if not confined.is_file(tx.root, path):
         raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
     parts = PurePosixPath(path).parts
     if parts[0] == "files" and len(parts) >= 2:

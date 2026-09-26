@@ -4,11 +4,11 @@ settings route (TASK-051 B1, TASK-052)."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from wocai.store import confined
 from wocai.store.canvas import Canvas, Node, Position, new_id, output_id
 from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree
 from wocai.store.layout import (
@@ -18,7 +18,7 @@ from wocai.store.layout import (
     parse_stage_folder,
     renumber,
     stage_folder,
-    workflow_dir,
+    workflow_relpath,
 )
 from wocai.store.paths import (
     PathError,
@@ -45,11 +45,16 @@ def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:
             node.path = new_prefix + node.path[len(old_prefix) :]
 
 
-def _stage_numbers(root: Path, agent: str) -> list[int]:
-    workflow = workflow_dir(root, agent)
-    if not workflow.is_dir():
+def _stage_folders(root: Path, agent: str) -> list[str]:
+    """The names of the real folders in the agent's workflow folder."""
+    workflow = workflow_relpath(agent)
+    if not confined.is_dir(root, workflow):
         raise PathError("not_found", f"Agent {agent!r} has no workflow")
-    return sorted(parse_stage_folder(p.name)[0] for p in workflow.iterdir() if p.is_dir())
+    return [name for name, what in confined.listdir(root, workflow) if what == "dir"]
+
+
+def _stage_numbers(root: Path, agent: str) -> list[int]:
+    return sorted(parse_stage_folder(name)[0] for name in _stage_folders(root, agent))
 
 
 def _apply_stage_order(tx: Tx, canvas: Canvas, agent: str, ordered: list[str]) -> None:
@@ -58,7 +63,7 @@ def _apply_stage_order(tx: Tx, canvas: Canvas, agent: str, ordered: list[str]) -
     Every folder moves to a temp name first because a direct rename collides
     whenever a stage takes a number another stage currently holds.
 
-    Both passes roll back on failure. os.replace on a directory raises ordinary
+    Both passes roll back on failure. A rename of a folder raises ordinary
     OSErrors on Windows — an editor or a virus scanner holding a handle inside a
     stage folder is enough — and without rollback a failure strands the entire
     workflow under meaningless .reorder-N names, with the mapping back to real
@@ -66,28 +71,27 @@ def _apply_stage_order(tx: Tx, canvas: Canvas, agent: str, ordered: list[str]) -
     rollback: apply() writes canvas.json only after the handler returns, so a
     raising handler discards its canvas mutations along with the transaction.
     """
-    workflow = workflow_dir(tx.root, agent)
     targets = renumber([parse_stage_folder(name)[1] for name in ordered])
-    prefix = f"agents/{agent}/{WORKFLOW_DIR}"
-    staged: list[tuple[str, Path]] = []
-    finished: list[tuple[Path, str]] = []
+    prefix = workflow_relpath(agent)
+    staged: list[tuple[str, str]] = []
+    finished: list[tuple[str, str]] = []
     try:
         for index, name in enumerate(ordered):
-            temp = workflow / f".reorder-{index}"
-            tx.move(f"{prefix}/{name}", f"{prefix}/.reorder-{index}")
+            temp = f"{prefix}/.reorder-{index}"
+            tx.move(f"{prefix}/{name}", temp)
             staged.append((name, temp))
-        for index, ((old_name, temp), new_name) in enumerate(zip(staged, targets)):
-            tx.move(f"{prefix}/.reorder-{index}", f"{prefix}/{new_name}")
-            finished.append((workflow / new_name, old_name))
+        for (old_name, temp), new_name in zip(staged, targets):
+            tx.move(temp, f"{prefix}/{new_name}")
+            finished.append((f"{prefix}/{new_name}", old_name))
             _repath_nodes(canvas, f"{prefix}/{old_name}", f"{prefix}/{new_name}")
     except OSError:
         # Rollback only: the transaction is discarded, no op recorded — the
         # handler re-raises, so apply() writes no entry for these moves.
         for final_path, original_name in reversed(finished):
-            os.replace(final_path, workflow / original_name)
+            confined.rename(tx.root, final_path, f"{prefix}/{original_name}")
         for original_name, temp in reversed(staged):
-            if temp.exists():
-                os.replace(temp, workflow / original_name)
+            if confined.exists(tx.root, temp):
+                confined.rename(tx.root, temp, f"{prefix}/{original_name}")
         raise
 
 
@@ -110,7 +114,7 @@ class DeleteAgent(Command):
 
 def _create_agent(tx: Tx, canvas: Canvas, cmd: CreateAgent) -> CommandResult:
     slug = slugify(cmd.name)
-    if (tx.root / "agents" / slug).exists():
+    if confined.exists(tx.root, f"agents/{slug}"):
         raise PathError("name_conflict", f"An agent named {slug!r} already exists")
     scaffold_agent(tx, slug)
     agent = Node(id=new_id("n"), type="agent", path=f"agents/{slug}", position=cmd.position)
@@ -123,12 +127,10 @@ def _create_agent(tx: Tx, canvas: Canvas, cmd: CreateAgent) -> CommandResult:
 
 def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
     validate_segment(cmd.agent)
-    old = tx.root / "agents" / cmd.agent
-    if not old.is_dir():
+    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
         raise PathError("not_found", f"No agent named {cmd.agent!r}")
     slug = slugify(cmd.name)
-    new = tx.root / "agents" / slug
-    if new.exists() and new != old:
+    if slug != cmd.agent and confined.exists(tx.root, f"agents/{slug}"):
         raise PathError("name_conflict", f"An agent named {slug!r} already exists")
     tx.move(f"agents/{cmd.agent}", f"agents/{slug}")
     _repath_nodes(canvas, f"agents/{cmd.agent}", f"agents/{slug}")
@@ -137,8 +139,7 @@ def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
 
 def _delete_agent(tx: Tx, canvas: Canvas, cmd: DeleteAgent) -> CommandResult:
     validate_segment(cmd.agent)
-    target = tx.root / "agents" / cmd.agent
-    if not target.is_dir():
+    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
         raise PathError("not_found", f"No agent named {cmd.agent!r}")
     tx.rmtree(f"agents/{cmd.agent}")
     _drop_subtree(canvas, f"agents/{cmd.agent}")
@@ -205,9 +206,8 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
 
     if number is None:
         # No gap left between the neighbours: reopen gaps, then place again.
-        workflow = workflow_dir(root, cmd.agent)
         ordered = sorted(
-            (p.name for p in workflow.iterdir() if p.is_dir()),
+            _stage_folders(root, cmd.agent),
             key=lambda name: parse_stage_folder(name)[0],
         )
         # Where the anchor sits in the CURRENT order, captured before renumbering.
@@ -227,7 +227,7 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
             raise PathError("invalid_name", "Cannot place a stage even after renumbering")
 
     folder = stage_folder(number, slug)
-    if (workflow_dir(root, cmd.agent) / folder).exists():
+    if confined.exists(root, f"{workflow_relpath(cmd.agent)}/{folder}"):
         raise PathError("name_conflict", f"Stage folder {folder!r} already exists")
     try:
         deliverables = [entry.name for entry in read_agent_settings(root, cmd.agent).outputs]
@@ -249,15 +249,12 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
 def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
     validate_segment(cmd.agent)
     number, _ = parse_stage_folder(cmd.folder)
-    workflow = workflow_dir(tx.root, cmd.agent)
-    old = workflow / cmd.folder
-    if not old.is_dir():
+    prefix = workflow_relpath(cmd.agent)
+    if not confined.is_dir(tx.root, f"{prefix}/{cmd.folder}"):
         raise PathError("not_found", f"No stage folder {cmd.folder!r}")
     new_folder = stage_folder(number, slugify(cmd.name))
-    new = workflow / new_folder
-    if new.exists() and new != old:
+    if new_folder != cmd.folder and confined.exists(tx.root, f"{prefix}/{new_folder}"):
         raise PathError("name_conflict", f"Stage folder {new_folder!r} already exists")
-    prefix = f"agents/{cmd.agent}/workflow"
     tx.move(f"{prefix}/{cmd.folder}", f"{prefix}/{new_folder}")
     _repath_nodes(canvas, f"{prefix}/{cmd.folder}", f"{prefix}/{new_folder}")
     return CommandResult(changed_paths=[f"{prefix}/{new_folder}"])
@@ -265,8 +262,7 @@ def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
 
 def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult:
     validate_segment(cmd.agent)
-    workflow = workflow_dir(tx.root, cmd.agent)
-    existing = {p.name for p in workflow.iterdir() if p.is_dir()}
+    existing = set(_stage_folders(tx.root, cmd.agent))
     if sorted(cmd.order) != sorted(existing):
         raise PathError("invalid_name", "The order must list every stage exactly once")
     _apply_stage_order(tx, canvas, cmd.agent, cmd.order)
@@ -275,8 +271,7 @@ def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult
 
 def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
     validate_segment(cmd.agent)
-    target = workflow_dir(tx.root, cmd.agent) / cmd.folder
-    if not target.is_dir():
+    if not confined.is_dir(tx.root, f"{workflow_relpath(cmd.agent)}/{cmd.folder}"):
         raise PathError("not_found", f"No stage folder {cmd.folder!r}")
     tx.rmtree(f"agents/{cmd.agent}/workflow/{cmd.folder}")
     _drop_subtree(canvas, f"agents/{cmd.agent}/workflow/{cmd.folder}")
@@ -345,8 +340,8 @@ def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
     slug = slugify(cmd.name)
     home = normalize_relpath(cmd.owner)
     _assert_script_home(home)
-    owner = resolve_in_project(root, cmd.owner)
-    if not owner.is_dir():
+    resolve_in_project(root, cmd.owner)
+    if not confined.is_dir(root, cmd.owner):
         raise PathError("not_found", f"{cmd.owner!r} is not a folder in this project")
     # Build the relpath from the normalized owner, never by string concatenation:
     # concatenation preserves whatever the caller sent, so owner "." produced the
@@ -360,8 +355,8 @@ def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
     # the known BUG-005 gap (resolve() cannot see through it) and is not
     # caught by either check.
     assert_writable(root, relpath)
-    target = resolve_in_project(root, relpath)
-    if target.exists():
+    resolve_in_project(root, relpath)
+    if confined.exists(root, relpath):
         raise PathError("name_conflict", f"{relpath!r} already exists")
     tx.write_text(relpath, SCRIPT_STUB.format(name=slug))
     node = Node(id=new_id("n"), type="script", path=relpath, position=cmd.position)
@@ -450,11 +445,12 @@ def read_agent_settings(root: Path, agent: str) -> AgentSettings:
     """`agent.json` as the store reads it everywhere. A file that does not
     parse is named, never replaced by defaults."""
     validate_segment(agent)
-    path = resolve_in_project(root, f"agents/{agent}/agent.json")
-    if not path.is_file():
+    relpath = f"agents/{agent}/agent.json"
+    resolve_in_project(root, relpath)
+    if not confined.is_file(root, relpath):
         raise PathError("not_found", f"No agent named {agent!r}")
     try:
-        return AgentSettings.model_validate_json(path.read_text(encoding="utf-8"))
+        return AgentSettings.model_validate_json(confined.read_text(root, relpath))
     except ValidationError as exc:
         raise _invalid_settings("not_found", agent, exc) from exc
     except UnicodeDecodeError as exc:
@@ -505,7 +501,7 @@ _SETTINGS_FIELDS = frozenset({"model", "budgets", "outputs"})
 def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -> CommandResult:
     validate_segment(cmd.agent)
     relpath = f"agents/{cmd.agent}/agent.json"
-    if not (tx.root / "agents" / cmd.agent).is_dir():
+    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
         raise PathError("not_found", f"No agent named {cmd.agent!r}")
     current = read_agent_settings(tx.root, cmd.agent)
     changes = cmd.model_dump(include=set(cmd.model_fields_set & _SETTINGS_FIELDS))
@@ -521,8 +517,9 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
             )
         if pin.run_id is not None:
             validate_segment(pin.run_id)
-            target = resolve_in_project(tx.root, f"{run_dir(cmd.agent, pin.run_id)}/{pin.name}")
-            if not target.is_file():
+            pinned = f"{run_dir(cmd.agent, pin.run_id)}/{pin.name}"
+            resolve_in_project(tx.root, pinned)
+            if not confined.is_file(tx.root, pinned):
                 raise PathError(
                     "not_found", f"Run {pin.run_id!r} of {cmd.agent!r} holds no {pin.name!r}"
                 )

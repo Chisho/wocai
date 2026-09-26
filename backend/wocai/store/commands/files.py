@@ -7,10 +7,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel
 
+from wocai.store import confined
 from wocai.store.canvas import Canvas, Node, Position, new_id
 from wocai.store.commands.base import (
     CANVAS_HANDLERS,
@@ -66,7 +67,7 @@ class DeleteProject(Command):
 def _create_project(projects_root: Path, cmd: CreateProject) -> CommandResult:
     slug = slugify(cmd.name)
     root = projects_root / slug
-    if root.exists():
+    if os.path.lexists(root):
         raise PathError("name_conflict", f"A project named {slug!r} already exists")
     scaffold_project(root)
     return CommandResult(project_id=slug)
@@ -74,20 +75,23 @@ def _create_project(projects_root: Path, cmd: CreateProject) -> CommandResult:
 
 def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
     old = projects_root / validate_project_id(cmd.project)
-    if not old.is_dir():
+    if not confined.folder_exists(old):
         raise PathError("not_found", f"No project named {cmd.project!r}")
     slug = slugify(cmd.name)
     new = projects_root / slug
-    if new.exists() and new != old:
+    if os.path.lexists(new) and new != old:
         raise PathError("name_conflict", f"A project named {slug!r} already exists")
+    # Names in the projects root the app owns: a rename moves the name and
+    # never follows a link.
     os.replace(old, new)
     return CommandResult(project_id=slug)
 
 
 def _delete_project(projects_root: Path, cmd: DeleteProject) -> CommandResult:
     root = projects_root / validate_project_id(cmd.project)
-    if not root.is_dir():
+    if not confined.folder_exists(root):
         raise PathError("not_found", f"No project named {cmd.project!r}")
+    # shutil's descriptor-based walk never follows a link inside the tree.
     shutil.rmtree(root)
     return CommandResult(project_id=cmd.project)
 
@@ -139,25 +143,24 @@ class RecordAssistantTurn(Command):
     record: TurnRecord
 
 
-def _unique_name(folder: Path, name: str) -> str:
+def _unique_name(root: Path, folder: str, name: str) -> str:
     """files/report.md, then report-1.md, report-2.md … on collision."""
-    candidate = Path(name)
+    candidate = PurePosixPath(name)
     stem, suffix = candidate.stem, candidate.suffix
     attempt, result = 0, name
-    while (folder / result).exists():
+    while confined.exists(root, f"{folder}/{result}"):
         attempt += 1
         result = f"{stem}-{attempt}{suffix}"
     return result
 
 
 def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
-    files_dir = tx.root / "files"
     changed: list[str] = []
     for offset, item in enumerate(cmd.files):
         validate_segment(item.name)
-        name = _unique_name(files_dir, item.name)
+        name = _unique_name(tx.root, "files", item.name)
         relpath = f"files/{name}"
-        if not files_dir.is_dir():
+        if not confined.is_dir(tx.root, "files"):
             # Tx would recreate files/ on the way to the write. A scaffold
             # folder that vanished mid-request is reported, not repaired.
             raise PathError("not_found", f"{relpath!r}: the files/ folder is missing")
@@ -177,24 +180,27 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
 
 def _write_file(tx: Tx, cmd: WriteFile) -> CommandResult:
     assert_writable(tx.root, cmd.path)
-    target = resolve_in_project(tx.root, cmd.path)
+    resolve_in_project(tx.root, cmd.path)
+    what = confined.kind(tx.root, cmd.path)
     # Checked here, not left to the filesystem: the errno differs by platform
     # (EISDIR on Linux, EACCES on Windows), so relying on it makes the API
     # answer this question differently depending on where the server runs.
-    if target.is_dir():
+    if what == "dir":
         raise PathError("name_conflict", f"{cmd.path!r} is a folder, not a file")
     if cmd.base_sha is not None:
         # The stale-save guard (D8a): checked here, under the project lock,
         # so a write racing a disk edit or another save cannot slip between
         # this check and the write below. A vanished file has no sha to match.
-        current_sha = sha256(target.read_bytes()) if target.is_file() else None
+        current_sha = (
+            sha256(confined.read_bytes(tx.root, cmd.path)) if what in ("file", "link") else None
+        )
         if current_sha != cmd.base_sha:
             raise PathError(
                 "write_conflict",
                 f"{cmd.path!r} changed on disk since it was loaded",
                 detail=json.dumps({"path": cmd.path, "current_sha": current_sha}),
             )
-    created = not target.exists()
+    created = what is None
     tx.write_text(cmd.path, cmd.text)
     return CommandResult(
         changed_paths=[cmd.path], canvas_changed=created or shapes_the_canvas(cmd.path)
@@ -203,8 +209,8 @@ def _write_file(tx: Tx, cmd: WriteFile) -> CommandResult:
 
 def _delete_file(tx: Tx, cmd: DeleteFile) -> CommandResult:
     assert_writable(tx.root, cmd.path)
-    target = resolve_in_project(tx.root, cmd.path)
-    if not target.is_file():
+    resolve_in_project(tx.root, cmd.path)
+    if confined.kind(tx.root, cmd.path) not in ("file", "link"):
         raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
     tx.unlink(cmd.path)
     return CommandResult(changed_paths=[cmd.path], canvas_changed=True)
@@ -212,10 +218,11 @@ def _delete_file(tx: Tx, cmd: DeleteFile) -> CommandResult:
 
 def _append_file(tx: Tx, cmd: "AppendFile") -> CommandResult:
     assert_writable(tx.root, cmd.path)
-    target = resolve_in_project(tx.root, cmd.path)
-    if target.is_dir():
+    resolve_in_project(tx.root, cmd.path)
+    what = confined.kind(tx.root, cmd.path)
+    if what == "dir":
         raise PathError("name_conflict", f"{cmd.path!r} is a folder, not a file")
-    created = not target.exists()
+    created = what is None
     # Tx.append_text writes the caller's own "\n" literally: a run.log
     # written in the container and read on a Windows host must be one file,
     # not one whose line endings depend on where the backend ran.
@@ -240,22 +247,21 @@ def _record_assistant_turn(tx: Tx, cmd: "RecordAssistantTurn") -> CommandResult:
     once, when the record reaches a terminal status; the section number is
     the count of distinct turns already told that way, plus one — a running
     line contributes nothing to the count and gets no section of its own."""
-    folder = resolve_in_project(tx.root, ASSISTANT_DIR)
-    jsonl = folder / TRANSCRIPT_JSONL
-    changed = [f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"]
+    jsonl = f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
+    md = f"{ASSISTANT_DIR}/{TRANSCRIPT_MD}"
+    changed = [jsonl]
     if cmd.record.status != "running":
         terminal_ids: set[str] = set()
-        if jsonl.is_file():
-            for line in jsonl.read_bytes().split(b"\n"):
+        if confined.is_file(tx.root, jsonl):
+            for line in confined.read_bytes(tx.root, jsonl).split(b"\n"):
                 parsed = parse_turn_line(line)
                 if parsed is not None and parsed.status != "running":
                     terminal_ids.add(parsed.turn_id)
         number = len(terminal_ids) + 1
-        md = folder / TRANSCRIPT_MD
-        header = "" if md.is_file() else f"# Assistant transcript — {cmd.project}\n\n"
-        tx.append_text(f"{ASSISTANT_DIR}/{TRANSCRIPT_MD}", header + turn_section(cmd.record, number) + "\n")
-        changed.append(f"{ASSISTANT_DIR}/{TRANSCRIPT_MD}")
-    tx.append_text(f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}", cmd.record.model_dump_json() + "\n")
+        header = "" if confined.is_file(tx.root, md) else f"# Assistant transcript — {cmd.project}\n\n"
+        tx.append_text(md, header + turn_section(cmd.record, number) + "\n")
+        changed.append(md)
+    tx.append_text(jsonl, cmd.record.model_dump_json() + "\n")
     return CommandResult(changed_paths=changed, canvas_changed=False)
 
 

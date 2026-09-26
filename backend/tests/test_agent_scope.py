@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from wocai.runtime.scope import AgentScope
-from wocai.store.layout import agent_dir, workflow_dir
+from wocai.store.layout import workflow_relpath
 from wocai.store.paths import PathError
 
 AGENT = "extractor"
@@ -326,10 +326,10 @@ def test_readable_roots_lists_the_folders_then_the_exact_files(scope):
 
 
 def test_the_scope_roots_match_the_store_layout(project, scope):
-    """scope.py spells the agent folder convention as project-relative strings
-    and layout.py spells it as Paths. Pinned so the two cannot drift apart."""
-    assert scope.resolve_read(WORKSPACE) == (agent_dir(project, AGENT) / "workspace").resolve()
-    assert scope.resolve_read(WORKFLOW) == workflow_dir(project, AGENT).resolve()
+    """scope.py and layout.py each spell the agent folder convention as
+    project-relative strings. Pinned so the two cannot drift apart."""
+    assert scope.resolve_read(WORKSPACE) == (project / "agents" / AGENT / "workspace").resolve()
+    assert scope.resolve_read(WORKFLOW) == (project / workflow_relpath(AGENT)).resolve()
 
 
 

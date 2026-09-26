@@ -116,15 +116,13 @@ class ProjectWatcher:
         inputs as an "undo" would be a lie about what happened."""
         if not self._root.is_dir():
             return
-        for entry in sorted(self._root.iterdir()):
-            if not entry.is_dir() or not (entry / "canvas.json").is_file():
-                continue
-            project = entry.name
+        for summary in self._store.list_projects():
+            project = summary.id
             try:
                 mirror = self._store.mirror(project)
                 # No mirror yet, or one that did not parse: the last-known
                 # state is unknown, so nothing here can honestly be undone.
-                first_scan = mirror.unreadable or (not mirror.state and not mirror.path.is_file())
+                first_scan = mirror.unreadable or (not mirror.state and not mirror.exists())
                 changed = mirror.scan()
                 if changed:
                     await self._reconcile(project, changed, _STARTUP, first_scan=first_scan)

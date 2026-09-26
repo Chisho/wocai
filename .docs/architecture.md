@@ -205,6 +205,8 @@ never modified).
 │   │   └── store/
 │   │       ├── __init__.py
 │   │       ├── paths.py       # path resolution + confinement, store-owned names — the security gate
+│   │       ├── confined.py    # every store read and write of a project path: descriptor-relative, O_NOFOLLOW
+│   │       │                  #   at each component, a link anywhere refused (security C1)
 │   │       ├── canvas.py      # canvas.json v2 models (input|agent|stage|script nodes, data_in|chain|attach
 │   │       │                  #   edges; Node.path validated at read), atomic read/write, edge legality
 │   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position
@@ -757,7 +759,7 @@ stage-script files (**paths, not inlined content**), the agent's declared
 6, so the agent is told what it must produce, not left to infer it from the
 template alone), a working agreement, and the tool descriptions. The
 `Manifest`'s run files come from `ProjectStore.walk_dir`: breadth first, at
-most 50 (`RUN_FILES_CAP`), a folder reached through a symlink named but
+most 50 (`RUN_FILES_CAP`), a symlink named (without the folder mark) but
 never entered, and the section says so when the list was cut. The working
 agreement tells every stage to call `finish_stage` as soon as the rules'
 "Done when" is met. A resumed stage (attempt 2 and later) gets a
@@ -1245,7 +1247,19 @@ These are the load-bearing rules. Full statements live in
 - **API ↔ filesystem** — `store/paths.py` is the enforcement point for all
   user- and LLM-supplied paths; `runtime/scope.py` adds the per-agent gate on
   top of it, reusing the same resolver so there is one confinement
-  implementation in the codebase, not two.
+  implementation in the codebase, not two. The check is by name; the disk
+  access after it is not. Scripts in the worker change the project folders
+  while the store works on them, so a script can put a symlink on a path
+  after the check (security C1, Phase 8B final review). Every store read and
+  write of a project path therefore goes through `store/confined.py`: it
+  opens the project folder as a descriptor and each component relative to
+  the one before it with `O_NOFOLLOW`, requires a regular file for a read
+  (`fstat`), writes a temp file in the verified parent and renames it onto
+  the name relative to the same descriptor, and deletes, renames and makes
+  folders the same way. A symlink at any component is refused with
+  `path_outside_project` — also a link that stays inside the project. The
+  mirror's refresh and the history blob capture read through it too, and
+  history/ itself (blobs, log, mirror) is reached the same way.
 - **API ↔ browser, serving raw bytes (Phase 6, TASK-056).** `GET
   /projects/{p}/raw` is the one route that hands the browser a file's raw
   bytes rather than JSON. It reads through `ProjectStore.read_bytes` like
