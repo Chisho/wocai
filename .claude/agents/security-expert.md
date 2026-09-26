@@ -10,7 +10,18 @@ You are a senior security engineer specializing in local-first application secur
 
 ## Threat model for this project (read before judging severity)
 
-Wocai v1 **trusts its single local user**. It binds to localhost, ships in one container, and runs the user's own scripts as the container's non-root user. Per SPEC.md §1 and §11 the explicit v1 limitation is: *scripts are not isolated from the container* — per-script sandboxing is deferred hardening (§16). Do not report that known limitation as a new finding; do report anything that widens it.
+Wocai v1 **trusts its single local user**. It binds to localhost and runs as three containers (SPEC.md §10, §11):
+
+- `wocai` — the app: the API, the UI, the tool loop and `/data/config` (the keys). It never runs a script.
+- `wocai-worker` — runs every script as its non-root user, cwd locked to the run folder, with timeout, memory and output caps. It holds the projects volume and no `/data/config` (its own copy of that folder is empty), so no script can read a key. The app reaches it over a Unix socket.
+- `wocai-egress` — squid, the worker's only network exit. It refuses the host, the app and private, loopback, link-local and CGNAT addresses.
+
+The known limits of v1, per SPEC.md §11 (do not report them as new findings; do report anything that widens them):
+
+1. A script can read and write **every project in the volume**, not only its own run folder.
+2. A script can reach **public internet addresses** through the proxy.
+3. A script is **not further isolated inside the worker** — per-script sandboxing is deferred hardening (§16).
+4. The API has **no authentication** until TASK-072: a process on the **host** can call it (for example, to change a model's `base_url`). The Host and Origin guards stop a web page, not a local process.
 
 The adversaries that matter in v1:
 
