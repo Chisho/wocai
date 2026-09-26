@@ -78,7 +78,7 @@ Every mutation — UI drag-and-drop, inspector save, Assistant tool call, watche
 
 ## The project store is the only component that touches disk
 
-It is the migration seam for the future database backend. Its interface is defined by what the rest of the app asks of it, not by folder layout. Any `open()`, `pathlib` write, or `os` filesystem call outside the project store and the script executor is a bug. One more sanctioned reader: `wocai.api.static` serves the built frontend from the image's own files (`/app/static`) in production — a read of the image, not of project or config state (CR-005 delta 1).
+It is the migration seam for the future database backend. Its interface is defined by what the rest of the app asks of it, not by folder layout. Any `open()`, `pathlib` write, or `os` filesystem call outside the project store and the script worker (`wocai.worker`, which also binds its socket) is a bug. One more sanctioned reader: `wocai.api.static` serves the built frontend from the image's own files (`/app/static`) in production — a read of the image, not of project or config state (CR-005 delta 1).
 
 ## Path confinement is non-negotiable
 

@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -75,6 +75,17 @@ opens the item inside the container through Dev Containers, with no host
 projects path setting (§4, §10, §14); a remote Docker host is future work
 (§16); and Phase 8 on the roadmap (§15). The designs are
 `.docs/plans/phase-8a…8d-*-design.md`; the deltas are CR-009 in
+`.docs/todo.md`.
+
+Amended 2026-09-26, with the user's approval, for Phase 8B: scripts now run
+in a separate worker container (`wocai-worker`), reached over a Unix socket,
+not in the app container; an egress proxy is the worker's only network
+exit and refuses the host, the app and private addresses; "Open in VS Code"
+attaches to the worker, which holds the projects and no keys; a worker
+failure ends a run as an infrastructure failure; every tool result and
+every run-log line is redacted, so a key a script prints or a file holds
+never reaches the model or the log (§4, §5, §6, §9, §10, §11, §12, §16).
+The reasoning for each point is recorded as CR-009, items B1–B8, in
 `.docs/todo.md`.
 
 ---
@@ -309,10 +320,11 @@ a stage declares appear on its stage row,
 Assistant edits animate in as they happen, watcher-detected disk edits
 refresh the affected node.
 
-**Open in VS Code:** the buttons open the item inside the running
-container, through VS Code's Dev Containers extension. The backend names
-the container (`WOCAI_CONTAINER_NAME`, returned by `GET /api/runtime` with
-the projects root); there is no setting. The link is
+**Open in VS Code:** the buttons open the item inside the worker container
+(`wocai-worker`), which has the projects and no keys, through VS Code's Dev
+Containers extension. The backend names the container
+(`WOCAI_CONTAINER_NAME`, returned by `GET /api/runtime` with the projects
+root); there is no setting. The link is
 `vscode://vscode-remote/attached-container+<hex of the container name>`
 followed by the container path, each segment percent-encoded, plus `:1` for
 a file (VS Code opens a path that ends with `:<line>` as a file, any other
@@ -383,6 +395,9 @@ is not run again. Tools, deliberately small:
 | `finish_stage` | declare the stage done: named output files + a short report (becomes the run-report section) |
 | `fail_stage` | give up explicitly: what was tried, what is needed (becomes the red node's error text) |
 
+Every tool result, and every `run.log` line, is redacted before it reaches
+the model or a human: a configured key becomes `[redacted]` (§11).
+
 ### Self-recovery: free reign in the workspace
 
 A script crash is **not** a run failure — it is a tool result. The
@@ -403,7 +418,9 @@ the stage is the Assistant's or the user's call (§6).
   needs);
 - hard limits hit: per-stage token budget or max loop iterations
   exhausted (runaway protection, only when that limit is set);
-- infrastructure breaks: model unreachable, auth failure.
+- infrastructure breaks: model unreachable, auth failure, or the script
+  worker giving no usable answer (`ended_by = "infrastructure"`; the reason
+  names the socket).
 
 A run can also end without failing: the backend stopped while it was in
 progress. Such a run is reported as **interrupted** rather than left claiming
@@ -439,6 +456,9 @@ tool-loop engine** as agents, with a builder's toolset:
 | Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input, agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
 | Authoring | read/write any project file — souls, rules, scripts, inputs, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`, and `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager). Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
 | Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, read run reports, logs, and outputs |
+
+The Assistant's tool results are redacted the same way as an agent's (§5):
+a configured key in one becomes `[redacted]`.
 
 **It acts directly.** Objects appear and wiring changes live as it works.
 Every mutation flows through the exact same API the UI's drag-and-drop
@@ -581,12 +601,13 @@ later without touching the runtime.
 
 ## 9. Architecture and tech stack
 
-One backend process, clear internal boundaries. Chosen stack
-(Approach A of the brainstorm): **Python backend + React canvas
-frontend, one container.** Rationale: the heavy lifting — agent runtime,
-script execution, document/image handling — lives where Python is
-strongest (and the scripts agents write are Python, same interpreter
-ecosystem); React Flow solves the hardest UI problem off the shelf.
+One app process, one script worker, one egress proxy — three containers
+with clear boundaries. Chosen stack (Approach A of the brainstorm):
+**Python backend + React canvas frontend, three containers.** Rationale:
+the heavy lifting — agent runtime, script execution, document/image
+handling — lives where Python is strongest (and the scripts agents write
+are Python, same interpreter ecosystem); React Flow solves the hardest UI
+problem off the shelf.
 
 | Component | Responsibility | Tech |
 |---|---|---|
@@ -595,7 +616,8 @@ ecosystem); React Flow solves the hardest UI problem off the shelf.
 | **Project store** | the file-first layer: project folders, `canvas.json`, path-safety validation, file watcher, history log. *The only component that touches disk.* Serving the built frontend from the image is a read of the image's own files, not of project or config state, and is not covered by this rule. The seam for the future database swap. | Python, watchfiles |
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant (different toolsets, same engine). | Python (async) |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx |
-| **Script executor** | subprocess runner: cwd-locked, timeout, memory cap, output capture | Python subprocess |
+| **Script worker** | a separate container (`wocai-worker`) reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; no API keys | Python (`wocai.worker`), uvicorn |
+| **Egress proxy** | the worker's only network exit; refuses the host, the app and private addresses | squid |
 
 **Ships in the image for agent scripts:** Python 3.12+, pandas, openpyxl,
 Pillow, pypdf (curated list, extendable by rebuilding the image).
@@ -608,7 +630,8 @@ Nothing else about multi-user is built in v1.
 **Data flow in one line:** UI or Assistant → REST mutation → project
 store writes files + history entry → WebSocket event → canvas updates.
 Runs: run request → agent runtime loop → model manager (LLM) + script
-executor + project store (files) → WebSocket progress → canvas.
+worker (over its socket) + project store (files) → WebSocket progress →
+canvas.
 
 ---
 
@@ -616,15 +639,36 @@ executor + project store (files) → WebSocket progress → canvas.
 
 ### Production (using Wocai)
 
-- **One image**, multi-stage Dockerfile: stage 1 builds the frontend;
-  the final image is Python + curated libs + built static frontend, a
-  single FastAPI process serving both API and UI.
-- **Run:** `docker compose up`. The container is named `wocai`
-  (`WOCAI_CONTAINER_NAME` must be equal). Mounts:
-  - `wocai-projects:/data/projects` — a named volume with all project
-    folders; it delivers native file events, so the watcher does not poll
-  - `./config:/data/config` — a bind mount for app config incl. model keys
-  - `wocai-home:/home/wocai` — keeps the VS Code server between containers
+- **Two images** (Wocai's own, multi-stage — stage 1 builds the frontend,
+  the final stage is Python + curated libs + the built static frontend —
+  and a pinned squid image for the proxy), **three containers**:
+  - `wocai` — the app: the API, the built UI, the tool loop, the keys
+    (`/data/config`)
+  - `wocai-worker` — runs agent scripts; has no keys; "Open in VS Code"
+    attaches here
+  - `wocai-egress` — the worker's only network exit; refuses the host, the
+    app and private addresses
+- **Run:** `docker compose up`. The worker's container is named
+  `wocai-worker` (`WOCAI_CONTAINER_NAME` must be equal — it is the name
+  "Open in VS Code" attaches to). Networks:
+
+  | Network | Members | Kind |
+  |---|---|---|
+  | `app-net` | `wocai` | normal (reaches the model provider; publishes port 8700) |
+  | `worker-net` | `wocai-worker`, `wocai-egress` | internal — no route out, no host gateway |
+  | `egress-net` | `wocai-egress` | normal (reaches the internet) |
+
+  Volumes:
+
+  | Volume | on `wocai` | on `wocai-worker` | on `wocai-egress` |
+  |---|---|---|---|
+  | `wocai-projects` → `/data/projects` | rw | rw | — |
+  | `./config` → `/data/config` | rw | absent | — |
+  | `wocai-socket` → `/run/wocai` | read-only | rw | — |
+  | `wocai-home` → `/home/wocai` | absent | rw (the VS Code server) | — |
+
+  `wocai-projects` is a named volume and delivers native file events, so
+  the watcher does not poll.
 - Browser to `http://localhost:8700`.
 - The backend's Python dependencies are pinned in a lockfile the image
   installs from; it is refreshed on purpose, not on every build.
@@ -664,17 +708,21 @@ remote-host work (§16).
   no `..` traversal.
 - **Script rails:** per-script timeout, memory cap, output-size cap; cwd
   locked to the run folder. The limits are read from app settings at the
-  start of every stage; editing them needs no restart. Scripts run
-  in-container as the app's (non-root) user. *Known v1 limitation:* scripts are not further
-  isolated from the container — full per-script sandbox isolation is
-  deferred hardening (§16). Wocai v1 trusts its single user.
+  start of every stage; editing them needs no restart. Scripts run in the
+  worker container as its non-root user. The worker has no `/data/config`,
+  so no script can read a key; its only network exit is the egress proxy,
+  which refuses the host, the app and private, loopback, link-local and
+  CGNAT addresses. Known limits: a script can read every project in the
+  volume and reach public internet addresses; it is not further isolated
+  inside the worker (§16).
 - **Budget rails:** per-stage token budget and max loop iterations, with
   app defaults and per-agent overrides; both are optional and off by
   default (no limit), a visible spend counter and a hard stop when set. The spend counter shows a stage's spend against its budget while
   it runs; a hard stop names the rail (budget or iterations) and both
   numbers.
 - **Secrets:** keys only in `config/`, masked in UI, never in projects,
-  never sent to the frontend.
+  never sent to the frontend. Every tool result and every run-log line is
+  redacted: a configured key becomes `[redacted]`.
 - **Network:** the app binds to localhost by default; container exposes
   one port. The backend refuses a request whose `Host` is not loopback or
   in `WOCAI_ALLOWED_HOSTS` (a comma list, added to loopback), and refuses a
@@ -689,8 +737,9 @@ remote-host work (§16).
 - **Runs fail loudly and locally** — but only after the agent's own
   recovery fails (§5): the run halts at its stage, the node turns red
   with the cause (the agent's `fail_stage` message, a budget breach, or
-  an infrastructure error), all files produced so far are kept, and
-  re-run resumes from the failed stage.
+  an infrastructure error — `ended_by = "infrastructure"` when the script
+  worker gave no usable answer, its reason naming the socket), all files
+  produced so far are kept, and re-run resumes from the failed stage.
 - **Model calls:** bounded retries with backoff for transient errors
   (429/5xx); auth failures surface immediately with a pointer to model
   settings.
@@ -808,11 +857,13 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
   becomes the portability path.
 - **Team mode:** activate the auth seam, sessions, concurrent canvas
   editing.
-- **Sandbox hardening:** per-script isolated execution (subcontainers or
-  microVMs), resource quotas per project.
+- **Sandbox hardening** (the worker container is the first step):
+  per-script isolated execution (subcontainers or microVMs), resource
+  quotas per project.
 - **More adapters:** native Anthropic, others as needed.
 - **Remote Docker host** (a NAS such as TrueNAS): a host-folder volume
   option for projects, the Docker host in the "Open in VS Code" link (Dev
-  Containers over SSH — probe first), authentication and HTTPS.
+  Containers over SSH — probe first), authentication and HTTPS —
+  authentication also closes the API to anything but the user's browser.
 - **Richer canvas objects** (notes, groups/frames), branching history,
   scheduled runs — only if real use demands them.

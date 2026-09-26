@@ -26,8 +26,12 @@ Your projects are **inside Docker**, in the volume `wocai-projects`. They
 are not in a folder on your disk. To see them:
 
 - Press **Open in VS Code** on a project, an agent, a stage, a file or a
-  run. VS Code opens that item inside the container `wocai`.
+  run. VS Code opens that item inside the container `wocai-worker`.
 - In Docker Desktop, open **Volumes → wocai-projects**.
+
+Wocai runs as three containers: `wocai` (the app, and the only one with
+your keys), `wocai-worker` (runs scripts; VS Code attaches here) and
+`wocai-egress` (the scripts' only way to the internet).
 
 **Do not run `docker compose down -v`, and do not delete the volume
 `wocai-projects`:** that removes all your projects. Make a backup first
@@ -45,7 +49,7 @@ takes about one minute. The server stays in the volume `wocai-home`.
 ### When the button does nothing
 
 - Make sure that VS Code and the Dev Containers extension are installed.
-- Make sure that the container runs: `docker ps` shows `wocai`.
+- Make sure that the container runs: `docker ps` shows `wocai-worker`.
 - If you changed the container name in `docker-compose.yml`, change
   `WOCAI_CONTAINER_NAME` to the same name.
 - A disabled button with the hint "needs the app to run in Docker" means
@@ -53,6 +57,31 @@ takes about one minute. The server stays in the volume `wocai-home`.
 - Known limit: a folder or a file whose name ends with a colon and a
   number (for example `data:2` or `log:3`) does not open correctly: VS
   Code reads the number as a line. Rename it.
+
+## Upgrading to three containers (one time)
+
+Wocai now runs as three containers instead of one. The compose file also
+now sets a fixed project name, so `docker compose down` cannot find the old
+container. Run these commands once, in order:
+
+```
+docker rm -f wocai
+docker volume rm wocai-home
+docker compose up -d --build
+```
+
+- `docker rm -f wocai` removes the old app container. Your projects stay
+  safe in the `wocai-projects` volume.
+- `docker volume rm wocai-home` deletes the old VS Code server data. VS
+  Code installs it again, in the worker, on your next attach.
+- `docker compose up -d --build` builds the new images and starts all
+  three containers.
+
+## Scripts and the network
+
+A script an agent runs can reach public internet addresses, through a
+proxy. It cannot reach your computer, your local network, or the app
+itself.
 
 ## Back up and move projects
 

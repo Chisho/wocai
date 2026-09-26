@@ -7,7 +7,7 @@
  * file → opening it shows the produced content in a floating file window
  * (D8). Runs against backend/tests/e2e_backend.py (a temporary root; the
  * scripted mock plays the agent). It never spends a token: the only model
- * entry in this world is `e2e-fake`, whose key is `e2e-not-a-key` and whose
+ * entry in this world is `e2e-fake`, whose key is `e2e-not-a-real-key` and whose
  * base URL is the mock on localhost; the test asserts the run was made with
  * that entry. That the adapter sends the configured key to the configured
  * URL, and nothing else, is what backend/tests/test_model_adapter.py proves.

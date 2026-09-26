@@ -108,14 +108,27 @@ never modified).
 ├── Dockerfile               # four stages: frontend-build (node), base, dev (bind-mounted source, --reload),
 │                            #   runtime (non-editable install of wocai + the script libs, the built UI at /app/static,
 │                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3); dev and runtime both install
-│                            #   backend/requirements.lock with --require-hashes, then run pip check
-├── docker-compose.yml       # PRODUCTION: the runtime image, container `wocai`, 127.0.0.1:8700, the wocai-projects
-│                            #   and wocai-home volumes + ./config mounted, init, no-new-privileges, cap_drop ALL
-├── docker-compose.dev.yml   # backend service `wocai-dev`: bind-mounted source, uvicorn --reload, port 8700,
-│                            #   WOCAI_WATCH_FORCE_POLLING=1 (the Windows bind mount delivers no inotify events)
+│                            #   backend/requirements.lock with --require-hashes, then run pip check, and both
+│                            #   create /run/wocai for the worker's socket (Phase 8B)
+├── docker-compose.yml       # PRODUCTION (project name `wocai`): three containers from two images — `wocai` (the
+│                            #   app: API, UI, the tool loop, the keys), `wocai-worker` (runs scripts, no keys,
+│                            #   "Open in VS Code" attaches here), `wocai-egress` (squid, the worker's only network
+│                            #   exit); app-net / worker-net (internal) / egress-net; the wocai-projects,
+│                            #   wocai-socket and wocai-home volumes + ./config mounted; init, no-new-privileges,
+│                            #   cap_drop ALL on every container (Phase 8B)
+├── docker-compose.dev.yml   # DEV (project name `wocai-dev`): backend (`wocai-dev`), worker-dev
+│                            #   (`wocai-dev-worker`, VS Code attaches here), egress-dev (`wocai-dev-egress`);
+│                            #   bind-mounted source, uvicorn --reload, port 8700, WOCAI_WATCH_FORCE_POLLING=1
+│                            #   (the Windows bind mount delivers no inotify events)
+├── docker/
+│   └── egress/
+│       └── squid.conf         # the proxy's ACL (Phase 8B): refuses the host, the app and private, loopback,
+│                              #   link-local and CGNAT addresses; allows CONNECT:443 and plain HTTP:80 to the rest
 ├── .dockerignore
-├── config/                  # bind-mounted /data/config — models.json, app.json, key files
-├── projects/                # dev only: bind-mounted /data/projects (production uses the wocai-projects volume)
+├── config/                  # bind-mounted /data/config — models.json, app.json, key files; mounted on the app
+│                            #   only — the worker has no `/data/config` (Phase 8B)
+├── projects/                # dev only: bind-mounted /data/projects, shared by the backend and worker-dev
+│                            #   (production uses the wocai-projects volume)
 ├── backend/
 │   ├── pyproject.toml       # + httpx, watchfiles; the `scripts` extra = pandas, openpyxl, Pillow, pypdf
 │   ├── requirements.lock    # pip-compile --generate-hashes: runtime deps, the `scripts` extra and setuptools
@@ -155,8 +168,11 @@ never modified).
 │   │   │   ├── openai_compat.py  # the single v1 adapter, with bounded retry/backoff
 │   │   │   └── manager.py     # label -> adapter, one shared httpx client, test-connection
 │   │   ├── runtime/
-│   │   │   ├── executor.py    # subprocess rails per call (ScriptLimits): cwd lock, timeout, memory cap, output cap,
-│   │   │   │                  #   env scrub, unconditional group kill (an orphaned helper is killed and reported)
+│   │   │   ├── worker_client.py  # WorkerClient: the run(*, script, cwd, args, limits) -> ScriptResult interface,
+│   │   │   │                  #   now an HTTP call to the worker over a Unix socket (WOCAI_WORKER_SOCKET), its
+│   │   │   │                  #   own deadline, a size-capped strict parse; WorkerUnavailable / WorkerRefused
+│   │   │   │                  #   both end the run as infrastructure (Phase 8B; the old in-process subprocess
+│   │   │   │                  #   runner is gone from this package — see `wocai/worker/` below)
 │   │   │   ├── scope.py       # AgentScope: resolve_read / resolve_write / resolve_script
 │   │   │   ├── tools.py       # the six tools + AgentToolset; the Toolset Protocol; read_window (read_file's
 │   │   │   │                  #   20 000-character window, offset/limit, 50 MB refusal — shared with the Assistant)
@@ -169,6 +185,16 @@ never modified).
 │   │   │   └── runs.py        # RunManager: run folders, stage sequencing, the observer as the one spend accumulator,
 │   │   │                      #   rails resolved per stage and recorded, ended_by, resume (the route is the identity),
 │   │   │                      #   stop() at shutdown (backend_stopping while it runs)
+│   │   ├── worker/             # the script worker (Phase 8B) — ships in its own container, imports only
+│   │   │   │                   #   wocai.worker.* and pydantic (a subprocess test asserts no wocai.store,
+│   │   │   │                   #   wocai.models or wocai.settings module loads)
+│   │   │   ├── schema.py        # RunRequest, ScriptResult, ScriptLimits — pydantic only
+│   │   │   ├── runner.py        # the spawn/capture/kill code: cwd lock, timeout, memory cap, output cap, env
+│   │   │   │                   #   scrub, unconditional process-group kill; Linux only
+│   │   │   ├── app.py           # a minimal ASGI app, not FastAPI: GET /health, POST /run; cancel-on-disconnect
+│   │   │   │                   #   kills the script's process group; shutdown waits for a running script to die
+│   │   │   ├── __main__.py      # binds /run/wocai/worker.sock, mode 0600, serves with uvicorn.Server
+│   │   │   └── health.py        # the healthcheck probe: a stdlib GET /health over the socket
 │   │   ├── assistant/
 │   │   │   ├── tools.py       # AssistantToolset: 16 tools (canvas, authoring, remember/forget, runs), no run_script
 │   │   │   ├── prompt.py      # build_turn_context: identity, object model, house style, the two memories, snapshot
@@ -221,7 +247,7 @@ never modified).
 │       ├── test_file_and_graph_commands.py, test_read_model.py
 │       ├── test_reconcile.py, test_api.py
 │       ├── test_config_store.py, test_config_api.py
-│       ├── test_model_adapter.py, test_script_executor.py
+│       ├── test_model_adapter.py
 │       ├── test_agent_scope.py, test_agent_tools.py, test_agent_loop.py
 │       ├── test_stage_context.py, test_run_report.py, test_wiring.py
 │       ├── test_run_store.py, test_run_manager.py, test_run_api.py, test_live_run_guards.py
@@ -240,8 +266,16 @@ never modified).
 │       ├── test_pin_output.py, test_assistant_memory.py    # test_pin_output now covers the template pin field
 │       ├── test_mock_openai.py, test_e2e_backend.py
 │       ├── test_openapi_dump.py                   # backend/openapi.json matches a fresh api/schema.py dump (TASK-051 A3)
-│       ├── conftest.py                            # WOCAI_ALLOWED_HOSTS for the test clients' Host header
+│       ├── test_worker_runner.py, test_worker_app.py, test_worker_client.py   # Phase 8B: the moved subprocess
+│       │                                          #   rails, the ASGI app (import rule, disconnect, shutdown),
+│       │                                          #   WorkerClient against a real worker subprocess
+│       ├── test_redaction.py, test_runtime_api.py # Phase 8B: the key-redaction function, GET /runtime
+│       ├── worker_harness.py                      # starts `python -m wocai.worker` on a temporary socket for
+│       │                                          #   every test that needs a real worker (conftest's `script_worker`)
+│       ├── conftest.py                            # WOCAI_ALLOWED_HOSTS for the test clients' Host header; the
+│       │                                          #   session-wide `script_worker` fixture (Phase 8B)
 │       └── e2e_backend.py                         # the browser test's backend: a temp root + MockOpenAI(policy=)
+│                                                  #   + its own worker subprocess (Phase 8B)
 └── frontend/
     ├── package.json     # + dockview-react, react-rnd, react-markdown, remark-gfm; dev: @testing-library/react,
     │                    #   openapi-typescript (with a `typescript` override so npm ci resolves one copy)
@@ -482,9 +516,15 @@ are written once per distinct content and unlinked only by the pruner's
 `BlobStore.collect`. The watcher never writes; the mirror is saved by `apply`
 after the write it describes.
 
-Mounted volumes: production `wocai-projects → /data/projects` (a named
-volume), `./config → /data/config`, `wocai-home → /home/wocai`;
-development `./projects → /data/projects` and `./config → /data/config`.
+Mounted volumes (Phase 8B): on `wocai`, `wocai-projects → /data/projects`
+(a named volume), `./config → /data/config`, `wocai-socket → /run/wocai`
+(read-only — connecting to a socket works on a read-only mount); on
+`wocai-worker`, the same `wocai-projects` volume (read-write), `wocai-socket
+→ /run/wocai` (read-write — it binds the socket there) and `wocai-home →
+/home/wocai` (the VS Code server); the worker gets **no** `/data/config`
+mount, so it never sees a key. Development: `./backend`, `./projects →
+/data/projects` and `./config → /data/config` on the app, `./backend` and
+`./projects` on `worker-dev`, each with its own socket volume.
 `config/` holds `models.json`, `app.json`, `assistant-memory.md` (the
 Assistant's app-wide memory) and any key file a model entry names.
 **Config holds API keys; projects never do** — a project folder is portable,
@@ -570,7 +610,8 @@ of the agent settings, with an "Open agent.json" button.
 
 ### Component map (SPEC.md §9)
 
-One backend process, clear internal boundaries.
+One app process, one script worker, one egress proxy — three containers
+with clear boundaries (Phase 8B).
 
 | Component | Responsibility | Tech | State |
 |---|---|---|---|
@@ -580,7 +621,8 @@ One backend process, clear internal boundaries.
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant, different toolsets. | Python (async) | built |
 | **Assistant** | a builder's toolset on the same loop engine: canvas/authoring/run tools, turn service, changelog | Python (async) | built |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx | built |
-| **Script executor** | subprocess runner: cwd-locked, timeout, memory cap, output capture | Python subprocess | built |
+| **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; no `/data/config`, so no key | Python (`wocai.worker`), uvicorn | built |
+| **Egress proxy** | the worker's only network exit; refuses the host, the app and private, loopback, link-local and CGNAT addresses | squid | built |
 
 Shipped in both images for agent scripts: Python 3.12, pandas, openpyxl,
 Pillow, pypdf (the `scripts` extra in `backend/pyproject.toml`, pinned and
@@ -1129,11 +1171,13 @@ These are the load-bearing rules. Full statements live in
    so the history entry is a by-product of the write rather than a second
    thing to remember.
 3. **The project store is the only component that touches disk** — the seam for
-   the future database backend. Two sanctioned exceptions, both narrow:
-   `runtime/executor.py` spawns a child process whose cwd is a run folder the
-   store already created (the module itself opens no file, creates no directory
-   and renames nothing), and `store/config.py` owns `/data/config`, which is
-   outside every project. One more sanctioned reader since Phase 5:
+   the future database backend. Two sanctioned exceptions, both narrow: the
+   script worker (`wocai.worker`, a separate container reached over a Unix
+   socket, Phase 8B) spawns a child process whose cwd is a run folder the
+   store already created, and binds its own socket — it opens no project file
+   of its own and never sees `/data/config`; and `store/config.py` owns
+   `/data/config`, which is outside every project. One more sanctioned reader
+   since Phase 5:
    `api/static.py` serves the built frontend from the image's own files
    (`/app/static`) — a read of the image, not of project or config state
    (CR-005 delta 1).
@@ -1215,14 +1259,17 @@ These are the load-bearing rules. Full statements live in
   Security-reviewed as part of TASK-056.
 - **Runtime ↔ model provider** — outbound HTTPS from the backend only; keys
   never cross into the frontend.
-- **Runtime ↔ agent scripts** — the script executor: cwd locked to the run
-  folder, per-script timeout, memory cap (POSIX `resource`), output-size cap,
-  scrubbed environment, process-group signalling, non-root. *Known v1
-  limitation:* scripts are not isolated from the container (SPEC.md §11) — a
-  script the agent writes runs as the same `wocai` user as the app, with the
-  same filesystem view including `/data/config`. The executor's own docstring
-  says so, because a rail advertised as confinement that is not one is worse
-  than no rail at all. Per-script sandboxing is deferred hardening (§16).
+- **Runtime ↔ agent scripts (Phase 8B)** — the app never runs a script
+  itself; `WorkerClient` sends it to the script worker over a Unix socket.
+  The worker: cwd locked to the run folder, per-script timeout, memory cap
+  (POSIX `resource`), output-size cap, scrubbed environment (plus the four
+  proxy variables), process-group signalling, its own non-root user, no
+  `/data/config` mount, and no network route except the egress proxy (which
+  refuses the host, the app and private, loopback, link-local and CGNAT
+  addresses — SPEC.md §11). *Known v1 limitations:* a script can read every
+  project in the volume, not only its own, and can reach public internet
+  addresses through the proxy; per-script sandboxing is deferred hardening
+  (§16).
 
 ## Build phases (SPEC.md §15)
 
@@ -1320,7 +1367,7 @@ code is written.
 
 - **Unit** — project store (path safety, `canvas.json` integrity, reconcile,
   the run read model), the config store and key handling, the model adapter
-  against `tests/mock_openai.py`, the script executor per rail (timeout, memory
+  against `tests/mock_openai.py`, the script worker per rail (timeout, memory
   cap, output cap, cwd lock), the scope gate per refusal, the loop's budget and
   iteration rails, wiring, stage context, and report text. Phase 4: the log,
   blobs and `Tx` (`test_history_log.py`, `test_tx.py`), undo/redo and
@@ -1330,7 +1377,7 @@ code is written.
   pruning, and the history API and its frames. Phase 5: the static mount
   and the guards (`test_static.py`, `test_ws_shutdown.py`,
   `test_origin_guard.py`), the live spend and the rails
-  (`test_run_manager.py`, `test_script_executor.py`), pinning
+  (`test_run_manager.py`), pinning
   (`test_pin_output.py`), the hostile log and partial entries
   (`test_history_hostile.py`, `test_partial_entries.py`), memory
   (`test_assistant_memory.py`). Phase 6: `canvas.json` v2 and the output
@@ -1352,20 +1399,28 @@ code is written.
   resume context (`test_stage_context.py`), the per-attempt report line
   (`test_run_report.py`), `RunManager.stop` and `backend_stopping`
   (`test_run_manager.py`), and the stub's "Done when"
-  (`test_scaffold.py`).
+  (`test_scaffold.py`). Phase 8B: the worker's own rails and import rule
+  (`test_worker_runner.py`), the ASGI app's disconnect and shutdown
+  (`test_worker_app.py`), `WorkerClient` against a real worker subprocess
+  and its `WorkerUnavailable`/`WorkerRefused` errors (`test_worker_client.py`),
+  key redaction in tool results and `run.log` (`test_redaction.py`), and
+  `GET /runtime` naming the worker (`test_runtime_api.py`).
 - **Integration** — `tests/test_phase2_integration.py`: two tests that build a
   project through the real API and drive a multi-stage workflow — including a
   deliberately crashing script, to prove self-recovery — with
   `tests/fake_llm.py` supplying scripted tool calls.
   `tests/test_phase3_integration.py`: the two SPEC §15 Assistant exit flows,
   through the real HTTP API, store, run manager, loop, both toolsets, the
-  scope gate and the script executor, with **two** scripted models (one plays
-  the Assistant, one plays the agent) via `tests/fake_llm.py`'s
+  scope gate and the script worker (over its socket, through `WorkerClient`),
+  with **two** scripted models (one plays the Assistant, one plays the
+  agent) via `tests/fake_llm.py`'s
   `from_last_result` (reads an id the store minted back out of a tool result,
   the way the model would). `tests/test_phase4_integration.py`: the two
   SPEC §15 history flows on the same world (`tests/phase_harness.py`,
   `make_world(watch=True)` starts the watcher as the lifespan does). No
-  automated test spends a token.
+  automated test spends a token; every integration test runs against a real
+  worker subprocess (`tests/worker_harness.py`, the session-wide
+  `script_worker` fixture, Phase 8B) — no in-process shortcut.
 - **Live smoke** — manual and explicitly invoked only. The Phase 2 live half
   ran on 2026-09-14 against z.ai / `glm-5.3-flash` on the coding endpoint.
   The host bind mount (what the container's watcher tests cannot reach) is
@@ -1382,41 +1437,61 @@ code is written.
   page and confirms the reply is still there — against
   `backend/tests/e2e_backend.py`, a second backend in the dev container on a
   temporary root with `MockOpenAI(policy=)` playing the agent. The only key
-  string is `e2e-not-a-key`; `npm test` never runs it (CR-005 delta 10).
+  string is `e2e-not-a-real-key`; `npm test` never runs it (CR-005 delta 10).
   `frontend/src/api/generated.test.ts` and `backend/tests/test_openapi_dump.py`
   fail independently the moment `src/api/generated.ts` or `backend/openapi.json`
   drifts from the live schema (A3, TASK-051).
 
 ## Deployment (SPEC.md §10)
 
-Production (built, Phase 5): `docker compose up` builds the `runtime` stage
-of the four-stage `Dockerfile` — `frontend-build` (`node:22-alpine`, `npm
-ci && npm run build`), `base` (`python:3.12-slim`, the `wocai` user), the
-`dev` target, and `runtime` (the dependencies from
-`backend/requirements.lock` with `--require-hashes`, then a non-editable
-`pip install --no-deps --no-build-isolation .` of `backend/wocai/` and
-`pyproject.toml` only — never `backend/tests/` — and `pip check`, the built
-UI at `/app/static`, `WOCAI_STATIC_ROOT`,
-uid 1000, `/app` root-owned, a Python healthcheck, `uvicorn` with
-`--timeout-graceful-shutdown 3` and no `--reload`). One process serves the
-API and the UI: `api/static.py` mounts `SpaStaticFiles` at `/` after both
-routers (a client route falls back to `index.html`; `index.html` is
-`no-cache`, `assets/*` immutable). `docker-compose.yml` publishes
-`127.0.0.1:8700:8700` (SPEC §11's localhost bind; reaching the app from
-another machine needs `0.0.0.0` on the left AND `WOCAI_ALLOWED_HOSTS`
-naming that host), names the container `wocai` (`WOCAI_CONTAINER_NAME`
-must be equal), mounts the `wocai-projects` volume, `./config` and the
-`wocai-home` volume (it keeps the VS Code server), and runs with `init`,
-`no-new-privileges` and every capability dropped. A named volume delivers
-native file events, so production does not poll; the backend logs
-`file watcher: polling every 2000 ms` or `native events` at startup.
+Production (built, Phase 5; three containers since Phase 8B): `docker
+compose up` builds the `runtime` stage of the four-stage `Dockerfile` —
+`frontend-build` (`node:22-alpine`, `npm ci && npm run build`), `base`
+(`python:3.12-slim`, the `wocai` user), the `dev` target, and `runtime`
+(the dependencies from `backend/requirements.lock` with `--require-hashes`,
+then a non-editable `pip install --no-deps --no-build-isolation .` of
+`backend/wocai/` and `pyproject.toml` only — never `backend/tests/` — and
+`pip check`, the built UI at `/app/static`, `WOCAI_STATIC_ROOT`, uid 1000,
+`/app` root-owned, `/run/wocai` for the worker's socket, a Python
+healthcheck, `uvicorn` with `--timeout-graceful-shutdown 3` and no
+`--reload`). `docker-compose.yml` (project name `wocai`) starts three
+containers from that one image plus a pinned squid image: `wocai` (one
+process serves the API and the UI — `api/static.py` mounts `SpaStaticFiles`
+at `/` after both routers; a client route falls back to `index.html`;
+`index.html` is `no-cache`, `assets/*` immutable), `wocai-worker` (`python
+-m wocai.worker`, no `/data/config` mount, "Open in VS Code" attaches here)
+and `wocai-egress` (squid, a pinned image digest,
+`docker/egress/squid.conf`). The app publishes `127.0.0.1:8700:8700`
+(SPEC §11's localhost bind; reaching the app from another machine needs
+`0.0.0.0` on the left AND `WOCAI_ALLOWED_HOSTS` naming that host);
+`WOCAI_CONTAINER_NAME` in the app's own environment names the worker's
+container (`wocai-worker`), since that is what "Open in VS Code" attaches
+to. Networks: `app-net` (the app only, reaching the model provider),
+`worker-net` (`internal: true` — the worker and the egress container, no
+route out and no host gateway), `egress-net` (the egress container's own
+route to the internet). Volumes: `wocai-projects` on the app and the worker
+(both read-write); `./config` on the app only; `wocai-socket`
+(`/run/wocai/worker.sock`) read-only on the app, read-write on the worker,
+which binds it; `wocai-home` on the worker only (it keeps the VS Code
+server). Every container runs with `init`, `no-new-privileges` and every
+capability dropped; the worker also gets `mem_limit: 2g`, `pids_limit: 256`
+and a 15 s `stop_grace_period` (it waits for a running script to be killed
+before it exits). A named volume delivers native file events, so production
+does not poll; the backend logs `file watcher: polling every 2000 ms` or
+`native events` at startup.
 
-Development: `docker-compose.dev.yml` bind-mounts
-`./backend`, `./projects` and `./config`, runs uvicorn with `--reload` as the
-non-root `wocai` user, and publishes `127.0.0.1:8700`. The Vite dev server on
-5173 proxies `/api` and `/ws` to it (`WOCAI_BACKEND` points it elsewhere —
-the e2e uses 8701). The dev container is named `wocai-dev`. "Open in VS
-Code" (Phase 8A) builds `vscode://vscode-remote/attached-container+<hex
+Development: `docker-compose.dev.yml` (project name `wocai-dev`) runs the
+same three-container shape — `backend` (container `wocai-dev`,
+bind-mounts `./backend`, `./projects` and `./config`, runs uvicorn with
+`--reload` as the non-root `wocai` user, publishes `127.0.0.1:8700`),
+`worker-dev` (container `wocai-dev-worker`, `./backend` and `./projects`
+bind-mounted — never the repository root — `python -m wocai.worker`) and
+`egress-dev` — each with its own socket volume, on the same `app-net` /
+`worker-net` (internal) / `egress-net` networks. The Vite dev server on
+5173 proxies `/api` and `/ws` to the backend (`WOCAI_BACKEND` points it
+elsewhere — the e2e uses 8701). `WOCAI_CONTAINER_NAME` on `backend` names
+`wocai-dev-worker`. "Open in VS Code" (Phase 8A) builds
+`vscode://vscode-remote/attached-container+<hex
 name>/<container path>` links (`:1` for a file) from `GET /api/runtime`,
 which returns `WOCAI_CONTAINER_NAME` and the projects root; outside Docker
 the buttons are disabled. The dev compose file sets
