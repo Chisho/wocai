@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from wocai.models.types import ModelError, Usage
@@ -433,7 +434,10 @@ class RunManager:
                 # say something true.
                 try:
                     await self._finish(
-                        state, "failed", f"{type(exc).__name__}: {exc}", author
+                        state,
+                        "failed",
+                        self._config.redactor()(f"{type(exc).__name__}: {exc}"),
+                        author,
                     )
                 except Exception:
                     # If even that write fails the disk is the problem; the
@@ -461,6 +465,10 @@ class RunManager:
     ) -> None:
         await self._notify(state)
         adapter = self._models.adapter_for(state.model["label"])
+        # Resolved once for the run: every tool result, log line, report
+        # section and stored reason below goes through it (Phase 8B final
+        # review — `ModelError.message` can hold a provider's response body).
+        redact = self._config.redactor()
         produced: list[str] = [
             path for stage in state.stages[:from_index] for path in stage.outputs
         ]
@@ -508,7 +516,7 @@ class RunManager:
             try:
                 outcome = await self._run_stage(
                     state, wiring, stage, index, budget, limits, adapter, produced, author,
-                    settings, previous,
+                    settings, previous, redact,
                 )
             except (WorkerUnavailable, WorkerRefused) as exc:
                 # SPEC §5's infrastructure breakage (Phase 8B): the worker gave
@@ -520,9 +528,13 @@ class RunManager:
                 if isinstance(exc, WorkerRefused):
                     log.error("script worker refused a request: %s", exc.code)
                     stage.reason = f"script worker refused ({exc.code})"
+                    section = "The script worker was not available."
                 else:
-                    stage.reason = f"script worker unavailable ({self._executor.socket}): {exc}"
-                await self._write_section(state, stage, "The script worker was not available.", author)
+                    stage.reason = redact(
+                        f"script worker unavailable ({self._executor.socket}): {exc}"
+                    )
+                    section = "The script worker was not available."
+                await self._write_section(state, stage, section, author)
                 await self._finish(state, "failed", stage.reason, author)
                 return
             except ModelError as exc:
@@ -531,7 +543,7 @@ class RunManager:
                 stage.status = "failed"
                 stage.ended_by = "model_error"
                 stage.finished_at = _now()
-                stage.reason = f"{exc.kind}: {exc.message}"
+                stage.reason = redact(f"{exc.kind}: {exc.message}")
                 await self._write_section(state, stage, "The model call did not complete.", author)
                 await self._finish(state, "failed", stage.reason, author)
                 return
@@ -546,7 +558,7 @@ class RunManager:
                 stage.status = "failed"
                 stage.ended_by = "internal_error"
                 stage.finished_at = _now()
-                stage.reason = f"{type(exc).__name__}: {exc}"
+                stage.reason = redact(f"{type(exc).__name__}: {exc}")
                 await self._write_section(
                     state, stage, "The run hit an internal error and stopped here.", author
                 )
@@ -566,27 +578,28 @@ class RunManager:
                 stage.status = "finished"
                 stage.outputs = outcome.outputs
                 produced.extend(outcome.outputs)
-                await self._write_section(state, stage, outcome.report or "", author)
+                await self._write_section(state, stage, redact(outcome.report or ""), author)
                 await self._persist(state, author)
                 continue
 
             stage.status = "failed"
-            stage.reason = outcome.reason
+            stage.reason = redact(outcome.reason) if outcome.reason is not None else None
             await self._write_section(
-                state, stage, outcome.report or outcome.reason or "", author
+                state, stage, redact(outcome.report or outcome.reason or ""), author
             )
-            await self._finish(state, "failed", outcome.reason, author)
+            await self._finish(state, "failed", stage.reason, author)
             return
 
         await self._finish(state, "finished", None, author)
 
     async def _run_stage(
         self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
-        previous: PreviousAttempt | None,
+        previous: PreviousAttempt | None, redact: Callable[[str], str],
     ) -> LoopOutcome:
         """`settings` is the agent's settings `_drive` already read for this
         stage's budget — passed in rather than re-read, so one stage is
-        driven by one version of `agent.json` (TASK-052 review finding)."""
+        driven by one version of `agent.json` (TASK-052 review finding).
+        `redact` is the run's redactor, resolved once in `_drive`."""
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
         run_files, run_files_cut = self._list_run_folder(state.project, run_folder)
@@ -629,6 +642,7 @@ class RunManager:
             agent=state.agent,
             run_id=state.run_id,
             author=author,
+            redact=redact,
         )
         # Iterations are cumulative across attempts (StageState's rule); the
         # loop counts from 1 within this attempt.
@@ -670,7 +684,7 @@ class RunManager:
             adapter=adapter,
             messages=messages,
             toolset=toolset,
-            redact=self._config.redactor(),
+            redact=redact,
             budget=budget,
             observer=observe,
         )

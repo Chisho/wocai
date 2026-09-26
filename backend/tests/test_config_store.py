@@ -213,3 +213,20 @@ def test_a_memory_write_that_holds_a_configured_key_is_refused(config):
         config.append_memory(f"remember {SECRET}")
     assert exc.value.code == "invalid_name" and SECRET not in exc.value.message
     assert config.read_memory() == ""
+
+
+@pytest.mark.parametrize("source", ["file", "hand-edited"])
+def test_a_short_key_from_any_source_is_refused_when_it_is_resolved(config, tmp_path, source):
+    """Phase 8B final review: the length floor holds for every source, so no
+    short key is ever used or fed to the redactor."""
+    if source == "file":
+        (tmp_path / "config" / "short.key").write_text("short-key\n", encoding="utf-8")
+        config.save_model(entry(api_key=None, api_key_file="short.key"))
+    else:
+        config.save_model(entry())
+        models = tmp_path / "config" / "models.json"
+        models.write_text(models.read_text(encoding="utf-8").replace(SECRET, "short-key"), encoding="utf-8")
+    with pytest.raises(PathError) as exc:
+        config.resolve_key(config.entry("glm"))
+    assert exc.value.code == "invalid_name"
+    assert "16 characters" in exc.value.message and "short-key" not in exc.value.message

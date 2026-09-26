@@ -607,3 +607,40 @@ async def test_a_memory_file_holding_a_key_refuses_the_turn_before_any_record(wo
     assert service.list_turns("demo") == []
     assert not (root / "assistant" / "transcript.jsonl").exists()
     assert not (root / "assistant" / "assistant.log").exists()
+
+
+LEAK = "sk-service-reason-must-not-leak"
+
+
+async def test_a_key_in_a_model_error_is_not_stored_in_the_turn_records(world):
+    """Phase 8B final review: `ModelError.message` can hold the provider's
+    response body; the turn's error text is redacted before it is stored."""
+    store, config, make = world
+    config.save_model(ModelEntry(label="real", base_url="http://mock", model="m", api_key=LEAK))
+    service = make(ScriptedModel([boom("auth", f"the provider echoed {LEAK} back")]))
+    await service.start("demo", "x", USER)
+    await settle(service)
+    turn = service.list_turns("demo")[0]
+    assert turn.status == "failed" and "[redacted]" in (turn.reason or "")
+    folder = store.project_root("demo") / "assistant"
+    for name in ("transcript.jsonl", "transcript.md", "assistant.log"):
+        if (folder / name).exists():
+            assert LEAK not in (folder / name).read_text(encoding="utf-8"), name
+
+
+async def test_a_key_cut_by_the_assistants_read_window_never_reaches_the_model(world):
+    from wocai.runtime.tools import READ_CAP_CHARS
+
+    store, config, make = world
+    config.save_model(ModelEntry(label="real", base_url="http://mock", model="m", api_key=LEAK))
+    cut = LEAK[:12]
+    await store.apply(
+        WriteFile(project="demo", path="files/wide.txt", text="x" * (READ_CAP_CHARS - len(cut)) + LEAK + "\n"),
+        USER,
+    )
+    model = ScriptedModel([tool("read_file", path="files/wide.txt"), say("read it")])
+    service = make(model)
+    await service.start("demo", "read files/wide.txt", USER)
+    await settle(service)
+    tool_texts = [m.content or "" for call in model.calls for m in call if m.role == "tool"]
+    assert tool_texts and all(cut not in text for text in tool_texts)

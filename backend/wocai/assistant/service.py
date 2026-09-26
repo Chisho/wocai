@@ -8,6 +8,7 @@ task makes the record say something true however the inner task ends.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from wocai.assistant.changelog import summarize
@@ -185,8 +186,16 @@ class AssistantService:
             ),
             author,
         )
+        # Resolved once for the turn: every tool result, log line and stored
+        # reason of the turn goes through it (Phase 8B final review).
+        redact = self._config.redactor()
         toolset = AssistantToolset(
-            store=self._store, config=self._config, runs=self._runs, project=project, author=author
+            store=self._store,
+            config=self._config,
+            runs=self._runs,
+            project=project,
+            author=author,
+            redact=redact,
         )
         messages = build_turn_context(
             project=project,
@@ -214,7 +223,7 @@ class AssistantService:
             # `turn_in_progress` on.
             self._live.pop(project, None)
             raise
-        self._spawn(view, toolset, adapter, messages, author)
+        self._spawn(view, toolset, adapter, messages, author, redact)
         return view
 
     async def cancel(self, project: str, turn_id: str, requested_by: Author) -> TurnView:
@@ -263,11 +272,15 @@ class AssistantService:
             normalized.append(relpath)
         return normalized
 
-    def _spawn(self, view: TurnView, toolset, adapter, messages, author: Author) -> None:
+    def _spawn(
+        self, view: TurnView, toolset, adapter, messages, author: Author, redact: Callable[[str], str]
+    ) -> None:
         key = f"{view.project}/{view.turn_id}"
 
         async def supervise() -> None:
-            inner = asyncio.create_task(self._drive(view, toolset, adapter, messages, author))
+            inner = asyncio.create_task(
+                self._drive(view, toolset, adapter, messages, author, redact)
+            )
             self._inner[key] = inner
             try:
                 await inner
@@ -278,7 +291,7 @@ class AssistantService:
             except BaseException as exc:  # noqa: BLE001 — last line of defence, as in RunManager
                 try:
                     await self._finish(
-                        view, toolset, "failed", f"{type(exc).__name__}: {exc}", author
+                        view, toolset, "failed", redact(f"{type(exc).__name__}: {exc}"), author
                     )
                 except Exception as record_exc:
                     # _finish itself could not land (RecordAssistantTurn
@@ -299,7 +312,9 @@ class AssistantService:
 
         self._tasks[key] = asyncio.create_task(supervise())
 
-    async def _drive(self, view: TurnView, toolset, adapter, messages, author: Author) -> None:
+    async def _drive(
+        self, view: TurnView, toolset, adapter, messages, author: Author, redact: Callable[[str], str]
+    ) -> None:
         defaults = self._config.app_settings().defaults
         budget = Budget(
             max_iterations=defaults.max_iterations,
@@ -328,13 +343,13 @@ class AssistantService:
                 adapter=adapter,
                 messages=messages,
                 toolset=toolset,
-                redact=self._config.redactor(),
+                redact=redact,
                 budget=budget,
                 observer=observe,
                 text_ends_loop=True,
             )
         except ModelError as exc:
-            await self._finish(view, toolset, "failed", f"{exc.kind}: {exc.message}", author)
+            await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)
             return
         view.usage = outcome.usage
         view.usage_known = outcome.usage_known
@@ -343,7 +358,8 @@ class AssistantService:
             view.reply_text = outcome.report
             await self._finish(view, toolset, "finished", None, author)
         else:
-            await self._finish(view, toolset, "failed", outcome.reason, author)
+            reason = redact(outcome.reason) if outcome.reason is not None else None
+            await self._finish(view, toolset, "failed", reason, author)
 
     @staticmethod
     def _step_for(event: LoopEvent) -> Step | None:

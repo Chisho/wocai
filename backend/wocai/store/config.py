@@ -19,7 +19,14 @@ MIN_API_KEY_LENGTH = 16
 """A key this short redacts far too eagerly (Phase 8B fix round 1, F3): a
 one-character placeholder like the test fixtures used to use would turn
 `redact()` into "replace every occurrence of that character" over every
-tool result and log line. Refused at `save_model`, named in the message."""
+tool result and log line. Refused at `save_model` for an inline key, and
+at `resolve_key` for a key from any source (an inline key, a key file, a
+hand-edited models.json), named in the message — so no short key is ever
+used or given to the redactor."""
+MIN_REDACTED_PREFIX = 8
+"""The shortest start of a key that `redactor()` replaces at the end of a
+text: the worker's output cap can cut a key in the middle, and the app never
+sees the rest. Shorter starts are too common to call part of a key."""
 
 
 def memory_line(fact: str, today: str) -> tuple[str, str]:
@@ -199,6 +206,9 @@ class ConfigStore:
 
     def resolve_key(self, entry: ModelEntry) -> str:
         """The one place a secret is read. Never log, echo or return the result."""
+        return _long_enough(entry, self._read_key(entry))
+
+    def _read_key(self, entry: ModelEntry) -> str:
         if entry.api_key:
             return entry.api_key
         if not entry.api_key_file:
@@ -286,7 +296,9 @@ class ConfigStore:
     def redactor(self) -> Callable[[str], str]:
         """A function that replaces every currently configured key with
         `[redacted]`, longest first so one key is never a partial match
-        inside another.
+        inside another. A start of a key (`MIN_REDACTED_PREFIX` characters
+        or more) at the very end of the text is replaced too: that is a key
+        an output cap cut in the middle.
 
         The keys are resolved once, here — not on every call the returned
         function makes (Phase 8B fix round 1, F4: `run_loop` calls this once
@@ -298,6 +310,10 @@ class ConfigStore:
         def redact(text: str) -> str:
             for key in keys:
                 text = text.replace(key, "[redacted]")
+            for key in keys:
+                for length in range(len(key) - 1, MIN_REDACTED_PREFIX - 1, -1):
+                    if text.endswith(key[:length]):
+                        return text[: len(text) - length] + "[redacted]"
             return text
 
         return redact
@@ -354,6 +370,18 @@ def _validate_base_url(url: str) -> None:
             "A model's base URL may not carry a user name or password (the part before "
             "'@') — it is shown in Settings; put a key in the key field",
         )
+
+
+def _long_enough(entry: ModelEntry, key: str) -> str:
+    if len(key) < MIN_API_KEY_LENGTH:
+        # Naming the model and its source is safe; quoting the key never is.
+        source = f"key file {entry.api_key_file!r}" if entry.api_key_file else "inline key"
+        raise PathError(
+            "invalid_name",
+            f"The {source} of model {entry.label!r} is too short: an API key must have "
+            f"at least {MIN_API_KEY_LENGTH} characters",
+        )
+    return key
 
 
 def _validate_entry(entry: ModelEntry) -> None:

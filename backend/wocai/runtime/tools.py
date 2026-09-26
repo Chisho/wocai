@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Literal, Protocol
+from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -12,7 +12,7 @@ from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
 from wocai.store.runstate import run_dir
 from wocai.store.store import ProjectStore
-from wocai.worker.schema import ScriptLimits, ScriptResult
+from wocai.worker.schema import ORPHAN_NOTE, TRUNCATION_NOTE_START, ScriptLimits, ScriptResult
 
 # A read that fills the context window becomes a provider 400 the agent cannot
 # recover from, and a large read stays in every later prompt of the stage: one
@@ -311,9 +311,13 @@ class AgentToolset:
         agent: str,
         run_id: str,
         author: Author,
+        redact: Callable[[str], str],
     ) -> None:
+        """`redact` is the run's redactor: a text is redacted whole before
+        any cut, so a cut never leaves part of a key in view."""
         self._store = store
         self._scope = scope
+        self._redact = redact
         self._executor = executor
         self._limits = limits
         self._project = project
@@ -371,7 +375,9 @@ class AgentToolset:
                     "openpyxl are installed."
                 )
             )
-        return ToolResult(content=read_window(path, content.text, arguments))
+        # The whole file first: a window, or a later page, can then never
+        # return part of a key.
+        return ToolResult(content=read_window(path, self._redact(content.text), arguments))
 
     async def _tool_write_file(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "write_file")
@@ -406,7 +412,7 @@ class AgentToolset:
         if result.timed_out:
             return _error(
                 f"{path} was killed after the time limit. Make it finish faster, or "
-                f"do the work in smaller pieces.\n{_streams(result)}"
+                f"do the work in smaller pieces.\n{_streams(result, self._redact)}"
             )
         if result.killed:
             # The script itself exited; a helper it started held the output
@@ -415,9 +421,9 @@ class AgentToolset:
             return _error(
                 f"{path} finished with exit code {result.exit_code}, but a process it "
                 "started was still running and was killed. A script must not leave "
-                f"processes behind — wait for every helper before it exits.\n{_streams(result)}"
+                f"processes behind — wait for every helper before it exits.\n{_streams(result, self._redact)}"
             )
-        summary = f"{path} finished with exit code {result.exit_code}.\n{_streams(result)}"
+        summary = f"{path} finished with exit code {result.exit_code}.\n{_streams(result, self._redact)}"
         # A non-zero exit is a TOOL RESULT, not a run failure (SPEC §5). The
         # traceback is in stderr and the agent gets another iteration.
         return ToolResult(content=summary, is_error=result.exit_code != 0)
@@ -472,10 +478,24 @@ def _error(message: str) -> ToolResult:
     return ToolResult(content=message, is_error=True)
 
 
-def _streams(result: ScriptResult) -> str:
+def _streams(result: ScriptResult, redact: Callable[[str], str]) -> str:
     parts = []
     if result.stdout:
-        parts.append(f"stdout:\n{result.stdout[:SCRIPT_OUTPUT_IN_RESULT]}")
+        parts.append(f"stdout:\n{_stream(result.stdout, result.stdout_truncated, redact)}")
     if result.stderr:
-        parts.append(f"stderr:\n{result.stderr[:SCRIPT_OUTPUT_IN_RESULT]}")
+        parts.append(f"stderr:\n{_stream(result.stderr, result.stderr_truncated, redact)}")
     return "\n".join(parts) if parts else "(no output)"
+
+
+def _stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
+    """One stream, redacted before it is cut. The worker's notes are split
+    off first, so the stream's own text ends where the worker's output cap
+    cut it — the place a cut key is — and the redactor sees that end."""
+    body, notes = text, ""
+    if body.endswith(ORPHAN_NOTE):
+        body, notes = body[: -len(ORPHAN_NOTE)], ORPHAN_NOTE
+    if truncated:
+        start = body.rfind(TRUNCATION_NOTE_START)
+        if start != -1:
+            body, notes = body[:start], body[start:] + notes
+    return (redact(body) + notes)[:SCRIPT_OUTPUT_IN_RESULT]

@@ -52,7 +52,9 @@ async def world(tmp_path: Path):
         models=OneModel(ScriptedModel([finish([], "done")])),
         executor=worker_client(),
     )
-    toolset = AssistantToolset(store=store, config=config, runs=runs, project="demo", author=TURN)
+    toolset = AssistantToolset(
+        store=store, config=config, runs=runs, project="demo", author=TURN, redact=lambda text: text
+    )
     return store, config, runs, toolset
 
 

@@ -36,7 +36,9 @@ async def world(tmp_path: Path):
     # reverse — and this fixture would be testing a world no turn sees.
     await store.apply(AppendAssistantLog(project="demo", text="start t1\n"), TURN)
     runs = RunManager(store=store, config=config, models=None, executor=worker_client())
-    toolset = AssistantToolset(store=store, config=config, runs=runs, project="demo", author=TURN)
+    toolset = AssistantToolset(
+        store=store, config=config, runs=runs, project="demo", author=TURN, redact=lambda text: text
+    )
     return store, config, toolset, tmp_path
 
 
@@ -137,7 +139,9 @@ async def test_remember_in_a_project_no_turn_has_touched_is_still_undoable(tmp_p
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="fresh"), Author())
     runs = RunManager(store=store, config=config, models=None, executor=worker_client())
-    toolset = AssistantToolset(store=store, config=config, runs=runs, project="fresh", author=TURN)
+    toolset = AssistantToolset(
+        store=store, config=config, runs=runs, project="fresh", author=TURN, redact=lambda text: text
+    )
     assert not (store.project_root("fresh") / "assistant").exists()
     result = await call(toolset, "remember", scope="project", fact="first fact ever")
     assert not result.is_error

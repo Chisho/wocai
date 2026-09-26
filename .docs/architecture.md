@@ -1197,6 +1197,18 @@ These are the load-bearing rules. Full statements live in
    `PUT /file`, `PUT /config/memory`), the Assistant refuses to start while
    a memory file holds a configured key, and a chat message holding one is
    refused before it is recorded. Config files are written mode 0600.
+   Redaction (`ConfigStore.redactor()`, resolved once per run in
+   `RunManager._drive` and once per Assistant turn) replaces every
+   configured key with `[redacted]`, and a start of a key of 8 or more
+   characters at the very end of a text (a key an output cap cut). A text
+   is redacted whole before it is cut: `read_file` redacts the whole file
+   before it takes a window, `run_script` each stream (the worker's notes
+   split off) before `SCRIPT_OUTPUT_IN_RESULT`. Stored reasons — a stage's
+   and a run's reason, a turn's error text, the report sections — go
+   through the same redactor before `run.json`, `run-report.md` or the
+   transcript holds them. `resolve_key` refuses a key shorter than 16
+   characters from any source (inline, key file, hand-edited
+   `models.json`), so no short key is used or given to the redactor.
 6. **The canvas never lies.** A node's status is tri-valued — `ok`,
    `missing` (a backing file that was expected is gone), or `placeholder`
    (SPEC §2: an Output docked before any run has produced it, legitimately

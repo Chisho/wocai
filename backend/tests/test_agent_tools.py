@@ -48,6 +48,7 @@ async def toolset(tmp_path: Path) -> AgentToolset:
         agent="extractor",
         run_id="r1",
         author=RUNNER,
+        redact=lambda text: text,
     )
 
 
@@ -78,6 +79,7 @@ def rescoped(toolset: AgentToolset, inputs: tuple[str, ...]) -> AgentToolset:
         agent="extractor",
         run_id="r1",
         author=RUNNER,
+        redact=lambda text: text,
     )
 
 

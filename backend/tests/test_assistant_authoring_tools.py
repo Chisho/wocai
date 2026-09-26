@@ -70,7 +70,9 @@ async def world(tmp_path: Path):
             models=OneModel(model),
             executor=worker_client(),
         )
-        return runs, AssistantToolset(store=store, config=config, runs=runs, project="demo", author=TURN)
+        return runs, AssistantToolset(
+            store=store, config=config, runs=runs, project="demo", author=TURN, redact=lambda text: text
+        )
 
     return store, make
 

@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from wocai.worker.schema import ScriptLimits, ScriptResult
+from wocai.worker.schema import ORPHAN_NOTE, TRUNCATION_NOTE_START, ScriptLimits, ScriptResult
 
 _CHUNK_BYTES = 8192
 # How long a signalled process gets before the next, harder signal.
@@ -33,7 +33,6 @@ _KILL_GRACE_S = 2.0
 # that inherited them can hold them open forever, so this wait is bounded and
 # ends in a group kill rather than in hope.
 _DRAIN_GRACE_S = 5.0
-_ORPHAN_NOTE = "\n[wocai: a process this script started was still running and was killed]\n"
 
 
 class _Capture:
@@ -73,7 +72,7 @@ class _Capture:
         out = self._kept.decode("utf-8", errors="replace")
         if self.truncated:
             out += (
-                f"\n[wocai: output truncated — {self.seen} bytes produced, "
+                f"{TRUNCATION_NOTE_START}{self.seen} bytes produced, "
                 f"first {self.cap} kept]\n"
             )
         return out
@@ -219,7 +218,7 @@ async def run_script(
 
     stderr = err.text()
     if orphan:
-        stderr += _ORPHAN_NOTE
+        stderr += ORPHAN_NOTE
     return ScriptResult(
         # A killed process reports -SIGKILL as its return code, which reads
         # like a script's own exit status and is not one. None says "there

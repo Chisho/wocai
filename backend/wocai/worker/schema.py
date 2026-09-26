@@ -6,6 +6,13 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+TRUNCATION_NOTE_START = "\n[wocai: output truncated — "
+"""How the note starts that the worker adds after a stream its output cap
+cut. The app splits the notes off before it redacts the stream: a key the
+cap cut sits at the end of the stream's own text (Phase 8B final review)."""
+ORPHAN_NOTE = "\n[wocai: a process this script started was still running and was killed]\n"
+"""The note the worker adds to stderr when it killed a script's helpers."""
+
 
 class ScriptLimits(BaseModel):
     """SPEC §11's script rails, resolved at every stage's start (BUG-006)."""

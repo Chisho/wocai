@@ -10,6 +10,7 @@ from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool
 from tests.worker_harness import worker_client
 from wocai.models.types import Usage
 from wocai.runtime.runs import RUN_FILES_CAP, RunManager
+from wocai.runtime.tools import READ_CAP_CHARS, SCRIPT_OUTPUT_IN_RESULT
 from wocai.runtime.worker_client import WorkerClient
 from wocai.store.canvas import Position, output_id
 from wocai.store.commands import (
@@ -23,6 +24,7 @@ from wocai.store.commands import (
     ImportFiles,
     ReconcileDiskChange,
     UpdateAgentSettings,
+    WriteFile,
     WriteRunState,
 )
 from wocai.store.config import ConfigStore, ModelEntry
@@ -1091,3 +1093,113 @@ async def test_a_key_a_script_prints_never_reaches_the_model_or_the_log(world):
             assert KEY not in (message.content or "")
     tool_message = next(m for m in reversed(model.calls[2]) if m.role == "tool")
     assert "[redacted]" in (tool_message.content or "")
+
+
+# -- Phase 8B final review: redact the whole text first, then cut ------------
+
+CUT = KEY[:12]
+"""The part of KEY a cut leaves in view: long enough to be a real leak."""
+
+
+def _tool_messages(model) -> list[str]:
+    return [m.content or "" for call in model.calls for m in call if m.role == "tool"]
+
+
+def _spelled(key: str) -> str:
+    """A Python expression that makes `key` at run time. The loop redacts a
+    tool call's arguments, so a script that holds the key literally would
+    only ever print "[redacted]"."""
+    half = len(key) // 2
+    return f"{key[:half]!r} + {key[half:]!r}"
+
+
+async def test_a_key_cut_by_the_read_window_never_reaches_the_model(world):
+    store, config, _ = world
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    # On disk before the run: a tool call's arguments are redacted, so the
+    # model could not write the key itself.
+    await store.apply(
+        WriteFile(
+            project="demo",
+            path="agents/extractor/workspace/wide.txt",
+            text="x" * (READ_CAP_CHARS - len(CUT)) + KEY + "\n",
+        ),
+        USER,
+    )
+    model = ScriptedModel(
+        [
+            tool("read_file", path="agents/extractor/workspace/wide.txt"),
+            finish([], "read it"),
+            finish([], "stage 20 done"),
+        ]
+    )
+    runner = manager(store, config, model)
+    await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    assert all(CUT not in content for content in _tool_messages(model))
+
+
+async def test_a_key_cut_by_the_script_output_limit_never_reaches_the_model(world):
+    store, config, _ = world
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    pad = SCRIPT_OUTPUT_IN_RESULT - len(CUT)
+    script = f"import sys\nprint('x' * {pad} + {_spelled(KEY)})\nprint('err', file=sys.stderr)\n"
+    model = ScriptedModel(
+        [
+            with_run_folder(lambda run: tool("write_file", path=f"{run}/cut.py", text=script)),
+            with_run_folder(lambda run: tool("run_script", path=f"{run}/cut.py")),
+            finish([], "ran it"),
+            finish([], "stage 20 done"),
+        ]
+    )
+    runner = manager(store, config, model)
+    await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    assert all(CUT not in content for content in _tool_messages(model))
+
+
+async def test_a_key_cut_by_the_worker_output_cap_never_reaches_the_model(world):
+    store, config, _ = world
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    cap = 1_000
+    config.save_app_settings(
+        config.app_settings().model_copy(
+            update={
+                "defaults": config.app_settings().defaults.model_copy(
+                    update={"script_output_cap_bytes": cap}
+                )
+            }
+        )
+    )
+    script = f"print('x' * {cap - len(CUT)} + {_spelled(KEY)})\n"
+    model = ScriptedModel(
+        [
+            with_run_folder(lambda run: tool("write_file", path=f"{run}/cap.py", text=script)),
+            with_run_folder(lambda run: tool("run_script", path=f"{run}/cap.py")),
+            finish([], "ran it"),
+            finish([], "stage 20 done"),
+        ]
+    )
+    runner = manager(store, config, model)
+    await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    contents = _tool_messages(model)
+    assert any("output truncated" in content for content in contents)
+    assert all(CUT not in content for content in contents)
+
+
+async def test_a_key_in_a_model_error_is_not_stored_in_the_run_records(world):
+    """`ModelError.message` can hold the provider's response body."""
+    store, config, _ = world
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    model = ScriptedModel([boom("bad_response", f"the provider echoed {KEY} back")])
+    runner = manager(store, config, model)
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert final.status == "failed"
+    assert "[redacted]" in (final.reason or "")
+    run_folder = store.project_root("demo") / "agents" / "extractor" / "runs" / state.run_id
+    for name in ("run.json", "run.log", "run-report.md"):
+        if (run_folder / name).exists():
+            assert KEY not in (run_folder / name).read_text(encoding="utf-8"), name

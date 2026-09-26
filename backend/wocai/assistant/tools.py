@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import ValidationError
 
@@ -365,12 +365,16 @@ class AssistantToolset:
         runs: RunManager,
         project: str,
         author: Author,
+        redact: Callable[[str], str],
     ) -> None:
+        """`redact` is the turn's redactor: a text is redacted whole before
+        any cut, so a cut never leaves part of a key in view."""
         self._store = store
         self._config = config
         self._runs = runs
         self._project = project
         self._author = author
+        self._redact = redact
         self.changes: list[Change] = []
 
     def specs(self) -> list[ToolSpec]:
@@ -697,7 +701,11 @@ class AssistantToolset:
         content = self._store.read_file(self._project, path, max_bytes=READ_MAX_BYTES)
         if content.binary or content.text is None:
             return ToolResult(content=f"{path} is a binary file, so it cannot be read as text.")
-        return ToolResult(content=read_window(path, content.text, arguments, tail=tail))
+        # The whole file first: a window, or a later page, can then never
+        # return part of a key.
+        return ToolResult(
+            content=read_window(path, self._redact(content.text), arguments, tail=tail)
+        )
 
     async def _tool_write_file(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "write_file")
