@@ -208,11 +208,14 @@ async def run_script(
             orphan = True
             await _kill_group(proc)
     except asyncio.CancelledError:
-        # Cancellation is the run-cancel API's honesty guarantee: when the
-        # caller is told a run stopped, no script of that run may still be
-        # writing files. Kill first, propagate second.
+        # A cancel is a client that went away (a run cancel, the app's own
+        # deadline) or the worker stopping. No clean-up is owed to the
+        # script, so the group gets SIGKILL at once — no SIGTERM grace, in
+        # which a script that ignores SIGTERM could keep writing. Kill
+        # first, propagate second. The timeout path above keeps the grace.
         killed = True
-        await _kill_group(proc)
+        _signal_group(proc, hard=True)
+        await _settled(proc)
         pumps.cancel()
         raise
 

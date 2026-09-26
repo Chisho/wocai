@@ -193,7 +193,7 @@ never modified).
 │   │   │   ├── runner.py        # the spawn/capture/kill code: cwd lock, timeout, memory cap, output cap, env
 │   │   │   │                   #   scrub, unconditional process-group kill; Linux only
 │   │   │   ├── app.py           # a minimal ASGI app, not FastAPI: GET /health, POST /run; cancel-on-disconnect
-│   │   │   │                   #   kills the script's process group; shutdown waits for a running script to die
+│   │   │   │                   #   SIGKILLs the script's process group at once; shutdown waits for it to die
 │   │   │   ├── __main__.py      # binds /run/wocai/worker.sock, mode 0600, serves with uvicorn.Server
 │   │   │   └── health.py        # the healthcheck probe: a stdlib GET /health over the socket
 │   │   ├── assistant/

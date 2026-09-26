@@ -447,7 +447,11 @@ class RunManager:
                 # A script's write into the workspace is the run's record. The
                 # run reconciles its workspace itself, while the watcher still
                 # sees it as live, so nothing it wrote can surface later as a
-                # reversible disk edit.
+                # reversible disk edit. After a cancel this runs as soon as
+                # the worker request is closed, not after the kill: the worker
+                # sends SIGKILL to the script's group at once when it sees the
+                # request close, but a write in that moment can land after
+                # this reconcile and reach the watcher as a disk edit.
                 try:
                     await self._store.reconcile_folder(
                         state.project, f"agents/{state.agent}/workspace", author

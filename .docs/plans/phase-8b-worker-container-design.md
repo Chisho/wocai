@@ -133,11 +133,14 @@ tree, and a fork-bomb guard for the host).
 - **Cancel on disconnect** (the reliable pattern): read the whole body;
   start `script = create_task(runner.run(...))` and
   `disc = create_task(receive())`; `asyncio.wait(FIRST_COMPLETED)`; on
-  `http.disconnect`, `script.cancel()` — the moved, shielded kill path then
-  kills the process group (SIGTERM, SIGKILL after 2 s). The same helper
-  serves 8C's streaming routes.
+  `http.disconnect`, `script.cancel()` — the shielded cancel path then
+  sends SIGKILL to the process group at once (final review: a user cancel
+  needs no clean-up, and a SIGTERM grace let a script that ignores SIGTERM
+  write after the run was recorded as cancelled). The timeout path keeps
+  SIGTERM, then SIGKILL after 2 s. The same helper serves 8C's streaming
+  routes.
 - **Shutdown:** uvicorn's `--timeout-graceful-shutdown` cancels the handler
-  tasks, which runs the same kill path. A test proves it.
+  tasks, which runs the same cancel path. A test proves it.
 - The environment allowlist, `RLIMIT_AS`, the timeout and the output cap
   move unchanged (plus the four proxy variables above).
 - The worker reads no setting file. Its compose `environment` holds no

@@ -126,6 +126,33 @@ def test_a_client_disconnect_kills_the_script_group(script_worker, folder):
     assert not any(alive(p) for p in pids)
 
 
+def test_a_client_disconnect_kills_a_script_that_ignores_sigterm_at_once(script_worker, folder):
+    """Phase 8B final review: a user cancel needs no clean-up, so the worker
+    sends SIGKILL at once. With a SIGTERM grace, a script that ignores the
+    soft signal could write for seconds after the run is recorded as
+    cancelled — and after the run reconciled its workspace."""
+    pidfile = folder / "pid"
+    script = folder / "stubborn.py"
+    script.write_text(
+        "import os, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    (folder / "req.json").write_bytes(run_body(script, folder))
+    client = subprocess.Popen(
+        [sys.executable, "-c", "import sys; from tests.worker_harness import post; post(__import__('pathlib').Path(sys.argv[1]), '/run', open(sys.argv[2], 'rb').read())", str(script_worker), str(folder / "req.json")],
+    )
+    pid = int(wait_file(pidfile))
+    client.kill()
+    client.wait()
+    gone_at = time.monotonic() + 1.0
+    while time.monotonic() < gone_at and alive(pid):
+        time.sleep(0.05)
+    assert not alive(pid), "the script outlived the disconnect by more than 1 s"
+
+
 def test_a_worker_shutdown_kills_a_running_script(tmp_path):
     root = tmp_path / "root"
     folder = root / "run"

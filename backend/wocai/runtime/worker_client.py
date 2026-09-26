@@ -44,8 +44,10 @@ class WorkerClient:
         self, *, script: Path, cwd: Path, args: Sequence[str] = (), limits: ScriptLimits
     ) -> ScriptResult:
         """`limits` is required and never defaulted (BUG-006). Cancelling
-        the awaiting task closes the request; the worker then kills the
-        script's process group."""
+        the awaiting task closes the request and returns at once; it does
+        not wait for the kill. The worker sends SIGKILL to the script's
+        process group as soon as it sees the request close, so a script
+        can write only for the moment that takes."""
         body = RunRequest(script=str(script), cwd=str(cwd), args=list(args), limits=limits)
         cap = 2 * limits.output_cap_bytes * _ANSWER_BYTES_PER_OUTPUT_BYTE + _ANSWER_OVERHEAD_BYTES
         timeout = httpx.Timeout(connect=2.0, read=limits.timeout_s + self._grace_s, write=5.0, pool=2.0)

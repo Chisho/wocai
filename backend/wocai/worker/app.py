@@ -23,10 +23,10 @@ def create_app(*, projects_root: Path):
     # uvicorn 0.53 cancels a handler task without waiting for it, then goes
     # straight to the lifespan shutdown message, then re-raises the stop
     # signal with its own default handler once that message is answered. A
-    # script that ignores the soft signal needs its full kill path — the
-    # signal, the grace, the hard signal — to finish inside that window, or
-    # the worker process dies first and leaves the script running. Waiting
-    # for this set below, before the shutdown message is answered, is what
+    # cancelled run_script sends SIGKILL to the script's group and waits
+    # for the kill to land; that must finish inside that window, or the
+    # worker process dies first and leaves the script running. Waiting for
+    # this set below, before the shutdown message is answered, is what
     # closes that window.
     tasks: set[asyncio.Task] = set()
 
@@ -90,7 +90,8 @@ async def _run(receive, send, projects_root: Path, tasks: set[asyncio.Task]) -> 
         await _json(send, 200, task.result().model_dump())
         return
     # The app closed the request (a run cancel, an app stop, the app's own
-    # deadline): kill the script's process group, then return nothing.
+    # deadline): SIGKILL the script's process group at once (run_script's
+    # cancel path), then return nothing.
     await _stop(task, gone)
 
 
