@@ -6,28 +6,45 @@ and the log from what this module returns."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import os
 import shutil
+import stat
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from pathlib import Path
 
 from wocai.worker.runner import RequestRefused, _settled, _signal_group, venv_dir
-from wocai.worker.schema import PINS_HEADER, SYNC_TIMEOUT_S, EnvSynced, EnvSyncResult, SyncMode
+from wocai.worker.schema import (
+    PINS_HEADER,
+    REQUIREMENTS_CAP_BYTES,
+    SYNC_TIMEOUT_S,
+    EnvSynced,
+    EnvSyncResult,
+    SyncMode,
+)
 
 MARKER = ".wocai-synced"
 PYTHON_VERSION = "3.12"
-# One lock for each venv key. A second sync of the same project while one
-# runs is refused (env_busy), not queued.
-_locks: dict[str, asyncio.Lock] = {}
+# The venv keys with a sync that runs now. A second sync, or a delete, of
+# the same project while one runs is refused (env_busy), not queued. A set
+# and not a lock: nothing waits, and a key leaves the set when its sync ends.
+_busy: set[str] = set()
 # The longest uv log line the worker reads. The default of asyncio (64 KiB)
 # is enough for uv; the margin keeps a long resolver message from failing.
 _LINE_LIMIT_BYTES = 1 << 20
+# The most output of one uv command the worker keeps (the compiled pins).
+UV_OUTPUT_CAP_BYTES = 4 * 1024 * 1024
 
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def busy(key: str) -> bool:
+    """True while a sync of this venv key runs."""
+    return key in _busy
 
 
 def read_marker(envs_root: Path, key: str) -> EnvSynced | None:
@@ -41,15 +58,53 @@ def read_marker(envs_root: Path, key: str) -> EnvSynced | None:
     return synced if synced.python == PYTHON_VERSION else None
 
 
-def forget(envs_root: Path, key: str) -> None:
-    """Remove the venv of a project. A venv that is not there is not an error."""
-    shutil.rmtree(venv_dir(envs_root, key), ignore_errors=True)
+async def forget(envs_root: Path, key: str) -> None:
+    """Remove the venv of a project. A venv that is not there is not an error.
+    The removal runs in a thread: a large venv must not stop the event loop,
+    which also watches every script's timeout."""
+    await asyncio.to_thread(shutil.rmtree, venv_dir(envs_root, key), ignore_errors=True)
+
+
+def read_requirements(path: Path) -> bytes | None:
+    """The bytes of requirements.in or requirements.txt, or None when the
+    file is not there. Refuses (requirements_too_large) a file that is not a
+    regular file (a link, a FIFO, a device) or that is larger than the cap.
+    The read is bounded: a file that grows after the check is refused too."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        # ENOTDIR: environment/ is a file, so there is no requirements file.
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return None
+        if exc.errno == errno.ELOOP:
+            raise RequestRefused("requirements_too_large") from None
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > REQUIREMENTS_CAP_BYTES:
+            raise RequestRefused("requirements_too_large")
+        data = b""
+        while len(data) <= REQUIREMENTS_CAP_BYTES:
+            chunk = os.read(fd, REQUIREMENTS_CAP_BYTES + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
+    if len(data) > REQUIREMENTS_CAP_BYTES:
+        raise RequestRefused("requirements_too_large")
+    return data
 
 
 def uv_env() -> dict[str, str]:
     """An allowlist, like the script's (runner._child_env). UV_NO_CONFIG:
     a script can write ~/.config/uv/uv.toml in wocai-home. The concurrency
-    caps keep uv's threads well under the worker's pids_limit (G27)."""
+    caps keep uv's threads well under the worker's pids_limit (G27).
+
+    UV_LINK_MODE=copy: each venv gets its own copy of every file. With
+    hardlinks, a venv and the cache share one inode, so a script that edits
+    an installed file in place changes the cache and every other project,
+    and the change stays after a rebuild."""
     parent = os.environ
     envs_root = Path(parent.get("WOCAI_ENVS_ROOT", "/data/envs"))
     env = {
@@ -57,7 +112,7 @@ def uv_env() -> dict[str, str]:
         "HOME": parent.get("HOME", "/tmp"),
         "LANG": parent.get("LANG", "C.UTF-8"),
         "UV_CACHE_DIR": str(envs_root / "cache"),
-        "UV_LINK_MODE": "hardlink",
+        "UV_LINK_MODE": "copy",
         "UV_NO_CONFIG": "1",
         "UV_PYTHON_DOWNLOADS": "never",
         "UV_NO_PROGRESS": "1",
@@ -84,11 +139,30 @@ def _index_args() -> list[str]:
     return ["--no-index"] if os.environ.get("WOCAI_UV_FIND_LINKS") else []
 
 
-async def _uv(args: list[str], *, cwd: Path, out: list[str]) -> AsyncIterator[str]:
+async def _read_capped(stream: asyncio.StreamReader, cap: int) -> bytes | None:
+    """Read a stream to its end. None when it held more than `cap` bytes.
+    It reads on after the cap, so uv never blocks on a full pipe."""
+    kept = bytearray()
+    over = False
+    while chunk := await stream.read(65536):
+        if len(kept) + len(chunk) > cap:
+            over = True
+        if not over:
+            kept += chunk
+    return None if over else bytes(kept)
+
+
+async def _uv(args: list[str], *, cwd: Path, out: list[str], deadline: float) -> AsyncIterator[str]:
     """Run one uv command: yield its stderr lines as they come; collect its
     stdout into `out`. A cancel, or a consumer that closes this generator,
-    kills the process group at once (8B's rule for /run). Raises
-    RuntimeError on a non-zero exit."""
+    kills the process group at once (8B's rule for /run).
+
+    The deadline (loop time) applies only while this generator waits for
+    uv, never across a yield. So the timeout never cancels the consumer
+    while it sends a line to the client.
+
+    Raises RuntimeError on a non-zero exit or too much output, TimeoutError
+    at the deadline, and ValueError for a log line over the line limit."""
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("uv is not installed in the worker image")
@@ -98,16 +172,25 @@ async def _uv(args: list[str], *, cwd: Path, out: list[str]) -> AsyncIterator[st
         start_new_session=True, limit=_LINE_LIMIT_BYTES,
     )
     assert proc.stdout is not None and proc.stderr is not None
-    reader = asyncio.create_task(proc.stdout.read())
+    reader = asyncio.create_task(_read_capped(proc.stdout, UV_OUTPUT_CAP_BYTES))
     try:
-        async for raw in proc.stderr:
+        while True:
+            async with asyncio.timeout_at(deadline):
+                raw = await proc.stderr.readline()
+            if not raw:
+                break
             yield raw.decode("utf-8", "replace").rstrip("\n")
-        out.append((await reader).decode("utf-8", "replace"))
-        if await proc.wait() != 0:
-            raise RuntimeError(f"uv {' '.join(args[:2])} exited with {proc.returncode}")
+        async with asyncio.timeout_at(deadline):
+            data = await reader
+            code = await proc.wait()
+        if data is None:
+            raise RuntimeError("uv output too large")
+        if code != 0:
+            raise RuntimeError(f"uv {' '.join(args[:2])} exited with {code}")
+        out.append(data.decode("utf-8", "replace"))
     except BaseException:
-        # A cancel (the client went away, the worker stops, the timeout), a
-        # GeneratorExit (the consumer closed the stream), or a read error.
+        # A cancel (the client went away, the worker stops), a GeneratorExit
+        # (the consumer closed the stream), the deadline, or a read error.
         if proc.returncode is None:
             _signal_group(proc, hard=True)
             await _settled(proc)
@@ -121,17 +204,21 @@ async def sync(
     """Yield log lines, then one EnvSyncResult. Raises RequestRefused before
     the first yield for a request it will not start (the route answers 400/409).
 
-    The first yield comes before any uv process and before the timeout
+    The first yield comes before any uv process and before the deadline
     starts. So the route can pull it in its own task and give the rest of
-    the stream to another task. The lock is held from the first yield until
-    the generator ends or is closed: the caller must close it."""
-    lock = _locks.setdefault(key, asyncio.Lock())
-    if lock.locked():
+    the stream to another task. The key is busy from the first yield until
+    the generator ends or is closed: the caller must close it.
+
+    `sync` compiles only when the pins are not current, and gives uv the
+    pins on disk as preferences: a pin moves only when the new
+    requirements.in needs it. `update` compiles with --upgrade, so every
+    pin moves to the newest allowed version, and it builds a new venv, so
+    no file planted in the old one stays."""
+    if busy(key):
         raise RequestRefused("env_busy")
     folder = project / "environment"
-    in_path, txt_path = folder / "requirements.in", folder / "requirements.txt"
-    in_bytes = in_path.read_bytes() if in_path.is_file() else None
-    txt_bytes = txt_path.read_bytes() if txt_path.is_file() else None
+    in_bytes = read_requirements(folder / "requirements.in")
+    txt_bytes = read_requirements(folder / "requirements.txt")
     in_sha = _sha(in_bytes) if in_bytes is not None else None
     current_pins = _current_pins(txt_bytes, in_sha)
     if mode == "install":
@@ -141,49 +228,90 @@ async def sync(
             raise RequestRefused("pins_stale")
     elif in_bytes is None:
         raise RequestRefused("pins_missing")
-    # No await between the check above and this acquire: the lock is free,
-    # so the acquire does not suspend, and no other request can come in.
-    async with lock:
+    # No await between the check at the top and this add: no other request
+    # can come in between.
+    _busy.add(key)
+    try:
         venv = venv_dir(envs_root, key)
         pins = current_pins if mode != "update" else None
         yield "Compiling requirements.in" if pins is None else "Installing requirements.txt"
+        deadline = asyncio.get_running_loop().time() + SYNC_TIMEOUT_S
         try:
-            async with asyncio.timeout(SYNC_TIMEOUT_S):
-                if pins is None:
-                    out: list[str] = []
-                    args = ["pip", "compile", "requirements.in", "--python", str(python), "--no-header", *_index_args()]
-                    if mode == "update":
-                        args.append("--upgrade")
-                    # cwd is environment/, so a relative `-r other.txt` in
-                    # requirements.in works (R10).
-                    async with aclosing(_uv(args, cwd=folder, out=out)) as lines:
-                        async for line in lines:
-                            yield line
-                    pins = f"{PINS_HEADER}{in_sha}\n" + out[0]
-                txt_sha = _sha(pins.encode("utf-8"))
-                # The marker goes before the install and comes back after
-                # it: an install that stops half-way reads "not built".
-                (venv / MARKER).unlink(missing_ok=True)
-                if not (venv / "bin" / "python").exists():
-                    shutil.rmtree(venv, ignore_errors=True)
-                    async with aclosing(_uv(["venv", str(venv), "--python", str(python)], cwd=folder, out=[])) as lines:
-                        async for line in lines:
-                            yield line
-                pending = venv / ".pending-requirements.txt"
-                pending.write_text(pins, encoding="utf-8")
-                install = ["pip", "sync", str(pending), "--python", str(venv / "bin" / "python"), *_index_args()]
-                async with aclosing(_uv(install, cwd=folder, out=[])) as lines:
+            if pins is None:
+                out: list[str] = []
+                compiling = _compile(folder, venv, txt_bytes, mode, python, out, deadline)
+                async with aclosing(compiling) as lines:
                     async for line in lines:
                         yield line
-                pending.unlink(missing_ok=True)
-                marker = EnvSynced(requirements_sha256=txt_sha, python=PYTHON_VERSION)
-                (venv / MARKER).write_text(marker.model_dump_json(), encoding="utf-8")
-        except (RuntimeError, OSError, TimeoutError) as exc:
-            message = f"sync did not finish in {SYNC_TIMEOUT_S:.0f} s" if isinstance(exc, TimeoutError) else str(exc)
+                pins = f"{PINS_HEADER}{in_sha}\n" + out[0]
+            txt_sha = _sha(pins.encode("utf-8"))
+            # The marker goes before the install and comes back after it:
+            # an install that stops half-way reads "not built".
+            (venv / MARKER).unlink(missing_ok=True)
+            if mode == "update" or not (venv / "bin" / "python").exists():
+                await forget(envs_root, key)
+                args = ["venv", str(venv), "--python", str(python)]
+                async with aclosing(_uv(args, cwd=folder, out=[], deadline=deadline)) as lines:
+                    async for line in lines:
+                        yield line
+            pending = venv / ".pending-requirements.txt"
+            pending.write_text(pins, encoding="utf-8")
+            install = ["pip", "sync", str(pending), "--python", str(venv / "bin" / "python"), *_index_args()]
+            async with aclosing(_uv(install, cwd=folder, out=[], deadline=deadline)) as lines:
+                async for line in lines:
+                    yield line
+            pending.unlink(missing_ok=True)
+            marker = EnvSynced(requirements_sha256=txt_sha, python=PYTHON_VERSION)
+            (venv / MARKER).write_text(marker.model_dump_json(), encoding="utf-8")
+        except (RuntimeError, OSError, ValueError) as exc:
+            # OSError includes TimeoutError. ValueError is a uv log line over
+            # the line limit.
+            message = _failure(exc)
             yield message
             yield EnvSyncResult(status="failed", pins=None, in_sha256=in_sha, txt_sha256=None, error=message)
             return
         yield EnvSyncResult(status="ok", pins=pins, in_sha256=in_sha, txt_sha256=txt_sha, error=None)
+    finally:
+        _busy.discard(key)
+
+
+async def _compile(
+    folder: Path, venv: Path, txt_bytes: bytes | None, mode: SyncMode, python: Path, out: list[str], deadline: float
+) -> AsyncIterator[str]:
+    """Run `uv pip compile` and put the pins (with no header) in `out`.
+
+    uv reads the pins of its output file (-o) as preferences. That file is
+    the worker's own copy under the envs root, never the project's
+    requirements.txt: the worker does not write into a project. For `sync`
+    it holds the pins on disk; for `update` it is empty, and --upgrade
+    ignores preferences anyway. cwd is environment/, so a relative
+    `-r other.txt` in requirements.in works (R10)."""
+    venv.mkdir(parents=True, exist_ok=True)
+    preferences = venv / ".pins-in.txt"
+    if mode == "sync" and txt_bytes is not None:
+        preferences.write_bytes(txt_bytes)
+    else:
+        preferences.unlink(missing_ok=True)
+    args = [
+        "pip", "compile", "requirements.in", "--python", str(python), "--no-header",
+        "-o", str(preferences), *_index_args(),
+    ]
+    if mode == "update":
+        args.append("--upgrade")
+    try:
+        async with aclosing(_uv(args, cwd=folder, out=out, deadline=deadline)) as lines:
+            async for line in lines:
+                yield line
+    finally:
+        preferences.unlink(missing_ok=True)
+
+
+def _failure(exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return f"sync did not finish in {SYNC_TIMEOUT_S:.0f} s"
+    if isinstance(exc, ValueError):
+        return f"a uv log line was too long: {exc}"
+    return str(exc)
 
 
 def _current_pins(txt_bytes: bytes | None, in_sha: str | None) -> str | None:

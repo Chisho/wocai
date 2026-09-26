@@ -430,7 +430,15 @@ def test_check_project_gives_the_folder_and_its_venv_key(tmp_path):
         str(tmp_path / "root" / "a" / "demo ü"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs"
     )
     assert (project, key) == ((tmp_path / "root" / "a" / "demo ü").resolve(), "a/demo ü")
-    assert venv_dir(tmp_path / "envs", key) == tmp_path / "envs" / "venvs" / "a" / "demo ü"
+    assert venv_dir(tmp_path / "envs", key) == tmp_path / "envs" / "venvs" / "a%2Fdemo ü"
+
+
+def test_venv_names_are_flat_and_do_not_collide():
+    envs = Path("/e")
+    assert venv_dir(envs, "demo") == Path("/e/venvs/demo")
+    assert venv_dir(envs, "demo/lib").parent == Path("/e/venvs")
+    names = {venv_dir(envs, key) for key in ("a/b", "a%2Fb", "a%252Fb", "a%b")}
+    assert len(names) == 4
 
 
 @pytest.mark.parametrize(
@@ -463,6 +471,37 @@ def test_check_project_for_delete_accepts_a_project_that_is_gone(tmp_path):
         str(tmp_path / "root" / "gone"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs", must_exist=False
     )
     assert key == "gone"
+
+
+def test_check_project_for_delete_collapses_leading_slashes(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    project, key = check_project(
+        "//" + str(root / "gone").lstrip("/"), projects_root=root, envs_root=tmp_path / "envs", must_exist=False
+    )
+    assert (project, key) == (root / "gone", "gone")
+    with pytest.raises(RequestRefused) as exc:
+        check_project("//etc/x", projects_root=root, envs_root=tmp_path / "envs", must_exist=False)
+    assert exc.value.code == "project_outside_projects"
+
+
+def test_check_project_for_delete_accepts_a_symlinked_projects_root(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "root").symlink_to(tmp_path / "real")
+    _, key = check_project(
+        str(tmp_path / "root" / "gone"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs", must_exist=False
+    )
+    assert key == "gone"
+
+
+def test_check_project_for_delete_refuses_the_envs_root(tmp_path):
+    (tmp_path / "root").mkdir()
+    with pytest.raises(RequestRefused) as exc:
+        check_project(
+            str(tmp_path / "root" / "envs" / "venvs"), projects_root=tmp_path / "root",
+            envs_root=tmp_path / "root" / "envs", must_exist=False,
+        )
+    assert exc.value.code == "project_outside_projects"
 
 
 def test_check_project_for_delete_still_refuses_a_path_that_leaves_the_root(tmp_path):

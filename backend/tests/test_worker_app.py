@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.worker_harness import post, ready_venv, start_worker
+from wocai.worker.runner import venv_dir
 from wocai.worker.schema import RunRequest, ScriptLimits, ScriptResult
 
 LIMITS = ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=8192)
@@ -138,7 +139,8 @@ def test_a_script_runs_with_its_project_venv_interpreter(script_worker, folder):
     status, body = post(script_worker, "/run", run_body(script, folder))
     assert status == 200
     prefix = ScriptResult.model_validate_json(body).stdout.strip()
-    assert prefix.endswith("/venvs/" + folder.parent.relative_to(script_worker.parent).as_posix())
+    key = folder.parent.relative_to(script_worker.parent).as_posix()
+    assert prefix == str(venv_dir(script_worker.parent / "envs", key))
 
 
 def test_an_unknown_route_is_404(script_worker):

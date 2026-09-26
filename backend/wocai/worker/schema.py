@@ -20,6 +20,8 @@ PINS_HEADER = "# wocai: requirements.in sha256="
 """The first line of every requirements.txt the worker compiles. The hash
 after it tells which requirements.in the pins came from."""
 SyncMode = Literal["sync", "update", "install"]
+REQUIREMENTS_CAP_BYTES = 262_144
+"""The largest requirements.in or requirements.txt the worker reads."""
 
 
 class ScriptLimits(BaseModel):

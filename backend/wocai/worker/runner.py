@@ -124,17 +124,24 @@ def check_project(
 ) -> tuple[Path, str]:
     """The project folder and its venv key (the path relative to the
     projects root, R3). Absolute; under the projects root, not equal to
-    it; not under the envs root. `must_exist=False` is for /env/delete: a
-    project that was deleted or renamed still has a venv to remove, so the
-    path is normalized without resolving it."""
+    it; not under the envs root.
+
+    `must_exist=False` is for /env/delete: a project that was deleted or
+    renamed still has a venv to remove, so the path is normalized without
+    resolving it, and it is compared with the normalized (not resolved)
+    roots. Leading slashes collapse to one: POSIX keeps "//" at the start
+    of a normalized path."""
     if not Path(project_root).is_absolute():
         raise RequestRefused("path_not_absolute")
-    root = projects_root.resolve(strict=True)
-    envs = envs_root.resolve()
-    path = Path(project_root).resolve() if must_exist else Path(os.path.normpath(project_root))
-    if os.path.commonpath([root, path]) != str(root) or path == root:
-        raise RequestRefused("project_outside_projects")
-    if os.path.commonpath([envs, path]) == str(envs):
+    if must_exist:
+        root = projects_root.resolve(strict=True)
+        envs = envs_root.resolve()
+        path = Path(project_root).resolve()
+    else:
+        root = Path(os.path.normpath(projects_root.absolute()))
+        envs = Path(os.path.normpath(envs_root.absolute()))
+        path = Path(os.path.normpath("/" + project_root.lstrip("/")))
+    if path == root or not path.is_relative_to(root) or path.is_relative_to(envs):
         raise RequestRefused("project_outside_projects")
     if must_exist and not path.is_dir():
         raise RequestRefused("project_not_a_folder")
@@ -142,8 +149,11 @@ def check_project(
 
 
 def venv_dir(envs_root: Path, key: str) -> Path:
-    """The venv of the project with this key (Phase 8C)."""
-    return envs_root / "venvs" / key
+    """The venv of the project with this key (Phase 8C). The folder name is
+    flat: "%" and "/" in the key are escaped, so the venv of "demo/lib" is
+    never inside the venv of "demo". A key with neither keeps its name, so
+    in production the folder has the project's name."""
+    return envs_root / "venvs" / key.replace("%", "%25").replace("/", "%2F")
 
 
 def check_paths(*, script: str, cwd: str, projects_root: Path, project: Path) -> tuple[Path, Path]:

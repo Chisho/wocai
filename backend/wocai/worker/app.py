@@ -118,10 +118,24 @@ async def _env_sync(
 
 
 async def _pump(send, first: str | EnvSyncResult, rest) -> None:
-    """Send the first item, then every other item of the stream, as NDJSON."""
-    await _emit(send, first)
-    async for item in rest:
-        await _emit(send, item)
+    """Send the first item, then every other item of the stream, as NDJSON.
+
+    env.sync ends every stream with a result, a failure included. If it
+    raises all the same (a defect), the stream still ends with a failed
+    result, so the client never waits for one. A stream with no result at
+    all means the connection closed (a cancel, a worker stop), and the
+    client treats that as a failure too."""
+    ended = False
+    try:
+        await _emit(send, first)
+        async for item in rest:
+            await _emit(send, item)
+            ended = isinstance(item, EnvSyncResult)
+    except Exception as exc:
+        if ended:
+            raise
+        failed = EnvSyncResult(status="failed", pins=None, in_sha256=None, txt_sha256=None, error=f"worker error: {exc}")
+        await _emit(send, failed)
     await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
@@ -154,7 +168,12 @@ async def _env_delete(receive, send, projects_root: Path, envs_root: Path) -> No
     except RequestRefused as exc:
         await _json(send, 400, {"error": exc.code})
         return
-    env.forget(envs_root, key)
+    # A delete under a running `uv pip sync` would leave a half venv that
+    # the sync then marks as built.
+    if env.busy(key):
+        await _json(send, 409, {"error": "env_busy"})
+        return
+    await env.forget(envs_root, key)
     await _json(send, 200, {"ok": True})
 
 
