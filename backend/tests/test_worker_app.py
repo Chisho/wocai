@@ -158,7 +158,7 @@ def test_a_worker_shutdown_kills_a_running_script(tmp_path):
     folder = root / "run"
     folder.mkdir(parents=True)
     sock = tmp_path / "w.sock"
-    proc = start_worker(sock, root)
+    proc = start_worker(sock, root, envs_root=tmp_path / "envs", wheels=Path(os.environ["WOCAI_WHEELS"]))
     pidfile = folder / "pid"
     script = folder / "sleep.py"
     # The script ignores the soft signal, so the worker's kill path must

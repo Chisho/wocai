@@ -12,8 +12,16 @@ import time
 from pathlib import Path
 
 
-def start_worker(sock: Path, projects_root: Path) -> subprocess.Popen:
-    env = {**os.environ, "WOCAI_WORKER_SOCKET": str(sock), "WOCAI_PROJECTS_ROOT": str(projects_root)}
+def start_worker(sock: Path, projects_root: Path, *, envs_root: Path, wheels: Path) -> subprocess.Popen:
+    env = {
+        **os.environ,
+        "WOCAI_WORKER_SOCKET": str(sock),
+        "WOCAI_PROJECTS_ROOT": str(projects_root),
+        "WOCAI_ENVS_ROOT": str(envs_root),
+        # No network in a test (SPEC §13): uv installs from the local wheels.
+        "WOCAI_UV_FIND_LINKS": str(wheels),
+        "WOCAI_UV_OFFLINE": "1",
+    }
     proc = subprocess.Popen([sys.executable, "-m", "wocai.worker"], env=env)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:

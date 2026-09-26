@@ -61,6 +61,7 @@ services:
     environment:
       WOCAI_PROJECTS_ROOT: /data/projects
       WOCAI_WORKER_SOCKET: /run/wocai/worker.sock
+      WOCAI_ENVS_ROOT: /data/envs
       PYTHONNOUSERSITE: "1"
       HTTP_PROXY: http://wocai-egress:3128
       HTTPS_PROXY: http://wocai-egress:3128
@@ -68,6 +69,7 @@ services:
       https_proxy: http://wocai-egress:3128
     volumes:
       - wocai-projects:/data/projects
+      - wocai-envs:/data/envs
       - wocai-socket:/run/wocai
       # The VS Code server (about 630 MB), kept when the container is made
       # again.
@@ -113,6 +115,8 @@ networks:
 volumes:
   wocai-projects:
     name: wocai-projects
+  wocai-envs:
+    name: wocai-envs
   wocai-home:
     name: wocai-home
   wocai-socket:

@@ -50,10 +50,12 @@ services:
       # runs (the app reloads from this same folder).
       - ./backend:/app/backend:ro
       - ./projects:/data/projects
+      - wocai-dev-envs:/data/envs
       - wocai-dev-socket:/run/wocai
     environment:
       WOCAI_PROJECTS_ROOT: /data/projects
       WOCAI_WORKER_SOCKET: /run/wocai/worker.sock
+      WOCAI_ENVS_ROOT: /data/envs
       PYTHONNOUSERSITE: "1"
       HTTP_PROXY: http://wocai-dev-egress:3128
       HTTPS_PROXY: http://wocai-dev-egress:3128
@@ -103,3 +105,4 @@ networks:
 
 volumes:
   wocai-dev-socket: {}
+  wocai-dev-envs: {}

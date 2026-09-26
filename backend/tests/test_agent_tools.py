@@ -268,7 +268,8 @@ async def test_a_binary_file_is_reported_not_mangled(toolset):
     result = await scoped.dispatch(call("read_file", {"path": "files/scan.pdf"}))
     assert result.is_error is False
     assert "binary" in result.content.lower()
-    # Names the way out, since pypdf and Pillow are in the image (SPEC §9).
+    # Names the way out: the project's environment decides what a script
+    # can import (Phase 8C), not a fixed set the image installs.
     assert "script" in result.content.lower()
 
 

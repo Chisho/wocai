@@ -20,18 +20,20 @@ FROM base AS dev
 # Install against package metadata only, so the later bind mount of ./backend
 # overlays real source at the same path without needing a reinstall.
 COPY backend/pyproject.toml backend/requirements.lock ./
-# `scripts` is the curated library set agent-written Python may import
-# (SPEC §9): pandas, openpyxl, Pillow, pypdf. They belong in the dev image
-# because agent scripts run here. The lock pins and hashes them, every
-# runtime dependency and the build backend, as the runtime stage installs
-# them (BUG-024, security L-3; its header says how to refresh it). Only the
-# `dev` extra resolves afresh; `pip check` fails the build on a conflict.
+# `worker` is uv (Phase 8C): the installer that builds each project's own
+# environment. The curated packages (pandas, openpyxl, Pillow, pypdf) left
+# the image; they are a project's default `requirements.in` now. The lock
+# pins and hashes uv, every runtime dependency and the build backend, as the
+# runtime stage installs them (BUG-024, security L-3; its header says how to
+# refresh it). Only the `dev` extra resolves afresh; `pip check` fails the
+# build on a conflict.
 RUN mkdir -p wocai && touch wocai/__init__.py \
     && pip install --no-cache-dir --require-hashes -r requirements.lock \
-    && pip install --no-cache-dir --no-build-isolation -e ".[dev,scripts]" \
+    && pip install --no-cache-dir --no-build-isolation -e ".[dev,worker]" \
     && pip check
 # /run/wocai: the worker's socket volume takes this owner (Phase 8B).
-RUN mkdir -p /data/projects /data/config /run/wocai && chown -R wocai:wocai /data /app /run/wocai
+# /data/envs: the worker's project environments volume (Phase 8C).
+RUN mkdir -p /data/projects /data/config /data/envs /run/wocai && chown -R wocai:wocai /data /app /run/wocai
 USER wocai
 # --timeout-graceful-shutdown: this uvicorn drains every open connection's
 # task before it sends the app its own shutdown event, so a websocket task
@@ -68,7 +70,8 @@ ENV WOCAI_STATIC_ROOT=/app/static
 # /data only: /app/static stays root-owned, so the served UI is not
 # writable by the uid that runs agent scripts (security M-6).
 # /run/wocai: the worker's socket volume takes this owner (Phase 8B).
-RUN mkdir -p /data/projects /data/config /run/wocai && chown -R wocai:wocai /data /run/wocai
+# /data/envs: the worker's project environments volume (Phase 8C).
+RUN mkdir -p /data/projects /data/config /data/envs /run/wocai && chown -R wocai:wocai /data /run/wocai
 USER wocai
 EXPOSE 8700
 # python:3.12-slim has no curl; the interpreter is already here.

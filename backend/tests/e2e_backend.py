@@ -83,10 +83,14 @@ async def serve() -> None:
     os.environ.pop("WOCAI_STATIC_ROOT", None)
     prepare(Path(projects), Path(config))
 
+    from tests.wheels import build_test_index
     from tests.worker_harness import start_worker
 
     worker_sock = Path(projects).parent / "worker.sock"
-    worker = start_worker(worker_sock, Path(projects))
+    wheels = build_test_index(Path(projects).parent / "wheels")
+    worker = start_worker(
+        worker_sock, Path(projects), envs_root=Path(projects).parent / "envs", wheels=wheels
+    )
     os.environ["WOCAI_WORKER_SOCKET"] = str(worker_sock)
 
     from wocai.main import create_app  # after the roots are set

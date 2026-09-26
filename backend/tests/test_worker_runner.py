@@ -348,41 +348,6 @@ async def test_a_runaway_allocation_dies_under_the_memory_cap(run_folder, script
     assert "MemoryError" in result.stderr
 
 
-@posix_only
-async def test_the_curated_libraries_import_under_the_default_cap(run_folder, scripts):
-    """The cap's canary, and the reason the child's environment pins the thread
-    variables.
-
-    RLIMIT_AS charges reserved address space, not memory in use, so a library
-    that reserves a per-thread arena it never touches can be killed by a limit
-    it never came near. If this test fails the cap is wrong, not the libraries:
-    raise the default or turn the cap off. Shipping a rail that breaks the
-    software the product installs for scripts to use is worse than shipping no
-    rail.
-    """
-    pytest.importorskip("pandas")
-    pytest.importorskip("openpyxl")
-    script = write_script(
-        scripts,
-        "libs.py",
-        """
-        import openpyxl
-        import pandas
-
-        print(int(pandas.DataFrame({"a": [1, 2]}).sum()["a"]))
-        print(openpyxl.Workbook().active.title)
-        """,
-    )
-    result = await run_script(
-        script=script,
-        cwd=run_folder,
-        args=(),
-        limits=limits(memory_cap_mb=1024, timeout_s=120),
-    )
-    assert result.exit_code == 0, result.stderr
-    assert result.stdout.split() == ["3", "Sheet"]
-
-
 async def test_the_child_gets_the_proxy_variables_and_nothing_else_new(run_folder, scripts, monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://wocai-egress:3128")
     monkeypatch.setenv("https_proxy", "http://wocai-egress:3128")

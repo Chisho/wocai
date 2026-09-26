@@ -21,9 +21,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3", "pytest-asyncio>=0.24"]
-# What agent-written Python may import (SPEC §9's curated list). Installed in
-# the dev image by Task 5; Phase 5's TASK-041 carries it into production.
-scripts = ["pandas>=2.2", "openpyxl>=3.1", "Pillow>=10.4", "pypdf>=5.0"]
+# The worker's installer (Phase 8C): uv builds each project's environment.
+# A program, not a library — nothing imports it. The curated packages
+# left the image: they are the default requirements.in of a new project.
+worker = ["uv>=0.8"]
 
 [tool.setuptools.packages.find]
 include = ["wocai*"]

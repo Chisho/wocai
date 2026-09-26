@@ -15,6 +15,7 @@ os.environ["WOCAI_ALLOWED_HOSTS"] = "test,testserver"
 
 import pytest
 
+from tests.wheels import build_test_index
 from tests.worker_harness import start_worker
 
 
@@ -22,10 +23,17 @@ from tests.worker_harness import start_worker
 def script_worker(tmp_path_factory):
     """One real worker for the session (Phase 8B). Its projects root is the
     session's base temp folder, so every test's tmp_path is inside it. The
-    app side finds it through WOCAI_WORKER_SOCKET, as in production."""
+    app side finds it through WOCAI_WORKER_SOCKET, as in production.
+
+    The envs root (Phase 8C) sits inside the same base temp folder but is
+    no project: the worker refuses a project_root at or below it. The wheel
+    index is built once and exported as WOCAI_WHEELS, so a test that needs
+    its own extra wheels can add them next to the shared ones."""
     root = tmp_path_factory.getbasetemp()
+    wheels = build_test_index(root / "wheels")
+    os.environ["WOCAI_WHEELS"] = str(wheels)
     sock = root / "worker.sock"
-    proc = start_worker(sock, root)
+    proc = start_worker(sock, root, envs_root=root / "envs", wheels=wheels)
     os.environ["WOCAI_WORKER_SOCKET"] = str(sock)
     yield sock
     proc.terminate()

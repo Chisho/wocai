@@ -231,8 +231,9 @@ TOOL_SPECS: list[ToolSpec] = [
             "Run a Python script and get its exit code, stdout and stderr back. "
             "The script runs with its working directory set to this run's folder, "
             "so inside the script the run folder is '.' — a file you wrote at "
-            "'agents/<you>/runs/<run>/data.csv' is just 'data.csv' there. pandas, "
-            "openpyxl, Pillow and pypdf are installed. If it crashes you get the "
+            "'agents/<you>/runs/<run>/data.csv' is just 'data.csv' there. The "
+            "project's environment decides what a script can import: see "
+            "`environment/requirements.txt`. If it crashes you get the "
             "traceback: read it, fix the script, run it again. You can run scripts "
             "in your workspace, in this run's folder, and the ones attached to "
             "your stages — the attached ones are read-only, so copy one into your "
@@ -371,8 +372,8 @@ class AgentToolset:
             return ToolResult(
                 content=(
                     f"{path} is a binary file, so it cannot be read as text. "
-                    "Process it with a script instead — pypdf, Pillow, pandas and "
-                    "openpyxl are installed."
+                    "Process it with a script instead. The project's environment "
+                    "decides what a script can import: see `environment/requirements.txt`."
                 )
             )
         # The whole file first: a window, or a later page, can then never
