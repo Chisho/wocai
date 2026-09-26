@@ -117,9 +117,10 @@ document/file-processing job — with the same core ethos:
 
 What changes versus Req_Extractor: execution moves from "a human drives
 Claude Code" to a **built-in agent runtime** — Wocai itself calls LLM APIs
-(via user-configured keys) and runs the agentic loop. The whole application
-ships as one Docker container: run it at home, run it at work, carry the
-project folders between them.
+(via user-configured keys) and runs the agentic loop. One `docker compose
+up` command starts the whole application — three containers, built from
+two images (§9, §10): run it at home, run it at work, carry the project
+folders between them.
 
 ### Non-goals (v1)
 
@@ -709,10 +710,11 @@ remote-host work (§16).
 - **Script rails:** per-script timeout, memory cap, output-size cap; cwd
   locked to the run folder. The limits are read from app settings at the
   start of every stage; editing them needs no restart. Scripts run in the
-  worker container as its non-root user. The worker has no `/data/config`,
-  so no script can read a key; its only network exit is the egress proxy,
-  which refuses the host, the app and private, loopback, link-local and
-  CGNAT addresses. Known limits: a script can read every project in the
+  worker container as its non-root user. The worker has no `/data/config`
+  mount (its own copy of that folder is empty), so no script can read a
+  key; its only network exit is the egress proxy, which refuses the host,
+  the app and private, loopback, link-local and CGNAT addresses. Known
+  limits: a script can read every project in the
   volume and reach public internet addresses; it is not further isolated
   inside the worker (§16).
 - **Budget rails:** per-stage token budget and max loop iterations, with
@@ -775,7 +777,7 @@ remote-host work (§16).
 
 - **Unit:** project store (path safety, history log, watcher
   reconciliation, canvas.json integrity), model adapter (against a mock
-  OpenAI-compatible server), script executor (timeouts, caps, cwd lock).
+  OpenAI-compatible server), script worker (timeouts, caps, cwd lock).
 - **Integration:** run a real mini-workflow end-to-end with a **fake
   LLM** (scripted tool-call responses) so the whole loop — stage context,
   tools, self-recovery on a deliberately crashing script, run folder,

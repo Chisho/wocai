@@ -18,7 +18,8 @@ hand-run, file-based staged pipeline driven by Claude Code becomes something you
 can build, run and evolve visually for any document/file-processing job. The key
 change is that execution moves from "a human drives Claude Code" to a **built-in
 agent runtime** — Wocai itself calls LLM APIs via user-configured keys and runs
-the agentic loop. Ships as one Docker container.
+the agentic loop. One `docker compose up` command starts it: three
+containers, built from two images.
 
 Core ethos, inherited from Req_Extractor: **state is files**, **rules are
 markdown**, **reports are the trail**, **agents have real workspaces**.
@@ -196,7 +197,7 @@ Available in `.claude/agents/`:
 
 - **architect** *(read-only)* — system design, component boundaries, phase planning, technical trade-offs
 - **agent-runtime-specialist** — the LLM tool loop, model adapters, budgets, tool dispatch, fake-LLM test harness
-- **backend-developer** — FastAPI routes, project store, script executor, WebSocket hub, Python
+- **backend-developer** — FastAPI routes, project store, the script worker, WebSocket hub, Python
 - **frontend-developer** — React Flow canvas, inspector, Assistant panel, run monitor, TypeScript
 - **code-reviewer** *(read-only)* — quality, correctness, invariant adherence
 - **security-expert** *(read-only)* — path confinement, script rails, secret handling (SPEC.md §11); its Phase 5 audit is `.docs/plans/phase-5-audit.md`

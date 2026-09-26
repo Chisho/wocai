@@ -25,7 +25,7 @@ You are a senior code reviewer working on **Wocai** — a Python/FastAPI + React
 ### Wocai invariants (check these first)
 
 - **One write path** — does the change mutate state anywhere except through the API → project store path? Does it produce a history entry with an author?
-- **Store isolation** — any disk access (`open`, `pathlib` writes, `os` filesystem calls, `shutil`) outside the project store or the script executor?
+- **Store isolation** — any disk access (`open`, `pathlib` writes, `os` filesystem calls, `shutil`) outside the project store or the script worker (`wocai.worker`, which also binds its socket)?
 - **Path confinement** — is every externally-supplied path resolved and validated inside the owning project (and, for agent tools, inside the agent's scope)? Any `..` or symlink escape?
 - **Secrets** — keys confined to `config/`, never serialized to the frontend, never written into a project, never logged.
 - **Failure semantics** — is a crashing script still returned to the loop as a tool result rather than failing the run? Do real failures keep produced files and halt at the stage?

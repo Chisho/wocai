@@ -27,7 +27,7 @@ Start work only after the plan is approved.
 
 **4. Test**
 
-- Backend: `pytest` for the project store (path safety, history log, watcher reconciliation, `canvas.json` integrity), the model adapter (against a mock OpenAI-compatible server), and the script executor (timeouts, caps, cwd lock).
+- Backend: `pytest` for the project store (path safety, history log, watcher reconciliation, `canvas.json` integrity), the model adapter (against a mock OpenAI-compatible server), and the script worker (timeouts, caps, cwd lock).
 - Runtime: exercise the full agent loop as an integration test driven by a **fake LLM** with scripted tool-call responses — including a deliberately crashing script, to prove self-recovery. Integration tests must never spend real tokens.
 - Frontend: component tests for the canvas store; one Playwright happy path (drop input → wire agent → run with fake LLM → output node appears).
 - Live smoke tests against a real configured model are **manual and explicit** — never part of an automated run.
@@ -50,10 +50,10 @@ Use specialized agents (`.claude/agents/`) for domain-specific tasks. Agents can
 
 - **architect** *(read-only)* — component boundaries, data flow, phase sequencing, trade-off calls. Use before starting any phase, or any change that crosses component seams.
 - **agent-runtime-specialist** — the tool loop, stage context assembly, tool dispatch, model adapters, budget and iteration enforcement, the fake-LLM harness. Use for anything under SPEC.md §5, §6 (engine side), §8.
-- **backend-developer** — FastAPI routes, WebSocket hub, project store, file watcher, history log, script executor.
+- **backend-developer** — FastAPI routes, WebSocket hub, project store, file watcher, history log, the script worker.
 - **frontend-developer** — React Flow canvas, palette, inspector editor, Assistant chat panel, run monitor, settings screen.
 - **code-reviewer** *(read-only)* — invoke after any non-trivial change; it checks the invariants below as well as ordinary quality.
-- **security-expert** *(read-only)* — invoke on anything touching path resolution, the script executor, or API keys.
+- **security-expert** *(read-only)* — invoke on anything touching path resolution, the script worker, or API keys.
 
 ---
 

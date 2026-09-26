@@ -126,7 +126,8 @@ never modified).
 │                              #   link-local and CGNAT addresses; allows CONNECT:443 and plain HTTP:80 to the rest
 ├── .dockerignore
 ├── config/                  # bind-mounted /data/config — models.json, app.json, key files; mounted on the app
-│                            #   only — the worker has no `/data/config` (Phase 8B)
+│                            #   only — the worker has no `/data/config` mount (its own copy of
+│                            #   that folder, created by the image, stays empty) (Phase 8B)
 ├── projects/                # dev only: bind-mounted /data/projects, shared by the backend and worker-dev
 │                            #   (production uses the wocai-projects volume)
 ├── backend/
@@ -621,7 +622,7 @@ with clear boundaries (Phase 8B).
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant, different toolsets. | Python (async) | built |
 | **Assistant** | a builder's toolset on the same loop engine: canvas/authoring/run tools, turn service, changelog | Python (async) | built |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx | built |
-| **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; no `/data/config`, so no key | Python (`wocai.worker`), uvicorn | built |
+| **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; no `/data/config` mount (its own copy of that folder is empty), so no key | Python (`wocai.worker`), uvicorn | built |
 | **Egress proxy** | the worker's only network exit; refuses the host, the app and private, loopback, link-local and CGNAT addresses | squid | built |
 
 Shipped in both images for agent scripts: Python 3.12, pandas, openpyxl,
@@ -650,8 +651,8 @@ hashed in `backend/requirements.lock`, installed in the `dev` and the
 - **Run:** `POST …/runs` → `RunManager` resolves wiring, creates the run folder,
   drives each stage through `run_loop` → the loop calls the model manager and
   dispatches tools → tools write through `ProjectStore.apply` and run scripts
-  through the executor → `run.changed` over the hub → the canvas node glows,
-  then turns red with the cause or links its outputs.
+  through `WorkerClient` to the script worker → `run.changed` over the hub →
+  the canvas node glows, then turns red with the cause or links its outputs.
 
 ### The three handler tables (the main structural change to Phase 1's store)
 

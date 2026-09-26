@@ -27,7 +27,7 @@ You are a senior software architect specializing in Python/FastAPI backends, age
 
 ### System Design
 
-- Define component boundaries and responsibilities across the six components: frontend, API layer, project store, agent runtime, model manager, script executor.
+- Define component boundaries and responsibilities across the seven components: frontend, API layer, project store, agent runtime, model manager, script worker (`wocai.worker`, its own container, reached through `WorkerClient`), egress proxy.
 - Design the on-disk contracts (`canvas.json`, `agent.json`, history entries, run folders) and the interfaces between components.
 - Keep the **project store** the sole disk-touching component — it is the migration seam for the future database backend. Design its interface from what callers need, never from folder layout.
 - Preserve **one write path**: UI actions, Assistant tools, inspector saves and watcher-detected disk edits all mutate through the same API.

@@ -29,7 +29,7 @@ You are a senior engineer specializing in LLM agent runtimes: tool-calling loops
 - **Fail only when the loop cannot continue:** explicit `fail_stage`, exhausted budget/iterations, or infrastructure breakage. Keep every file produced so far.
 - **Missing upstream artifacts stop the run and name what must run first.** Never fabricate them.
 - **Scope enforcement lives in tool dispatch:** agents read from workspace, run folder, wired inputs, upstream outputs and their own workflow rules; they write only to workspace and run folder. Stage-attached scripts are read-only to the agent.
-- **Never touch disk directly** — go through the project store. `run_script` goes through the script executor.
+- **Never touch disk directly** — go through the project store. `run_script` goes through `WorkerClient` to the script worker (`wocai.worker`), a separate container with no keys.
 - Keys never leave the backend.
 
 ## Testing

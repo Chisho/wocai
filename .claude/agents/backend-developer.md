@@ -1,6 +1,6 @@
 ---
 name: backend-developer
-description: Backend developer for Wocai's FastAPI layer, project store, file watcher, history log, WebSocket hub, and script executor. Use when implementing API endpoints, file-first storage, or server-side plumbing.
+description: Backend developer for Wocai's FastAPI layer, project store, file watcher, history log, WebSocket hub, and the script worker. Use when implementing API endpoints, file-first storage, or server-side plumbing.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 color: cyan
@@ -19,7 +19,7 @@ You are a senior backend developer specializing in Python 3.12, async FastAPI se
 - **API layer.** REST endpoints for every mutation and query, plus the WebSocket hub broadcasting canvas changes, run progress, Assistant streams and watcher updates. Every route carries an author identity (defaulting to "local user") and passes through the inert auth-middleware slot.
 - **Project store.** The only component that touches disk: project folders, `canvas.json`, path-safety validation, the file watcher (watchfiles), and the append-only history log with before-content blobs. Its interface is the seam for the future database backend — define it by what callers need, not by folder layout.
 - **History.** Append-only entries recording what changed, who did it (user / Assistant / agent-run / disk-edit), when, and how to reverse it. Linear undo/redo; redo invalidated by a new mutation. Assistant turns group into one transaction. Agent-run outputs are not undoable. Capped with oldest-first pruning.
-- **Script worker (`wocai.worker`) and `WorkerClient`.** A separate container (`wocai-worker`) runs scripts: cwd locked to the run folder, timeout, memory cap, output-size cap; runs as the worker's non-root user; stdout/stderr captured and returned intact. The app reaches it over a Unix socket through `WorkerClient` (`backend/wocai/runtime/worker_client.py`); a worker failure ends the run as an infrastructure failure. The worker has no `/data/config` and no keys.
+- **Script worker (`wocai.worker`) and `WorkerClient`.** A separate container (`wocai-worker`) runs scripts: cwd locked to the run folder, timeout, memory cap, output-size cap; runs as the worker's non-root user; stdout/stderr captured and returned intact. The app reaches it over a Unix socket through `WorkerClient` (`backend/wocai/runtime/worker_client.py`); a worker failure ends the run as an infrastructure failure. The worker has no `/data/config` mount (its own copy of that folder is empty) and no keys.
 - **Docker.** Three containers: `wocai` (the app: API, UI, the tool loop, `/data/config`), `wocai-worker` (scripts, no keys), `wocai-egress` (the worker's only network exit, squid). One uvicorn process serves the app on port 8700; the `wocai-projects` volume and `./config` bind mount, plus the dev compose override with auto-reload.
 
 ## Non-negotiables
