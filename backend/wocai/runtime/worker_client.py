@@ -6,6 +6,7 @@ strict parse of it."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -50,23 +51,28 @@ class WorkerClient:
         can write only for the moment that takes."""
         body = RunRequest(script=str(script), cwd=str(cwd), args=list(args), limits=limits)
         cap = 2 * limits.output_cap_bytes * _ANSWER_BYTES_PER_OUTPUT_BYTE + _ANSWER_OVERHEAD_BYTES
-        timeout = httpx.Timeout(connect=2.0, read=limits.timeout_s + self._grace_s, write=5.0, pool=2.0)
+        deadline = limits.timeout_s + self._grace_s
+        timeout = httpx.Timeout(connect=2.0, read=deadline, write=5.0, pool=2.0)
         transport = httpx.AsyncHTTPTransport(uds=str(self.socket))
         data = bytearray()
         try:
-            async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
-                async with client.stream(
-                    "POST", "http://worker/run", content=body.model_dump_json(),
-                    headers={"content-type": "application/json"},
-                ) as response:
-                    async for chunk in response.aiter_bytes():
-                        data += chunk
-                        if len(data) > cap:
-                            raise WorkerUnavailable(f"answer too large (over {cap} bytes)")
-        except httpx.ReadTimeout as exc:
-            raise WorkerUnavailable(f"no answer before the deadline ({limits.timeout_s + self._grace_s:.0f} s)") from exc
+            # One deadline over the whole exchange, beside httpx's per-read
+            # timeout: a worker that sends its bytes slowly never lets one
+            # read time out, and must not hold a run for that.
+            async with asyncio.timeout(deadline):
+                async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
+                    async with client.stream(
+                        "POST", "http://worker/run", content=body.model_dump_json(),
+                        headers={"content-type": "application/json"},
+                    ) as response:
+                        async for chunk in response.aiter_bytes():
+                            data += chunk
+                            if len(data) > cap:
+                                raise WorkerUnavailable(f"answer too large (over {cap} bytes)")
+        except (TimeoutError, httpx.ReadTimeout) as exc:
+            raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
         except httpx.HTTPError as exc:
-            raise WorkerUnavailable(type(exc).__name__) from exc
+            raise WorkerUnavailable(f"{type(exc).__name__}: {exc}") from exc
         if response.status_code == 400:
             try:
                 code = str(httpx.Response(400, content=bytes(data)).json()["error"])

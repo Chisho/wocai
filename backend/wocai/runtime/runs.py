@@ -532,7 +532,7 @@ class RunManager:
                 if isinstance(exc, WorkerRefused):
                     log.error("script worker refused a request: %s", exc.code)
                     stage.reason = f"script worker refused ({exc.code})"
-                    section = "The script worker was not available."
+                    section = "The script worker refused the request."
                 else:
                     stage.reason = redact(
                         f"script worker unavailable ({self._executor.socket}): {exc}"

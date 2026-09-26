@@ -91,3 +91,34 @@ async def test_a_5xx_is_unavailable(tmp_path):
             await WorkerClient(socket=sock).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)
     finally:
         server.close()
+
+
+async def test_a_worker_that_drips_bytes_ends_by_the_total_deadline(tmp_path):
+    """Phase 8B final review: each byte arrives inside httpx's per-read
+    timeout, so only one deadline over the whole exchange ends the call."""
+    sock = tmp_path / "drip.sock"
+
+    async def handle(reader, writer):
+        await reader.read(65536)
+        writer.write(b"HTTP/1.1 200 X\r\nContent-Length: 1000\r\nContent-Type: application/json\r\n\r\n")
+        for _ in range(1000):
+            writer.write(b" ")
+            await writer.drain()
+            await asyncio.sleep(0.1)
+        writer.close()
+
+    server = await asyncio.start_unix_server(handle, path=str(sock))
+    try:
+        started = asyncio.get_running_loop().time()
+        with pytest.raises(WorkerUnavailable, match="no answer before the deadline"):
+            await asyncio.wait_for(
+                WorkerClient(socket=sock, grace_s=0.3).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS), 10
+            )
+        assert asyncio.get_running_loop().time() - started < 3
+    finally:
+        server.close()
+
+
+async def test_an_unavailable_worker_names_the_cause(tmp_path):
+    with pytest.raises(WorkerUnavailable, match=r"^ConnectError: .+"):
+        await WorkerClient(socket=tmp_path / "none.sock").run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)

@@ -11,7 +11,7 @@ from tests.worker_harness import worker_client
 from wocai.models.types import Usage
 from wocai.runtime.runs import RUN_FILES_CAP, RunManager
 from wocai.runtime.tools import READ_CAP_CHARS, SCRIPT_OUTPUT_IN_RESULT
-from wocai.runtime.worker_client import WorkerClient
+from wocai.runtime.worker_client import WorkerClient, WorkerRefused
 from wocai.store.canvas import Position, output_id
 from wocai.store.commands import (
     Author,
@@ -1203,3 +1203,29 @@ async def test_a_key_in_a_model_error_is_not_stored_in_the_run_records(world):
     for name in ("run.json", "run.log", "run-report.md"):
         if (run_folder / name).exists():
             assert KEY not in (run_folder / name).read_text(encoding="utf-8"), name
+
+
+async def test_a_worker_refusal_says_so_in_the_report(world):
+    """Phase 8B final review: a refusal is not an absence. The report says
+    the worker refused, and the reason names the code."""
+    store, config, _ = world
+
+    class Refusing:
+        socket = Path("/run/wocai/worker.sock")
+
+        async def run(self, **_):
+            raise WorkerRefused("path_outside_projects")
+
+    runner = manager(
+        store, config, ScriptedModel([with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py"))])
+    )
+    runner._executor = Refusing()
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert final.stages[0].ended_by == "infrastructure"
+    assert final.stages[0].reason == "script worker refused (path_outside_projects)"
+    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
+    assert "The script worker refused the request." in report
+    assert "was not available" not in report
