@@ -168,12 +168,12 @@ async def _env_delete(receive, send, projects_root: Path, envs_root: Path) -> No
     except RequestRefused as exc:
         await _json(send, 400, {"error": exc.code})
         return
-    # A delete under a running `uv pip sync` would leave a half venv that
-    # the sync then marks as built.
-    if env.busy(key):
-        await _json(send, 409, {"error": "env_busy"})
+    try:
+        with env.claim(key):
+            await env.forget(envs_root, key)
+    except RequestRefused as exc:
+        await _json(send, 409, {"error": exc.code})
         return
-    await env.forget(envs_root, key)
     await _json(send, 200, {"ok": True})
 
 

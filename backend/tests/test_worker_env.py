@@ -68,6 +68,25 @@ def test_sync_compiles_the_in_file_into_headed_pins_and_builds_the_venv(script_w
     assert lines, "uv's log lines stream before the result"
 
 
+def test_an_included_file_is_named_relative_to_the_environment_folder(script_worker, project):
+    """uv writes the pins to its own -o file under the envs root; the
+    "# via" lines must still name files as requirements.in names them."""
+    (project / "environment" / "other.txt").write_text("needsdep\n", encoding="utf-8")
+    write_in(project, "-r other.txt\ntinyprint\n")
+    _, result = sync(script_worker, project)
+    assert result["status"] == "ok"
+    assert "# via -r other.txt" in result["pins"] and "#   -r requirements.in" in result["pins"]
+    assert str(script_worker.parent / "envs") not in result["pins"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file with mode 000")
+def test_an_in_file_the_worker_cannot_open_is_refused(script_worker, project):
+    write_in(project, "tinyprint\n")
+    (project / "environment" / "requirements.in").chmod(0)
+    assert refusal(script_worker, "/env/sync", {"project_root": str(project), "mode": "sync"}) == (
+        400, {"error": "requirements_unreadable"})
+
+
 def test_comments_blank_lines_and_trailing_spaces_compile(script_worker, project):
     write_in(project, "# tables\n\ntinyprint   # printing\n")
     _, result = sync(script_worker, project)
@@ -145,7 +164,7 @@ def test_an_in_file_that_is_no_regular_file_is_refused(script_worker, project, t
     else:
         os.mkfifo(path)
     assert refusal(script_worker, "/env/sync", {"project_root": str(project), "mode": "sync"}) == (
-        400, {"error": "requirements_too_large"})
+        400, {"error": "requirements_not_a_file"})
 
 
 def test_a_txt_file_over_the_cap_is_refused(script_worker, project):
@@ -265,9 +284,9 @@ async def test_a_sync_frees_its_key_when_it_ends(tmp_path, monkeypatch):
     (root / "demo" / "environment" / "requirements.in").write_text("tinyprint\n", encoding="utf-8")
     app = create_app(projects_root=root, envs_root=envs, python=Path(sys.executable))
     status, _ = await _call(app, "/env/sync", {"project_root": str(root / "demo"), "mode": "install"})
-    assert status == 400 and not env.busy("demo")
+    assert status == 400 and "demo" not in env._busy
     status, _ = await _call(app, "/env/sync", {"project_root": str(root / "demo"), "mode": "sync"})
-    assert status == 200 and not env.busy("demo")
+    assert status == 200 and "demo" not in env._busy
 
 
 def test_a_package_that_does_not_exist_fails_and_the_log_names_it(script_worker, project):
@@ -363,3 +382,35 @@ def test_a_bad_sync_body_is_refused(script_worker, project):
     status, body = post(script_worker, "/env/sync", json.dumps(
         {"project_root": str(project), "mode": "rebuild"}).encode())
     assert (status, json.loads(body)) == (400, {"error": "bad_request"})
+
+
+async def test_a_sync_during_a_delete_is_refused(tmp_path, monkeypatch):
+    """Deterministic: the delete's rmtree waits on an event, so the delete
+    is still running when the sync and a second delete come in."""
+    root, envs = tmp_path / "root", tmp_path / "envs"
+    (root / "demo" / "environment").mkdir(parents=True)
+    (root / "demo" / "environment" / "requirements.in").write_text("tinyprint\n", encoding="utf-8")
+    (envs / "venvs" / "demo").mkdir(parents=True)
+    app = create_app(projects_root=root, envs_root=envs, python=Path(sys.executable))
+    entered, release = threading.Event(), threading.Event()
+    real_rmtree = env.shutil.rmtree
+
+    def held_rmtree(path, **kwargs):
+        entered.set()
+        release.wait(10)
+        real_rmtree(path, **kwargs)
+
+    monkeypatch.setattr(env.shutil, "rmtree", held_rmtree)
+    deleting = asyncio.create_task(_call(app, "/env/delete", {"project_root": str(root / "demo")}))
+    try:
+        assert await asyncio.to_thread(entered.wait, 10)
+        for mode in ("sync", "install", "update"):
+            status, body = await _call(app, "/env/sync", {"project_root": str(root / "demo"), "mode": mode})
+            assert (status, json.loads(body)) == (409, {"error": "env_busy"})
+        status, body = await _call(app, "/env/delete", {"project_root": str(root / "demo")})
+        assert (status, json.loads(body)) == (409, {"error": "env_busy"})
+    finally:
+        release.set()
+        status, _ = await deleting
+    assert status == 200 and "demo" not in env._busy
+    assert not (envs / "venvs" / "demo").exists()

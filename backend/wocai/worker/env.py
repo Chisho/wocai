@@ -11,8 +11,8 @@ import hashlib
 import os
 import shutil
 import stat
-from collections.abc import AsyncIterator
-from contextlib import aclosing
+from collections.abc import AsyncIterator, Iterator
+from contextlib import aclosing, contextmanager
 from pathlib import Path
 
 from wocai.worker.runner import RequestRefused, _settled, _signal_group, venv_dir
@@ -27,9 +27,7 @@ from wocai.worker.schema import (
 
 MARKER = ".wocai-synced"
 PYTHON_VERSION = "3.12"
-# The venv keys with a sync that runs now. A second sync, or a delete, of
-# the same project while one runs is refused (env_busy), not queued. A set
-# and not a lock: nothing waits, and a key leaves the set when its sync ends.
+# The venv keys with a sync or a delete that runs now (see `claim`).
 _busy: set[str] = set()
 # The longest uv log line the worker reads. The default of asyncio (64 KiB)
 # is enough for uv; the margin keeps a long resolver message from failing.
@@ -42,9 +40,21 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def busy(key: str) -> bool:
-    """True while a sync of this venv key runs."""
-    return key in _busy
+@contextmanager
+def claim(key: str) -> Iterator[None]:
+    """Hold a venv key for one sync or one delete. A second sync or delete
+    of the same key while one runs is refused (env_busy), not queued: a
+    delete under a running `uv pip sync` leaves a half venv, and a sync
+    during a delete can install into a half-removed venv and mark it built.
+    The check and the add have no await between them, so no other request
+    can come in between. A set, not a lock: nothing waits."""
+    if key in _busy:
+        raise RequestRefused("env_busy")
+    _busy.add(key)
+    try:
+        yield
+    finally:
+        _busy.discard(key)
 
 
 def read_marker(envs_root: Path, key: str) -> EnvSynced | None:
@@ -67,9 +77,11 @@ async def forget(envs_root: Path, key: str) -> None:
 
 def read_requirements(path: Path) -> bytes | None:
     """The bytes of requirements.in or requirements.txt, or None when the
-    file is not there. Refuses (requirements_too_large) a file that is not a
-    regular file (a link, a FIFO, a device) or that is larger than the cap.
-    The read is bounded: a file that grows after the check is refused too."""
+    file is not there. Refuses a file that is not a regular file (a link, a
+    FIFO, a folder, a device: requirements_not_a_file), a file larger than
+    the cap (requirements_too_large), and a file the worker cannot open
+    (requirements_unreadable). The read is bounded: a file that grows after
+    the check is refused too."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
@@ -77,15 +89,20 @@ def read_requirements(path: Path) -> bytes | None:
         if exc.errno in (errno.ENOENT, errno.ENOTDIR):
             return None
         if exc.errno == errno.ELOOP:
-            raise RequestRefused("requirements_too_large") from None
-        raise
+            raise RequestRefused("requirements_not_a_file") from None
+        raise RequestRefused("requirements_unreadable") from None
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > REQUIREMENTS_CAP_BYTES:
+        if not stat.S_ISREG(info.st_mode):
+            raise RequestRefused("requirements_not_a_file")
+        if info.st_size > REQUIREMENTS_CAP_BYTES:
             raise RequestRefused("requirements_too_large")
         data = b""
         while len(data) <= REQUIREMENTS_CAP_BYTES:
-            chunk = os.read(fd, REQUIREMENTS_CAP_BYTES + 1 - len(data))
+            try:
+                chunk = os.read(fd, REQUIREMENTS_CAP_BYTES + 1 - len(data))
+            except OSError:
+                raise RequestRefused("requirements_unreadable") from None
             if not chunk:
                 break
             data += chunk
@@ -206,7 +223,7 @@ async def sync(
 
     The first yield comes before any uv process and before the deadline
     starts. So the route can pull it in its own task and give the rest of
-    the stream to another task. The key is busy from the first yield until
+    the stream to another task. The key is claimed from the start until
     the generator ends or is closed: the caller must close it.
 
     `sync` compiles only when the pins are not current, and gives uv the
@@ -214,24 +231,19 @@ async def sync(
     requirements.in needs it. `update` compiles with --upgrade, so every
     pin moves to the newest allowed version, and it builds a new venv, so
     no file planted in the old one stays."""
-    if busy(key):
-        raise RequestRefused("env_busy")
-    folder = project / "environment"
-    in_bytes = read_requirements(folder / "requirements.in")
-    txt_bytes = read_requirements(folder / "requirements.txt")
-    in_sha = _sha(in_bytes) if in_bytes is not None else None
-    current_pins = _current_pins(txt_bytes, in_sha)
-    if mode == "install":
-        if txt_bytes is None:
+    with claim(key):
+        folder = project / "environment"
+        in_bytes = read_requirements(folder / "requirements.in")
+        txt_bytes = read_requirements(folder / "requirements.txt")
+        in_sha = _sha(in_bytes) if in_bytes is not None else None
+        current_pins = _current_pins(txt_bytes, in_sha)
+        if mode == "install":
+            if txt_bytes is None:
+                raise RequestRefused("pins_missing")
+            if current_pins is None:
+                raise RequestRefused("pins_stale")
+        elif in_bytes is None:
             raise RequestRefused("pins_missing")
-        if current_pins is None:
-            raise RequestRefused("pins_stale")
-    elif in_bytes is None:
-        raise RequestRefused("pins_missing")
-    # No await between the check at the top and this add: no other request
-    # can come in between.
-    _busy.add(key)
-    try:
         venv = venv_dir(envs_root, key)
         pins = current_pins if mode != "update" else None
         yield "Compiling requirements.in" if pins is None else "Installing requirements.txt"
@@ -271,8 +283,6 @@ async def sync(
             yield EnvSyncResult(status="failed", pins=None, in_sha256=in_sha, txt_sha256=None, error=message)
             return
         yield EnvSyncResult(status="ok", pins=pins, in_sha256=in_sha, txt_sha256=txt_sha, error=None)
-    finally:
-        _busy.discard(key)
 
 
 async def _compile(
