@@ -226,7 +226,7 @@ tree, and a fork-bomb guard for the host).
 - **Manual exit checks** (production compose):
   - `docker inspect wocai-worker` lists only the projects, socket and home
     mounts; in the worker, `ls /proc` shows no app uvicorn;
-  - a script that opens `/data/config/models.json` gets `FileNotFoundError`;
+  - the worker's `/data/config` is an empty folder; `models.json` is not there;
   - from a script: `curl -H 'Host: localhost:8700'
     http://host.docker.internal:8700/api/config/models` fails (no route or
     proxy refusal); the same to `http://wocai:8700` and to a LAN address

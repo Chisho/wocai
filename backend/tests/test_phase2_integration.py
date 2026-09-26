@@ -1,7 +1,7 @@
 """Phase 2's exit criterion, minus the live model (SPEC §13, §15).
 
 Everything here is the real thing — the API, the store, canvas.json, the run
-manager, the loop, the toolset, the scope gate, the script executor, real
+manager, the loop, the toolset, the scope gate, the script worker, real
 subprocesses, real files on disk. The model is scripted, which is what makes
 the run deterministic and free.
 """

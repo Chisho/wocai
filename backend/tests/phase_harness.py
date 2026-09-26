@@ -1,7 +1,7 @@
 """The world the phase exit tests run in (Phase 3 and 4).
 
 One app built the production way (`create_app`), the real store, run manager,
-loop, both toolsets, the scope gate, the script executor, the hub — and the
+loop, both toolsets, the scope gate, the script worker, the hub — and the
 file watcher when asked for. The only stand-ins are the two models, both
 `tests.fake_llm.ScriptedModel`, chosen by label through `ManyModels`. No test
 that uses this world spends a token.

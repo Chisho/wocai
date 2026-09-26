@@ -731,7 +731,7 @@ app defaults; `None` on a rail means no limit, and the loop skips it) and the `S
 `run.json` — the denominator the UI shows is what the loop enforces, and a
 limit edited in Settings applies to the next stage (BUG-006). Each stage
 records `ended_by` (`finish_stage`, `fail_stage`, `budget`, `iterations`,
-`model_error`, `internal_error`, `cancelled`) — what the timeline's
+`model_error`, `internal_error`, `infrastructure`, `cancelled`) — what the timeline's
 hard-stop sentence is chosen by, never by parsing `reason`. A running
 stage of an interrupted run reads `interrupted`, derived like the run;
 resume appends an `(INTERRUPTED)` section for the attempt the stop ended

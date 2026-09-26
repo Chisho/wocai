@@ -716,7 +716,8 @@ remote-host work (§16).
   the app and private, loopback, link-local and CGNAT addresses. Known
   limits: a script can read every project in the
   volume and reach public internet addresses; it is not further isolated
-  inside the worker (§16).
+  inside the worker (§16); a process on the host can call the API and
+  change a model's `base_url` until authentication (TASK-072).
 - **Budget rails:** per-stage token budget and max loop iterations, with
   app defaults and per-agent overrides; both are optional and off by
   default (no limit), a visible spend counter and a hard stop when set. The spend counter shows a stage's spend against its budget while

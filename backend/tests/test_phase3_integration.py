@@ -1,7 +1,7 @@
 """Phase 3's exit criterion (SPEC §15), under the fake LLM.
 
 Two flows, both through the real HTTP API with the real store, run manager,
-loop, both toolsets, the scope gate, the script executor, real subprocesses
+loop, both toolsets, the scope gate, the script worker, real subprocesses
 and real files. Two scripted models: one plays the Assistant, one plays the
 agent. No token is spent.
 """
