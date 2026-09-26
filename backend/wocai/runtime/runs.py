@@ -670,7 +670,7 @@ class RunManager:
             adapter=adapter,
             messages=messages,
             toolset=toolset,
-            redact=self._config.redact,
+            redact=self._config.redactor(),
             budget=budget,
             observer=observe,
         )

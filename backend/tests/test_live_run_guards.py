@@ -42,7 +42,7 @@ async def live(tmp_path: Path, monkeypatch):
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://m", model="f", api_key="k"))
+    config.save_model(ModelEntry(label="fake", base_url="http://m", model="f", api_key="fake-api-key-1234567890"))
     blocking = Blocking()
     app = create_app(model_manager=OneModel(config, blocking))
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")

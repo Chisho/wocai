@@ -32,7 +32,7 @@ async def client(tmp_path: Path, monkeypatch):
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake-assistant", base_url="http://mock", model="fake-1", api_key="k"))
+    config.save_model(ModelEntry(label="fake-assistant", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
     assistant = ScriptedModel([tool("add_node", type="agent", name="extractor"), say("Added it.")])
     app = create_app(model_manager=ManyModels(config, {"fake-assistant": assistant}))

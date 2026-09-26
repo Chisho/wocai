@@ -76,7 +76,7 @@ async def app_client(tmp_path: Path, monkeypatch, script):
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="k"))
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     app = create_app(model_manager=OneModel(config, script))
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     async with http:

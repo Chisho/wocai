@@ -71,9 +71,16 @@ async def run_loop(
     want it after a failure. A ModelError propagates untouched — infrastructure
     breakage is a run-level decision (SPEC §5), not this function's.
 
-    Every tool result and every emitted tool line passes through `redact`
-    first (Phase 8B): a key a project file happens to hold must never reach
-    the model or a log.
+    `redact` is applied everywhere a configured key could otherwise sit in
+    something a model reads again or a human reads later (Phase 8B, fix
+    round 1): once, at the start, over every seeded message's content (the
+    stage context — soul.md, rules.md, an Assistant system prompt — can hold
+    a key a human pasted into a project file); to the model's own reply text
+    and to every one of its tool calls' arguments, before either is appended
+    to `messages` or handed to `toolset.dispatch`; and to a tool result's
+    content and report, before either reaches `messages`, the returned
+    `LoopOutcome.report`/`reason`, or an emitted line. Nothing this function
+    hands back to the model, to `messages`, or to an observer skips it.
 
     `text_ends_loop` is the one place agents and the Assistant differ inside
     the engine. A stage ends through finish_stage or fail_stage, so a reply
@@ -85,6 +92,15 @@ async def run_loop(
     usage = Usage()
     usage_known = True
     iterations = 0
+
+    # A stage's or a turn's seeded context (soul.md, rules.md, an Assistant
+    # system prompt) is a project file a human can edit — the one path a key
+    # could enter the conversation before the loop ever calls a tool. Done
+    # once, here, rather than on every later call: nothing appended after
+    # this point is seeded, it is produced (and redacted) by this loop.
+    for index, seeded in enumerate(messages):
+        if isinstance(seeded.content, str):
+            messages[index] = seeded.model_copy(update={"content": redact(seeded.content)})
 
     async def emit(
         kind: str,
@@ -148,21 +164,36 @@ async def run_loop(
         response = await adapter.complete(messages, toolset.specs())
         usage = usage + response.usage
         usage_known = usage_known and response.usage_reported
-        messages.append(response.message)
+        # The model's own words are read again on every later call in this
+        # same conversation (F1, fix round 1): a key that reached it once —
+        # through a seeded file, a script's output, anything — must not be
+        # replayed forever. Redacted before it is appended, and before a
+        # tool call's arguments are dispatched, not after.
+        raw_content = response.message.content
+        message = response.message.model_copy(
+            update={
+                "content": redact(raw_content) if raw_content is not None else None,
+                "tool_calls": [
+                    call.model_copy(update={"arguments": redact(call.arguments)})
+                    for call in response.message.tool_calls
+                ],
+            }
+        )
+        messages.append(message)
         await emit(
             "iteration",
             f"{adapter.label} replied",
             response.usage,
-            content=response.message.content,
+            content=message.content,
             reported=response.usage_reported,
         )
 
-        if not response.message.tool_calls:
+        if not message.tool_calls:
             if text_ends_loop:
                 await emit("end", "turn finished")
                 return LoopOutcome(
                     status="finished",
-                    report=response.message.content,
+                    report=message.content,
                     usage=usage,
                     usage_known=usage_known,
                     iterations=iterations,
@@ -171,11 +202,12 @@ async def run_loop(
             messages.append(Message(role="user", content=NUDGE))
             continue
 
-        calls = response.message.tool_calls
+        calls = message.tool_calls
         for index, call in enumerate(calls):
             await emit("tool_call", redact(f"{call.name} {call.arguments[:200]}"))
             result = await toolset.dispatch(call)
             content = redact(result.content)
+            report = redact(result.report) if result.report is not None else None
             messages.append(Message(role="tool", tool_call_id=call.id, content=content))
             await emit(
                 "tool_result",
@@ -193,9 +225,9 @@ async def run_loop(
                 return LoopOutcome(
                     status=status,
                     outputs=result.outputs,
-                    report=result.report,
+                    report=report,
                     usage=usage,
                     usage_known=usage_known,
                     iterations=iterations,
-                    reason=None if status == "finished" else (result.report or content),
+                    reason=None if status == "finished" else (report or content),
                 )

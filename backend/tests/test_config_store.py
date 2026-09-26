@@ -45,6 +45,21 @@ def test_the_view_carries_no_part_of_the_key(config):
     assert view.key_file is None
 
 
+def test_an_api_key_under_16_characters_is_refused(config):
+    """F3: a short key (the test fixtures used to pass api_key="k") turns
+    redaction into "replace every occurrence of that character"."""
+    with pytest.raises(PathError) as exc:
+        config.save_model(entry(api_key="x" * 15))
+    assert exc.value.code == "invalid_name"
+    assert "16 characters" in exc.value.message
+    assert config.list_models() == []
+
+
+def test_a_16_character_api_key_is_accepted(config):
+    config.save_model(entry(api_key="x" * 16))
+    assert config.entry("glm").api_key == "x" * 16
+
+
 def test_a_model_needs_exactly_one_key_source(config):
     with pytest.raises(PathError) as exc:
         config.save_model(entry(api_key=None))

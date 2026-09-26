@@ -94,10 +94,10 @@ async def test_patching_with_a_key_replaces_it(app_and_mock):
     http, mock, _ = app_and_mock
     async with http:
         await http.post("/api/config/models", json=model_body())
-        await http.patch("/api/config/models/glm", json={"api_key": "sk-rotated-0002"})
+        await http.patch("/api/config/models/glm", json={"api_key": "sk-rotated-00002"})
         mock.push(ok_text("ok"))
         await http.post("/api/config/models/glm/test")
-    assert mock.requests[0]["authorization"] == "Bearer sk-rotated-0002"
+    assert mock.requests[0]["authorization"] == "Bearer sk-rotated-00002"
 
 
 async def test_a_model_may_name_a_key_file_instead_of_an_inline_key(app_and_mock):

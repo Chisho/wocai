@@ -43,7 +43,7 @@ async def world(tmp_path: Path):
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
     config.save_model(
-        ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="k")
+        ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
     )
     await store.apply(CreateProject(name="demo"), USER)
     runs = RunManager(

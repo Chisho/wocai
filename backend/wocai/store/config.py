@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,6 +15,11 @@ APP_FILE = "app.json"
 MEMORY_FILE = "assistant-memory.md"
 MEMORY_HEADING_APP = "# Assistant memory (app-wide)"
 MEMORY_FACT_CAP = 500
+MIN_API_KEY_LENGTH = 16
+"""A key this short redacts far too eagerly (Phase 8B fix round 1, F3): a
+one-character placeholder like the test fixtures used to use would turn
+`redact()` into "replace every occurrence of that character" over every
+tool result and log line. Refused at `save_model`, named in the message."""
 
 
 def memory_line(fact: str, today: str) -> tuple[str, str]:
@@ -277,13 +283,24 @@ class ConfigStore:
         here and compared here; nothing but a bool leaves."""
         return any(key in text for key in self._keys())
 
-    def redact(self, text: str) -> str:
-        """`text` with every configured key replaced by `[redacted]`
-        (Phase 8B). Applied to every tool result and every log line the loop
-        emits: a key a human put into a project file must not reach a model."""
-        for key in sorted(self._keys(), key=len, reverse=True):
-            text = text.replace(key, "[redacted]")
-        return text
+    def redactor(self) -> Callable[[str], str]:
+        """A function that replaces every currently configured key with
+        `[redacted]`, longest first so one key is never a partial match
+        inside another.
+
+        The keys are resolved once, here — not on every call the returned
+        function makes (Phase 8B fix round 1, F4: `run_loop` calls this once
+        per stage or per Assistant turn and reuses the result for every tool
+        result and log line in it, instead of re-reading `models.json` and
+        every key file on each one)."""
+        keys = sorted(self._keys(), key=len, reverse=True)
+
+        def redact(text: str) -> str:
+            for key in keys:
+                text = text.replace(key, "[redacted]")
+            return text
+
+        return redact
 
     def _refuse_secret(self, text: str) -> None:
         if self.contains_secret(text):
@@ -345,6 +362,10 @@ def _validate_entry(entry: ModelEntry) -> None:
         raise PathError(
             "invalid_name",
             "A model needs exactly one key source: an inline key or a key file",
+        )
+    if entry.api_key is not None and len(entry.api_key) < MIN_API_KEY_LENGTH:
+        raise PathError(
+            "invalid_name", f"An API key must have at least {MIN_API_KEY_LENGTH} characters"
         )
     if entry.api_key_file is not None:
         # A single filename in the config folder — never a path, never a

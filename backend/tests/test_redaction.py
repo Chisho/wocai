@@ -20,8 +20,23 @@ def store(tmp_path: Path) -> ConfigStore:
 
 def test_every_copy_of_every_key_is_redacted(tmp_path):
     text = f"out: {KEY}\nerr: {FILE_KEY} and again {KEY}"
-    assert store(tmp_path).redact(text) == "out: [redacted]\nerr: [redacted] and again [redacted]"
+    redact = store(tmp_path).redactor()
+    assert redact(text) == "out: [redacted]\nerr: [redacted] and again [redacted]"
 
 
 def test_text_without_a_key_is_unchanged(tmp_path):
-    assert store(tmp_path).redact("nothing here") == "nothing here"
+    assert store(tmp_path).redactor()("nothing here") == "nothing here"
+
+
+def test_the_resolution_happens_once_not_on_every_call(tmp_path, monkeypatch):
+    """F4: `redactor()` reads models.json and every key file ONCE; the
+    function it returns must not re-read either on every call it makes."""
+    config = store(tmp_path)
+    reads = []
+    original = config._read_models
+    monkeypatch.setattr(config, "_read_models", lambda: (reads.append(1), original())[1])
+    redact = config.redactor()
+    assert len(reads) == 1
+    for _ in range(5):
+        redact(f"a copy of {KEY}")
+    assert len(reads) == 1

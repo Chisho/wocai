@@ -36,7 +36,7 @@ async def world(tmp_path: Path):
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
     for label in ("fake-assistant", "fake-agent"):
-        config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="k"))
+        config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
     await store.apply(CreateProject(name="demo"), USER)
 

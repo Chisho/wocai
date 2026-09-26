@@ -27,7 +27,7 @@ async def running_app(tmp_path: Path, monkeypatch):
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="k"))
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     model = ScriptedModel([finish([], "Stage done."), finish([], "Second stage done.")])
     app = create_app(model_manager=OneModel(config, model))
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -145,7 +145,7 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="k"))
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     started = asyncio.Event()
 
     class Hanging:

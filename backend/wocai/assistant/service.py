@@ -328,7 +328,7 @@ class AssistantService:
                 adapter=adapter,
                 messages=messages,
                 toolset=toolset,
-                redact=self._config.redact,
+                redact=self._config.redactor(),
                 budget=budget,
                 observer=observe,
                 text_ends_loop=True,

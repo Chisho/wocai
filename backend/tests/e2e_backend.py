@@ -5,7 +5,7 @@ process: the mock OpenAI-compatible endpoint on 127.0.0.1:8702, playing the
 agent with a stateless policy, and `create_app()` on 0.0.0.0:8701 with a
 temporary projects root and a temporary config root that hold one model
 entry pointing at the mock. It refuses to start on the real /data roots.
-No token is spent: the only key string is `e2e-not-a-key`.
+No token is spent: the only key string is `e2e-not-a-real-key`.
 
 Run inside the dev container (frontend/e2e/run.mjs does this):
   docker compose -f docker-compose.dev.yml run --rm --no-deps --name wocai-e2e \
@@ -30,7 +30,7 @@ from wocai.store.config import AppSettings, ConfigStore, ModelEntry
 
 MOCK_PORT = 8702
 APP_PORT = 8701
-KEY = "e2e-not-a-key"
+KEY = "e2e-not-a-real-key"
 _RUN_FOLDER = re.compile(r"run folder for this run is (\S+)")
 
 

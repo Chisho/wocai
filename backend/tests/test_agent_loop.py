@@ -25,6 +25,10 @@ class RecordingToolset:
     def __init__(self, results: dict[str, ToolResult]) -> None:
         self.results = results
         self.dispatched: list[str] = []
+        self.dispatched_arguments: dict[str, str] = {}
+        """The last call's own `arguments`, by tool name — so a test can tell
+        whether dispatch received the loop's redacted call or the model's
+        raw one (Phase 8B fix round 1, F1)."""
 
     def specs(self) -> list[ToolSpec]:
         return [
@@ -34,6 +38,7 @@ class RecordingToolset:
 
     async def dispatch(self, call):
         self.dispatched.append(call.name)
+        self.dispatched_arguments[call.name] = call.arguments
         return self.results[call.name]
 
 
@@ -409,9 +414,16 @@ async def test_the_replied_event_carries_the_reply_text():
 
 
 async def test_every_tool_result_and_emitted_line_is_redacted():
-    """Phase 8B security I-4: a configured key must not reach the model, and
-    must not appear in a line the loop emits — whether it arrived in a tool
-    result's stdout/stderr or in a tool call's own arguments."""
+    """Phase 8B security I-4, fix round 1 (F1, F2). A configured key must not
+    survive anywhere this loop hands text back to the model, to `messages`,
+    or to an observer: a seeded message's content (the stage context —
+    soul.md, rules.md, an Assistant system prompt — quoting a key by
+    mistake), a tool call's own arguments, and a tool result's stdout/stderr,
+    whichever one carried it in."""
+    seeded = [
+        Message(role="system", content=f"Some rules mention the key {KEY} by mistake."),
+        Message(role="user", content="Run stage 10."),
+    ]
     model = ScriptedModel([tool("leak", path=KEY), finish([], "done")])
     tools = RecordingToolset(
         {
@@ -424,7 +436,7 @@ async def test_every_tool_result_and_emitted_line_is_redacted():
     async def observer(event) -> None:
         lines.append(event.detail)
 
-    messages = list(START)
+    messages = list(seeded)
     await run_loop(
         adapter=model,
         messages=messages,
@@ -434,10 +446,60 @@ async def test_every_tool_result_and_emitted_line_is_redacted():
         observer=observer,
     )
 
+    # The seeded system message is redacted in place, before the first call.
+    assert messages[0].content == "Some rules mention the key [redacted] by mistake."
     for message in messages:
         assert KEY not in (message.content or "")
+        for call in message.tool_calls:
+            assert KEY not in call.arguments
     assert not any(KEY in line for line in lines)
     leak_result = next(m for m in messages if m.role == "tool" and "[redacted]" in (m.content or ""))
     assert leak_result.content == "stdout:\n[redacted]\nstderr:\n[redacted]"
     tool_call_lines = [line for line in lines if line.startswith("leak ")]
     assert tool_call_lines and "[redacted]" in tool_call_lines[0]
+    # The dispatched call itself carried the redacted arguments, not the raw
+    # ones — a tool never receives what the model must never keep saying.
+    assert tools.dispatched_arguments["leak"] == '{"path": "[redacted]"}'
+
+
+async def test_a_finished_stages_report_is_redacted_too():
+    """F2: `finish_stage`'s report lands in run-report.md, a project file —
+    the loop must not leave a key readable there even though `report` is a
+    separate field from `content`."""
+    model = ScriptedModel([tool("finish_stage", outputs=[], report=f"Wrote it using {KEY}.")])
+    tools = RecordingToolset(
+        {
+            "finish_stage": ToolResult(
+                content="ok", terminal="finish", outputs=[], report=f"Wrote it using {KEY}."
+            )
+        }
+    )
+    outcome = await run_loop(
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text.replace(KEY, "[redacted]"),
+        budget=plain_budget(),
+    )
+    assert outcome.status == "finished"
+    assert KEY not in outcome.report
+    assert "[redacted]" in outcome.report
+
+
+async def test_a_failed_stages_reason_is_redacted_when_it_falls_back_to_the_report():
+    """F2, the `reason` fallback path: a fail_stage call with no report at all
+    falls back to the (redacted) tool content for `reason`."""
+    model = ScriptedModel([tool("fail_stage", tried="everything", needed=KEY)])
+    tools = RecordingToolset(
+        {"fail_stage": ToolResult(content=f"Needed: {KEY}", terminal="fail")}
+    )
+    outcome = await run_loop(
+        adapter=model,
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text.replace(KEY, "[redacted]"),
+        budget=plain_budget(),
+    )
+    assert outcome.status == "failed"
+    assert KEY not in outcome.reason
+    assert "[redacted]" in outcome.reason

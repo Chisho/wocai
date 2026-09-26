@@ -69,7 +69,7 @@ async def world(tmp_path: Path):
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
     config.save_model(
-        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="k")
+        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
     )
     await store.apply(CreateProject(name="demo"), USER)
     await store.apply(
@@ -1046,8 +1046,10 @@ async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_wo
 async def test_a_key_a_script_prints_never_reaches_the_model_or_the_log(world):
     """Phase 8B security I-4: a script that echoes the configured model's own
     key must not hand it back to the model on a later call, and must not
-    land in run.log — the loop's redaction covers a run the same as it
-    covers the Assistant."""
+    land in run.log or run-report.md — the loop's redaction covers a run the
+    same as it covers the Assistant. The stage's own `finish_stage` report
+    (fix round 1, F2) is made to hold the key too, so the report path into
+    run-report.md is exercised for real, not only the tool-result path."""
     store, config, _ = world
     config.save_model(
         ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY)
@@ -1059,7 +1061,7 @@ async def test_a_key_a_script_prints_never_reaches_the_model_or_the_log(world):
                 lambda run: tool("write_file", path=f"{run}/leak.py", text=leak_script)
             ),
             with_run_folder(lambda run: tool("run_script", path=f"{run}/leak.py")),
-            with_run_folder(lambda run: finish([], "printed and moved on")),
+            with_run_folder(lambda run: finish([], f"printed {KEY} and moved on")),
             finish([], "stage 20 done"),
         ]
     )
@@ -1073,6 +1075,11 @@ async def test_a_key_a_script_prints_never_reaches_the_model_or_the_log(world):
         "demo", f"agents/extractor/runs/{state.run_id}/run.log"
     ).text
     assert KEY not in run_log_text
+    run_report_text = store.read_file(
+        "demo", f"agents/extractor/runs/{state.run_id}/run-report.md"
+    ).text
+    assert KEY not in run_report_text
+    assert "[redacted]" in run_report_text
 
     # calls[2] is the call right after run_script's result was appended;
     # calls[3] is stage 20's fresh context. Neither may carry the key.
