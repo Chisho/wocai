@@ -5,6 +5,9 @@
 #   wocai-egress  the worker's only network exit; refuses the host, the app
 #                 and private addresses (docker/egress/squid.conf)
 # Development uses docker-compose.dev.yml instead.
+# A fixed project name: the dev and production stacks must never share
+# networks (or any other project-scoped resource).
+name: wocai
 x-hardening: &hardening
   restart: unless-stopped
   # tini as PID 1 reaps orphans; no process may gain a capability.

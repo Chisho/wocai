@@ -1,13 +1,17 @@
 # Development. The production file is docker-compose.yml (SPEC §10).
+# A fixed project name: the dev and production stacks must never share
+# networks (or any other project-scoped resource).
+name: wocai-dev
 services:
   backend:
     build:
       context: .
       dockerfile: Dockerfile
       target: dev
-    # The two names must be equal (see docker-compose.yml).
     container_name: wocai-dev
     environment:
+      # The container "Open in VS Code" attaches to: must equal
+      # worker-dev's container_name.
       WOCAI_CONTAINER_NAME: wocai-dev-worker
       WOCAI_PROJECTS_ROOT: /data/projects
       WOCAI_CONFIG_ROOT: /data/config
