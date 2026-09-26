@@ -235,7 +235,8 @@ tree, and a fork-bomb guard for the host).
   - an edit a script makes is seen by the app's watcher (one kernel, one
     volume);
   - "Open in VS Code" opens the file inside `wocai-worker`;
-  - `docker compose down` completes in about 4 s.
+  - `docker compose down` completes in about 8 s (three containers stop in
+    sequence; BUG-037).
 
 ## Known limits (recorded in SPEC §11)
 

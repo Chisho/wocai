@@ -994,6 +994,24 @@ the production image builds.
 
 ### Phase 8 — Containers, environment, token economy (in progress)
 
+#### TASK-066 — 8B Worker container and egress proxy — *done 2026-09-26*
+
+Plan `.docs/plans/phase-8b-worker-container.md`, design
+`phase-8b-worker-container-design.md`, exit record
+`phase-8b-exit-test.md`. The script executor moved into `wocai.worker`, a
+minimal ASGI app on a Unix socket (`POST /run`, `GET /health`) in its own
+container `wocai-worker`, with no `/data/config` content and no keys; the
+app reaches it through `WorkerClient` with one total deadline, and a
+worker failure ends the stage with `ended_by = "infrastructure"`; a client
+disconnect SIGKILLs the script's process group; configured keys are
+redacted in every tool result, report and log line; the worker's only
+network exit is the pinned squid proxy `wocai-egress`, which refuses the
+host, the app and private and reserved addresses; "Open in VS Code"
+attaches to the worker; the project store opens project paths
+descriptor-relative (final fix A1). SPEC deltas B1–B8 applied. Suites:
+backend 1011 passed, frontend 482, e2e 3; the isolation checks and all
+five manual checks passed. Found BUG-037.
+
 #### TASK-065 — 8A Container workspace and VS Code link — *done 2026-09-26*
 
 Plan `.docs/plans/phase-8a-container-workspace.md`, design
@@ -1083,6 +1101,17 @@ Playwright path can serve it under uvicorn on a real port. Neither ships in
 ---
 
 ## BUG — Defects
+
+### BUG-037 — `docker compose down` kills the egress proxy after 10 s — *fixed 2026-09-26*
+
+Found in the Phase 8B exit check: `down` took 12.2 s, and `wocai-egress`
+exited 137. On SIGTERM squid waits `shutdown_lifetime` (30 s by default)
+for open connections, and Docker kills the container at 10 s. Fix:
+`docker/egress/squid.conf` sets `shutdown_lifetime 1 seconds` — `down`
+stops the app and the worker first, so no connection is left. The proxy
+now exits 0 in 3 s; `down` takes about 7.5 s (three containers in
+sequence), and the expected time in `.claude/CLAUDE.md` and the 8B design
+is "about 8 s". The proxy's refusals were checked again after the change.
 
 ### BUG-036 — The watcher fails on a project that arrives before its `canvas.json` — *fixed 2026-09-26*
 

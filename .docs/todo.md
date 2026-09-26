@@ -149,17 +149,10 @@ proved the container link). Four items, each with its own spec → plan →
 build cycle. Build order: 8A and 8D are independent; 8C needs 8B. Spec
 deltas: CR-009.
 
-8A (TASK-065) is done and exit-tested — see `.docs/todo_done.md` and
-[`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md).
-
-#### TASK-066 — 8B Worker container and egress proxy — **High**
-
-Scripts run in a second container with no `/data/config`, reached over a
-Unix socket; the worker's only exit is an egress proxy that refuses the
-host, the app and private addresses (closes security C-1); VS Code attaches
-to the worker; tool results are redacted; the loop stays in the app. Design
-(revised 2026-09-26 after the architect's and security-expert's reviews):
-[`.docs/plans/phase-8b-worker-container-design.md`](plans/phase-8b-worker-container-design.md).
+8A (TASK-065) and 8B (TASK-066) are done and exit-tested — see
+`.docs/todo_done.md`,
+[`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md) and
+[`.docs/plans/phase-8b-exit-test.md`](plans/phase-8b-exit-test.md).
 
 #### TASK-067 — 8C Project environment, script runs, Assistant script tools — **High**
 
@@ -227,7 +220,7 @@ Deferred from Phase 6 (review C) to keep that phase's scope. Candidates:
 undo/redo, open file, run agent, focus Assistant, toggle panels, a Ctrl+K
 palette over the same actions. Confirm with the user before it is scheduled.
 
-*Tally: 72 total (10 open, 62 done)*
+*Tally: 72 total (9 open, 63 done)*
 
 ---
 
@@ -235,7 +228,7 @@ palette over the same actions. Confirm with the user before it is scheduled.
 
 All bugs are fixed or closed — see `.docs/todo_done.md`.
 
-*Tally: 36 total (0 open, 36 done)*
+*Tally: 37 total (0 open, 37 done)*
 
 ---
 
@@ -259,8 +252,8 @@ check, script run kind, the "every runnable object" principle, two
 Assistant tools, curated list leaves the image, local-wheel tests), D1–D5
 (8D: context order, masking, `context_window`, `cached_tokens`, masking
 settings, compaction in §16). Each item is listed in its design file.
-**A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A).** B, C and D stay
-open until their items are built.
+**A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A); B1–B8 applied on
+2026-09-26 (8B).** C and D stay open until their items are built.
 
 *Tally: 9 total (2 open, 7 done)*
 
