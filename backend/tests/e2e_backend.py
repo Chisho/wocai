@@ -82,12 +82,23 @@ async def serve() -> None:
     check_roots(projects, config)
     os.environ.pop("WOCAI_STATIC_ROOT", None)
     prepare(Path(projects), Path(config))
+
+    from tests.worker_harness import start_worker
+
+    worker_sock = Path(projects).parent / "worker.sock"
+    worker = start_worker(worker_sock, Path(projects))
+    os.environ["WOCAI_WORKER_SOCKET"] = str(worker_sock)
+
     from wocai.main import create_app  # after the roots are set
 
     mock = MockOpenAI(policy=agent_policy)
     mock_server = uvicorn.Server(uvicorn.Config(mock.app, host="127.0.0.1", port=MOCK_PORT, log_level="warning"))
     app_server = uvicorn.Server(uvicorn.Config(create_app(), host="0.0.0.0", port=APP_PORT, log_level="info"))
-    await asyncio.gather(mock_server.serve(), app_server.serve())
+    try:
+        await asyncio.gather(mock_server.serve(), app_server.serve())
+    finally:
+        worker.terminate()
+        worker.wait(timeout=10)
 
 
 if __name__ == "__main__":

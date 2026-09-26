@@ -1,52 +1,115 @@
-# Production (SPEC §10): one image, one process, UI and API at
-# http://localhost:8700. The projects live in the named volume
-# `wocai-projects`; "Open in VS Code" opens them inside this container
-# (Wocai/USER-GUIDE.md). Development uses docker-compose.dev.yml instead.
+# Production (SPEC §10): three containers from two images, UI and API at
+# http://localhost:8700 (Wocai/USER-GUIDE.md).
+#   wocai         the app: API, UI, tool loop, the API keys (/data/config)
+#   wocai-worker  runs agent scripts; has no keys; "Open in VS Code" attaches here
+#   wocai-egress  the worker's only network exit; refuses the host, the app
+#                 and private addresses (docker/egress/squid.conf)
+# Development uses docker-compose.dev.yml instead.
+x-hardening: &hardening
+  restart: unless-stopped
+  # tini as PID 1 reaps orphans; no process may gain a capability.
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   wocai:
-    build:
+    <<: *hardening
+    build: &build
       context: .
       dockerfile: Dockerfile
       target: runtime
     image: wocai:latest
-    # The two names must be equal: the UI builds its "Open in VS Code" links
-    # from WOCAI_CONTAINER_NAME, and VS Code attaches by container name.
     container_name: wocai
     environment:
-      WOCAI_CONTAINER_NAME: wocai
+      # The container "Open in VS Code" attaches to: the worker, which has
+      # the projects and no keys. Must equal the worker's container_name.
+      WOCAI_CONTAINER_NAME: wocai-worker
       WOCAI_PROJECTS_ROOT: /data/projects
       WOCAI_CONFIG_ROOT: /data/config
+      WOCAI_WORKER_SOCKET: /run/wocai/worker.sock
       # Host names the app answers to, beyond loopback — see `ports` below.
       # WOCAI_ALLOWED_HOSTS: "wocai.lan"
     ports:
       # Localhost only (SPEC §11). To reach the app from another machine,
       # change the left side to 0.0.0.0 AND add the name or address that
-      # machine uses to WOCAI_ALLOWED_HOSTS above (a comma list, added to
-      # localhost, 127.0.0.1 and [::1]): the app refuses any other Host
-      # header, and any state change or socket from a page on another
-      # origin. There is no authentication in v1.
+      # machine uses to WOCAI_ALLOWED_HOSTS above. There is no
+      # authentication yet (TASK-072).
       - "127.0.0.1:8700:8700"
     volumes:
-      # A named volume delivers native file events, so the watcher needs no
-      # polling (checked 2026-09-25).
       - wocai-projects:/data/projects
       # Bind mount: put a key file here from the host (`api_key_file`).
       - ./config:/data/config
-      # Keeps the VS Code server (about 630 MB) when the container is made
+      # Read-only: connect() works on a read-only mount.
+      - wocai-socket:/run/wocai:ro
+    networks: [app-net]
+    depends_on:
+      worker:
+        condition: service_healthy
+
+  worker:
+    <<: *hardening
+    build: *build
+    image: wocai:latest
+    container_name: wocai-worker
+    command: ["python", "-m", "wocai.worker"]
+    environment:
+      WOCAI_PROJECTS_ROOT: /data/projects
+      WOCAI_WORKER_SOCKET: /run/wocai/worker.sock
+      PYTHONNOUSERSITE: "1"
+      HTTP_PROXY: http://wocai-egress:3128
+      HTTPS_PROXY: http://wocai-egress:3128
+      http_proxy: http://wocai-egress:3128
+      https_proxy: http://wocai-egress:3128
+    volumes:
+      - wocai-projects:/data/projects
+      - wocai-socket:/run/wocai
+      # The VS Code server (about 630 MB), kept when the container is made
       # again.
       - wocai-home:/home/wocai
-    restart: unless-stopped
-    # Hardening (security M-6). tini as PID 1 reaps the orphan a script may
-    # leave behind; uvicorn on 8700 as uid 1000 needs no capability and may
-    # never gain one.
-    init: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+    # internal: no route out but the proxy. Never make it non-internal and
+    # never remove the proxy: 8C's package installs need exactly this exit.
+    networks: [worker-net]
+    healthcheck:
+      test: ["CMD", "python", "-m", "wocai.worker.health"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    # The first cap on a script's whole process tree, and a fork-bomb guard.
+    mem_limit: 2g
+    pids_limit: 256
+    # The worker waits for running scripts to be killed before it exits (up
+    # to about 7 s); Docker's default 10 s grace must not cut that short.
+    stop_grace_period: 15s
+    depends_on:
+      - egress
+
+  egress:
+    <<: *hardening
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    container_name: wocai-egress
+    # The image's own `proxy` user: squid on 3128 needs no capability
+    # (probed 2026-09-26 under cap_drop ALL and no-new-privileges).
+    user: "13:13"
+    entrypoint: ["squid"]
+    command: ["-f", "/etc/squid/wocai.conf", "-NYC"]
+    volumes:
+      - ./docker/egress/squid.conf:/etc/squid/wocai.conf:ro
+    networks: [worker-net, egress-net]
+
+networks:
+  app-net: {}
+  worker-net:
+    internal: true
+  egress-net: {}
 
 volumes:
   wocai-projects:
     name: wocai-projects
   wocai-home:
     name: wocai-home
+  wocai-socket:
+    name: wocai-socket

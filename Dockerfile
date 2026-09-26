@@ -30,7 +30,8 @@ RUN mkdir -p wocai && touch wocai/__init__.py \
     && pip install --no-cache-dir --require-hashes -r requirements.lock \
     && pip install --no-cache-dir --no-build-isolation -e ".[dev,scripts]" \
     && pip check
-RUN mkdir -p /data/projects /data/config && chown -R wocai:wocai /data /app
+# /run/wocai: the worker's socket volume takes this owner (Phase 8B).
+RUN mkdir -p /data/projects /data/config /run/wocai && chown -R wocai:wocai /data /app /run/wocai
 USER wocai
 # --timeout-graceful-shutdown: this uvicorn drains every open connection's
 # task before it sends the app its own shutdown event, so a websocket task
@@ -66,7 +67,8 @@ COPY --from=frontend-build /app/frontend/dist /app/static
 ENV WOCAI_STATIC_ROOT=/app/static
 # /data only: /app/static stays root-owned, so the served UI is not
 # writable by the uid that runs agent scripts (security M-6).
-RUN mkdir -p /data/projects /data/config && chown -R wocai:wocai /data
+# /run/wocai: the worker's socket volume takes this owner (Phase 8B).
+RUN mkdir -p /data/projects /data/config /run/wocai && chown -R wocai:wocai /data /run/wocai
 USER wocai
 EXPOSE 8700
 # python:3.12-slim has no curl; the interpreter is already here.
