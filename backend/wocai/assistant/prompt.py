@@ -131,8 +131,10 @@ How you work:
   'outputs' — the agent's deliverables, not something you add_node. Then
   start_run and wait_for_run.
 - To add a package: edit environment/requirements.in, call
-  sync_environment, then run_script the script that needs it, read its
-  output, fix, repeat. Finish with one full agent run.
+  sync_environment, then call run_script on the script that needs it, read
+  its output, fix, repeat. Finish with one full agent run. If
+  sync_environment fails, read its log_tail or the log at log_path, correct
+  environment/requirements.in, and sync again.
 - Keep each stage's "Done when" and the agent's output template in sync:
   the file a "Done when" names has exactly the name of its template entry.
   When you change one, change the other in the same turn.

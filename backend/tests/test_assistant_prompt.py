@@ -183,3 +183,8 @@ def test_the_assistant_runs_scripts_and_syncs_the_environment_itself():
     assert "edit environment/requirements.in, call sync_environment" in system
     assert "environment/requirements.txt (exact pins, written by sync_environment; never edit it)" in system
     assert "Finish with one full agent run." in system
+    assert "then call run_script on the script that needs it" in system
+    assert (
+        "If sync_environment fails, read its log_tail or the log at log_path, correct "
+        "environment/requirements.in, and sync again." in system
+    )

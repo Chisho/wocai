@@ -24,6 +24,7 @@ that makes an agent's self-recovery possible makes the Assistant's.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
@@ -78,6 +79,7 @@ TAIL_CHARS = 4000
 read_file reads the rest."""
 SCRIPT_WAIT_MARGIN_S = 30
 """run_script waits for the time limit of the script plus this margin."""
+STILL_RUNNING_NOTE = "The script is still running. Call get_run_status later."
 MEMORY_HEADING_PROJECT = "# Assistant memory (this project)"
 _SECRET_IN_MEMORY = "That looks like an API key. Memory may not hold a key, token or password."
 FORGET_NEEDLE_MIN = 3
@@ -875,25 +877,37 @@ class AssistantToolset:
         agent = parts[1]
         try:
             state = await self._runs.start_script(self._project, agent, path, args, self._author)
-            self._record("run_script", f"ran {path} (run {state.run_id})", [])
-            limits = state.script_limits
-            assert limits is not None
-            state = await self._runs.wait(
-                self._project, agent, state.run_id, timeout_s=limits.timeout_s + SCRIPT_WAIT_MARGIN_S
-            )
         except (WorkerUnavailable, WorkerRefused) as exc:
             return _error(f"The script worker is not available: {exc}. Try again later.")
+        run_id = state.run_id
+        limits = state.script_limits
+        assert limits is not None
+        try:
+            state = await self._runs.wait(
+                self._project, agent, run_id, timeout_s=limits.timeout_s + SCRIPT_WAIT_MARGIN_S
+            )
+        except asyncio.CancelledError:
+            # The turn stopped; the script run continues. The changelog
+            # tells that it started.
+            self._record("run_script", f"started {path} (run {run_id})", [])
+            raise
         record = state.script
         assert record is not None
-        folder = f"agents/{agent}/runs/{state.run_id}"
+        folder = f"agents/{agent}/runs/{run_id}"
         if record.ended == "infrastructure":
             # The worker gave no usable answer, so the script did not run.
             # The run is failed with the reason; this is not the script's answer.
+            self._record("run_script", f"{path} did not run (run {run_id})", [])
             return _error(
                 f"The script worker is not available: {state.reason}. The script did not "
                 f"run; the run folder {folder} records the attempt."
             )
+        if state.status == "running":
+            self._record("run_script", f"started {path} (run {run_id}, still running)", [])
+        else:
+            self._record("run_script", f"ran {path} (run {run_id})", [])
         stdout_path, stderr_path = f"{folder}/stdout.txt", f"{folder}/stderr.txt"
+        extra = {"note": STILL_RUNNING_NOTE} if state.status == "running" else {}
         return _ok(
             run_id=state.run_id,
             status=state.status,
@@ -906,12 +920,14 @@ class AssistantToolset:
             stderr_path=stderr_path,
             made=[f"{folder}/{name}" for name in record.made],
             made_truncated=record.made_truncated,
+            **extra,
         )
 
     async def _tool_sync_environment(self, arguments: dict) -> ToolResult:
         update = arguments.get("update", False)
         if not isinstance(update, bool):
             return _error("sync_environment's 'update' must be true or false.")
+        pins_before = self._txt_sha256()
         outcome = await self._environments.sync(self._project, update=update, author=self._author)
         what = "updated the environment" if update else "synced the environment"
         fields = {
@@ -920,15 +936,23 @@ class AssistantToolset:
             "log_tail": self._redact(outcome.log_tail),
             "pins_diff": outcome.pins_diff,
         }
+        # The files this sync wrote, which are of this turn: its log always,
+        # the pins only when they changed.
+        written = [outcome.log_path] if outcome.log_path else []
         if not outcome.ok:
-            # The log this sync wrote is of this turn, so the change is
-            # recorded; the model gets an error result to act on.
-            self._record("sync_environment", f"{what} (failed)", [outcome.log_path] if outcome.log_path else [])
+            # The model gets an error result to act on.
+            self._record("sync_environment", f"{what} (failed)", written)
             return ToolResult(content=json.dumps({"ok": False, **fields}), is_error=True)
-        self._record("sync_environment", f"{what}: {outcome.pins_diff}", [ENV_TXT])
+        if self._txt_sha256() != pins_before:
+            written.append(ENV_TXT)
+        self._record("sync_environment", f"{what}: {outcome.pins_diff}", written)
         return _ok(**fields)
 
     # -- helpers ---------------------------------------------------------
+
+    def _txt_sha256(self) -> str | None:
+        """The hash of requirements.txt now, to tell whether a sync wrote it."""
+        return self._store.read_environment(self._project).txt_sha256
 
     def _tail(self, path: str) -> str:
         """The last TAIL_CHARS characters of a text file, or "" when the file

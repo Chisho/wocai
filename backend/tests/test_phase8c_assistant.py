@@ -6,13 +6,16 @@ requirements.in, sync, write a script, run it, read its output — then undo
 the turn. No token is spent.
 """
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
 
 from tests.fake_llm import ScriptedModel, from_last_result, say, tool
-from tests.phase_harness import drain, make_world, settle
+from tests.phase_harness import SECRET, drain, make_world, settle
+from wocai.assistant.tools import AssistantToolset
+from wocai.models.types import ToolCall
 from wocai.runtime.worker_client import WorkerUnavailable
 from wocai.store.author import Author
 from wocai.store.layout import DEFAULT_REQUIREMENTS, ENV_IN, ENV_TXT
@@ -148,3 +151,115 @@ async def test_a_worker_failure_is_a_tool_error_not_a_failed_turn(world, monkeyp
     assert result_step(turn, "run_script")["is_error"]
     content = tool_results(assistant, "run_script")[0]
     assert "The script worker is not available" in content and "connection refused" in content
+    assert "agents/a/workspace/ok.py did not run" in turn["changelog"]
+    assert "ran agents/a/workspace/ok.py" not in turn["changelog"]
+
+
+async def test_a_cancelled_turn_does_not_cancel_the_sync_it_waits_for(world):
+    """Fix round 1: the sync is shielded from the turn that waits for it, so
+    it still writes its pins, its log and its last view."""
+    http, app, adapters, root = world
+    environments = app.state.environments
+    logs_before = len((await environments.view(PROJECT)).logs)
+    assistant = ScriptedModel(
+        [tool("write_file", path=ENV_IN, text="tinyprint\n"), tool("sync_environment"), say("unreachable")]
+    )
+    adapters["fake-assistant"] = assistant
+    started = await http.post(f"/api/projects/{PROJECT}/assistant/turns", json={"text": "use tinyprint"})
+    assert started.status_code == 200, started.text
+    for _ in range(1000):
+        if environments.live_mode(PROJECT) == "sync":
+            break
+        await asyncio.sleep(0.01)
+    assert environments.live_mode(PROJECT) == "sync", "the turn did not start the sync"
+    cancelled = await app.state.assistant.cancel(PROJECT, started.json()["turn_id"], Author())
+    assert cancelled.status == "cancelled"
+    await environments.wait_idle(PROJECT)
+    assert environments.live_mode(PROJECT) is None
+    view = await environments.view(PROJECT)
+    assert view.state == "ready"
+    assert len(view.logs) == logs_before + 1 and view.logs[0].ok
+    assert "tinyprint==2.0" in on_disk(root, ENV_TXT)
+
+
+async def test_a_sync_with_no_change_records_its_log_and_not_the_pins(world):
+    http, app, adapters, _ = world
+    assistant = ScriptedModel([tool("sync_environment"), say("Nothing changed.")])
+    adapters["fake-assistant"] = assistant
+    turn = await run_turn(http, app, "sync")
+    sync = json.loads(tool_results(assistant, "sync_environment")[0])
+    assert sync["pins_diff"] == "no change"
+    change = next(c for c in turn["changes"] if c["command"] == "sync_environment")
+    assert change["paths"] == [sync["log_path"]]
+
+
+async def test_the_main_flow_records_the_pins_and_the_log_of_the_sync(world):
+    http, app, adapters, _ = world
+    assistant = ScriptedModel(
+        [tool("write_file", path=ENV_IN, text="tinyprint\n"), tool("sync_environment"), say("Synced.")]
+    )
+    adapters["fake-assistant"] = assistant
+    turn = await run_turn(http, app, "use tinyprint")
+    sync = json.loads(tool_results(assistant, "sync_environment")[0])
+    change = next(c for c in turn["changes"] if c["command"] == "sync_environment")
+    assert change["paths"] == [sync["log_path"], ENV_TXT]
+
+
+async def test_a_key_in_the_arguments_is_a_tool_error_and_starts_no_run(world):
+    """The loop redacts a key in a tool call's arguments before dispatch, so
+    through a turn the script gets `[redacted]`. The tool refuses a key that
+    reaches it by another way: called here without the loop."""
+    http, app, adapters, root = world
+    script = "agents/a/workspace/args.py"
+    await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": "import sys\nprint(sys.argv[1:])\n"})
+    toolset = AssistantToolset(
+        store=app.state.store, config=app.state.config, runs=app.state.runs,
+        environments=app.state.environments, project=PROJECT,
+        author=Author(kind="assistant", id="t1"), redact=lambda text: text,
+    )
+    result = await toolset.dispatch(
+        ToolCall(id="c1", name="run_script", arguments=json.dumps({"path": script, "args": [SECRET]}))
+    )
+    assert result.is_error
+    assert "may not hold an API key" in result.content and SECRET not in result.content
+    assert not (await http.get(f"/api/projects/{PROJECT}/agents/a/runs")).json()["runs"]
+    assert toolset.changes == []
+
+    # Through a turn: the loop redacts the key before the tool sees it.
+    assistant = ScriptedModel([tool("run_script", path=script, args=[SECRET]), say("Ran.")])
+    adapters["fake-assistant"] = assistant
+    await run_turn(http, app, "run it with my key")
+    run = json.loads(tool_results(assistant, "run_script")[0])
+    assert run["stdout_tail"] == "['[redacted]']\n"
+    for path in (root / "projects").rglob("*"):
+        if path.is_file():
+            assert SECRET not in path.read_text(errors="ignore")
+
+
+async def test_a_stale_environment_is_a_tool_error_that_names_sync(world):
+    http, app, adapters, _ = world
+    script = "agents/a/workspace/ok.py"
+    await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": "print('ok')\n"})
+    await http.put(f"/api/projects/{PROJECT}/file?path={ENV_IN}", json={"text": "tinyprint\n"})
+    assert (await app.state.environments.view(PROJECT)).state == "stale"
+    assistant = ScriptedModel([tool("run_script", path=script), say("Sync first.")])
+    adapters["fake-assistant"] = assistant
+    turn = await run_turn(http, app, "run ok.py")
+    assert result_step(turn, "run_script")["is_error"]
+    assert "Sync" in tool_results(assistant, "run_script")[0]
+    assert not (await http.get(f"/api/projects/{PROJECT}/agents/a/runs")).json()["runs"]
+
+
+async def test_a_script_still_running_after_the_wait_comes_back_with_a_note(world, monkeypatch):
+    http, app, adapters, _ = world
+    script = "agents/a/workspace/slow.py"
+    await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": "import time\ntime.sleep(2)\n"})
+    # No wait at all: the run is still running when the tool answers.
+    monkeypatch.setattr("wocai.assistant.tools.SCRIPT_WAIT_MARGIN_S", -1_000_000)
+    assistant = ScriptedModel([tool("run_script", path=script), say("It runs on.")])
+    adapters["fake-assistant"] = assistant
+    turn = await run_turn(http, app, "run slow.py")
+    run = json.loads(tool_results(assistant, "run_script")[0])
+    assert run["status"] == "running" and run["exit_code"] is None
+    assert run["note"] == "The script is still running. Call get_run_status later."
+    assert f"started {script}" in turn["changelog"] and f"ran {script}" not in turn["changelog"]

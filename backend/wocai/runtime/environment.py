@@ -240,7 +240,10 @@ class EnvironmentManager:
         return self._start(project, "update" if update else "sync", author)
 
     async def sync(self, project: str, *, update: bool, author: Author) -> SyncOutcome:
-        return await self.start_sync(project, update=update, author=author)
+        """Start a sync and wait for its outcome. The wait is shielded: a
+        caller that is cancelled (a stopped Assistant turn) stops waiting,
+        but the sync continues to its log and its last view."""
+        return await asyncio.shield(self.start_sync(project, update=update, author=author))
 
     def _claim(self, project: str) -> None:
         if project in self._live:
