@@ -17,6 +17,7 @@ def section(**overrides) -> str:
         total_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
         usage_known=True,
         cache_reported=False,
+        attempt_cache_reported=False,
         clearings=(),
     )
     fields.update(overrides)
@@ -110,6 +111,7 @@ def test_the_footer_gives_the_cached_share_when_the_provider_reported_it():
         attempt_usage=Usage(prompt_tokens=1000, completion_tokens=10, cached_tokens=800),
         total_usage=Usage(prompt_tokens=2200, completion_tokens=20, cached_tokens=1800),
         cache_reported=True,
+        attempt_cache_reported=True,
     ).strip().splitlines()[-1]
     assert footer == (
         "outputs: 10-items.csv; "
@@ -118,17 +120,37 @@ def test_the_footer_gives_the_cached_share_when_the_provider_reported_it():
     )
 
 
+def test_the_attempt_figure_follows_the_attempts_own_cache_flag():
+    """A stage whose earlier attempt reported the cache and whose latest
+    attempt did not: the attempt figure has no cached figure (not "0
+    cached"); the stage total keeps it."""
+    footer = section(
+        attempt_usage=Usage(prompt_tokens=200, completion_tokens=3),
+        total_usage=Usage(prompt_tokens=400, completion_tokens=23, cached_tokens=100),
+        cache_reported=True,
+        attempt_cache_reported=False,
+    ).strip().splitlines()[-1]
+    assert footer == (
+        "outputs: 10-items.csv; "
+        "this attempt: 6 iterations, 200 prompt / 3 completion tokens; "
+        "stage total: 6 iterations, 400 prompt / 23 completion tokens, 100 cached (25%)"
+    )
+
+
 def test_no_cached_figure_when_the_provider_did_not_report_one():
     assert "cached" not in section(cache_reported=False)
 
 
 def test_no_cached_figure_when_the_usage_is_unknown():
-    assert "cached" not in section(usage_known=False, cache_reported=True)
+    assert "cached" not in section(
+        usage_known=False, cache_reported=True, attempt_cache_reported=True
+    )
 
 
 def test_no_percent_when_the_prompt_is_zero():
     footer = section(
-        attempt_usage=Usage(), total_usage=Usage(), cache_reported=True
+        attempt_usage=Usage(), total_usage=Usage(), cache_reported=True,
+        attempt_cache_reported=True,
     ).strip().splitlines()[-1]
     assert "0 prompt / 0 completion tokens, 0 cached;" in footer
     assert "%" not in footer

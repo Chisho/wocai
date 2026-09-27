@@ -1959,6 +1959,11 @@
       },
       "StageState": {
         "properties": {
+          "attempt_cache_reported": {
+            "default": false,
+            "title": "Attempt Cache Reported",
+            "type": "boolean"
+          },
           "attempt_iterations": {
             "default": 0,
             "title": "Attempt Iterations",

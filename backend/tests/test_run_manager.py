@@ -271,6 +271,43 @@ async def test_a_resumed_stage_does_not_count_cached_tokens_twice(world):
     ) in report
 
 
+async def test_an_attempt_with_no_cache_field_prints_no_cached_figure(world):
+    """Attempt 1 reports the cache; attempt 2, after a resume, does not. The
+    attempt figure of attempt 2 has no cached figure: "0 cached" would be a
+    confident zero for an unknown. The stage total keeps its cached figure,
+    because some calls of the stage reported it."""
+    store, config, _ = world
+    model = ScriptedModel(
+        [
+            say("thinking", prompt=100, completion=10, cached=40),
+            tool("fail_stage", tried="tried", needed="needed", prompt=100, completion=10, cached=60),
+        ]
+    )
+    runner = manager(store, config, model)
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    first = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
+    assert first.cache_reported and first.attempt_cache_reported
+    runner._models = OneModel(
+        ScriptedModel(
+            [
+                tool("finish_stage", outputs=[], report="done", prompt=200, completion=3),
+                finish([], "two"),
+            ]
+        )
+    )
+    await runner.resume("demo", "extractor", state.run_id, USER)
+    await settle(runner)
+
+    stage = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
+    assert stage.cache_reported and not stage.attempt_cache_reported
+    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
+    assert (
+        "this attempt: 1 iterations, 200 prompt / 3 completion tokens; "
+        "stage total: 3 iterations, 400 prompt / 23 completion tokens, 100 cached (25%)"
+    ) in report
+
+
 async def test_each_way_a_stage_ends_is_recorded(world):
     store, config, _ = world
     config.save_app_settings(

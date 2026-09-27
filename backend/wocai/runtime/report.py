@@ -36,6 +36,7 @@ def stage_section(
     total_usage: Usage,
     usage_known: bool,
     cache_reported: bool,
+    attempt_cache_reported: bool,
     clearings: Sequence[MaskRecord],
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
@@ -48,7 +49,9 @@ def stage_section(
     stage's total so far, each labelled (BUG-033): a reader adding up the
     sections of a resumed stage must not count earlier attempts twice.
     When the provider reported cached tokens, each figure also gives the
-    cached share of the prompt (Phase 8D). Then one line for each clearing
+    cached share of the prompt (Phase 8D): the attempt figure when a call of
+    this attempt reported them (`attempt_cache_reported`), the stage total
+    when a call of any attempt did (`cache_reported`). Then one line for each clearing
     of old tool results in this attempt (`clearings`, Phase 8D).
     """
     number = stage_folder.split("-", 1)[0]
@@ -59,7 +62,7 @@ def stage_section(
         f"## Stage {number} — {when}{_SUFFIX.get(status, '')}{retry}\n\n"
         f"{report.strip()}\n\n"
         f"outputs: {listed}; "
-        f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known, cache_reported)}; "
+        f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known, attempt_cache_reported)}; "
         f"stage total: {_figures(total_iterations, total_usage, usage_known, cache_reported)}{unknown}\n"
         + "".join(
             f"\nContext masking: {describe(record.count, record.estimated_tokens)} "

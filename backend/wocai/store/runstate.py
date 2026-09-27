@@ -90,6 +90,10 @@ class StageState(BaseModel):
     cache_reported: bool = False
     """True once any call of the stage, in any attempt, reported cached
     tokens (Phase 8D). False: `usage.cached_tokens` is not known, not 0."""
+    attempt_cache_reported: bool = False
+    """True once a call of the latest attempt reported cached tokens. Reset
+    with `attempt_usage`; the attempt figure of the report reads it, so an
+    attempt with no cache field does not print "0 cached"."""
     masking: list[MaskRecord] = Field(default_factory=list)
     """Every clearing of the stage, in all attempts, in order. Kept live, so
     a section written at resume lists the clearings of its attempt."""

@@ -463,6 +463,7 @@ class RunManager:
                     total_usage=stage.usage,
                     usage_known=stage.usage_known,
                     cache_reported=stage.cache_reported,
+                    attempt_cache_reported=stage.attempt_cache_reported,
                     clearings=_clearings(stage),
                 ),
                 author,
@@ -761,6 +762,7 @@ class RunManager:
             stage.reason = None
             stage.attempt_iterations = 0
             stage.attempt_usage = Usage()
+            stage.attempt_cache_reported = False
             await self._persist(state, author)
 
             try:
@@ -931,6 +933,9 @@ class RunManager:
                 stage.cache_reported = stage.cache_reported or event.cache_reported
                 stage.iterations = base_iterations + event.iteration
                 stage.attempt_usage = stage.attempt_usage + event.usage
+                stage.attempt_cache_reported = (
+                    stage.attempt_cache_reported or event.cache_reported
+                )
                 stage.attempt_iterations = event.iteration
                 state.usage = state.usage + event.usage
                 state.usage_known = state.usage_known and event.usage_reported
@@ -1095,6 +1100,7 @@ class RunManager:
                 total_usage=stage.usage,
                 usage_known=stage.usage_known,
                 cache_reported=stage.cache_reported,
+                attempt_cache_reported=stage.attempt_cache_reported,
                 clearings=_clearings(stage),
             ),
             author,

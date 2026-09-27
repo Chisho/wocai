@@ -1575,6 +1575,11 @@ export interface components {
         /** StageState */
         StageState: {
             /**
+             * Attempt Cache Reported
+             * @default false
+             */
+            attempt_cache_reported: boolean;
+            /**
              * Attempt Iterations
              * @default 0
              */
