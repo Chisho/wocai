@@ -83,7 +83,7 @@ def test_the_first_user_message_holds_the_run_facts_in_order():
     places = [user.index(part) for part in order]
     assert places == sorted(places)
     assert user.rstrip().endswith(RESUME_TAIL)
-    assert "run folder is named in the first message" in msgs[0].content
+    assert "run folder is named in the first user message" in msgs[0].content
 
 
 def test_the_system_message_carries_no_manifest_and_no_resume_facts():
@@ -236,7 +236,9 @@ def test_every_reachable_path_is_also_shown_as_a_script_would_see_it():
     teaching = context()[0].content
     assert "project-relative" in teaching
     assert "'<your run folder>/data.csv' is just 'data.csv'" in teaching
-    assert "Every path listed in the first message shows both" in teaching
+    assert "Every path listed in the first user message shows" in teaching
+    assert "written in the first user message" in " ".join(teaching.split())
+    assert "first message" not in teaching
     opening = context()[1].content
     assert "files/spec.pdf   (from a script: ../../../../files/spec.pdf)" in opening
     assert (

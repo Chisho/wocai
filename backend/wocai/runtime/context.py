@@ -64,15 +64,16 @@ WORKING_AGREEMENT = """\
 How this works:
 
 - Everything you do happens through tools. Nothing else has any effect.
-- Your run folder is named in the first message. So are the files you can
-  reach and the files you must deliver.
-- Paths in tools are project-relative, exactly as written in the first message.
+- Your run folder is named in the first user message. So are the files you
+  can reach and the files you must deliver.
+- Paths in tools are project-relative, exactly as written in the first user
+  message.
 - run_script sets the script's working directory to your run folder, so inside
   a script that folder is '.' and the project root is '../../../../'. A file
   you wrote at '<your run folder>/data.csv' is just 'data.csv' from the
   script's point of view; a wired input under 'files/' is
-  '../../../../files/...'. Every path listed in the first message shows both
-  forms. run_script's args reach the script unchanged, so give a script the
+  '../../../../files/...'. Every path listed in the first user message shows
+  both forms. run_script's args reach the script unchanged, so give a script the
   second form, never the tool path.
 - You can write in your workspace and in your run folder. Your workspace
   persists between runs; the run folder is this run's record.
