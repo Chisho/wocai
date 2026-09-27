@@ -408,7 +408,9 @@ class AgentToolset:
             return _error("run_script's 'args' must be a list of strings.")
         script = self._scope.resolve_script(path)
         cwd = self._scope.resolve_read(self._run_prefix)
-        result = await self._executor.run(script=script, cwd=cwd, args=args, limits=self._limits)
+        result = await self._executor.run(
+            project_root=self._scope.project_root, script=script, cwd=cwd, args=args, limits=self._limits
+        )
 
         if result.timed_out:
             return _error(

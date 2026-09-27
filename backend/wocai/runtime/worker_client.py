@@ -1,25 +1,44 @@
-"""The app's side of the script worker (Phase 8B). The same `run()` as the
-executor it replaces, so the toolset, the loop and the run manager do not
-change — plus what a process boundary needs: the app's own deadline (a
-stalled worker must not hang a run), a cap on the answer's size, and a
-strict parse of it."""
+"""WorkerClient (Phase 8B, extended Phase 8C): the app's side of the script
+worker's socket, with the app's own deadline and a strict, capped answer.
+Four calls: `run` (one script), `env_state` (a project's built venv, if
+any), `sync` (build or refresh one, its log streamed as it runs) and
+`forget` (remove its venv)."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+import json
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 import httpx
 from pydantic import ValidationError
 
-from wocai.worker.schema import RunRequest, ScriptLimits, ScriptResult
+from wocai.worker.schema import (
+    SYNC_TIMEOUT_S,
+    EnvRequest,
+    EnvStateAnswer,
+    EnvSynced,
+    EnvSyncResult,
+    RunRequest,
+    ScriptLimits,
+    ScriptResult,
+    SyncMode,
+    SyncRequest,
+)
 
 # The worker's own kill grace (2 s) + pipe drain (5 s) + a margin.
 _GRACE_S = 12.0
 # JSON escaping can grow text: \uXXXX for control bytes is six characters.
 _ANSWER_BYTES_PER_OUTPUT_BYTE = 6
 _ANSWER_OVERHEAD_BYTES = 65_536
+# env_state and forget answer with one small JSON object each — there is no
+# script output to size the cap by, so a fixed one is enough.
+_ENV_DEADLINE_S = 10.0
+_ENV_CAP_BYTES = 64 * 1024
+# One line of uv's log, and the whole streamed sync answer.
+_LINE_CAP = 16_384
+_SYNC_ANSWER_CAP = 4 * 1024 * 1024
 
 
 class WorkerUnavailable(Exception):
@@ -36,52 +55,149 @@ class WorkerRefused(Exception):
         self.code = code
 
 
+class WorkerBusy(WorkerRefused):
+    """The worker refused a sync or a delete because another one of the
+    same project's environment is already running (409 `env_busy`). Not a
+    defect: two requests for one project's environment can legitimately
+    overlap, and the caller decides whether to wait and retry."""
+
+
 class WorkerClient:
     def __init__(self, *, socket: Path, grace_s: float = _GRACE_S) -> None:
         self.socket = socket
         self._grace_s = grace_s
 
     async def run(
-        self, *, script: Path, cwd: Path, args: Sequence[str] = (), limits: ScriptLimits
+        self, *, project_root: Path, script: Path, cwd: Path, args: Sequence[str] = (), limits: ScriptLimits
     ) -> ScriptResult:
         """`limits` is required and never defaulted (BUG-006). Cancelling
         the awaiting task closes the request and returns at once; it does
         not wait for the kill. The worker sends SIGKILL to the script's
         process group as soon as it sees the request close, so a script
         can write only for the moment that takes."""
-        body = RunRequest(script=str(script), cwd=str(cwd), args=list(args), limits=limits)
+        body = RunRequest(
+            project_root=str(project_root), script=str(script), cwd=str(cwd), args=list(args), limits=limits
+        )
         cap = 2 * limits.output_cap_bytes * _ANSWER_BYTES_PER_OUTPUT_BYTE + _ANSWER_OVERHEAD_BYTES
         deadline = limits.timeout_s + self._grace_s
-        timeout = httpx.Timeout(connect=2.0, read=deadline, write=5.0, pool=2.0)
-        transport = httpx.AsyncHTTPTransport(uds=str(self.socket))
+        status, data = await self._post("/run", body.model_dump_json().encode(), deadline=deadline, cap=cap)
+        self._raise_for(status, data)
+        try:
+            return ScriptResult.model_validate_json(data)
+        except ValidationError as exc:
+            raise WorkerUnavailable("malformed answer") from exc
+
+    async def env_state(self, project_root: Path) -> EnvSynced | None:
+        """The synced state of one project's environment, or None when it
+        has no built venv (never built, or stale — G18)."""
+        body = EnvRequest(project_root=str(project_root)).model_dump_json().encode()
+        status, data = await self._post("/env/state", body, deadline=_ENV_DEADLINE_S, cap=_ENV_CAP_BYTES)
+        self._raise_for(status, data)
+        try:
+            return EnvStateAnswer.model_validate_json(data).synced
+        except ValidationError as exc:
+            raise WorkerUnavailable("malformed answer") from exc
+
+    async def sync(
+        self, project_root: Path, *, mode: SyncMode, on_line: Callable[[str], Awaitable[None]]
+    ) -> EnvSyncResult:
+        """Build or refresh one project's environment. `on_line` is awaited
+        once per line of uv's log, in the order the worker sent them,
+        before the final result comes back.
+
+        One deadline over the whole exchange (`SYNC_TIMEOUT_S` plus the
+        worker's own kill grace): the worker applies its own deadline only
+        while uv itself runs (`env.py`), never while it waits to send a
+        line to a client that has stopped reading — so the client is the
+        one that must give up and close the connection."""
+        body = SyncRequest(project_root=str(project_root), mode=mode).model_dump_json()
+        deadline = SYNC_TIMEOUT_S + self._grace_s
+        total = 0
+        result: EnvSyncResult | None = None
+        try:
+            async with asyncio.timeout(deadline):
+                async with httpx.AsyncClient(transport=self._transport(), timeout=self._timeout(deadline)) as client:
+                    async with client.stream(
+                        "POST", "http://worker/env/sync", content=body,
+                        headers={"content-type": "application/json"},
+                    ) as response:
+                        if response.status_code != 200:
+                            self._raise_for(response.status_code, await response.aread())
+                        async for line in response.aiter_lines():
+                            total += len(line)
+                            if len(line) > _LINE_CAP or total > _SYNC_ANSWER_CAP:
+                                raise WorkerUnavailable(
+                                    "line too long" if len(line) > _LINE_CAP else "answer too large"
+                                )
+                            if not line.strip():
+                                continue
+                            frame = json.loads(line)
+                            if "line" in frame:
+                                await on_line(str(frame["line"]))
+                            elif "result" in frame and result is None:
+                                result = EnvSyncResult.model_validate(frame["result"])
+                            else:
+                                raise WorkerUnavailable("malformed answer")
+        except (TimeoutError, httpx.ReadTimeout) as exc:
+            raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
+        except httpx.HTTPError as exc:
+            raise WorkerUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        except (ValueError, ValidationError) as exc:
+            raise WorkerUnavailable("malformed answer") from exc
+        if result is None:
+            raise WorkerUnavailable("no result frame in the answer")
+        return result
+
+    async def forget(self, project_root: Path) -> None:
+        """Remove one project's environment. Not an error when it has none."""
+        body = EnvRequest(project_root=str(project_root)).model_dump_json().encode()
+        status, data = await self._post("/env/delete", body, deadline=_ENV_DEADLINE_S, cap=_ENV_CAP_BYTES)
+        self._raise_for(status, data)
+
+    # -- shared plumbing --------------------------------------------------
+
+    def _transport(self) -> httpx.AsyncHTTPTransport:
+        return httpx.AsyncHTTPTransport(uds=str(self.socket))
+
+    def _timeout(self, deadline: float) -> httpx.Timeout:
+        return httpx.Timeout(connect=2.0, read=deadline, write=5.0, pool=2.0)
+
+    async def _post(self, path: str, body: bytes, *, deadline: float, cap: int) -> tuple[int, bytes]:
+        """POST `body` to `path` over the socket and read the answer whole.
+
+        One deadline over the whole exchange, beside httpx's per-read
+        timeout: a worker that sends its bytes slowly never lets one read
+        time out, and must not hold the call open for that. The answer is
+        read to a cap, past which the call ends rather than buffering an
+        unbounded reply."""
         data = bytearray()
         try:
-            # One deadline over the whole exchange, beside httpx's per-read
-            # timeout: a worker that sends its bytes slowly never lets one
-            # read time out, and must not hold a run for that.
             async with asyncio.timeout(deadline):
-                async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
+                async with httpx.AsyncClient(transport=self._transport(), timeout=self._timeout(deadline)) as client:
                     async with client.stream(
-                        "POST", "http://worker/run", content=body.model_dump_json(),
+                        "POST", f"http://worker{path}", content=body,
                         headers={"content-type": "application/json"},
                     ) as response:
                         async for chunk in response.aiter_bytes():
                             data += chunk
                             if len(data) > cap:
                                 raise WorkerUnavailable(f"answer too large (over {cap} bytes)")
+                        status = response.status_code
         except (TimeoutError, httpx.ReadTimeout) as exc:
             raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
         except httpx.HTTPError as exc:
             raise WorkerUnavailable(f"{type(exc).__name__}: {exc}") from exc
-        if response.status_code == 400:
+        return status, bytes(data)
+
+    def _raise_for(self, status: int, data: bytes) -> None:
+        """200 passes. 400 -> WorkerRefused(code), 409 -> WorkerBusy(code),
+        anything else -> WorkerUnavailable."""
+        if status == 200:
+            return
+        if status in (400, 409):
             try:
-                code = str(httpx.Response(400, content=bytes(data)).json()["error"])
+                code = str(httpx.Response(status, content=data).json()["error"])
             except (ValueError, KeyError, TypeError):
                 code = "unknown"
-            raise WorkerRefused(code)
-        if response.status_code != 200:
-            raise WorkerUnavailable(f"HTTP {response.status_code}")
-        try:
-            return ScriptResult.model_validate_json(bytes(data))
-        except ValidationError as exc:
-            raise WorkerUnavailable("malformed answer") from exc
+            raise (WorkerBusy if status == 409 else WorkerRefused)(code)
+        raise WorkerUnavailable(f"HTTP {status}")

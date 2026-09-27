@@ -1,96 +1,125 @@
-"""WorkerClient (Phase 8B): the old executor's interface, over the socket,
-with the app's own deadline and a strict, capped answer."""
+"""WorkerClient (Phase 8B, extended Phase 8C): the old executor's interface
+over the socket, plus env_state/sync/forget, with the app's own deadline and
+a strict, capped answer."""
 
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
-from tests.worker_harness import worker_client
-from wocai.runtime.worker_client import WorkerClient, WorkerRefused, WorkerUnavailable
+from tests.worker_harness import ready_venv, worker_client
+from wocai.runtime.worker_client import WorkerBusy, WorkerClient, WorkerRefused, WorkerUnavailable
 from wocai.worker.schema import ScriptLimits
 
 LIMITS = ScriptLimits(timeout_s=0.5, memory_cap_mb=1024, output_cap_bytes=1024)
 
 
-async def fake_worker(sock: Path, answer: bytes | None):
-    """A socket server that sends `answer` raw, or never answers (None)."""
-    async def handle(reader, writer):
-        await reader.read(65536)
-        if answer is None:
-            await asyncio.sleep(3600)
-        writer.write(answer)
-        await writer.drain()
-        writer.close()
-
-    return await asyncio.start_unix_server(handle, path=str(sock))
+async def noop(_: str) -> None:
+    pass
 
 
 def http(status: int, body: bytes) -> bytes:
     return f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\nContent-Type: application/json\r\n\r\n".encode() + body
 
 
-async def test_the_real_worker_runs_a_script(tmp_path):
+def _chunked(status: int, body: bytes) -> bytes:
+    head = f"HTTP/1.1 {status} X\r\nTransfer-Encoding: chunked\r\nContent-Type: application/x-ndjson\r\n\r\n".encode()
+    return head + f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+
+
+async def fake_worker(
+    tmp_path: Path, *, status: int = 200, body: bytes = b"", chunked_body: bytes | None = None
+) -> Path:
+    """A one-shot socket server, on a fresh socket path under `tmp_path`,
+    that answers its single request with a canned HTTP answer: a plain
+    Content-Length body, or a `Transfer-Encoding: chunked` one when
+    `chunked_body` is given."""
+    sock = tmp_path / f"fake-{uuid4().hex}.sock"
+    answer = _chunked(status, chunked_body) if chunked_body is not None else http(status, body)
+
+    async def handle(reader, writer):
+        await reader.read(65536)
+        writer.write(answer)
+        await writer.drain()
+        writer.close()
+
+    await asyncio.start_unix_server(handle, path=str(sock))
+    return sock
+
+
+# -- run ----------------------------------------------------------------
+
+
+async def test_the_real_worker_runs_a_script(script_worker, tmp_path):
+    ready_venv(script_worker, tmp_path)
     script = tmp_path / "s.py"
     script.write_text("print('hi')", encoding="utf-8")
-    result = await worker_client().run(script=script, cwd=tmp_path, limits=LIMITS)
+    result = await worker_client().run(project_root=tmp_path, script=script, cwd=tmp_path, limits=LIMITS)
     assert result.exit_code == 0 and result.stdout.strip() == "hi"
 
 
 async def test_a_missing_socket_is_unavailable(tmp_path):
     with pytest.raises(WorkerUnavailable):
-        await WorkerClient(socket=tmp_path / "none.sock").run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)
+        await WorkerClient(socket=tmp_path / "none.sock").run(
+            project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+        )
 
 
 async def test_a_stalled_worker_ends_by_the_apps_deadline(tmp_path):
     sock = tmp_path / "stall.sock"
-    server = await fake_worker(sock, None)
+
+    async def handle(reader, writer):
+        await reader.read(65536)
+        await asyncio.sleep(3600)
+
+    server = await asyncio.start_unix_server(handle, path=str(sock))
     try:
         with pytest.raises(WorkerUnavailable, match="deadline"):
             await asyncio.wait_for(
-                WorkerClient(socket=sock, grace_s=0.3).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS), 10
+                WorkerClient(socket=sock, grace_s=0.3).run(
+                    project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+                ),
+                10,
             )
     finally:
         server.close()
 
 
 async def test_an_oversized_answer_is_refused(tmp_path):
-    sock = tmp_path / "big.sock"
-    server = await fake_worker(sock, http(200, b"x" * 1_000_000))
-    try:
-        with pytest.raises(WorkerUnavailable, match="too large"):
-            await WorkerClient(socket=sock).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)
-    finally:
-        server.close()
+    sock = await fake_worker(tmp_path, body=b"x" * 1_000_000)
+    with pytest.raises(WorkerUnavailable, match="too large"):
+        await WorkerClient(socket=sock).run(
+            project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+        )
 
 
 @pytest.mark.parametrize("body", [b"{}", b'{"exit_code": 0, "extra": 1}', b"not json"])
 async def test_a_malformed_answer_is_refused(tmp_path, body):
-    sock = tmp_path / "bad.sock"
-    server = await fake_worker(sock, http(200, body))
-    try:
-        with pytest.raises(WorkerUnavailable, match="malformed"):
-            await WorkerClient(socket=sock).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)
-    finally:
-        server.close()
+    sock = await fake_worker(tmp_path, body=body)
+    with pytest.raises(WorkerUnavailable, match="malformed"):
+        await WorkerClient(socket=sock).run(
+            project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+        )
 
 
-async def test_a_refusal_names_its_code(tmp_path):
+async def test_a_refusal_names_its_code(script_worker, tmp_path):
+    ready_venv(script_worker, tmp_path)
     with pytest.raises(WorkerRefused) as exc:
-        await worker_client().run(script=Path("/etc/hostname"), cwd=tmp_path, limits=LIMITS)
+        await worker_client().run(
+            project_root=tmp_path, script=Path("/etc/hostname"), cwd=tmp_path, limits=LIMITS
+        )
     assert exc.value.code == "path_outside_projects"
 
 
 async def test_a_5xx_is_unavailable(tmp_path):
-    sock = tmp_path / "err.sock"
-    server = await fake_worker(sock, http(500, b"{}"))
-    try:
-        with pytest.raises(WorkerUnavailable, match="HTTP 500"):
-            await WorkerClient(socket=sock).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)
-    finally:
-        server.close()
+    sock = await fake_worker(tmp_path, status=500, body=b"{}")
+    with pytest.raises(WorkerUnavailable, match="HTTP 500"):
+        await WorkerClient(socket=sock).run(
+            project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+        )
 
 
 async def test_a_worker_that_drips_bytes_ends_by_the_total_deadline(tmp_path):
@@ -112,7 +141,10 @@ async def test_a_worker_that_drips_bytes_ends_by_the_total_deadline(tmp_path):
         started = asyncio.get_running_loop().time()
         with pytest.raises(WorkerUnavailable, match="no answer before the deadline"):
             await asyncio.wait_for(
-                WorkerClient(socket=sock, grace_s=0.3).run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS), 10
+                WorkerClient(socket=sock, grace_s=0.3).run(
+                    project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+                ),
+                10,
             )
         assert asyncio.get_running_loop().time() - started < 3
     finally:
@@ -121,4 +153,67 @@ async def test_a_worker_that_drips_bytes_ends_by_the_total_deadline(tmp_path):
 
 async def test_an_unavailable_worker_names_the_cause(tmp_path):
     with pytest.raises(WorkerUnavailable, match=r"^ConnectError: .+"):
-        await WorkerClient(socket=tmp_path / "none.sock").run(script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS)
+        await WorkerClient(socket=tmp_path / "none.sock").run(
+            project_root=tmp_path, script=tmp_path / "s.py", cwd=tmp_path, limits=LIMITS
+        )
+
+
+# -- env_state, sync, forget (Phase 8C) ----------------------------------
+
+
+async def test_sync_streams_lines_in_order_then_returns_the_result(script_worker, tmp_path):
+    project = tmp_path / "p"
+    (project / "environment").mkdir(parents=True)
+    (project / "environment" / "requirements.in").write_text("tinyprint\n")
+    seen = []
+
+    async def on_line(line):
+        seen.append(line)
+
+    result = await worker_client().sync(project, mode="sync", on_line=on_line)
+    assert result.status == "ok" and "tinyprint==2.0" in result.pins
+    assert seen
+
+
+async def test_env_state_is_none_before_a_sync(script_worker, tmp_path):
+    (tmp_path / "q").mkdir()
+    assert await worker_client().env_state(tmp_path / "q") is None
+
+
+async def test_forget_after_sync_leaves_no_state(script_worker, tmp_path):
+    project = tmp_path / "f"
+    (project / "environment").mkdir(parents=True)
+    (project / "environment" / "requirements.in").write_text("")
+
+    async def ignore(_):
+        pass
+
+    await worker_client().sync(project, mode="sync", on_line=ignore)
+    await worker_client().forget(project)
+    assert await worker_client().env_state(project) is None
+
+
+async def test_a_sync_answer_with_no_result_frame_is_unavailable(tmp_path):
+    sock = await fake_worker(tmp_path, chunked_body=b'{"line":"x"}\n')
+    with pytest.raises(WorkerUnavailable, match="no result"):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)
+
+
+async def test_a_sync_line_over_the_cap_is_unavailable(tmp_path):
+    sock = await fake_worker(tmp_path, chunked_body=b'{"line":"' + b"x" * 20_000 + b'"}\n')
+    with pytest.raises(WorkerUnavailable, match="line too long"):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)
+
+
+async def test_a_409_is_worker_busy(tmp_path):
+    sock = await fake_worker(tmp_path, status=409, body=b'{"error":"env_busy"}')
+    with pytest.raises(WorkerBusy):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)
+
+
+async def test_a_missing_socket_is_unavailable_for_every_method(tmp_path):
+    client = WorkerClient(socket=tmp_path / "none.sock")
+    with pytest.raises(WorkerUnavailable):
+        await client.env_state(tmp_path)
+    with pytest.raises(WorkerUnavailable):
+        await client.forget(tmp_path)
