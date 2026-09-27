@@ -21,22 +21,34 @@ Reply = ChatResponse | ModelError | Callable[[list[Message]], "Reply"]
 _next_id = iter(f"call_{n}" for n in range(1, 100_000))
 
 
-def say(text: str, *, prompt: int = 10, completion: int = 5) -> ChatResponse:
+def say(text: str, *, prompt: int = 10, completion: int = 5, cached: int | None = None) -> ChatResponse:
     """A reply with words and no action — the loop should nudge and continue."""
     return ChatResponse(
         message=Message(role="assistant", content=text),
-        usage=Usage(prompt_tokens=prompt, completion_tokens=completion),
+        usage=Usage(prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached or 0),
+        cache_reported=cached is not None,
     )
 
 
-def tool(name: str, /, *, prompt: int = 10, completion: int = 5, **arguments) -> ChatResponse:
+def tool(
+    name: str, /, *, prompt: int = 10, completion: int = 5, cached: int | None = None, **arguments
+) -> ChatResponse:
     """`name` is positional-only so a tool argument that happens to be called
     `name` (e.g. add_node's) can still be passed as a keyword — Phase 3's
     Assistant tools are the first callers to need that (task-7)."""
-    return batch((name, arguments), prompt=prompt, completion=completion)
+    return batch((name, arguments), prompt=prompt, completion=completion, cached=cached)
 
 
-def commentary(name: str, /, *, text: str, prompt: int = 10, completion: int = 5, **arguments) -> ChatResponse:
+def commentary(
+    name: str,
+    /,
+    *,
+    text: str,
+    prompt: int = 10,
+    completion: int = 5,
+    cached: int | None = None,
+    **arguments,
+) -> ChatResponse:
     """A reply that talks AND calls a tool in the same message — the shape a
     live-capped `Step` used to be the only record of (D10): the loop does not
     end (a tool call keeps it going) but the words are a real reply the turn
@@ -47,11 +59,14 @@ def commentary(name: str, /, *, text: str, prompt: int = 10, completion: int = 5
             content=text,
             tool_calls=[ToolCall(id=next(_next_id), name=name, arguments=json.dumps(arguments))],
         ),
-        usage=Usage(prompt_tokens=prompt, completion_tokens=completion),
+        usage=Usage(prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached or 0),
+        cache_reported=cached is not None,
     )
 
 
-def batch(*calls: tuple[str, dict], prompt: int = 10, completion: int = 5) -> ChatResponse:
+def batch(
+    *calls: tuple[str, dict], prompt: int = 10, completion: int = 5, cached: int | None = None
+) -> ChatResponse:
     """Several tool calls in one reply — the parallel-call case (CR-002 delta J)."""
     return ChatResponse(
         message=Message(
@@ -61,7 +76,8 @@ def batch(*calls: tuple[str, dict], prompt: int = 10, completion: int = 5) -> Ch
                 for name, arguments in calls
             ],
         ),
-        usage=Usage(prompt_tokens=prompt, completion_tokens=completion),
+        usage=Usage(prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached or 0),
+        cache_reported=cached is not None,
     )
 
 

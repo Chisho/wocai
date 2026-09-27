@@ -49,6 +49,9 @@ class Message(BaseModel):
 class Usage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    cached_tokens: int = 0
+    """The part of `prompt_tokens` the provider served from its prompt
+    cache (Phase 8D). Inside `prompt_tokens`, never added to it."""
 
     @property
     def total(self) -> int:
@@ -58,6 +61,7 @@ class Usage(BaseModel):
         return Usage(
             prompt_tokens=self.prompt_tokens + other.prompt_tokens,
             completion_tokens=self.completion_tokens + other.completion_tokens,
+            cached_tokens=self.cached_tokens + other.cached_tokens,
         )
 
 
@@ -71,6 +75,9 @@ class ChatResponse(BaseModel):
     enforced against these numbers: a run that spent tokens it could not count
     must say so in its report instead of reporting a confident 0.
     """
+    cache_reported: bool = False
+    """True when the provider sent a cache field. A provider with no cache
+    field is not a 0% hit rate; the display says nothing then (R13)."""
     finish_reason: str | None = None
 
 

@@ -26,6 +26,26 @@ def ok_text(content: str, *, prompt: int = 11, completion: int = 7) -> tuple[int
     }
 
 
+def ok_text_cached(content: str, cached: int, *, prompt: int = 11, completion: int = 7) -> tuple[int, dict]:
+    """A reply reporting cache use z.AI's way: `prompt_tokens_details.cached_tokens`."""
+    return 200, {
+        "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "prompt_tokens_details": {"cached_tokens": cached},
+        },
+    }
+
+
+def ok_text_deepseek(content: str, hit: int, *, prompt: int = 11, completion: int = 7) -> tuple[int, dict]:
+    """A reply reporting cache use DeepSeek's way: a top-level `prompt_cache_hit_tokens`."""
+    return 200, {
+        "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "prompt_cache_hit_tokens": hit},
+    }
+
+
 def ok_tool_call(name: str, arguments: str, *, call_id: str = "call_1") -> tuple[int, dict]:
     """`arguments` is a raw JSON *string*, exactly as OpenAI sends it."""
     return 200, {
@@ -61,6 +81,11 @@ class MockOpenAI:
     def __init__(self, policy: Policy | None = None) -> None:
         self.responses: deque[tuple[int, dict]] = deque()
         self.requests: list[dict] = []
+        self.raw_bodies: list[bytes] = []
+        """The exact request bytes, in order, before any parsing. Proof that
+        what the adapter sent on the wire is what the test thinks it sent —
+        `json.loads` round-trips a payload back to equality even when key
+        order or number formatting changed underneath it."""
         # Answers when the queue is empty — a scripted agent for the browser
         # test, stateless: it reads the conversation it is handed.
         self.policy = policy
@@ -68,6 +93,7 @@ class MockOpenAI:
 
         @self.app.post("/chat/completions")
         async def completions(request: Request) -> JSONResponse:  # noqa: ANN202
+            self.raw_bodies.append(await request.body())
             body = await request.json()
             self.requests.append({"authorization": request.headers.get("authorization"), "body": body})
             if self.responses:

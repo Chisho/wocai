@@ -203,12 +203,37 @@ def _parse(label: str, response: httpx.Response) -> ChatResponse:
 
     reported = isinstance(body.get("usage"), dict)
     usage_body = body.get("usage") or {}
+    cached = _cached(usage_body)
     return ChatResponse(
         message=Message(role="assistant", content=content, tool_calls=calls),
         usage=Usage(
             prompt_tokens=int(usage_body.get("prompt_tokens") or 0),
             completion_tokens=int(usage_body.get("completion_tokens") or 0),
+            cached_tokens=cached or 0,
         ),
         usage_reported=reported,
+        cache_reported=cached is not None,
         finish_reason=choices[0].get("finish_reason"),
     )
+
+
+def _count(value) -> int | None:
+    """A token count the provider sent, or None. A bool is not a count."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _cached(usage_body: dict) -> int | None:
+    """The cached-token count, from whichever field the provider used.
+
+    z.AI nests it under `prompt_tokens_details.cached_tokens`; DeepSeek sends
+    `prompt_cache_hit_tokens` at the top level. When both are present, the
+    nested field wins.
+    """
+    details = usage_body.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        cached = _count(details.get("cached_tokens"))
+        if cached is not None:
+            return cached
+    return _count(usage_body.get("prompt_cache_hit_tokens"))

@@ -3,7 +3,7 @@ import pytest
 
 from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call, usageless
 from wocai.models.openai_compat import OpenAICompatAdapter
-from wocai.models.types import Message, ModelError, ToolSpec
+from wocai.models.types import Message, ModelError, ToolSpec, Usage
 
 KEY = "sk-do-not-leak-me-9876"
 
@@ -179,6 +179,55 @@ async def test_a_provider_that_reports_no_usage_says_so_rather_than_claiming_zer
     response = await adapter(mock).complete(ASK, TOOLS)
     assert response.usage.total == 0
     assert response.usage_reported is False
+
+
+@pytest.mark.parametrize(
+    "usage, cached, reported",
+    [
+        (
+            {"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 80}},
+            80,
+            True,
+        ),
+        ({"prompt_tokens": 100, "completion_tokens": 5, "prompt_cache_hit_tokens": 60}, 60, True),
+        (
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 5,
+                "prompt_tokens_details": {"cached_tokens": 70},
+                "prompt_cache_hit_tokens": 60,
+            },
+            70,
+            True,
+        ),
+        ({"prompt_tokens": 100, "completion_tokens": 5}, 0, False),
+        (
+            {"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": "x"}},
+            0,
+            False,
+        ),
+        ({"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": None}, 0, False),
+    ],
+)
+async def test_the_adapter_reads_cached_tokens(usage, cached, reported):
+    mock = MockOpenAI()
+    mock.push(
+        (
+            200,
+            {
+                "choices": [{"message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+                "usage": usage,
+            },
+        )
+    )
+    response = await adapter(mock).complete(ASK, TOOLS)
+    assert response.usage.cached_tokens == cached
+    assert response.cache_reported is reported
+
+
+def test_usage_addition_keeps_cached_tokens():
+    total = Usage(prompt_tokens=10, completion_tokens=1, cached_tokens=4) + Usage(prompt_tokens=5, cached_tokens=2)
+    assert (total.prompt_tokens, total.completion_tokens, total.cached_tokens) == (15, 1, 6)
 
 
 async def test_a_key_straddling_the_excerpt_boundary_is_still_redacted():

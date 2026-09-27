@@ -2267,6 +2267,11 @@
       },
       "Usage": {
         "properties": {
+          "cached_tokens": {
+            "default": 0,
+            "title": "Cached Tokens",
+            "type": "integer"
+          },
           "completion_tokens": {
             "default": 0,
             "title": "Completion Tokens",
