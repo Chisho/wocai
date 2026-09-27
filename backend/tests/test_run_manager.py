@@ -639,9 +639,11 @@ async def test_agent_settings_is_read_once_per_stage_not_twice(world, monkeypatc
     runner = manager(store, config, model)
     await runner.start("demo", "extractor", USER)
     await settle(runner)
-    # One read in `_preflight`, then exactly one per stage (2 stages here) —
-    # not two per stage, which is what a second, redundant read would show.
-    assert calls == ["extractor"] * 3
+    # Two reads in `_preflight` (the cheap check before the environment
+    # check, and the one with the claim after it), then exactly one per
+    # stage (2 stages here) — not two per stage, which is what a second,
+    # redundant read would show.
+    assert calls == ["extractor"] * 4
 
 
 async def test_a_stage_that_succeeds_on_retry_does_not_keep_the_old_failure_reason(world):

@@ -1358,6 +1358,11 @@ export interface components {
             exit_code?: number | null;
             /** Made */
             made?: string[];
+            /**
+             * Made Truncated
+             * @default false
+             */
+            made_truncated: boolean;
             /** Path */
             path: string;
         };

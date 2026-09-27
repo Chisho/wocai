@@ -382,3 +382,135 @@ async def test_a_script_run_whose_worker_is_down_fails_as_infrastructure(world, 
     report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
     assert "## Script — " in report and "script worker" in report
 
+
+# -- fix round 1 ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path,args",
+    [(HELLO, ["--token", KEY]), (HELLO, [f"x{KEY}y"]), (f"agents/a/workspace/{KEY}.py", [])],
+)
+async def test_a_key_in_the_command_line_refuses_the_script_run(world, path, args):
+    """Refused, not redacted: the command line reaches run.json, the run
+    views, the report and the worker's argv."""
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    with pytest.raises(PathError, match="may not hold an API key") as refused:
+        await runs.start_script(PROJECT, "a", path, args, USER)
+    assert refused.value.code == "invalid_name"
+    assert KEY not in refused.value.message
+    assert store.list_runs(PROJECT, "a") == []
+    assert store.list_dir(PROJECT, "agents/a/runs") == []
+
+
+async def test_the_files_a_script_made_are_capped_and_say_there_are_more(world):
+    store, _, runs, _, _ = world
+    await write(
+        store, HELLO,
+        "import pathlib\nfor n in range(250):\n    pathlib.Path(f'f{n:03d}.txt').write_text('x')\n",
+    )
+    state = await run_script(runs, HELLO)
+    assert state.status == "finished"
+    assert len(state.script.made) == 200 and state.script.made_truncated is True
+    assert state.script.made == sorted(state.script.made)
+    assert "stdout.txt" not in state.script.made and "run.json" not in state.script.made
+    report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
+    assert " and more\n" in report
+
+
+async def test_a_few_files_made_are_not_marked_as_more(world):
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "open('one.txt', 'w').write('x')\n")
+    state = await run_script(runs, HELLO)
+    assert state.script.made == ["one.txt"] and state.script.made_truncated is False
+
+
+@pytest.mark.parametrize("agent", ["A", "nobody"])
+async def test_an_agent_name_that_is_not_exactly_an_agent_folder_is_refused(world, agent):
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    with pytest.raises(PathError) as refused:
+        await runs.start_script(PROJECT, agent, f"agents/{agent}/workspace/hello.py", [], USER)
+    assert refused.value.code == "not_found"
+    with pytest.raises(PathError) as refused:
+        await runs.start(PROJECT, agent, USER)
+    assert refused.value.code == "not_found"
+    assert runs.busy(PROJECT) is None
+
+
+async def test_an_error_the_script_run_does_not_catch_still_writes_its_section(world):
+    """The script makes a folder named stdout.txt: writing the stream fails.
+    The run ends failed, as infrastructure, with its one section."""
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "import os\nos.mkdir('stdout.txt')\n")
+    state = await run_script(runs, HELLO)
+    assert state.status == "failed" and state.script.ended == "infrastructure"
+    report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
+    assert report.count("## Script — ") == 1
+
+
+async def test_a_cancel_after_the_section_keeps_the_end_and_writes_no_second_section(
+    world, monkeypatch
+):
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    original = store.apply
+    key: list[str] = []
+
+    async def spy(cmd, author):
+        result = await original(cmd, author)
+        if getattr(cmd, "path", "").endswith("run-report.md") and "## Script" in getattr(cmd, "text", ""):
+            # The cancel lands right after the section, before the run ends.
+            runs._inner[key[0]].cancel()
+            await asyncio.sleep(0)
+        return result
+
+    monkeypatch.setattr(store, "apply", spy)
+    started = await runs.start_script(PROJECT, "a", HELLO, [], USER)
+    key.append(f"{PROJECT}/a/{started.run_id}")
+    state = await runs.wait(PROJECT, "a", started.run_id, timeout_s=60)
+    assert state.status == "cancelled"
+    assert state.script.ended == "exit" and state.script.exit_code == 0
+    report = store.read_file(PROJECT, f"agents/a/runs/{started.run_id}/run-report.md").text
+    assert report.count("## Script — ") == 1
+
+
+async def test_resuming_a_script_run_on_a_stale_environment_says_it_is_a_script_run(world):
+    store, _, runs, _, _ = world
+    await write(store, "agents/a/workspace/crash.py", "raise SystemExit(3)\n")
+    state = await run_script(runs, "agents/a/workspace/crash.py")
+    await write(store, "environment/requirements.in", "tinyprint\n")
+    with pytest.raises(PathError, match="script run"):
+        await runs.resume(PROJECT, "a", state.run_id, USER)
+
+
+async def test_a_start_that_is_refused_anyway_starts_no_install(world):
+    store, _, runs, envs, _ = world
+    await store.apply(CreateAgent(project=PROJECT, name="nomodel", position=Position(x=0, y=0)), USER)
+    await store.apply(CreateStage(project=PROJECT, agent="nomodel", name="work"), USER)
+    await envs.forget(store.project_root(PROJECT))
+    before = len(store.read_environment(PROJECT).logs)
+    with pytest.raises(PathError) as refused:
+        await runs.start(PROJECT, "nomodel", USER)
+    assert refused.value.code == "model_not_configured"
+    with pytest.raises(PathError) as refused:
+        await runs.start_script(PROJECT, "a", "agents/a/workspace/absent.py", [], USER)
+    assert refused.value.code == "not_found"
+    assert len(store.read_environment(PROJECT).logs) == before
+    assert (await envs.view(PROJECT)).state == "not_built"
+
+
+@pytest.mark.skipif(not hasattr(Path, "symlink_to"), reason="no symlinks")
+async def test_a_second_name_for_an_agent_folder_is_refused(world):
+    """A case-blind mount opens `agents/a/` for `A`. Here a link gives the
+    folder that second name: only the exact name on disk is an agent."""
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    (store.project_root(PROJECT) / "agents" / "A").symlink_to("a")
+    with pytest.raises(PathError) as refused:
+        await runs.start_script(PROJECT, "A", "agents/A/workspace/hello.py", [], USER)
+    assert refused.value.code == "not_found"
+    with pytest.raises(PathError) as refused:
+        await runs.start(PROJECT, "A", USER)
+    assert refused.value.code == "not_found"
+    assert runs.busy(PROJECT) is None and store.list_runs(PROJECT, "a") == []

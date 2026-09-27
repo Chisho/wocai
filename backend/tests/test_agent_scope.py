@@ -314,6 +314,44 @@ def test_a_runtime_owned_refusal_points_at_the_tool_that_does_the_job(scope):
 # -- roots and construction -----------------------------------------------
 
 
+@posix_only
+def test_a_link_at_the_pins_grants_nothing(project):
+    """The grant is the plain path: a link there grants neither its target
+    nor itself, and a link out of the project does not stop the run."""
+    (project / "environment").mkdir()
+    (project / "environment" / "requirements.txt").symlink_to(project / "files" / "other.pdf")
+    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
+    with pytest.raises(PathError):
+        scope.resolve_read("environment/requirements.txt")
+    with pytest.raises(PathError):
+        scope.resolve_read("files/other.pdf")
+    (project / "environment" / "requirements.txt").unlink()
+    (project / "environment" / "requirements.txt").symlink_to("/etc/passwd")
+    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
+    with pytest.raises(PathError):
+        scope.resolve_read("environment/requirements.txt")
+
+
+@posix_only
+def test_a_linked_environment_folder_grants_nothing(project, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "requirements.txt").write_text("x==1\n", encoding="utf-8")
+    (project / "environment").symlink_to(outside)
+    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
+    with pytest.raises(PathError):
+        scope.resolve_read("environment/requirements.txt")
+
+
+def test_the_plain_pins_file_is_readable(project):
+    (project / "environment").mkdir()
+    (project / "environment" / "requirements.txt").write_text("x==1\n", encoding="utf-8")
+    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
+    assert scope.resolve_read("environment/requirements.txt") == (
+        project / "environment" / "requirements.txt"
+    ).resolve()
+
+
 def test_readable_roots_lists_the_folders_then_the_exact_files(scope):
     assert scope.readable_roots() == (
         f"{WORKSPACE}/",

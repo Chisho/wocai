@@ -13,7 +13,7 @@ from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.report import log_line, report_header, script_header, script_section, stage_section
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.tools import AgentToolset, redact_stream
+from wocai.runtime.tools import AgentToolset, redact_stream, refuse_secret_arguments
 from wocai.runtime.wiring import Wiring, resolve_wiring
 from wocai.runtime.worker_client import WorkerClient, WorkerRefused, WorkerUnavailable
 from wocai.store.commands import (
@@ -28,8 +28,6 @@ from wocai.store.paths import PathError, resolve_in_project, validate_segment
 from wocai.store.runstate import (
     RUN_LOG_FILE,
     RUN_REPORT_FILE,
-    RUNTIME_OWNED,
-    SCRIPT_STREAM_FILES,
     Budget,
     RunKind,
     RunState,
@@ -43,6 +41,11 @@ from wocai.worker.schema import ScriptLimits
 log = logging.getLogger(__name__)
 
 RESUMABLE = {"failed", "interrupted", "cancelled"}
+
+SCRIPT_MADE_CAP = 200
+"""The files a script run names as made in its run.json and its report. A
+script can extract a million files; the record names the first ones and
+says there are more."""
 
 RUN_FILES_CAP = 50
 """Entries of the run folder named in a stage's context. A run folder can hold
@@ -114,6 +117,9 @@ class RunManager:
         # check, so `busy` names a run from its first write on, before it
         # is in `_tasks`.
         self._kinds: dict[str, RunKind] = {}
+        # Script runs whose `## Script` section is written: a cancel that
+        # lands after it does not write a second one.
+        self._script_sections: set[str] = set()
         # Agent runs only, by `project/agent`: the one-agent-run rule.
         # Reserved synchronously by `_preflight`, before any await. `_tasks` is
         # only populated at the end of `_spawn`, several awaits later, so
@@ -206,20 +212,18 @@ class RunManager:
         """`requested_by` is the human who asked (the inert auth seam); every
         write the run then performs is authored by the run itself.
 
-        The environment is checked first (it can install, which takes a
+        The cheap refusals come first: a start they refuse starts no
+        install. Then the environment check (it can install, which takes a
         while); from its return to the claim in `_preflight` there is no
         await, so a Sync cannot start in between."""
+        self._preflight(project, agent, claim=False)
+        self._require_stages(project, agent)
         await self._environments.ensure_ready(project)
         wiring, model_label = self._preflight(project, agent)
         run_id: str | None = None
         try:
             entry = self._config.entry(model_label)
-            stages = self._store.stage_folders(project, agent)
-            if not stages:
-                raise PathError(
-                    "upstream_not_produced",
-                    f"Agent {agent!r} has no stages — add one before running it.",
-                )
+            stages = self._require_stages(project, agent)
             run_id = self._mint_run_id(project, agent, "agent")
             # Every write this run makes is authored by the RUN, not by the person
             # who pressed the button. SPEC §7 makes undoability follow the author:
@@ -267,7 +271,12 @@ class RunManager:
         run of its own (Phase 8C). `path` is a `.py` file under
         `agents/<agent>/`; the script's cwd is the new run folder. Returns
         when the run folder and run.json exist; the script runs on."""
+        # A key in the command line would reach run.json, every run view,
+        # the report and the worker's argv, which any script can read.
+        refuse_secret_arguments(self._config.contains_secret, path, args)
         script = self._script_file(project, agent, path)
+        self._refuse_while_stopping()
+        self._refuse_during_sync(project)
         await self._environments.ensure_ready(project)
         # No await from here to the claim: `busy` names this run before a
         # Sync can start.
@@ -312,8 +321,31 @@ class RunManager:
         self, project: str, agent: str, run_id: str, requested_by: Author
     ) -> RunState:
         author = _runtime_author(run_id)
+        # The cheap refusals first, so a refused resume starts no install;
+        # then again after the environment check, with no await from there
+        # to the claim in `_preflight`.
+        self._resumable(project, agent, run_id)
+        self._preflight(project, agent, claim=False)
         await self._environments.ensure_ready(project)
-        # No await from here to the claim in `_preflight`.
+        state, index = self._resumable(project, agent, run_id)
+
+        # Re-resolve wiring (CR-002 delta E): SPEC §6's repair flow explicitly
+        # fixes a bad input or a bad connection and then re-runs from the
+        # failed stage, which only works if the graph is read again here.
+        wiring, model_label = self._preflight(project, agent)
+        try:
+            state = await self._prepare_resume(
+                state, project, agent, run_id, index, wiring, model_label, author
+            )
+        except BaseException:
+            self._release(project, agent, "agent", None)
+            raise
+        self._spawn(state, author, lambda: self._drive(state, wiring, author, index))
+        return state
+
+    def _resumable(self, project: str, agent: str, run_id: str) -> tuple[RunState, int]:
+        """The run as read now and the index of its first unfinished stage,
+        or the refusal. Synchronous."""
         self._refuse_while_stopping()
         if self.active_run_for(project, agent):
             raise PathError("run_in_progress", f"Agent {agent!r} already has a run in progress")
@@ -338,20 +370,7 @@ class RunManager:
         )
         if index is None:
             raise PathError("name_conflict", f"Run {run_id} has no unfinished stage to resume")
-
-        # Re-resolve wiring (CR-002 delta E): SPEC §6's repair flow explicitly
-        # fixes a bad input or a bad connection and then re-runs from the
-        # failed stage, which only works if the graph is read again here.
-        wiring, model_label = self._preflight(project, agent)
-        try:
-            state = await self._prepare_resume(
-                state, project, agent, run_id, index, wiring, model_label, author
-            )
-        except BaseException:
-            self._release(project, agent, "agent", None)
-            raise
-        self._spawn(state, author, lambda: self._drive(state, wiring, author, index))
-        return state
+        return state, index
 
     async def _prepare_resume(
         self, state: RunState, project: str, agent: str, run_id: str, index: int,
@@ -511,11 +530,28 @@ class RunManager:
                 "A sync is running in this project. Start the run when it has ended.",
             )
 
+    def _require_agent(self, project: str, agent: str) -> None:
+        """`agent` is the exact name of an agent folder. On a case-blind
+        mount `A` opens `agents/a/`, but a run held as `A` would not hold
+        `a` for `assert_no_live_run`: the name must match as it is on disk."""
+        validate_segment(agent)
+        if f"agents/{agent}/" not in self._safe_list(project, "agents"):
+            raise PathError("not_found", f"No agent named {agent!r}")
+
+    def _require_stages(self, project: str, agent: str) -> list[str]:
+        stages = self._store.stage_folders(project, agent)
+        if not stages:
+            raise PathError(
+                "upstream_not_produced",
+                f"Agent {agent!r} has no stages — add one before running it.",
+            )
+        return stages
+
     def _script_file(self, project: str, agent: str, path: str) -> Path:
         """The script of a script run: a `.py` file under `agents/<agent>/`,
         by where it resolves to, not only by how it is spelled — a link in
         the workspace to another agent's script is refused."""
-        validate_segment(agent)
+        self._require_agent(project, agent)
         refusal = PathError(
             "invalid_name",
             f"{path} is not a script of agent {agent!r} (a .py file under agents/{agent}/).",
@@ -530,14 +566,17 @@ class RunManager:
             raise PathError("not_found", f"{path} is not a file in this project.")
         return resolved
 
-    def _preflight(self, project: str, agent: str) -> tuple[Wiring, str]:
+    def _preflight(self, project: str, agent: str, *, claim: bool = True) -> tuple[Wiring, str]:
         """Everything that can refuse a run, before anything is created.
 
         Order matters: a run that fails its preflight must leave NO folder
         behind, or the run list fills with empty runs that never happened.
+        With `claim=False` it only refuses: the cheap check before the
+        environment check, which is done again, with the claim, after it.
         """
         self._refuse_while_stopping()
         self._refuse_during_sync(project)
+        self._require_agent(project, agent)
         settings = self._store.agent_settings(project, agent)
         if not settings.model:
             raise PathError(
@@ -548,8 +587,9 @@ class RunManager:
         wiring = resolve_wiring(self._store.get_project(project), f"agents/{agent}")
         if self.active_run_for(project, agent) or f"{project}/{agent}" in self._starting:
             raise PathError("run_in_progress", f"Agent {agent!r} already has a run in progress")
-        # Reserved here, with no await between the check and the claim.
-        self._starting.add(f"{project}/{agent}")
+        if claim:
+            # Reserved here, with no await between the check and the claim.
+            self._starting.add(f"{project}/{agent}")
         return wiring, settings.model
 
     def _mint_run_id(self, project: str, agent: str, kind: RunKind) -> str:
@@ -642,6 +682,7 @@ class RunManager:
                     log.exception("run %s: reconciling the workspace failed", key)
                 self._inner.pop(key, None)
                 self._tasks.pop(key, None)
+                self._script_sections.discard(key)
                 self._release(state.project, state.agent, state.kind, state.run_id)
 
         self._tasks[key] = asyncio.create_task(supervise())
@@ -829,6 +870,7 @@ class RunManager:
             run_id=state.run_id,
             author=author,
             redact=redact,
+            holds_secret=self._config.contains_secret,
         )
         # Iterations are cumulative across attempts (StageState's rule); the
         # loop counts from 1 within this attempt.
@@ -905,7 +947,6 @@ class RunManager:
                 reason = f"script worker refused ({exc.code})"
             else:
                 reason = redact(f"script worker unavailable ({self._executor.socket}): {exc}")
-            await self._write_script_section(state, author)
             await self._finish(state, "failed", reason, author)
             return
         # Whole streams, not the tool result's excerpt: stdout.txt and
@@ -929,12 +970,9 @@ class RunManager:
         # started still held its output and was killed (security I-2). Not
         # a clean end, whatever the exit code says.
         record.ended = "timeout" if result.timed_out else "killed" if result.killed else "exit"
-        record.made = [
-            name
-            for name in self._store.list_run_files(state.project, state.agent, state.run_id)
-            if name not in RUNTIME_OWNED and name not in SCRIPT_STREAM_FILES
-        ]
-        await self._write_script_section(state, author)
+        record.made, record.made_truncated = self._store.list_script_made(
+            state.project, state.agent, state.run_id, max_entries=SCRIPT_MADE_CAP
+        )
         if record.ended == "exit" and result.exit_code == 0:
             await self._finish(state, "finished", None, author)
             return
@@ -955,8 +993,13 @@ class RunManager:
         return shlex.join(["python", record.path, *record.args])
 
     async def _write_script_section(self, state: RunState, author: Author) -> None:
+        """The run's one `## Script` section; a second call writes nothing."""
         record = state.script
         assert record is not None
+        key = f"{state.project}/{state.agent}/{state.run_id}"
+        if key in self._script_sections:
+            return
+        self._script_sections.add(key)
         await self._append(
             state.project, state.agent, state.run_id, RUN_REPORT_FILE,
             "\n" + self._config.redactor()(
@@ -967,6 +1010,7 @@ class RunManager:
                     ended=record.ended,
                     duration_s=record.duration_s,
                     made=record.made,
+                    made_truncated=record.made_truncated,
                 )
             ),
             author,
@@ -1031,10 +1075,13 @@ class RunManager:
         state.finished_at = _now()
         state.reason = reason
         if state.script is not None:
-            if status == "cancelled":
-                # A script run has no stages: its one section says it.
-                state.script.ended = "cancelled"
-                await self._write_script_section(state, author)
+            # A script run has no stages: its one section, written here,
+            # says how it ended. No `ended` yet: the user cancelled it, or
+            # something `_drive_script` does not catch stopped it. A cancel
+            # that lands after the end was known keeps that end.
+            if state.script.ended is None:
+                state.script.ended = "cancelled" if status == "cancelled" else "infrastructure"
+            await self._write_script_section(state, author)
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,
                 log_line(_now(), "end", f"{status}: {reason}" if reason else status),

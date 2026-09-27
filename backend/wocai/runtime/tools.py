@@ -313,12 +313,16 @@ class AgentToolset:
         run_id: str,
         author: Author,
         redact: Callable[[str], str],
+        holds_secret: Callable[[str], bool],
     ) -> None:
         """`redact` is the run's redactor: a text is redacted whole before
-        any cut, so a cut never leaves part of a key in view."""
+        any cut, so a cut never leaves part of a key in view.
+        `holds_secret` tells whether a text holds a configured key: a
+        run_script command line that does is refused."""
         self._store = store
         self._scope = scope
         self._redact = redact
+        self._holds_secret = holds_secret
         self._executor = executor
         self._limits = limits
         self._project = project
@@ -406,6 +410,7 @@ class AgentToolset:
         args = arguments.get("args") or []
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             return _error("run_script's 'args' must be a list of strings.")
+        refuse_secret_arguments(self._holds_secret, path, args)
         script = self._scope.resolve_script(path)
         cwd = self._scope.resolve_read(self._run_prefix)
         result = await self._executor.run(
@@ -466,6 +471,16 @@ class AgentToolset:
             terminal="fail",
             report=f"Tried: {tried}\nNeeded: {needed}",
         )
+
+
+def refuse_secret_arguments(
+    holds_secret: Callable[[str], bool], path: str, args: list[str]
+) -> None:
+    """Refuse a script command line that holds a configured key. Redaction
+    is not enough: the command line reaches the worker's argv, which any
+    script can read, and the worker holds no key (Phase 8B)."""
+    if any(holds_secret(text) for text in (path, *args)):
+        raise PathError("invalid_name", "A script argument may not hold an API key.")
 
 
 def _require(arguments: dict, field: str, tool_name: str) -> str:

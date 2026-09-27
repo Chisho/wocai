@@ -1679,6 +1679,11 @@
             "title": "Made",
             "type": "array"
           },
+          "made_truncated": {
+            "default": false,
+            "title": "Made Truncated",
+            "type": "boolean"
+          },
           "path": {
             "title": "Path",
             "type": "string"

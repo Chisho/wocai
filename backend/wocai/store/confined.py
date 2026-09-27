@@ -182,6 +182,34 @@ def _scan(fd: int) -> list[tuple[str, Kind]]:
     return sorted(found)
 
 
+def files_capped(
+    root: Path, relpath: str, *, skip: frozenset[str], limit: int
+) -> tuple[list[str], bool]:
+    """The names of the regular files directly in a folder, less `skip`,
+    at most `limit` of them, sorted; the flag says there are more. The
+    scan stops at the first file past the limit, so a folder of a million
+    files costs `limit` entries, not a million: which ones are named then
+    depends on the folder's own order."""
+    fd = _open_folder(root, _parts(root, relpath), relpath)
+    found: list[str] = []
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.name in skip:
+                    continue
+                try:
+                    if _kind(entry.stat(follow_symlinks=False).st_mode) != "file":
+                        continue
+                except FileNotFoundError:
+                    continue  # gone between the listing and the stat
+                if len(found) == limit:
+                    return sorted(found), True
+                found.append(entry.name)
+    finally:
+        os.close(fd)
+    return sorted(found), False
+
+
 def walk(root: Path, relpath: str) -> list[tuple[str, Kind]]:
     """Every entry below `relpath`, project-relative, parents before their
     children. A link is listed and never entered. A folder that turns into

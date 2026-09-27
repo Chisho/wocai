@@ -1034,10 +1034,14 @@ class ProjectStore:
                     pending.append(f"{prefix}/{name}")
         return listed, False
 
-    def list_run_files(self, project_id: str, agent: str, run_id: str) -> list[str]:
-        """The names of the regular files directly in a run folder, sorted.
-        No folder and no link: what a script run records as the files it
-        made, counted as the unplaced-files tray counts them."""
+    def list_script_made(
+        self, project_id: str, agent: str, run_id: str, *, max_entries: int
+    ) -> tuple[list[str], bool]:
+        """The files a script run made: the names of the regular files
+        directly in its run folder, less the runtime's records (run.json,
+        run-report.md, run.log, stdout.txt, stderr.txt) — what the
+        unplaced-files tray counts. At most `max_entries`, sorted; the flag
+        says there are more."""
         validate_segment(agent)
         validate_segment(run_id)
         root = self.project_root(project_id)
@@ -1045,7 +1049,9 @@ class ProjectStore:
         resolve_in_project(root, folder)
         if not confined.is_dir(root, folder):
             raise PathError("not_found", f"No run {run_id!r} for agent {agent!r}")
-        return sorted(name for name, what in confined.listdir(root, folder) if what == "file")
+        return confined.files_capped(
+            root, folder, skip=RUNTIME_OWNED | SCRIPT_STREAM_FILES, limit=max_entries
+        )
 
     def file_exists(self, project_id: str, relpath: str) -> bool:
         root = self.project_root(project_id)

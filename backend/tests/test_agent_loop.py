@@ -316,6 +316,7 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
         run_id="r1",
         author=author,
         redact=lambda text: text,
+        holds_secret=lambda text: False,
     )
     model = ScriptedModel(
         [

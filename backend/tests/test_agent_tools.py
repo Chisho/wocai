@@ -19,6 +19,8 @@ from wocai.worker.schema import ScriptLimits
 RUNNER = Author(kind="agent_run", id="r1")
 USER = Author()
 RUN = "agents/extractor/runs/r1"
+SECRET = "sk-agent-tools-secret-0123456789"
+"""A configured key, as far as the toolset's `holds_secret` can tell."""
 
 
 @pytest.fixture
@@ -50,6 +52,7 @@ async def toolset(tmp_path: Path) -> AgentToolset:
         run_id="r1",
         author=RUNNER,
         redact=lambda text: text,
+        holds_secret=lambda text: SECRET in text,
     )
 
 
@@ -81,6 +84,7 @@ def rescoped(toolset: AgentToolset, inputs: tuple[str, ...]) -> AgentToolset:
         run_id="r1",
         author=RUNNER,
         redact=lambda text: text,
+        holds_secret=lambda text: SECRET in text,
     )
 
 
@@ -330,6 +334,29 @@ async def test_a_crashing_script_is_a_tool_result_carrying_the_traceback(toolset
     assert result.terminal is None
     assert "ValueError" in result.content
     assert "deliberate crash" in result.content
+
+
+async def test_a_key_in_a_script_command_line_is_a_tool_error_and_never_reaches_the_worker(toolset):
+    """The worker holds no key, and a script can read any process's argv:
+    the command line is refused, not redacted. A tool error, not a run end."""
+
+    class Spy:
+        calls: list = []
+
+        async def run(self, **request):
+            self.calls.append(request)
+            raise AssertionError("the worker was called")
+
+    toolset._executor = Spy()
+    for arguments in (
+        {"path": f"{RUN}/ok.py", "args": ["--token", SECRET]},
+        {"path": f"{RUN}/{SECRET}.py"},
+    ):
+        result = await toolset.dispatch(call("run_script", arguments))
+        assert result.is_error is True and result.terminal is None
+        assert "may not hold an API key" in result.content
+        assert SECRET not in result.content
+    assert Spy.calls == []
 
 
 async def test_a_script_outside_the_executable_scope_is_refused(toolset):

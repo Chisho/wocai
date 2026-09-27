@@ -84,9 +84,16 @@ class AgentScope:
         self._input_rels = tuple(inputs)
         self._upstream_rels = tuple(upstream)
         # The project's pins too (Phase 8C): an agent may see what its
-        # scripts can import. Not requirements.in, which is the user's.
+        # scripts can import. Not requirements.in, which is the user's. A
+        # plain join, never resolved: `resolve_read` resolves the path it
+        # is asked for, so the two are equal only when no link lies on the
+        # way — a link at the pins grants nothing, and a link out of the
+        # project cannot stop the run here.
         self._granted = frozenset(
-            resolve_in_project(self.project_root, rel) for rel in (*inputs, *upstream, ENV_TXT)
+            (
+                *(resolve_in_project(self.project_root, rel) for rel in (*inputs, *upstream)),
+                self.project_root.joinpath(*ENV_TXT.split("/")),
+            )
         )
 
     # -- resolution ---------------------------------------------------

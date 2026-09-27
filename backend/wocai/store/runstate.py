@@ -91,7 +91,10 @@ class ScriptRecord(BaseModel):
     duration_s: float | None = None
     made: list[str] = Field(default_factory=list)
     """The names of the files the script made directly in the run folder,
-    sorted; stdout.txt, stderr.txt and the runtime's own files left out."""
+    sorted; stdout.txt, stderr.txt and the runtime's own files left out.
+    At most a cap of them."""
+    made_truncated: bool = False
+    """True when the script made more files than `made` names."""
 
 
 class RunState(BaseModel):

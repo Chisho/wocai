@@ -88,19 +88,23 @@ def script_section(
     ended: str | None,
     duration_s: float | None,
     made: list[str],
+    made_truncated: bool,
 ) -> str:
     """The one `## Script — <date>` section of a script run: what ran and
     how it ended, one bullet each. A value the run did not get is said to
     be missing, never shown as a zero."""
     exit_text = "no exit code" if exit_code is None else f"exit code {exit_code}"
     duration = "not measured" if duration_s is None else f"{duration_s:.1f} s"
+    listed = ", ".join(made) or "none"
+    if made_truncated:
+        listed += " and more"
     return (
         f"## Script — {when}\n\n"
         f"- Command: `{command}`\n"
         f"- Exit: {exit_text}\n"
         f"- Ended: {_ENDED.get(ended or '', 'not recorded')}\n"
         f"- Duration: {duration}\n"
-        f"- Made: {', '.join(made) or 'none'}\n"
+        f"- Made: {listed}\n"
     )
 
 
