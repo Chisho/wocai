@@ -30,6 +30,20 @@ def _chunked(status: int, body: bytes) -> bytes:
     return head + f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
 
 
+_fake_servers: list[asyncio.base_events.Server] = []
+
+
+@pytest.fixture(autouse=True)
+async def _close_fake_workers():
+    """Every `fake_worker` server this test opened is closed at its end
+    (fix round 1, Minor): `fake_worker` returns only the socket path, so
+    this is the one place that holds the servers to close."""
+    yield
+    for server in _fake_servers:
+        server.close()
+    _fake_servers.clear()
+
+
 async def fake_worker(
     tmp_path: Path, *, status: int = 200, body: bytes = b"", chunked_body: bytes | None = None
 ) -> Path:
@@ -46,7 +60,8 @@ async def fake_worker(
         await writer.drain()
         writer.close()
 
-    await asyncio.start_unix_server(handle, path=str(sock))
+    server = await asyncio.start_unix_server(handle, path=str(sock))
+    _fake_servers.append(server)
     return sock
 
 
@@ -217,3 +232,25 @@ async def test_a_missing_socket_is_unavailable_for_every_method(tmp_path):
         await client.env_state(tmp_path)
     with pytest.raises(WorkerUnavailable):
         await client.forget(tmp_path)
+
+
+async def test_an_on_line_exception_reaches_the_caller_unchanged(tmp_path):
+    """Fix round 1, Important 1: `on_line` is the caller's own code. A bug
+    in it must surface as itself, not be folded into "the worker's answer
+    was malformed" — those are different failures with different owners."""
+    sock = await fake_worker(tmp_path, chunked_body=b'{"line":"x"}\n')
+
+    async def bad_on_line(_: str) -> None:
+        raise ValueError("mine")
+
+    with pytest.raises(ValueError, match="mine"):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=bad_on_line)
+
+
+async def test_a_sync_refusal_body_over_the_cap_is_unavailable(tmp_path):
+    """Fix round 1, Important 3: the non-200 branch of `sync` must cap its
+    read of the error body too, the same as `_post` caps every other
+    answer."""
+    sock = await fake_worker(tmp_path, status=400, body=b'{"error":"' + b"x" * 100_000 + b'"}')
+    with pytest.raises(WorkerUnavailable, match="too large"):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)

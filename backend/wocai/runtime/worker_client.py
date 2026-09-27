@@ -33,9 +33,17 @@ _GRACE_S = 12.0
 _ANSWER_BYTES_PER_OUTPUT_BYTE = 6
 _ANSWER_OVERHEAD_BYTES = 65_536
 # env_state and forget answer with one small JSON object each — there is no
-# script output to size the cap by, so a fixed one is enough.
+# script output to size the cap by, so a fixed one is enough. Also the cap
+# on a sync refusal's error body (fix round 1, Important 3): small like the
+# others, since it too is one JSON object, never a script's output.
 _ENV_DEADLINE_S = 10.0
 _ENV_CAP_BYTES = 64 * 1024
+# forget's own deadline (fix round 1, Important 2): the worker's removal
+# runs in a thread and is not cancel-aware, so it keeps going once started,
+# however long a large venv on a Docker volume takes to remove. A short
+# deadline here would only make the CLIENT give up early — the delete
+# itself is unaffected — so this is generous rather than tight.
+_FORGET_DEADLINE_S = 120.0
 # One line of uv's log, and the whole streamed sync answer.
 _LINE_CAP = 16_384
 _SYNC_ANSWER_CAP = 4 * 1024 * 1024
@@ -53,6 +61,46 @@ class WorkerRefused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+async def _read_capped(response: httpx.Response, cap: int) -> bytes:
+    """Read `response`'s whole body, up to `cap` bytes. Raises
+    `WorkerUnavailable` past the cap, so no answer — an ordinary one or a
+    refusal's error body alike — grows without bound in memory (fix round
+    1, Important 3: `sync`'s non-200 branch used an uncapped `aread()`;
+    this is the one reader `_post` and that branch now share)."""
+    data = bytearray()
+    async for chunk in response.aiter_bytes():
+        data += chunk
+        if len(data) > cap:
+            raise WorkerUnavailable(f"answer too large (over {cap} bytes)")
+    return bytes(data)
+
+
+def _parse_sync_frame(line: str, *, have_result: bool) -> tuple[str, str | EnvSyncResult]:
+    """Parse one NDJSON line of `/env/sync`'s answer into `("line", text)`
+    or `("result", EnvSyncResult)`. A second `"result"` line, once
+    `have_result` is already true, is treated the same as any other
+    malformed line.
+
+    Every failure here — bad JSON, neither key present, a `"result"` that
+    does not validate — raises `WorkerUnavailable("malformed answer")`
+    directly, never a bare `ValueError` or `ValidationError` (fix round 1,
+    Important 1): the caller's own `on_line` is awaited outside this
+    function, so nothing it raises ever reaches here to be mistaken for a
+    parse failure of the worker's answer."""
+    try:
+        frame = json.loads(line)
+    except ValueError as exc:
+        raise WorkerUnavailable("malformed answer") from exc
+    if "line" in frame:
+        return "line", str(frame["line"])
+    if "result" in frame and not have_result:
+        try:
+            return "result", EnvSyncResult.model_validate(frame["result"])
+        except ValidationError as exc:
+            raise WorkerUnavailable("malformed answer") from exc
+    raise WorkerUnavailable("malformed answer")
 
 
 class WorkerBusy(WorkerRefused):
@@ -105,11 +153,22 @@ class WorkerClient:
         once per line of uv's log, in the order the worker sent them,
         before the final result comes back.
 
+        `on_line` is the caller's own code, not part of the worker's
+        answer: an exception it raises propagates unchanged, never folded
+        into `WorkerUnavailable("malformed answer")` (fix round 1,
+        Important 1). Each line's own shape — valid JSON, a "line" or a
+        "result" key, a result that validates — is checked in its own
+        narrow step, and only THAT step's failure becomes
+        `WorkerUnavailable`; `on_line` is called outside every such step.
+
         One deadline over the whole exchange (`SYNC_TIMEOUT_S` plus the
-        worker's own kill grace): the worker applies its own deadline only
-        while uv itself runs (`env.py`), never while it waits to send a
-        line to a client that has stopped reading — so the client is the
-        one that must give up and close the connection."""
+        worker's own kill grace) still bounds all of this, `on_line`
+        included: the worker applies its own deadline only while uv itself
+        runs (`env.py`), never while it waits to send a line to a client
+        that has stopped reading — so the client is the one that must give
+        up and close the connection, and a `TimeoutError` reaching this
+        call from the deadline itself is still reported as
+        `WorkerUnavailable`."""
         body = SyncRequest(project_root=str(project_root), mode=mode).model_dump_json()
         deadline = SYNC_TIMEOUT_S + self._grace_s
         total = 0
@@ -122,7 +181,7 @@ class WorkerClient:
                         headers={"content-type": "application/json"},
                     ) as response:
                         if response.status_code != 200:
-                            self._raise_for(response.status_code, await response.aread())
+                            self._raise_for(response.status_code, await _read_capped(response, _ENV_CAP_BYTES))
                         async for line in response.aiter_lines():
                             total += len(line)
                             if len(line) > _LINE_CAP or total > _SYNC_ANSWER_CAP:
@@ -131,27 +190,31 @@ class WorkerClient:
                                 )
                             if not line.strip():
                                 continue
-                            frame = json.loads(line)
-                            if "line" in frame:
-                                await on_line(str(frame["line"]))
-                            elif "result" in frame and result is None:
-                                result = EnvSyncResult.model_validate(frame["result"])
+                            kind, value = _parse_sync_frame(line, have_result=result is not None)
+                            if kind == "line":
+                                await on_line(value)
                             else:
-                                raise WorkerUnavailable("malformed answer")
+                                result = value
         except (TimeoutError, httpx.ReadTimeout) as exc:
             raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
         except httpx.HTTPError as exc:
             raise WorkerUnavailable(f"{type(exc).__name__}: {exc}") from exc
-        except (ValueError, ValidationError) as exc:
-            raise WorkerUnavailable("malformed answer") from exc
         if result is None:
             raise WorkerUnavailable("no result frame in the answer")
         return result
 
     async def forget(self, project_root: Path) -> None:
-        """Remove one project's environment. Not an error when it has none."""
+        """Remove one project's environment. Not an error when it has none.
+
+        A `WorkerUnavailable` here (the deadline passed with no answer) does
+        not mean the delete did not happen: the worker's removal is a
+        `shutil.rmtree` in a thread, already running, and finishes on the
+        worker's side regardless of whether this call is still waiting for
+        it. Treat `forget` as best effort — calling it again is always
+        safe, since removing an already-removed environment is not an
+        error either."""
         body = EnvRequest(project_root=str(project_root)).model_dump_json().encode()
-        status, data = await self._post("/env/delete", body, deadline=_ENV_DEADLINE_S, cap=_ENV_CAP_BYTES)
+        status, data = await self._post("/env/delete", body, deadline=_FORGET_DEADLINE_S, cap=_ENV_CAP_BYTES)
         self._raise_for(status, data)
 
     # -- shared plumbing --------------------------------------------------
@@ -170,7 +233,6 @@ class WorkerClient:
         time out, and must not hold the call open for that. The answer is
         read to a cap, past which the call ends rather than buffering an
         unbounded reply."""
-        data = bytearray()
         try:
             async with asyncio.timeout(deadline):
                 async with httpx.AsyncClient(transport=self._transport(), timeout=self._timeout(deadline)) as client:
@@ -178,16 +240,13 @@ class WorkerClient:
                         "POST", f"http://worker{path}", content=body,
                         headers={"content-type": "application/json"},
                     ) as response:
-                        async for chunk in response.aiter_bytes():
-                            data += chunk
-                            if len(data) > cap:
-                                raise WorkerUnavailable(f"answer too large (over {cap} bytes)")
+                        data = await _read_capped(response, cap)
                         status = response.status_code
         except (TimeoutError, httpx.ReadTimeout) as exc:
             raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
         except httpx.HTTPError as exc:
             raise WorkerUnavailable(f"{type(exc).__name__}: {exc}") from exc
-        return status, bytes(data)
+        return status, data
 
     def _raise_for(self, status: int, data: bytes) -> None:
         """200 passes. 400 -> WorkerRefused(code), 409 -> WorkerBusy(code),
