@@ -107,10 +107,10 @@ the `/data/config` config store; `history.py`, `tx.py`, `revert.py`,
 `mirror.py` and `watcher.py` for the history log, the recording facade,
 undo/redo and the file watcher), `wocai/models/` (provider contract,
 OpenAI-compatible adapter, model manager), `wocai/runtime/` (`WorkerClient`,
-`environment.py` — the project environment's state, Sync and Update —
-scope gate, tools, loop, `masking.py` — the masking view, pure —
-stage context, run report, wiring, run manager
-with agent runs and script runs),
+the project environment's state, Sync and Update in `environment.py`, the
+scope gate, tools, the loop, the pure masking view in `masking.py`, stage
+context, run report, wiring, and the run manager with agent runs and script
+runs),
 `wocai/worker/` (the script worker: a minimal ASGI app on a Unix socket —
 `POST /run`, `GET /health`, and `POST /env/state`, `/env/sync`,
 `/env/delete`, which drive uv to build one venv per project — with no API

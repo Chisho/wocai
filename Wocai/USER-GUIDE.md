@@ -246,16 +246,16 @@ clear the field and save.
 
 ### The cache hit rate
 
-Most providers (z.ai, OpenAI, DeepSeek, OpenRouter and others) keep a
-prompt cache: when a request starts with the same text as an earlier one,
-they read that part from the cache. Cached tokens are usually cheaper,
-and on some plans they use less of your quota. Wocai puts the text that
-does not change first in each request, so the cache can hit.
+z.ai, OpenAI, DeepSeek and OpenRouter keep a prompt cache: when a
+request starts with the same text as an earlier one, they read that part
+from the cache. Cached tokens cost less on providers that price them
+lower. Wocai puts the text that does not change first in each request, so
+the cache can hit.
 
 The run monitor, the stage timeline and the Assistant's turn footer show
 the **cache hit rate**, for example "82% cached": the cached tokens as a
-share of the prompt tokens. The run report adds "N cached (P%)" to each
-spend.
+share of the prompt tokens, rounded down. The run report adds "N cached
+(P%)" to each spend.
 
 The hit rate is not shown when:
 
@@ -283,10 +283,13 @@ report do not change.
 
 Masking clears only the results of tools that read (`read_file`,
 `list_files`, the Assistant's `get_canvas` and run status, and the output
-of `run_script` and `sync_environment`). It never clears the results of
-tools that change something, the start of the conversation (the rules,
-the run folder, the files to deliver, the resume facts), or what the model
-wrote itself, such as the text of a file it wrote.
+of `run_script` and `sync_environment`). The note for the Assistant's
+`run_script` and `sync_environment` names the saved output files, so the
+Assistant can read them. It never clears the results of tools that change
+something, a result the model has not received yet, the start of the
+conversation (the rules, the run folder, the files to deliver, the resume
+facts), or what the model wrote itself, such as the text of a file it
+wrote.
 
 It clears many results at once, and only when it removes enough tokens.
 Each clearing changes the start of the request, so the provider's cache

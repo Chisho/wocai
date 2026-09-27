@@ -37,9 +37,10 @@ output template in `agent.json` (name, description, pin), derived onto the
 canvas at read time rather than stored in `canvas.json` (`canvas.json` is
 version 2: nodes `input | agent | stage | script`, edges `data_in | chain |
 attach`; a file of any other version is refused); runs never write the canvas
-(`WriteRunState` refreshes the canvas only on a terminal status); an in-memory run index serves output resolution and reads;
-the stage context tells the agent its declared deliverables. The frontend
-shell is now a dockview panel layout (palette, canvas, inspector, Assistant,
+(`WriteRunState` refreshes the canvas only on a terminal status); an
+in-memory run index serves output resolution and reads; the stage context
+tells the agent its declared deliverables. The frontend shell is now a
+dockview panel layout (palette, canvas, inspector, Assistant,
 a bottom group for runs/tray/history — resizable, movable, closable, reopened
 from a View menu, the layout remembered per browser) with floating file
 windows (`react-rnd`) over the whole shell, a stale-save guard (`base_sha` →
