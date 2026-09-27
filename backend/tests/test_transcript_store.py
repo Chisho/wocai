@@ -109,7 +109,7 @@ def test_turn_section_shape():
 def test_turn_section_gives_the_cached_share_only_when_reported():
     usage = Usage(prompt_tokens=900, completion_tokens=100, cached_tokens=600)
     reported = turn_section(record(usage=usage, cache_reported=True), number=1)
-    assert "3 iterations; 900 prompt / 100 completion tokens, 600 cached (67%)" in reported
+    assert "3 iterations; 900 prompt / 100 completion tokens, 600 cached (66%)" in reported
     assert "cached" not in turn_section(record(usage=usage), number=1)
 
 

@@ -69,12 +69,13 @@ class Usage(BaseModel):
         prompt when the provider reported it. The run report and the
         transcript both print this text. No cached figure when the provider
         did not report it: a 0 there would say that no token was cached, and
-        that is not known. No percent when the prompt is 0."""
+        that is not known. No percent when the prompt is 0. The percent is
+        rounded down: with mixed calls it is a lower bound."""
         text = f"{self.prompt_tokens} prompt / {self.completion_tokens} completion tokens"
         if cache_reported:
             text += f", {self.cached_tokens} cached"
             if self.prompt_tokens:
-                text += f" ({round(100 * self.cached_tokens / self.prompt_tokens)}%)"
+                text += f" ({100 * self.cached_tokens // self.prompt_tokens}%)"
         return text
 
 

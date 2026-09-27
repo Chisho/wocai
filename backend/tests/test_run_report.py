@@ -116,7 +116,7 @@ def test_the_footer_gives_the_cached_share_when_the_provider_reported_it():
     assert footer == (
         "outputs: 10-items.csv; "
         "this attempt: 6 iterations, 1000 prompt / 10 completion tokens, 800 cached (80%); "
-        "stage total: 6 iterations, 2200 prompt / 20 completion tokens, 1800 cached (82%)"
+        "stage total: 6 iterations, 2200 prompt / 20 completion tokens, 1800 cached (81%)"
     )
 
 
@@ -186,3 +186,10 @@ def test_a_log_line_never_breaks_the_one_line_per_event_rule():
     into two and make the trail unreadable at exactly the wrong moment."""
     line = log_line("2026-09-02T10:15:03Z", "tool_result", "Traceback:\nValueError: boom")
     assert line.count("\n") == 1
+
+
+def test_the_percent_is_rounded_down():
+    """With mixed calls the percent is a lower bound, so it is never rounded
+    up: 999 of 1000 is 99%, never 100%."""
+    assert Usage(prompt_tokens=1000, cached_tokens=999).figures(True).endswith("999 cached (99%)")
+    assert Usage(prompt_tokens=3, cached_tokens=2).figures(True).endswith("2 cached (66%)")

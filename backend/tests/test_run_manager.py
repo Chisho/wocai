@@ -202,7 +202,7 @@ async def test_cached_tokens_reach_run_json_and_the_report(world):
     assert state.usage.cached_tokens == 1800 and stage.cache_reported and state.cache_reported
     assert not state.stages[1].cache_reported
     report = store.read_file("demo", f"agents/extractor/runs/{started.run_id}/run-report.md").text
-    assert "2200 prompt / 20 completion tokens, 1800 cached (82%)" in report
+    assert "2200 prompt / 20 completion tokens, 1800 cached (81%)" in report
 
 
 async def test_no_cache_field_shows_no_cached_figure(world):
@@ -262,12 +262,12 @@ async def test_a_resumed_stage_does_not_count_cached_tokens_twice(world):
     report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
     # The fail call reported no cache field: it adds 10 prompt tokens and 0 cached.
     assert (
-        "this attempt: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (48%); "
-        "stage total: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (48%)"
+        "this attempt: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (47%); "
+        "stage total: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (47%)"
     ) in report
     assert (
         "this attempt: 1 iterations, 200 prompt / 3 completion tokens, 150 cached (75%); "
-        "stage total: 4 iterations, 410 prompt / 28 completion tokens, 250 cached (61%)"
+        "stage total: 4 iterations, 410 prompt / 28 completion tokens, 250 cached (60%)"
     ) in report
 
 

@@ -121,7 +121,7 @@ async def test_an_assistant_turn_records_cached_tokens(world):
     assert done.usage.prompt_tokens == 2200 and done.usage.cached_tokens == 1600
     assert done.cache_reported
     md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
-    assert "2 iterations; 2200 prompt / 30 completion tokens, 1600 cached (73%)" in md
+    assert "2 iterations; 2200 prompt / 30 completion tokens, 1600 cached (72%)" in md
 
 
 async def test_an_unmetered_turn_records_its_spend_as_unknown(world):

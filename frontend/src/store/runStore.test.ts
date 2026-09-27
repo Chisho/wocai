@@ -219,9 +219,10 @@ describe('spendLabel with a budget', () => {
 describe('hitRateLabel', () => {
   const usage = { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 }
 
-  it('gives the rounded share of prompt tokens the cache served', () => {
+  it('gives the share of prompt tokens the cache served, rounded down (a lower bound)', () => {
     expect(hitRateLabel(usage, true, true)).toBe('82% cached')
-    expect(hitRateLabel({ ...usage, cached_tokens: 826 }, true, true)).toBe('83% cached')
+    expect(hitRateLabel({ ...usage, cached_tokens: 829 }, true, true)).toBe('82% cached')
+    expect(hitRateLabel({ ...usage, cached_tokens: 999 }, true, true)).toBe('99% cached')
   })
 
   it('shows nothing when the usage is unknown', () => {
