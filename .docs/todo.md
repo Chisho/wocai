@@ -290,7 +290,9 @@ item says so:
   worker failure, `cancelled` on a cancel; it cannot be resumed. Build
   rulings: `made` is capped at 200 names (`made_truncated`); a script path
   or argument that holds a configured key is refused (script runs and an
-  agent's `run_script`).
+  agent's `run_script`). Final review: a script's arguments are capped
+  (256, each 4,096 characters, 65,536 in total; `arguments_too_large`, and
+  422 at the script-run route).
 - **C14** (R6, §12): the unplaced-files tray lists the latest run of each
   kind per agent.
 - **C15** (R7, §5): a run start that finds `not_built` installs from the
@@ -299,15 +301,20 @@ item says so:
   preferences, only Update moves every pin, and Update builds a new venv;
   the requirements files are capped at 256 KiB and must be regular files
   (`requirements_too_large`, `requirements_not_a_file`,
-  `requirements_unreadable`).
+  `requirements_unreadable`). Final review: a run start that finds
+  `not_built` while a run of the project is live refuses and names that
+  run (no install under a live run); an install writes only its log, never
+  `requirements.txt`.
 - **C16** (R8, §4): the Run action is on Script nodes and on `.py` file
   windows under `agents/<agent>/`. Build rulings: Run is disabled while the
   window has unsaved changes; the inspector's run list shows script runs
   with a `script` badge (Delete, no Resume).
 - **C17** (R9, §5, §7): a project rename or delete forgets the venv (best
-  effort); both refuse while a sync runs. Build ruling: undo, redo and
-  "Undo this turn" also refuse (`environment_busy`) while a sync runs, so
-  one Assistant turn stays one undo step; a sync log is a record.
+  effort); both refuse while a sync runs. Build ruling, narrowed in the
+  final review: during a sync, undo, redo and "Undo this turn" refuse
+  (`environment_busy`) only when they change a file under `environment/`
+  or hold an entry of the Assistant turn that started the sync, so one
+  Assistant turn stays one undo step; a sync log is a record.
 - **C18** (R10, §11): the known limits — a sync can build a pure-Python
   sdist; the options of `requirements.in` are honoured; the venv is
   writable by uid 1000 (policy, not enforcement; a planted file stays
@@ -315,7 +322,8 @@ item says so:
   From the build: with an agent run and a script run of one agent live,
   workspace-write attribution can name the other run; a Sync pressed while
   a rename, a delete or an undo starts is not always refused (worst case,
-  an orphan venv).
+  an orphan venv); every `environment.changed` / `environment.line` event
+  is authored `agent_run/environment-install`, also for a user's Sync.
 - **C19** (R11, §9, §10): one image for the app and the worker; uv is in
   both; the curated packages leave both.
 

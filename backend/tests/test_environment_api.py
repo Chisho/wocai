@@ -200,3 +200,35 @@ async def test_a_sync_press_with_the_worker_down_answers_syncing_and_logs_the_fa
     assert not newest.ok
     text = (dead.state.store.project_root(project) / "environment" / "logs" / newest.name).read_text(encoding="utf-8")
     assert "script worker unavailable" in text
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17],
+    ids=["too many", "one too long", "too long in total"],
+)
+async def test_script_run_arguments_over_the_caps_are_422(client, app, project, args):
+    """At most 256 arguments, each at most 4,096 characters, 65,536 in
+    total: well under the worker's 1 MiB request."""
+    await client.post(f"/api/projects/{project}/agents", json={"name": "a", "position": {"x": 0, "y": 0}})
+    script = app.state.store.project_root(project) / "agents" / "a" / "workspace" / "s.py"
+    script.write_text("print(1)\n", encoding="utf-8")
+    response = await client.post(
+        f"/api/projects/{project}/agents/a/script-runs", json={"path": "agents/a/workspace/s.py", "args": args}
+    )
+    assert response.status_code == 422, response.text
+    assert (await client.get(f"/api/projects/{project}/agents/a/runs")).json()["runs"] == []
+
+
+async def test_script_run_arguments_at_the_caps_are_accepted(client, app, project):
+    await client.post(f"/api/projects/{project}/agents", json={"name": "a", "position": {"x": 0, "y": 0}})
+    script = app.state.store.project_root(project) / "agents" / "a" / "workspace" / "s.py"
+    script.write_text("import sys\nprint(len(sys.argv) - 1)\n", encoding="utf-8")
+    response = await client.post(
+        f"/api/projects/{project}/agents/a/script-runs",
+        json={"path": "agents/a/workspace/s.py", "args": ["a" * 256] * 256},
+    )
+    assert response.status_code == 200, response.text
+    await _settle(app)
+    done = (await client.get(f"/api/projects/{project}/agents/a/runs/{response.json()['run_id']}")).json()
+    assert done["status"] == "finished"

@@ -20,6 +20,9 @@ PINS_HEADER = "# wocai: requirements.in sha256="
 """The first line of every requirements.txt the worker compiles. The hash
 after it tells which requirements.in the pins came from."""
 SyncMode = Literal["sync", "update", "install"]
+SYNC_LINE_FRAME_CAP = 16_384
+"""The longest `{"line": ...}` frame of a sync's NDJSON answer, in
+characters as sent. The worker cuts a longer uv log line to fit."""
 REQUIREMENTS_CAP_BYTES = 262_144
 """The largest requirements.in or requirements.txt the worker reads."""
 

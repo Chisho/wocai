@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 
 from tests.worker_harness import post, ready_venv, start_worker
+from wocai.worker.app import LINE_CUT_NOTE, line_frame
 from wocai.worker.runner import venv_dir
-from wocai.worker.schema import RunRequest, ScriptLimits, ScriptResult
+from wocai.worker.schema import SYNC_LINE_FRAME_CAP, RunRequest, ScriptLimits, ScriptResult
 
 LIMITS = ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=8192)
 
@@ -256,3 +257,27 @@ def test_the_health_probe_exits_0_on_a_healthy_worker_and_1_without_one(script_w
 
 def test_the_socket_is_mode_0600(script_worker):
     assert (script_worker.stat().st_mode & 0o777) == 0o600
+
+
+# -- final review ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("char", ["x", "\u00fc", "\U0001f600", "\u0000"])
+def test_a_log_line_frame_is_cut_to_the_cap_with_a_note(char):
+    """JSON sends "x" as 1 character, a letter that is not ASCII as 6, an
+    emoji as 12 and a control character as 6: the cut counts what is sent."""
+    frame = line_frame(char * 50_000)
+    assert len(frame) <= SYNC_LINE_FRAME_CAP
+    text = json.loads(frame)["line"]
+    assert text.endswith(LINE_CUT_NOTE) and set(text.removesuffix(LINE_CUT_NOTE)) == {char}
+    # As long as the cap allows: one more character does not fit.
+    kept = len(text) - len(LINE_CUT_NOTE)
+    assert len(line_frame(char * (kept + 1) + "tail")) <= SYNC_LINE_FRAME_CAP
+    longer = json.dumps({"line": char * (kept + 1) + LINE_CUT_NOTE}, separators=(",", ":"))
+    assert len(longer) > SYNC_LINE_FRAME_CAP
+
+
+def test_a_log_line_that_fits_is_sent_as_it_is():
+    fits = "y" * (SYNC_LINE_FRAME_CAP - len('{"line":""}'))
+    assert json.loads(line_frame(fits))["line"] == fits
+    assert json.loads(line_frame(fits + "y"))["line"].endswith(LINE_CUT_NOTE)

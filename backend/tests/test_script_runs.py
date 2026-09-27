@@ -20,6 +20,7 @@ from wocai.store.commands import (
     CreateProject,
     CreateRunFolder,
     CreateStage,
+    DeleteFile,
     UpdateAgentSettings,
     WriteFile,
 )
@@ -553,3 +554,44 @@ async def test_changed_pins_during_a_live_run_refuse_a_start_and_leave_the_run(w
     state = await run_script(runs, "agents/a/workspace/other.py")
     assert state.status == "finished"
     assert store.read_environment(PROJECT).logs[0].mode == "install"
+
+
+
+@pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17])
+async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
+    """The run manager's own check, for every caller (the Assistant's
+    run_script too): no run folder, no install."""
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    with pytest.raises(PathError, match="at most 256 arguments") as refused:
+        await runs.start_script(PROJECT, "a", HELLO, args, USER)
+    assert refused.value.code == "arguments_too_large"
+    assert store.list_runs(PROJECT, "a") == []
+
+
+
+async def test_a_script_deleted_during_the_install_is_refused_plainly(world, monkeypatch):
+    """The install that a start begins can take minutes. The script is
+    looked up again after it, with no await to the claim: a script deleted
+    in that time is `not_found`, and no run folder is made."""
+    store, _, runs, envs, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    await envs.forget(store.project_root(PROJECT))
+    gate = asyncio.Event()
+    real = envs._worker.sync
+
+    async def held(*args, **kwargs):
+        await gate.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(envs._worker, "sync", held)
+    start = asyncio.create_task(runs.start_script(PROJECT, "a", HELLO, [], USER))
+    async with asyncio.timeout(10):
+        while envs.live_mode(PROJECT) != "install":
+            await asyncio.sleep(0.01)
+    await store.apply(DeleteFile(project=PROJECT, path=HELLO), USER)
+    gate.set()
+    with pytest.raises(PathError) as refused:
+        await start
+    assert refused.value.code == "not_found"
+    assert store.list_runs(PROJECT, "a") == [] and runs.busy(PROJECT) is None

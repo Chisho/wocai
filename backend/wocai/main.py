@@ -80,6 +80,7 @@ _STATUS_FOR_CODE = {
     "environment_busy": 409,
     "environment_not_ready": 409,
     "worker_unavailable": 503,
+    "arguments_too_large": 400,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto

@@ -31,6 +31,7 @@ PYTHON_VERSION = "3.12"
 _busy: set[str] = set()
 # The longest uv log line the worker reads. The default of asyncio (64 KiB)
 # is enough for uv; the margin keeps a long resolver message from failing.
+# What the worker sends of a line is cut to SYNC_LINE_FRAME_CAP (app.line_frame).
 _LINE_LIMIT_BYTES = 1 << 20
 # The most output of one uv command the worker keeps (the compiled pins).
 UV_OUTPUT_CAP_BYTES = 4 * 1024 * 1024

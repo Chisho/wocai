@@ -120,19 +120,37 @@ async def test_run_script_on_a_path_outside_an_agent_is_a_tool_error(world):
     assert not (await http.get(f"/api/projects/{PROJECT}/agents/a/runs")).json()["runs"]
 
 
+HELD_SCRIPT = (
+    "import pathlib, time\n"
+    "while not pathlib.Path('go').exists():\n"
+    "    time.sleep(0.05)\n"
+)
+"""A script that runs until the test makes the file `go` in its run folder."""
+
+
 async def test_sync_environment_during_a_run_is_a_tool_error_naming_the_run(world):
-    http, app, adapters, _ = world
-    slow = "agents/a/workspace/slow.py"
-    written = await http.put(f"/api/projects/{PROJECT}/file?path={slow}", json={"text": "import time\ntime.sleep(3)\n"})
+    http, app, adapters, root = world
+    held = "agents/a/workspace/held.py"
+    written = await http.put(f"/api/projects/{PROJECT}/file?path={held}", json={"text": HELD_SCRIPT})
     assert written.status_code == 200, written.text
-    state = await app.state.runs.start_script(PROJECT, "a", slow, [], Author())
-    assistant = ScriptedModel([tool("sync_environment"), say("A run holds the project.")])
+    state = await app.state.runs.start_script(PROJECT, "a", held, [], Author())
+    go = root / "projects" / PROJECT / "agents" / "a" / "runs" / state.run_id / "go"
+
+    def release_then_answer(messages):
+        # The sync was refused while the script ran: now let it end, so
+        # the turn's settle does not wait for the script's time limit.
+        go.write_text("")
+        return say("A run holds the project.")
+
+    assistant = ScriptedModel([tool("sync_environment"), release_then_answer])
     adapters["fake-assistant"] = assistant
     turn = await run_turn(http, app, "sync")
     assert result_step(turn, "sync_environment")["is_error"]
     content = tool_results(assistant, "sync_environment")[0]
     assert f"a/{state.run_id}" in content and "in progress" in content
     assert "synced the environment" not in turn["changelog"]
+    done = await app.state.runs.wait(PROJECT, "a", state.run_id, timeout_s=60)
+    assert done.status == "finished"
 
 
 async def test_a_worker_failure_is_a_tool_error_not_a_failed_turn(world, monkeypatch):
@@ -155,25 +173,26 @@ async def test_a_worker_failure_is_a_tool_error_not_a_failed_turn(world, monkeyp
     assert "ran agents/a/workspace/ok.py" not in turn["changelog"]
 
 
-async def test_a_cancelled_turn_does_not_cancel_the_sync_it_waits_for(world):
+async def test_a_cancelled_turn_does_not_cancel_the_sync_it_waits_for(world, monkeypatch):
     """Fix round 1: the sync is shielded from the turn that waits for it, so
-    it still writes its pins, its log and its last view."""
+    it still writes its pins, its log and its last view. The sync is held
+    until the cancel has landed."""
     http, app, adapters, root = world
     environments = app.state.environments
     logs_before = len((await environments.view(PROJECT)).logs)
+    gate = hold_the_sync(app, monkeypatch)
     assistant = ScriptedModel(
         [tool("write_file", path=ENV_IN, text="tinyprint\n"), tool("sync_environment"), say("unreachable")]
     )
     adapters["fake-assistant"] = assistant
     started = await http.post(f"/api/projects/{PROJECT}/assistant/turns", json={"text": "use tinyprint"})
     assert started.status_code == 200, started.text
-    for _ in range(1000):
-        if environments.live_mode(PROJECT) == "sync":
-            break
-        await asyncio.sleep(0.01)
-    assert environments.live_mode(PROJECT) == "sync", "the turn did not start the sync"
+    await wait_for_live_sync(environments)
+    assert environments.live_mode(PROJECT) == "sync"
     cancelled = await app.state.assistant.cancel(PROJECT, started.json()["turn_id"], Author())
     assert cancelled.status == "cancelled"
+    assert environments.live_mode(PROJECT) == "sync" and not gate.is_set()
+    gate.set()
     await environments.wait_idle(PROJECT)
     assert environments.live_mode(PROJECT) is None
     view = await environments.view(PROJECT)
@@ -251,12 +270,17 @@ async def test_a_stale_environment_is_a_tool_error_that_names_sync(world):
 
 
 async def test_a_script_still_running_after_the_wait_comes_back_with_a_note(world, monkeypatch):
-    http, app, adapters, _ = world
-    script = "agents/a/workspace/slow.py"
-    await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": "import time\ntime.sleep(2)\n"})
+    http, app, adapters, root = world
+    script = "agents/a/workspace/held.py"
+    await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": HELD_SCRIPT})
     # No wait at all: the run is still running when the tool answers.
     monkeypatch.setattr("wocai.assistant.tools.SCRIPT_WAIT_MARGIN_S", -1_000_000)
-    assistant = ScriptedModel([tool("run_script", path=script), say("It runs on.")])
+
+    def release_then_answer(run):
+        (root / "projects" / PROJECT / "agents" / "a" / "runs" / run["run_id"] / "go").write_text("")
+        return say("It runs on.")
+
+    assistant = ScriptedModel([tool("run_script", path=script), from_last_result(release_then_answer)])
     adapters["fake-assistant"] = assistant
     turn = await run_turn(http, app, "run slow.py")
     run = json.loads(tool_results(assistant, "run_script")[0])
@@ -386,3 +410,16 @@ async def test_an_undo_of_the_turn_that_started_the_live_sync_is_refused(world, 
     await environments.wait_idle(PROJECT)
     undone = await http.post(f"/api/projects/{PROJECT}/history/undo-turn", json={"turn_id": turn_id})
     assert undone.status_code == 200, undone.text
+
+
+
+async def test_run_script_arguments_over_the_caps_are_a_tool_error(world):
+    http, app, adapters, _ = world
+    script = "agents/a/workspace/ok.py"
+    await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": "print('ok')\n"})
+    assistant = ScriptedModel([tool("run_script", path=script, args=["a"] * 257), say("Too many.")])
+    adapters["fake-assistant"] = assistant
+    turn = await run_turn(http, app, "run ok.py with many arguments")
+    assert result_step(turn, "run_script")["is_error"]
+    assert "at most 256 arguments" in tool_results(assistant, "run_script")[0]
+    assert not (await http.get(f"/api/projects/{PROJECT}/agents/a/runs")).json()["runs"]

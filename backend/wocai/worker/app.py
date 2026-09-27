@@ -15,9 +15,17 @@ from pydantic import ValidationError
 
 from wocai.worker import env
 from wocai.worker.runner import RequestRefused, check_paths, check_project, run_script, venv_dir
-from wocai.worker.schema import EnvRequest, EnvStateAnswer, EnvSyncResult, RunRequest, SyncRequest
+from wocai.worker.schema import (
+    SYNC_LINE_FRAME_CAP,
+    EnvRequest,
+    EnvStateAnswer,
+    EnvSyncResult,
+    RunRequest,
+    SyncRequest,
+)
 
 MAX_BODY_BYTES = 1_048_576
+LINE_CUT_NOTE = " [wocai: line cut]"
 
 
 def create_app(*, projects_root: Path, envs_root: Path, python: Path):
@@ -139,9 +147,31 @@ async def _pump(send, first: str | EnvSyncResult, rest) -> None:
     await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
+def _frame(payload: dict) -> str:
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def line_frame(text: str) -> str:
+    """The `{"line": ...}` frame of one log line, at most
+    SYNC_LINE_FRAME_CAP characters, so the app reads it. A longer line
+    keeps its start and ends with LINE_CUT_NOTE. JSON escapes a character
+    that is not ASCII to six or twelve characters: the cut counts each
+    character as it is sent."""
+    frame = _frame({"line": text})
+    if len(frame) <= SYNC_LINE_FRAME_CAP:
+        return frame
+    budget = SYNC_LINE_FRAME_CAP - len(_frame({"line": LINE_CUT_NOTE}))
+    # The text does not fit, so the loop stops before its end.
+    used = count = 0
+    while used + (cost := len(json.dumps(text[count])) - 2) <= budget:
+        used += cost
+        count += 1
+    return _frame({"line": text[:count] + LINE_CUT_NOTE})
+
+
 async def _emit(send, item: str | EnvSyncResult) -> None:
-    payload = {"result": item.model_dump()} if isinstance(item, EnvSyncResult) else {"line": item}
-    data = json.dumps(payload, separators=(",", ":")).encode() + b"\n"
+    frame = _frame({"result": item.model_dump()}) if isinstance(item, EnvSyncResult) else line_frame(item)
+    data = frame.encode() + b"\n"
     await send({"type": "http.response.body", "body": data, "more_body": True})
 
 

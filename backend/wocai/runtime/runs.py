@@ -13,7 +13,12 @@ from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.report import log_line, report_header, script_header, script_section, stage_section
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.tools import AgentToolset, redact_stream, refuse_secret_arguments
+from wocai.runtime.tools import (
+    AgentToolset,
+    redact_stream,
+    refuse_oversized_arguments,
+    refuse_secret_arguments,
+)
 from wocai.runtime.wiring import Wiring, resolve_wiring
 from wocai.runtime.worker_client import WorkerClient, WorkerRefused, WorkerUnavailable
 from wocai.store.commands import (
@@ -273,13 +278,16 @@ class RunManager:
         when the run folder and run.json exist; the script runs on."""
         # A key in the command line would reach run.json, every run view,
         # the report and the worker's argv, which any script can read.
+        refuse_oversized_arguments(args)
         refuse_secret_arguments(self._config.contains_secret, path, args)
-        script = self._script_file(project, agent, path)
+        self._script_file(project, agent, path)
         self._refuse_while_stopping()
         self._refuse_during_sync(project)
         await self._environments.ensure_ready(project)
         # No await from here to the claim: `busy` names this run before a
-        # Sync can start.
+        # Sync can start. The script and the agent are looked up again: an
+        # install can take minutes, and either can be deleted in that time.
+        script = self._script_file(project, agent, path)
         self._refuse_while_stopping()
         self._refuse_during_sync(project)
         run_id = self._mint_run_id(project, agent, "script")

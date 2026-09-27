@@ -5,6 +5,7 @@ a strict, capped answer."""
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ import pytest
 
 from tests.worker_harness import ready_venv, worker_client
 from wocai.runtime.worker_client import WorkerBusy, WorkerClient, WorkerRefused, WorkerUnavailable
-from wocai.worker.schema import ScriptLimits
+from wocai.worker.schema import SYNC_LINE_FRAME_CAP, ScriptLimits
 
 LIMITS = ScriptLimits(timeout_s=0.5, memory_cap_mb=1024, output_cap_bytes=1024)
 
@@ -387,3 +388,62 @@ async def test_a_client_that_goes_away_during_a_sync_kills_uv_and_frees_the_key(
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=10)
+
+
+# -- final review ---------------------------------------------------------
+
+
+async def test_a_result_frame_over_the_line_cap_is_read(tmp_path):
+    """The line cap is for uv's log lines. The result frame carries the
+    whole requirements.txt, which can be much longer; the answer cap
+    bounds it."""
+    pins = "# wocai: requirements.in sha256=" + "a" * 64 + "\n" + "pkg==1.0\n    # via -r requirements.in\n" * 1000
+    frame = json.dumps(
+        {"result": {"status": "ok", "pins": pins, "in_sha256": "a" * 64, "txt_sha256": "b" * 64, "error": None}}
+    )
+    assert len(frame) > SYNC_LINE_FRAME_CAP
+    sock = await fake_worker(tmp_path, chunked_body=b'{"line":"x"}\n' + frame.encode() + b"\n")
+    result = await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)
+    assert result.status == "ok" and result.pins == pins
+
+
+async def test_a_uv_log_line_over_the_cap_is_cut_by_the_worker(tmp_path, monkeypatch):
+    """A long resolver line reaches the app cut, with a note, and the sync
+    ends with its own reason, not with "line too long". A fake uv, first on
+    the worker's PATH, writes one 100 KiB line (non-ASCII too, which JSON
+    escapes to six characters) and fails. No network."""
+    import os
+    import signal
+    import sys
+
+    from tests.worker_harness import start_worker
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_uv = bin_dir / "uv"
+    fake_uv.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stderr.write('ü' * 1000 + 'x' * 100_000 + chr(10))\nsys.exit(1)\n",
+        encoding="utf-8",
+    )
+    fake_uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    root = tmp_path / "root"
+    project = root / "p"
+    (project / "environment").mkdir(parents=True)
+    (project / "environment" / "requirements.in").write_text("tinyprint\n", encoding="utf-8")
+    sock = tmp_path / "w.sock"
+    proc = start_worker(sock, root, envs_root=tmp_path / "envs", wheels=Path(os.environ["WOCAI_WHEELS"]))
+    try:
+        lines: list[str] = []
+
+        async def on_line(line: str) -> None:
+            lines.append(line)
+
+        result = await WorkerClient(socket=sock).sync(project, mode="sync", on_line=on_line)
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)
+    assert result.status == "failed" and (result.error or "").endswith("exited with 1")
+    cut = next(line for line in lines if line.endswith(" [wocai: line cut]"))
+    assert cut.startswith("ü" * 1000 + "x")
+    assert len(json.dumps({"line": cut}, separators=(",", ":"))) <= SYNC_LINE_FRAME_CAP

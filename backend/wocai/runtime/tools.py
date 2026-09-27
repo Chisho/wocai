@@ -410,6 +410,7 @@ class AgentToolset:
         args = arguments.get("args") or []
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             return _error("run_script's 'args' must be a list of strings.")
+        refuse_oversized_arguments(args)
         refuse_secret_arguments(self._holds_secret, path, args)
         script = self._scope.resolve_script(path)
         cwd = self._scope.resolve_read(self._run_prefix)
@@ -470,6 +471,30 @@ class AgentToolset:
             content=f"Stage failed.\nTried: {tried}\nNeeded: {needed}",
             terminal="fail",
             report=f"Tried: {tried}\nNeeded: {needed}",
+        )
+
+
+SCRIPT_ARGS_MAX = 256
+SCRIPT_ARG_MAX_CHARS = 4_096
+SCRIPT_ARGS_MAX_TOTAL_CHARS = 65_536
+"""The caps on a script's command-line arguments. JSON sends a character
+in at most 12 bytes, so the arguments stay well under the worker's 1 MiB
+request."""
+
+
+def refuse_oversized_arguments(args: list[str]) -> None:
+    """Refuse arguments over the caps: the worker refuses a request over
+    1 MiB, and that is no script failure but a run failure."""
+    if (
+        len(args) > SCRIPT_ARGS_MAX
+        or any(len(arg) > SCRIPT_ARG_MAX_CHARS for arg in args)
+        or sum(len(arg) for arg in args) > SCRIPT_ARGS_MAX_TOTAL_CHARS
+    ):
+        raise PathError(
+            "arguments_too_large",
+            f"A script takes at most {SCRIPT_ARGS_MAX} arguments, each at most "
+            f"{SCRIPT_ARG_MAX_CHARS:,} characters and {SCRIPT_ARGS_MAX_TOTAL_CHARS:,} characters in "
+            "total. Write large data to a file and give its path.",
         )
 
 

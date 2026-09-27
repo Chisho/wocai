@@ -445,3 +445,23 @@ async def test_a_filesystem_refusal_is_a_tool_error_not_a_dead_run(toolset):
     assert result.is_error is True
     assert result.terminal is None
     assert "data.csv" in result.content
+
+
+
+@pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17])
+async def test_run_script_arguments_over_the_caps_are_a_tool_error(toolset, args):
+    """The worker takes a request of at most 1 MiB. Arguments over the caps
+    are the agent's mistake: a tool error, and the worker is not called."""
+
+    class Spy:
+        calls: list = []
+
+        async def run(self, **request):
+            self.calls.append(request)
+            raise AssertionError("the worker was called")
+
+    toolset._executor = Spy()
+    result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/ok.py", "args": args}))
+    assert result.is_error is True and result.terminal is None
+    assert "at most 256 arguments" in result.content
+    assert Spy.calls == []

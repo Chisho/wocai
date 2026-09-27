@@ -947,7 +947,10 @@ write refused — becomes a line of the log and a failed outcome.
 **The worker (`worker/env.py`).** Three routes beside `/run`:
 `POST /env/state` (`EnvRequest` → `EnvStateAnswer{synced}`), `POST /env/sync`
 (`SyncRequest{project_root, mode}` → NDJSON: `{"line": …}` per uv stderr
-line, then one `{"result": EnvSyncResult}`), `POST /env/delete` (removes
+line, then one `{"result": EnvSyncResult}`; a line frame is at most
+`SYNC_LINE_FRAME_CAP` = 16,384 characters as sent, and `app.line_frame` cuts
+a longer uv line and adds ` [wocai: line cut]`; the result frame, with the
+pins, is bounded only by the client's 4 MiB answer cap), `POST /env/delete` (removes
 the venv; `must_exist=False`, so a renamed or deleted project still frees
 it). Modes: `sync` compiles only when the pins are not current, with the
 old pins as uv's `-o` preference file (a copy under the envs root — the
@@ -989,7 +992,11 @@ there is no await, so a Sync cannot slip in.
 **Script runs.** `POST …/agents/{a}/script-runs {path, args}` →
 `RunManager.start_script`: the command line is refused (`invalid_name`)
 when `ConfigStore.contains_secret` finds a key in the path or an argument
-(`refuse_secret_arguments`; the agent's `run_script` has the same check);
+(`refuse_secret_arguments`; the agent's `run_script` has the same check),
+and `arguments_too_large` when the arguments pass the caps (at most 256,
+each at most 4,096 characters, 65,536 in total: `refuse_oversized_arguments`
+in `runtime/tools.py`, for the agent's and the Assistant's `run_script` too;
+`ScriptRunBody` declares the same caps, so the route answers 422);
 the path must be a `.py` resolving under `agents/<agent>/`. The run folder,
 the report header and `run.json` (`kind="script"`, a `ScriptRecord`) are
 written before the script starts. The script runs in the worker with the
@@ -1025,7 +1032,9 @@ delete refuse `environment_busy` during a sync, and then call
 options of `requirements.in` (`--index-url`, `-r`, `file://`, VCS URLs)
 are honoured; the venv is writable by uid 1000, so "agents cannot change
 it" is a policy — a planted file stays until an Update; `wocai-envs` is not
-backed up and its cache grows; with an agent run and a script run of one
+backed up and its cache grows; every `environment.changed` /
+`environment.line` event is authored `agent_run/environment-install`, also
+for a user's Sync; with an agent run and a script run of one
 agent live at once, the workspace-write attribution can name the other run
 (both are records); a Sync pressed in the narrow window while a rename, a
 delete or an undo is in progress is not refused (worst case an orphan

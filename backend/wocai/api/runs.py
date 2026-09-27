@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from wocai.api.deps import current_author, get_runs, get_store
 from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.runtime.runs import RunManager
+from wocai.runtime.tools import SCRIPT_ARG_MAX_CHARS, SCRIPT_ARGS_MAX, SCRIPT_ARGS_MAX_TOTAL_CHARS
 from wocai.store.commands import Author, DeleteRun
 from wocai.store.paths import PathError
 from wocai.store.runstate import RunState
@@ -39,7 +42,17 @@ class RunListView(BaseModel):
 class ScriptRunBody(BaseModel):
     path: str
     """Project-relative: a `.py` file under `agents/<agent>/`."""
-    args: list[str] = []
+    args: Annotated[
+        list[Annotated[str, Field(max_length=SCRIPT_ARG_MAX_CHARS)]], Field(max_length=SCRIPT_ARGS_MAX)
+    ] = []
+    """At most 256 arguments, each at most 4,096 characters, 65,536 in total."""
+
+    @field_validator("args")
+    @classmethod
+    def _total(cls, args: list[str]) -> list[str]:
+        if sum(len(arg) for arg in args) > SCRIPT_ARGS_MAX_TOTAL_CHARS:
+            raise ValueError(f"the arguments are longer than {SCRIPT_ARGS_MAX_TOTAL_CHARS:,} characters in total")
+        return args
 
 
 @router.post("/projects/{project_id}/agents/{agent}/runs")

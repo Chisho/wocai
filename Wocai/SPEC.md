@@ -743,6 +743,13 @@ works even on edits made in VS Code.
    including when it is made in VS Code; a removal made through the API
    also removes that Output's chain edges in the same entry. Runs never
    change the canvas.
+8. **A formatting-only hand edit of `canvas.json`** (whitespace, key
+   order, the order of the node or edge lists — no node or edge changed) is skipped on undo with a note, not
+   refused as a conflict, as long as the graph on disk is still the one
+   that edit left.
+9. **A command that fails after it has written** records the writes it
+   made as an entry marked as a failed command, so the log never lags
+   disk; undoing it is the rollback.
 10. **The environment.** `requirements.in` is an ordinary file. The
     `requirements.txt` that a Sync writes is an entry authored by who
     started the Sync — the user, or the Assistant turn that called
@@ -754,13 +761,6 @@ works even on edits made in VS Code.
     `environment/`, or when it holds an entry of the Assistant turn that
     started the sync — so one Assistant turn stays one undo step. Every
     other undo and redo is allowed during a sync.
-8. **A formatting-only hand edit of `canvas.json`** (whitespace, key
-   order, the order of the node or edge lists — no node or edge changed) is skipped on undo with a note, not
-   refused as a conflict, as long as the graph on disk is still the one
-   that edit left.
-9. **A command that fails after it has written** records the writes it
-   made as an entry marked as a failed command, so the log never lags
-   disk; undoing it is the rollback.
 
 ---
 
@@ -921,7 +921,10 @@ remote-host work (§16).
   through the egress proxy. A sync takes at most 900 s. The requirements
   files are read with a cap of 256 KiB and must be regular files. A script
   path or argument that holds a configured key is refused (for a script run
-  and for an agent's `run_script`): the worker must hold no key. The venv
+  and for an agent's `run_script`): the worker must hold no key. A script's
+  arguments are capped: at most 256, each at most 4,096 characters, and
+  65,536 characters in total (`arguments_too_large`; the script-run route
+  answers 422), so a request to the worker stays well under its 1 MiB cap. The venv
   has no system site packages, so a script cannot import the backend's
   packages. The image has no compiler: wheels only. Known limits:
   - A sync can build a pure-Python source distribution. That runs
@@ -940,6 +943,10 @@ remote-host work (§16).
   - A Sync pressed in the short time while a rename, a delete or an undo
     starts is not always refused. The worst case is a venv with no project
     (disk space only).
+  - Every `environment.changed` and `environment.line` event has the author
+    `agent_run/environment-install`, also for a user's Sync. The author is
+    not correct for a user's Sync, but only on the event: the history
+    entries of the Sync have the author who pressed it.
 - **Budget rails:** per-stage token budget and max loop iterations, with
   app defaults and per-agent overrides; both are optional and off by
   default (no limit), a visible spend counter and a hard stop when set. The spend counter shows a stage's spend against its budget while

@@ -15,6 +15,7 @@ import httpx
 from pydantic import ValidationError
 
 from wocai.worker.schema import (
+    SYNC_LINE_FRAME_CAP,
     SYNC_TIMEOUT_S,
     EnvRequest,
     EnvStateAnswer,
@@ -44,8 +45,8 @@ _ENV_CAP_BYTES = 64 * 1024
 # deadline here would only make the CLIENT give up early — the delete
 # itself is unaffected — so this is generous rather than tight.
 _FORGET_DEADLINE_S = 120.0
-# One line of uv's log, and the whole streamed sync answer.
-_LINE_CAP = 16_384
+# The whole streamed sync answer. One line of uv's log has its own cap
+# (SYNC_LINE_FRAME_CAP); the result frame, which holds the pins, has this one.
 _SYNC_ANSWER_CAP = 4 * 1024 * 1024
 
 
@@ -195,14 +196,14 @@ class WorkerClient:
                             self._raise_for(response.status_code, await _read_capped(response, _ENV_CAP_BYTES))
                         async for line in response.aiter_lines():
                             total += len(line)
-                            if len(line) > _LINE_CAP or total > _SYNC_ANSWER_CAP:
-                                raise WorkerUnavailable(
-                                    "line too long" if len(line) > _LINE_CAP else "answer too large"
-                                )
+                            if total > _SYNC_ANSWER_CAP:
+                                raise WorkerUnavailable("answer too large")
                             if not line.strip():
                                 continue
                             kind, value = _parse_sync_frame(line, have_result=result is not None)
                             if kind == "line":
+                                if len(line) > SYNC_LINE_FRAME_CAP:
+                                    raise WorkerUnavailable("line too long")
                                 await on_line(value)
                             else:
                                 result = value

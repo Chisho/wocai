@@ -1821,8 +1821,10 @@
           "args": {
             "default": [],
             "items": {
+              "maxLength": 4096,
               "type": "string"
             },
+            "maxItems": 256,
             "title": "Args",
             "type": "array"
           },

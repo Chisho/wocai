@@ -294,7 +294,7 @@ async def test_the_ready_env_helper_makes_a_project_ready(env, store, project):
     assert (await env.view(project)).state == "ready"
 
 
-async def test_the_slot_is_held_until_the_last_emit_and_the_outcome_is_never_syncing(env, store, project, spy_worker):
+async def test_the_slot_is_held_until_the_last_emit_and_the_outcome_is_never_syncing(env, store, project):
     """Fix round 1: wait_idle does not return before the final emit, no
     Sync can start in that time, and the outcome tells the state the sync
     leaves. Checked for a user Sync and for an install that run starts join."""
