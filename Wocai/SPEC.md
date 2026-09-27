@@ -555,7 +555,12 @@ The app derives the state from the files and one question to the worker
   `ready` starts. `not_built` installs from the pins (the same versions, so
   it is safe), writes an `install` log, then starts; a second run start in
   the same project during that install waits for it and does not refuse.
-  If the install fails, the run refuses and names the log. `missing`,
+  If the install fails, the run refuses and names the log. If the files
+  change during the install, the run refuses and says so; the install
+  writes only its log, never `requirements.txt`. While a run is live in
+  the project, `not_built` does not install: the start refuses
+  (`environment_not_ready`) and names the live run, because an install
+  changes the venv that the live run's scripts use. `missing`,
   `stale` and `failed` refuse with `environment_not_ready`: "The
   environment is not synced — press Sync (Environment panel)", with the
   failed log when there is one. A user's Sync or Update refuses every run

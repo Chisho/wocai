@@ -976,7 +976,13 @@ cheap refusals, then `ensure_ready`: `ready` returns; `not_built` starts an
 `install` (authored `agent_run/environment-install`, so its log is a
 record) and every other run start in the project joins it (shielded);
 anything else, or a user's Sync or Update, raises `environment_not_ready`
-naming the action and the failed log. From its return to the run's claim
+naming the action and the failed log. Two more refusals: `not_built` while
+a run of the project is live (`RunManager.busy`) starts no install and
+names the run, because an install removes the marker and syncs the venv
+under the live scripts (no await from that check to the install's start);
+and an install writes only its log, never `requirements.txt`, so pins
+edited during the install stay and the start refuses with "files changed
+during the install". From the return of `ensure_ready` to the run's claim
 there is no await, so a Sync cannot slip in.
 
 **Script runs.** `POST …/agents/{a}/script-runs {path, args}` →

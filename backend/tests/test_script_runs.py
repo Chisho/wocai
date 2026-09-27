@@ -514,3 +514,42 @@ async def test_a_second_name_for_an_agent_folder_is_refused(world):
         await runs.start(PROJECT, "A", USER)
     assert refused.value.code == "not_found"
     assert runs.busy(PROJECT) is None and store.list_runs(PROJECT, "a") == []
+
+
+# -- final review ------------------------------------------------------------
+
+
+async def test_changed_pins_during_a_live_run_refuse_a_start_and_leave_the_run(world):
+    """A hand edit of requirements.txt that keeps its header makes the state
+    `not_built`. While a run is live, a second start must not install under
+    it: the worker removes the marker and syncs the venv the live scripts use.
+    The start is refused and names the run; the live run reads its venv."""
+    store, _, runs, envs, _ = world
+    await write(
+        store, HELLO,
+        "import pathlib, time\n"
+        "for _ in range(600):\n"
+        "    if pathlib.Path('go').exists():\n"
+        "        break\n"
+        "    time.sleep(0.05)\n"
+        "import numpy\nprint('numpy', numpy.VERSION)\n",
+    )
+    held = await runs.start_script(PROJECT, "a", HELLO, [], USER)
+    pins = store.read_file(PROJECT, "environment/requirements.txt").text
+    await write(store, "environment/requirements.txt", pins + "# a note\n")
+    assert (await envs.view(PROJECT)).state == "not_built"
+    logs_before = len(store.read_environment(PROJECT).logs)
+    await write(store, "agents/a/workspace/other.py", "print('other')\n")
+    with pytest.raises(PathError, match=f"while run a/{held.run_id} is live") as refused:
+        await runs.start_script(PROJECT, "a", "agents/a/workspace/other.py", [], USER)
+    assert refused.value.code == "environment_not_ready"
+    assert len(store.read_environment(PROJECT).logs) == logs_before  # no install
+    assert envs.live_mode(PROJECT) is None
+    (store.project_root(PROJECT) / f"agents/a/runs/{held.run_id}/go").write_text("")
+    done = await runs.wait(PROJECT, "a", held.run_id, timeout_s=60)
+    assert done.status == "finished", done.reason
+    assert store.read_file(PROJECT, f"agents/a/runs/{held.run_id}/stdout.txt").text == "numpy 1.0\n"
+    # With no run live, the next start installs the edited pins and runs.
+    state = await run_script(runs, "agents/a/workspace/other.py")
+    assert state.status == "finished"
+    assert store.read_environment(PROJECT).logs[0].mode == "install"

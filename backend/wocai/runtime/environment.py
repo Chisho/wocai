@@ -267,7 +267,8 @@ class EnvironmentManager:
         """For a run start (R7). Returns when the environment is ready.
         Pins that are current with no venv built start one install, which
         every other run start joins. Raises `environment_not_ready`
-        otherwise, and during a user's Sync or Update."""
+        otherwise, during a user's Sync or Update, and when an install is
+        necessary while a run of the project is live."""
         slot = self._live.get(project)
         if slot is None:
             view = await self.view(project)
@@ -281,6 +282,15 @@ class EnvironmentManager:
                     raise PathError(
                         "environment_not_ready",
                         f"The environment is not synced — press Sync (Environment panel).{where}",
+                    )
+                # An install removes the venv's marker and syncs the venv
+                # that the scripts of a live run use. No await from this
+                # check to the start.
+                run = self._busy(project)
+                if run:
+                    raise PathError(
+                        "environment_not_ready",
+                        f"The pins changed while run {run} is live. Start this when it has ended.",
                     )
                 slot = ("install", self._start(project, "install", SYSTEM_AUTHOR))
         mode, task = slot
@@ -333,7 +343,9 @@ class EnvironmentManager:
             transcript = _Transcript(project, redact, self._emit_line)
             result = await self._call_worker(project, mode, author, transcript)
         ok = result is not None and result.status == "ok"
-        if ok and result is not None and result.pins is not None:
+        # An install writes only a log: it installed the pins on disk as
+        # they were at its start, and an edit made since then stays.
+        if ok and mode != "install" and result is not None and result.pins is not None:
             ok = await self._write_pins(project, result, author, transcript)
         new_pins = self._read_text(project, ENV_TXT) if ok else old_pins
         in_sha = result.in_sha256 if result is not None else None

@@ -366,3 +366,30 @@ def test_pins_diff_reads_names_and_versions():
     assert pins_diff(old, new) == "added d==3; removed b; changed c 1.0→2.0"
     assert pins_diff(new, new) == "no change"
     assert pins_diff("", "x==1\ny==2\n") == "added x==1, y==2"
+
+
+async def test_an_install_never_writes_the_pins_over_an_edit_made_during_it(env, store, project):
+    """SPEC §7 item 10: an install writes only a log. The pins it installed
+    are the ones it read at its start; an edit of requirements.txt made
+    while it runs stays, and the run start is told that the files changed."""
+    await env.sync(project, update=False, author=USER)
+    await env.forget(store.project_root(project))
+    pins = store.read_file(project, "environment/requirements.txt").text
+    edited = pins + "# a note\n"
+    first_line = asyncio.Event()
+
+    async def edit_on_first_line(project_id, line):
+        # The worker has read the pins before its first line.
+        if not first_line.is_set():
+            first_line.set()
+            await write(store, project, "environment/requirements.txt", edited)
+
+    env._emit_line = edit_on_first_line
+    entries_before = len(store.history(project).entries)
+    with pytest.raises(PathError, match="files changed during the install") as info:
+        await env.ensure_ready(project)
+    assert info.value.code == "environment_not_ready" and first_line.is_set()
+    assert store.read_file(project, "environment/requirements.txt").text == edited
+    later = store.history(project).entries[entries_before:]
+    assert not [e for e in later if "environment/requirements.txt" in e.paths and e.author.kind == "agent_run"]
+    assert (await env.view(project)).state == "not_built"
