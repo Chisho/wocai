@@ -324,8 +324,14 @@ async def test_undo_turn_waits_for_the_sync_a_cancelled_turn_left(world, monkeyp
     assert turn_range["undone"] is True
 
 
-async def test_undo_and_redo_are_refused_during_a_users_sync(world, monkeypatch):
+async def test_undo_and_redo_of_an_environment_edit_are_refused_during_a_users_sync(world, monkeypatch):
+    """requirements.in is what the live sync reads: an undo or a redo that
+    changes a file under environment/ waits for the sync to end."""
     http, app, _, _ = world
+    for text in ("needsdep\n", "tinyprint\n"):
+        put = await http.put(f"/api/projects/{PROJECT}/file?path={ENV_IN}", json={"text": text})
+        assert put.status_code == 200, put.text
+    assert (await http.post(f"/api/projects/{PROJECT}/history/undo", json={})).status_code == 200
     gate = hold_the_sync(app, monkeypatch)
     synced = await http.post(f"/api/projects/{PROJECT}/environment/sync", json={"update": False})
     assert synced.status_code == 200, synced.text
@@ -336,3 +342,47 @@ async def test_undo_and_redo_are_refused_during_a_users_sync(world, monkeypatch)
     gate.set()
     await app.state.environments.wait_idle(PROJECT)
     assert (await http.post(f"/api/projects/{PROJECT}/history/undo", json={})).status_code == 200
+
+
+async def test_an_unrelated_undo_and_redo_are_allowed_during_the_sync_of_a_new_project(world, monkeypatch):
+    """The Sync that creating a project starts can take minutes. An undo
+    of an edit outside environment/, by the user, does not wait for it."""
+    http, app, _, _ = world
+    gate = hold_the_sync(app, monkeypatch)
+    created = await http.post("/api/projects", json={"name": "fresh"})
+    assert created.status_code == 200, created.text
+    environments = app.state.environments
+    assert environments.live_mode("fresh") == "sync"
+    agent = await http.post("/api/projects/fresh/agents", json={"name": "b", "position": {"x": 0, "y": 0}})
+    assert agent.status_code == 200, agent.text
+    for route in ("undo", "redo"):
+        allowed = await http.post(f"/api/projects/fresh/history/{route}", json={})
+        assert allowed.status_code == 200, (route, allowed.text)
+    assert environments.live_mode("fresh") == "sync"
+    gate.set()
+    await environments.wait_idle("fresh")
+
+
+async def test_an_undo_of_the_turn_that_started_the_live_sync_is_refused(world, monkeypatch):
+    """The turn's entries outside environment/ are refused too: the sync
+    writes the pins with the turn's author when it ends, and an undo before
+    that would split the turn into two undo steps."""
+    http, app, adapters, _ = world
+    environments = app.state.environments
+    gate = hold_the_sync(app, monkeypatch)
+    adapters["fake-assistant"] = ScriptedModel(
+        [tool("write_file", path="files/notes.md", text="notes\n"), tool("sync_environment"), say("unreachable")]
+    )
+    started = await http.post(f"/api/projects/{PROJECT}/assistant/turns", json={"text": "notes, then sync"})
+    turn_id = started.json()["turn_id"]
+    await wait_for_live_sync(environments)
+    assert environments.live_author(PROJECT) == Author(kind="assistant", id=turn_id)
+    cancelled = await app.state.assistant.cancel(PROJECT, turn_id, Author())
+    assert cancelled.status == "cancelled"
+    for route, body in (("undo", {}), ("undo-turn", {"turn_id": turn_id})):
+        refused = await http.post(f"/api/projects/{PROJECT}/history/{route}", json=body)
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "environment_busy", route
+    gate.set()
+    await environments.wait_idle(PROJECT)
+    undone = await http.post(f"/api/projects/{PROJECT}/history/undo-turn", json={"turn_id": turn_id})
+    assert undone.status_code == 200, undone.text

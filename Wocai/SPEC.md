@@ -749,9 +749,11 @@ works even on edits made in VS Code.
     `sync_environment` — so an undo of that turn reverts both files. A
     sync log is a record, not an undoable entry, like the files of a run;
     it is deleted explicitly. An install that a run start began writes
-    only a log. Undo, redo and "Undo this turn" are refused
-    (`environment_busy`) while a sync runs, so one Assistant turn stays
-    one undo step.
+    only a log. While a sync runs, an undo, a redo or an "Undo this turn"
+    is refused (`environment_busy`) when it changes a file under
+    `environment/`, or when it holds an entry of the Assistant turn that
+    started the sync — so one Assistant turn stays one undo step. Every
+    other undo and redo is allowed during a sync.
 8. **A formatting-only hand edit of `canvas.json`** (whitespace, key
    order, the order of the node or edge lists — no node or edge changed) is skipped on undo with a note, not
    refused as a conflict, as long as the graph on disk is still the one

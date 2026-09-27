@@ -16,7 +16,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
 
@@ -103,6 +103,15 @@ def pins_diff(old_text: str, new_text: str) -> str:
     return "; ".join(parts) if parts else "no change"
 
 
+class _Slot(NamedTuple):
+    """The sync that runs now in one project."""
+
+    mode: SyncMode
+    task: asyncio.Task[SyncOutcome]
+    author: Author
+    """Who started it: its pins and its log get this author."""
+
+
 class _Transcript:
     """The log of one sync as it runs: every line redacted, kept for the log
     file, and sent to the monitor."""
@@ -145,13 +154,19 @@ class EnvironmentManager:
         self._emit_view, self._emit_line = emit_view, emit_line
         # One slot per project. The check and the claim have no await
         # between them, so two Sync presses cannot both start.
-        self._live: dict[str, tuple[SyncMode, asyncio.Task[SyncOutcome]]] = {}
+        self._live: dict[str, _Slot] = {}
 
     # -- state ------------------------------------------------------------
 
     def live_mode(self, project: str) -> SyncMode | None:
         slot = self._live.get(project)
-        return slot[0] if slot else None
+        return slot.mode if slot else None
+
+    def live_author(self, project: str) -> Author | None:
+        """The author of the sync that runs now, if one runs. The history
+        guard refuses an undo of this author's entries until the sync ends."""
+        slot = self._live.get(project)
+        return slot.author if slot else None
 
     async def view(self, project: str) -> EnvironmentView:
         """Raises `worker_unavailable` when the state needs the worker's
@@ -179,7 +194,7 @@ class EnvironmentManager:
         newest = files.logs[0] if files.logs else None
         failed_log = newest.path if newest is not None and not newest.ok else None
         slot = self._live.get(project)
-        live = slot[0] if slot is not None and slot[1] is not exclude else None
+        live = slot.mode if slot is not None and slot.task is not exclude else None
         state: EnvState
         if live is not None:
             state = "syncing"
@@ -254,13 +269,13 @@ class EnvironmentManager:
 
     def _start(self, project: str, mode: SyncMode, author: Author) -> asyncio.Task[SyncOutcome]:
         task = asyncio.create_task(self._run(project, mode, author))
-        self._live[project] = (mode, task)
+        self._live[project] = _Slot(mode, task, author)
         task.add_done_callback(lambda done: self._release(project, done))
         return task
 
     def _release(self, project: str, task: asyncio.Future[SyncOutcome]) -> None:
         slot = self._live.get(project)
-        if slot is not None and slot[1] is task:
+        if slot is not None and slot.task is task:
             del self._live[project]
 
     async def ensure_ready(self, project: str) -> None:
@@ -292,15 +307,15 @@ class EnvironmentManager:
                         "environment_not_ready",
                         f"The pins changed while run {run} is live. Start this when it has ended.",
                     )
-                slot = ("install", self._start(project, "install", SYSTEM_AUTHOR))
-        mode, task = slot
-        if mode != "install":
+                self._start(project, "install", SYSTEM_AUTHOR)
+                slot = self._live[project]
+        if slot.mode != "install":
             raise PathError(
                 "environment_not_ready", "A sync is running in this project. Start the run when it has ended."
             )
         # Shielded: a run start that is cancelled does not cancel the
         # install that other run starts wait for.
-        outcome = await asyncio.shield(task)
+        outcome = await asyncio.shield(slot.task)
         if not outcome.ok:
             where = f"Read {outcome.log_path}, then press Sync." if outcome.log_path else "Press Sync."
             raise PathError("environment_not_ready", f"Installing the environment failed. {where}")
@@ -322,7 +337,7 @@ class EnvironmentManager:
     async def wait_idle(self, project: str) -> None:
         slot = self._live.get(project)
         if slot is not None:
-            await asyncio.shield(slot[1])
+            await asyncio.shield(slot.task)
 
     # -- one sync -----------------------------------------------------------
 

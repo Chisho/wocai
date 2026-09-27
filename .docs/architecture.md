@@ -175,7 +175,7 @@ never modified).
 │   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs; RunView
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
-│   │   │   │                  #   (also environment_busy while a sync runs, Phase 8C)
+│   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C)
 │   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1)
 │   │   │   ├── static.py      # SpaStaticFiles + mount_frontend: the built UI from the image, mounted after the routers
 │   │   │   ├── ws.py          # /ws endpoint: project id and Origin checked before accept; ends on the hub's sentinel
@@ -716,7 +716,8 @@ pandas, openpyxl, pillow, pypdf). The image has no C compiler: wheels only.
   mirror, all inside the project lock → `canvas.changed` / `file.changed` /
   `history.changed` over the hub → canvas and history panel update.
 - **Undo:** `POST …/history/undo` (or `redo`, `undo-turn`) → the route's guard
-  (no live turn, no live run on a touched agent, no live sync) → `ProjectStore.undo` builds
+  (no live turn, no live run on a touched agent, no live sync on `environment/` or the
+  syncing turn's entries) → `ProjectStore.undo` builds
   a `Revert` command → `revert.dry_run` checks every op against disk and
   canvas without writing (a conflict is `409 history_conflict`, skippable
   with `force`) → `apply_reverse` plays the ops backwards through the same
@@ -1007,9 +1008,13 @@ each kind per agent (R6).
 recording surface, so a VS Code edit is a `disk_edit` entry;
 `environment/logs/` is not (the watcher only refreshes on a log coming or
 going). `WriteEnvironmentLog` and `DeleteEnvironmentLog` are
-`NEVER_UNDOABLE`. The history routes refuse undo, redo and undo-turn with
-`environment_busy` while a sync is live, so a turn's `requirements.in` is
-never reverted under the sync that reads it.
+`NEVER_UNDOABLE`. While a sync is live, the history routes refuse undo,
+redo and undo-turn with `environment_busy` when the range touches a path
+under `environment/` (so `requirements.in` is never reverted under the
+sync that reads it), or holds an entry of the Assistant turn that started
+the sync (`EnvironmentManager.live_author`; the late pins would split the
+turn into two undo steps). Other reverts pass: a user's entries are one
+step each, and the Sync that a project create starts can take minutes.
 
 **Project lifecycle (R2, R9).** `POST /projects` scaffolds the default
 `requirements.in` and starts a Sync authored by the creator. Rename and

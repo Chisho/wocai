@@ -134,7 +134,9 @@ starts its first Sync at once: the panel shows `Syncing…`, then `Ready`.
   allows, and builds the environment again from nothing.
 
 You cannot sync while a run is live in the project, and you cannot start a
-run while a sync runs. Undo and redo also wait until the sync ends. A run
+run while a sync runs. While a sync runs, an undo or a redo of an edit in
+`environment/` waits until the sync ends, and so does an undo of the
+Assistant turn that started the sync; other undos work. A run
 that finds `Not synced` or `Failed` does not start: press Sync first. When
 the last sync failed, open its log: it tells why.
 

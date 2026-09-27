@@ -9,6 +9,7 @@ from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.history import EntryView, HistoryEntry, entry_view, undone_ids
+from wocai.store.layout import ENV_DIR
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore, ProjectView
 
@@ -100,13 +101,21 @@ async def list_history(project_id: str, store: ProjectStore = Depends(get_store)
     )
 
 
-def _agents_touched(entries: list[HistoryEntry]) -> set[str]:
+def _paths_touched(entries: list[HistoryEntry]) -> list[str]:
     paths = [op.path for e in entries for op in e.files]
     paths += [
         (op.after or op.before or {}).get("path", "") for e in entries for op in e.canvas
     ]
-    parts = (path.split("/") for path in paths)
+    return paths
+
+
+def _agents_touched(entries: list[HistoryEntry]) -> set[str]:
+    parts = (path.split("/") for path in _paths_touched(entries))
     return {p[1] for p in parts if p[0] == "agents" and len(p) > 1 and p[1]}
+
+
+def _touches_environment(entries: list[HistoryEntry]) -> bool:
+    return any(path == ENV_DIR or path.startswith(f"{ENV_DIR}/") for path in _paths_touched(entries))
 
 
 def _guard(
@@ -118,17 +127,25 @@ def _guard(
 ) -> None:
     """A revert must not race a run, a turn or a sync that is writing.
 
-    A sync writes requirements.txt and its log with the author of whoever
-    started it, and it can continue after the turn that started it was
-    stopped. An undo before its end would revert requirements.in, and the
-    late pins and log would then split the turn into two undo steps."""
+    During a sync, two reverts are refused. One that changes a file under
+    environment/: the sync reads requirements.in and writes requirements.txt.
+    And one of an entry by the Assistant turn that started the sync: the
+    sync can continue after that turn was stopped, and writes the pins with
+    the turn's author when it ends, so an undo before its end would split
+    the turn into two undo steps. Every other revert is allowed: the Sync
+    that creating a project starts can take minutes. (A user's entries are
+    one undo step each, so the author rule is for Assistant turns only.)"""
     if assistant.live_turn(project_id) is not None:
         raise PathError(
             "turn_in_progress",
             "The Assistant is still working — wait for it or cancel it before undoing.",
         )
     if environments.live_mode(project_id) is not None:
-        raise PathError("environment_busy", "A sync is running in this project. Undo when it has ended.")
+        syncer = environments.live_author(project_id)
+        if _touches_environment(entries) or (
+            syncer is not None and syncer.kind == "assistant" and any(e.author == syncer for e in entries)
+        ):
+            raise PathError("environment_busy", "A sync is running in this project. Undo when it has ended.")
     for agent in sorted(_agents_touched(entries)):
         runs.assert_no_live_run(project_id, agent)
 
