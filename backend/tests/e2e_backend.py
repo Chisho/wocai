@@ -51,8 +51,9 @@ def agent_policy(body: dict) -> tuple[int, dict]:
     """First call of a stage: write the report. Any later call: finish with
     it. Anything that is not a stage: a plain reply."""
     messages = body.get("messages", [])
-    system = messages[0]["content"] if messages else ""
-    found = _RUN_FOLDER.search(system or "")
+    # A stage names its run folder in the first user message (Phase 8D R1).
+    opening = next((m.get("content") for m in messages if m.get("role") == "user"), "")
+    found = _RUN_FOLDER.search(opening or "")
     if not found:
         return ok_text("Hello from the e2e mock.")
     run = found.group(1).rstrip(".")

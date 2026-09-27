@@ -29,7 +29,7 @@ def with_run_folder(make_reply):
     """A scripted agent reply that needs the run folder the stage context names."""
 
     def reply(messages):
-        found = re.search(r"run folder for this run is (\S+)", messages[0].content or "")
+        found = re.search(r"run folder for this run is (\S+)", messages[1].content or "")
         assert found, "the stage context no longer names the run folder"
         return make_reply(found.group(1).rstrip("."))
 

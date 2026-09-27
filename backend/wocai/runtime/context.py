@@ -64,13 +64,16 @@ WORKING_AGREEMENT = """\
 How this works:
 
 - Everything you do happens through tools. Nothing else has any effect.
-- Paths in tools are project-relative, exactly as written above.
+- Your run folder is named in the first message. So are the files you can
+  reach and the files you must deliver.
+- Paths in tools are project-relative, exactly as written in the first message.
 - run_script sets the script's working directory to your run folder, so inside
   a script that folder is '.' and the project root is '../../../../'. A file
-  you wrote at '{run_folder}/data.csv' is just 'data.csv' from the script's
-  point of view; a wired input under 'files/' is '../../../../files/...'.
-  Every path listed above shows both forms. run_script's args reach the
-  script unchanged, so give a script the second form, never the tool path.
+  you wrote at '<your run folder>/data.csv' is just 'data.csv' from the
+  script's point of view; a wired input under 'files/' is
+  '../../../../files/...'. Every path listed in the first message shows both
+  forms. run_script's args reach the script unchanged, so give a script the
+  second form, never the tool path.
 - You can write in your workspace and in your run folder. Your workspace
   persists between runs; the run folder is this run's record.
 - Scripts attached to your stages are read-only. To change one for this run,
@@ -160,16 +163,20 @@ def build_stage_context(
     manifest: Manifest,
     previous: PreviousAttempt | None = None,
 ) -> list[Message]:
-    """The conversation a stage starts from.
+    """The conversation a stage starts from: a system message and a first
+    user message.
 
     Takes no file content beyond `soul` and `rules`, which ARE the
     instructions rather than data to be processed. Everything else is a path
     the agent chooses to read — that is what keeps a large input from ending
     the stage before its first tool call.
 
-    `previous` is set on a resumed stage (attempt 2 and later): the resume
-    facts come last, after the working agreement, as the thing to act on
-    first (CR-002 delta E, BUG-033).
+    The system message is fixed text for a given agent and stage: no run
+    folder, run id, date or resume fact. The provider's prompt cache hits only
+    on an identical prefix, so every fact that changes per run goes in the
+    first user message (Phase 8D R1): the run folder, the manifest, the
+    deliverables and, on a resumed stage, the resume facts. The resume facts
+    come last, as the thing to act on first (CR-002 delta E, BUG-033).
     """
     index, total = position
 
@@ -180,6 +187,12 @@ def build_stage_context(
             f"You are running stage {index} of {total} of your workflow: {stage_folder}.",
             "These are this stage's rules. They are the job:",
             rules,
+            WORKING_AGREEMENT,
+        ]
+    )
+    user = "\n\n".join(
+        [
+            f"Run stage {stage_folder}.",
             f"Your run folder for this run is {run_folder}.",
             "What you can reach:",
             "\n".join(
@@ -199,11 +212,10 @@ def build_stage_context(
                 ]
             ),
             _deliverables(manifest.deliverables, run_folder),
-            WORKING_AGREEMENT.format(run_folder=run_folder),
             *([_resume(previous, run_folder)] if previous is not None else []),
         ]
     )
     return [
         Message(role="system", content=system),
-        Message(role="user", content=f"Run stage {stage_folder}."),
+        Message(role="user", content=user),
     ]

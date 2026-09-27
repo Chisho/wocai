@@ -49,11 +49,11 @@ class OneModel:
 
 def with_run_folder(make_reply):
     """A scripted reply that needs the run folder, which only exists once the
-    manager has minted a run id. The folder is stated in the system message, so
+    manager has minted a run id. The folder is stated in the first user message, so
     the reply reads it back from the conversation it is handed."""
 
     def reply(messages):
-        found = re.search(r"run folder for this run is (\S+)", messages[0].content or "")
+        found = re.search(r"run folder for this run is (\S+)", messages[1].content or "")
         assert found, "the stage context no longer names the run folder"
         # The context states it in a sentence, so the capture picks up the
         # full stop. A path segment ending in "." is refused by
@@ -363,7 +363,7 @@ async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log
     log = (folder / "run.log").read_text(encoding="utf-8")
     assert "[resume] 10-extract attempt 3 after interrupted:" in log
     # The resumed stage is told that a backend stop ended the attempt before.
-    assert "Attempt 2 ended because the backend stopped during it" in model.calls[0][0].content
+    assert "Attempt 2 ended because the backend stopped during it" in model.calls[0][1].content
     final = store.read_run("demo", "extractor", run_id)
     assert final.status == "finished"
     assert final.stages[0].attempts == 3
@@ -698,7 +698,7 @@ async def test_every_stage_is_told_the_agents_deliverables(world):
     seen: list[str] = []
 
     def reply(messages):
-        seen.append(messages[0].content or "")
+        seen.append(messages[1].content or "")
         return finish([], "done")
 
     runner = manager(store, config, ScriptedModel([reply, reply]))
@@ -706,7 +706,7 @@ async def test_every_stage_is_told_the_agents_deliverables(world):
     await settle(runner)
     assert len(seen) == 2
     line = f"agents/extractor/runs/{state.run_id}/report.md — The requirements report."
-    assert all(line in system for system in seen)
+    assert all(line in opening for opening in seen)
 
 
 async def test_agent_settings_is_read_once_per_stage_not_twice(world, monkeypatch):
@@ -877,15 +877,15 @@ async def test_a_resumed_stage_is_told_how_the_last_attempt_ended_and_what_it_le
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    system = second.calls[0][0].content
+    opening = second.calls[0][1].content
     run_folder = f"agents/extractor/runs/{state.run_id}"
-    assert "This is attempt 2 at this stage." in system
-    assert "Attempt 1 ended because the agent called fail_stage (ended_by: fail_stage)" in system
-    assert "Needed: a checker that runs" in system
-    assert f"  {run_folder}/index.md   (from a script: index.md)" in system
-    assert "Check what already exists before you do any work again." in system
+    assert "This is attempt 2 at this stage." in opening
+    assert "Attempt 1 ended because the agent called fail_stage (ended_by: fail_stage)" in opening
+    assert "Needed: a checker that runs" in opening
+    assert f"  {run_folder}/index.md   (from a script: index.md)" in opening
+    assert "Check what already exists before you do any work again." in opening
     # The next stage of the same resume is a first attempt: no resume facts.
-    assert "This is attempt" not in second.calls[1][0].content
+    assert "This is attempt" not in second.calls[1][1].content
 
 
 async def test_the_run_folder_list_in_the_context_is_capped_and_says_so(world):
@@ -897,7 +897,7 @@ async def test_the_run_folder_list_in_the_context_is_capped_and_says_so(world):
         return batch(*[("write_file", {"path": f"{run}/{name}", "text": "x"}) for name in names])
 
     def look(messages):
-        seen.append(messages[0].content)
+        seen.append(messages[1].content)
         return finish([], "done")
 
     model = ScriptedModel([with_run_folder(write_many), finish([], "wrote them"), look])
@@ -1069,7 +1069,7 @@ async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(w
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    resume = third.calls[0][0].content.split("How this works:")[1]
+    resume = third.calls[0][1].content.split("This is attempt")[1]
     assert (
         "Attempt 2 ended because the run was cancelled (ended_by: cancelled). "
         "Its message: Cancelled by the user"
@@ -1085,7 +1085,7 @@ async def test_the_run_folder_list_does_not_enter_a_symlinked_folder(world):
     seen: list[str] = []
 
     def look(messages):
-        seen.append(messages[0].content)
+        seen.append(messages[1].content)
         return finish([], "done")
 
     def link_then_finish(run):

@@ -845,14 +845,20 @@ Per-stage loop context (`runtime/context.py`): `soul.md`, the stage's
 stage-script files (**paths, not inlined content**), the agent's declared
 **deliverables** (name + description, read from the output template — Phase
 6, so the agent is told what it must produce, not left to infer it from the
-template alone), a working agreement, and the tool descriptions. The
-`Manifest`'s run files come from `ProjectStore.walk_dir`: breadth first, at
+template alone), a working agreement, and the tool descriptions. It is two
+messages (Phase 8D R1, so the provider's prompt cache can hit on the
+prefix): the system message is fixed text for a given agent and stage — the
+identity line, the soul, the stage position, the rules and the working
+agreement, with no run folder, run id or date; the first user message opens
+with `Run stage <folder>.` and `Your run folder for this run is <path>.`, then
+the manifest (each path in both forms, BUG-009), the deliverables and, on a
+resumed stage, the resume facts last. The `Manifest`'s run files come from `ProjectStore.walk_dir`: breadth first, at
 most 50 (`RUN_FILES_CAP`), a symlink named (without the folder mark) but
 never entered, and the section says so when the list was cut. The working
 agreement tells every stage to call `finish_stage` as soon as the rules'
 "Done when" is met. A resumed stage (attempt 2 and later) gets a
 `PreviousAttempt` — its number, `ended_by` (none when the backend stopped
-during it) and its message — rendered last, after the working agreement:
+during it) and its message — rendered last in the first user message:
 the attempt number, how the last one ended, and the instruction to check
 what the run folder and workspace already hold before doing any work again
 (BUG-033; each attempt used to start blind and redo finished work). The

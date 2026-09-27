@@ -1,3 +1,4 @@
+import re
 from typing import get_args
 
 from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
@@ -5,6 +6,10 @@ from wocai.store.runstate import EndedBy
 
 SOUL = "# extractor\n\nYou pull requirements out of regulations."
 RULES = "# Stage 10 — extract\n\n## Goal\n\nProduce 10-items.csv."
+
+RUN_ID = re.compile(r"\d{8}-\d{6}")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+RESUME_TAIL = "If the rules' \"Done when\" is already met, confirm it once and call finish_stage."
 
 MANIFEST = Manifest(
     inputs=("files/spec.pdf",),
@@ -36,6 +41,53 @@ def test_the_context_is_a_system_message_and_an_opening_instruction():
     assert [m.role for m in messages] == ["system", "user"]
 
 
+def test_the_system_message_is_the_same_for_two_runs_and_a_resume():
+    """Phase 8D R1: the provider's prompt cache hits only on an identical
+    prefix. So the system message holds no run folder, run id or date."""
+    first = context(run_folder="agents/a/runs/20260927-101500", previous=None)
+    second = context(run_folder="agents/a/runs/20260927-111500", previous=None)
+    resumed = context(
+        run_folder="agents/a/runs/20260927-101500",
+        previous=PreviousAttempt(attempt=1, ended_by="budget", reason="x"),
+    )
+    assert first[0].content == second[0].content == resumed[0].content
+    assert not RUN_ID.search(first[0].content) and not DATE.search(first[0].content)
+
+
+def test_the_first_user_message_holds_the_run_facts_in_order():
+    msgs = context(
+        run_folder="agents/a/runs/20260927-101500",
+        previous=PreviousAttempt(attempt=1, ended_by="budget", reason="x"),
+    )
+    user = msgs[1].content
+    assert user.startswith(
+        "Run stage 10-extract.\n\nYour run folder for this run is agents/a/runs/20260927-101500."
+    )
+    order = [
+        "Your run folder for this run is",
+        "Files wired into this run:",
+        "Outputs of upstream runs:",
+        "Produced by earlier stages of this run:",
+        "Already in this run's folder:",
+        "In your workspace:",
+        "Scripts attached to this stage:",
+        "What you deliver (your output template):",
+        "This is attempt 2 at this stage.",
+    ]
+    places = [user.index(part) for part in order]
+    assert places == sorted(places)
+    assert user.rstrip().endswith(RESUME_TAIL)
+    assert "run folder is named in the first message" in msgs[0].content
+
+
+def test_the_system_message_carries_no_manifest_and_no_resume_facts():
+    system = context(previous=PreviousAttempt(attempt=1, ended_by="budget", reason="x"))[0].content
+    assert "agents/extractor/runs/r1" not in system
+    assert "files/spec.pdf" not in system
+    assert "This is attempt" not in system
+    assert "What you deliver" not in system
+
+
 def test_the_soul_and_the_stage_rules_are_both_present_verbatim():
     """SPEC §5: the loop is given soul.md and the stage's rules.md. Verbatim,
     because a human edited that markdown expecting it to be what the agent reads."""
@@ -45,10 +97,10 @@ def test_the_soul_and_the_stage_rules_are_both_present_verbatim():
 
 
 def test_files_appear_as_paths():
-    system = context()[0].content
-    assert "files/spec.pdf" in system
-    assert "agents/scanner/runs/20260902-090000/pages.csv" in system
-    assert "agents/extractor/workflow/10-extract/scripts/parse.py" in system
+    opening = context()[1].content
+    assert "files/spec.pdf" in opening
+    assert "agents/scanner/runs/20260902-090000/pages.csv" in opening
+    assert "agents/extractor/workflow/10-extract/scripts/parse.py" in opening
 
 
 def test_the_builder_cannot_inline_file_content_because_it_never_receives_any():
@@ -80,8 +132,8 @@ def test_the_context_says_where_the_agent_is_in_the_workflow():
 def test_an_empty_manifest_section_says_so_rather_than_being_omitted():
     """An absent heading reads as "I was not told"; "none" reads as "there are
     none". The difference decides whether an agent goes looking."""
-    system = context(manifest=Manifest())[0].content
-    assert "none" in system.lower()
+    opening = context(manifest=Manifest())[1].content
+    assert "none" in opening.lower()
 
 
 def test_the_context_explains_that_a_scripts_working_directory_is_the_run_folder():
@@ -96,8 +148,7 @@ def test_a_resumed_stage_is_told_its_attempt_how_the_last_one_ended_and_why():
     """BUG-033: each resumed attempt started from an empty context and did
     the finished work again. The resume facts are what it acts on first."""
     previous = PreviousAttempt(attempt=2, ended_by="budget", reason="Stopped after 40000 tokens.")
-    system = context(previous=previous)[0].content
-    resume = system.split("How this works:")[1]
+    resume = context(previous=previous)[1].content.split("Scripts attached to this stage:")[1]
     assert "This is attempt 3 at this stage." in resume
     assert "Attempt 2 ended because the stage's token budget ran out (ended_by: budget)" in resume
     assert "Stopped after 40000 tokens." in resume
@@ -107,23 +158,23 @@ def test_a_resumed_stage_is_told_its_attempt_how_the_last_one_ended_and_why():
 
 def test_an_interrupted_attempt_is_named_as_a_backend_stop():
     previous = PreviousAttempt(attempt=1, ended_by=None, reason=None)
-    system = context(previous=previous)[0].content
-    assert "Attempt 1 ended because the backend stopped during it (ended_by: none, interrupted)" in system
-    assert "Its message: none was recorded" in system
+    opening = context(previous=previous)[1].content
+    assert "Attempt 1 ended because the backend stopped during it (ended_by: none, interrupted)" in opening
+    assert "Its message: none was recorded" in opening
 
 
 def test_every_way_an_attempt_can_end_has_its_own_wording():
     for ended_by in get_args(EndedBy):
-        system = context(previous=PreviousAttempt(attempt=1, ended_by=ended_by, reason="r"))[0].content
-        assert f"(ended_by: {ended_by})" in system
+        opening = context(previous=PreviousAttempt(attempt=1, ended_by=ended_by, reason="r"))[1].content
+        assert f"(ended_by: {ended_by})" in opening
 
 
 def test_a_cut_run_folder_list_says_so():
     manifest = MANIFEST.model_copy(update={"run_files_cut": True})
-    system = context(manifest=manifest)[0].content
-    listing = system.split("Already in this run's folder:")[1].split("In your workspace")[0]
+    opening = context(manifest=manifest)[1].content
+    listing = opening.split("Already in this run's folder:")[1].split("In your workspace")[0]
     assert "the list stops here" in listing and "list_files" in listing
-    assert "the list stops here" not in context()[0].content
+    assert "the list stops here" not in context()[1].content
 
 
 def test_the_agent_is_told_to_finish_as_soon_as_done_when_is_met():
@@ -134,6 +185,7 @@ def test_the_agent_is_told_to_finish_as_soon_as_done_when_is_met():
 
 def test_a_first_attempt_carries_no_retry_wording():
     assert "attempt 2" not in context()[0].content.lower()
+    assert "attempt 2" not in context()[1].content.lower()
 
 
 def test_every_reachable_path_is_also_shown_as_a_script_would_see_it():
@@ -141,17 +193,22 @@ def test_every_reachable_path_is_also_shown_as_a_script_would_see_it():
     to the same thing: the agent handed a script the project-relative path of
     a wired input, the script (cwd = run folder) could not find it, and the
     agent then guessed at '..' segments. Listing the script-side path beside
-    the tool path removes the guess."""
-    system = context()[0].content
-    assert "files/spec.pdf   (from a script: ../../../../files/spec.pdf)" in system
+    the tool path removes the guess. The listing is in the first user message;
+    the teaching of the two forms stays in the system message."""
+    teaching = context()[0].content
+    assert "project-relative" in teaching
+    assert "'<your run folder>/data.csv' is just 'data.csv'" in teaching
+    assert "Every path listed in the first message shows both" in teaching
+    opening = context()[1].content
+    assert "files/spec.pdf   (from a script: ../../../../files/spec.pdf)" in opening
     assert (
         "agents/scanner/runs/20260902-090000/pages.csv   "
         "(from a script: ../../../scanner/runs/20260902-090000/pages.csv)"
-    ) in system
-    assert "agents/extractor/runs/r1/00-notes.md   (from a script: 00-notes.md)" in system
+    ) in opening
+    assert "agents/extractor/runs/r1/00-notes.md   (from a script: 00-notes.md)" in opening
     assert (
         "agents/extractor/workspace/helpers.py   (from a script: ../../workspace/helpers.py)"
-    ) in system
+    ) in opening
 
 
 def test_the_context_says_that_script_args_are_passed_through_unchanged():
@@ -172,12 +229,12 @@ def test_the_deliverables_are_named_at_their_run_folder_path_with_their_descript
             )
         }
     )
-    system = context(manifest=manifest)[0].content
-    assert "agents/extractor/runs/r1/report.md — The requirements report." in system
-    assert "agents/extractor/runs/r1/out/items.csv\n" in system
-    assert "finish_stage" in system.split("What you deliver")[1]
+    opening = context(manifest=manifest)[1].content
+    assert "agents/extractor/runs/r1/report.md — The requirements report." in opening
+    assert "agents/extractor/runs/r1/out/items.csv\n" in opening
+    assert "finish_stage" in opening.split("What you deliver")[1]
 
 
 def test_an_agent_with_no_template_is_told_it_declared_none():
-    system = context()[0].content
-    assert "What you deliver (your output template):\n  (none declared)" in system
+    opening = context()[1].content
+    assert "What you deliver (your output template):\n  (none declared)" in opening
