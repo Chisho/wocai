@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isImagePath, isRunFile, splitPath } from './paths'
+import { isEnvironmentLog, isImagePath, isRunFile, scriptAgent, splitPath } from './paths'
 
 describe('isRunFile', () => {
   it('is true for a file anywhere inside a run folder', () => {
@@ -36,5 +36,31 @@ describe('splitPath', () => {
 
   it('has an empty folder for a file at the project root', () => {
     expect(splitPath('canvas.json')).toEqual({ folder: '', name: 'canvas.json' })
+  })
+})
+
+describe('isEnvironmentLog', () => {
+  it('is true for a sync log, a record', () => {
+    expect(isEnvironmentLog('environment/logs/20260927-100000-sync.log')).toBe(true)
+  })
+
+  it('is false for the requirements files, which a human may edit', () => {
+    expect(isEnvironmentLog('environment/requirements.in')).toBe(false)
+    expect(isEnvironmentLog('environment/requirements.txt')).toBe(false)
+    expect(isEnvironmentLog('environment/logs')).toBe(false)
+    expect(isEnvironmentLog('files/environment/logs/x.log')).toBe(false)
+  })
+})
+
+describe('scriptAgent', () => {
+  it('names the agent of a .py file under agents/<a>/', () => {
+    expect(scriptAgent('agents/a/workspace/tool.py')).toBe('a')
+    expect(scriptAgent('agents/a/workflow/10-x/scripts/s.py')).toBe('a')
+  })
+
+  it('is null for anything else', () => {
+    expect(scriptAgent('files/tool.py')).toBeNull()
+    expect(scriptAgent('agents/a/soul.md')).toBeNull()
+    expect(scriptAgent('agents/tool.py')).toBeNull()
   })
 })

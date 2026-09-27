@@ -14,10 +14,12 @@ import 'dockview-react/dist/styles/dockview.css'
 import { AssistantPanel } from '../assistant/AssistantPanel'
 import { Canvas } from '../canvas/Canvas'
 import { Palette } from '../canvas/Palette'
+import { EnvironmentPanel } from '../environment/EnvironmentPanel'
 import { UnplacedTray } from '../canvas/UnplacedTray'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { Inspector } from '../inspector/Inspector'
 import { RunMonitor } from '../runs/RunMonitor'
+import { useShellStore } from '../store/shellStore'
 import {
   CANVAS_PANEL_ID,
   canvasMinimumWidth,
@@ -60,7 +62,7 @@ const TAB_COMPONENTS = { locked: LockedTab }
  *
  * `inactive` matters only for a `group` placement: dockview makes a newly
  * added panel its group's active (visible) tab by default, so joining
- * `unplaced` and `history` onto `runs` without it would leave Runs — the one
+ * `environment`, `unplaced` and `history` onto `runs` without it would leave Runs — the one
  * a user most wants to see first — hidden behind whichever joined last.
  */
 function addPlacement(
@@ -130,7 +132,7 @@ function applyDefaultSizes(api: DockviewApi): void {
 
 /** The shell's default arrangement, built fresh: the canvas first (every
  *  other placement may dock relative to it), then each of `DEFAULT_PLACEMENTS`
- *  in order — `runs` first among the bottom group's three, so it is the one
+ *  in order — `runs` first among the bottom group's four, so it is the one
  *  left showing. */
 function addDefaultPanels(api: DockviewApi): void {
   api.addPanel({ id: CANVAS_PANEL_ID, component: CANVAS_PANEL_ID, title: 'Canvas', tabComponent: 'locked' })
@@ -188,6 +190,7 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout(
       inspector: () => <Inspector projectId={projectId} onOpenSettings={onOpenSettings} />,
       assistant: () => <AssistantPanel projectId={projectId} onOpenSettings={onOpenSettings} />,
       runs: () => <RunMonitor projectId={projectId} />,
+      environment: () => <EnvironmentPanel projectId={projectId} />,
       unplaced: () => <UnplacedTray />,
       history: () => <HistoryPanel />,
     }),
@@ -210,6 +213,14 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout(
   }, [])
 
   useImperativeHandle(ref, () => ({ openPanel }), [openPanel])
+
+  // The same opener for the components the shell does not render directly
+  // (a canvas node, a file window, the Run dialog): `shellStore`.
+  const setOpener = useShellStore((s) => s.setOpener)
+  useEffect(() => {
+    setOpener((id) => openPanel(id))
+    return () => setOpener(null)
+  }, [openPanel, setOpener])
 
   const scheduleSave = useCallback(() => {
     if (saveTimer.current) clearTimeout(saveTimer.current)

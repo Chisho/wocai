@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { AgentSettingsView, RunView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
@@ -12,6 +12,7 @@ import { useLoad } from '../shell/useLoad'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { runsForAgent, spendLabel, stageSummary, useRunStore } from '../store/runStore'
+import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 import { budgetsPatch, modelPatch } from './agentSettingsForm'
 import { OutputsEditor } from './OutputsEditor'
@@ -40,6 +41,7 @@ export function AgentSettings({
   const models = useAppStore((s) => s.models)
   const defaults = useAppStore((s) => s.settings?.defaults ?? null)
   const pushToast = useToastStore((s) => s.push)
+  const openPanel = useShellStore((s) => s.openPanel)
   // Inline form validation only (D13a) — a budget typed below zero never
   // reaches the server, so it has no ApiError to show through the toast.
   const [validation, setValidation] = useState<string | null>(null)
@@ -121,7 +123,12 @@ export function AgentSettings({
   }
 
   const act = (call: Promise<RunView>) => {
-    call.then(upsertRun).catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
+    call.then(upsertRun).catch((failure) => {
+      pushToast({ kind: 'error', message: errorMessage(failure) })
+      // Phase 8C: the environment could not be made ready for the run. Its
+      // state and its failed log are in the Environment panel.
+      if (failure instanceof ApiError && failure.code === 'environment_not_ready') openPanel('environment')
+    })
   }
 
   const removeRun = (runId: string) => {

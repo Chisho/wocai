@@ -5,7 +5,7 @@ import type { SerializedDockview } from 'dockview-react'
  * deliberately not one of these: it is locked at the centre of the shell
  * (`Layout.tsx`), never closable, so it is never something to "reopen".
  */
-export type PanelId = 'palette' | 'inspector' | 'assistant' | 'runs' | 'unplaced' | 'history'
+export type PanelId = 'palette' | 'inspector' | 'assistant' | 'runs' | 'environment' | 'unplaced' | 'history'
 
 export const CANVAS_PANEL_ID = 'canvas'
 
@@ -20,13 +20,22 @@ export const CANVAS_MIN_WIDTH = 480
  *  `CANVAS_MIN_WIDTH`. */
 export const DOCKVIEW_GROUP_MIN_WIDTH = 100
 
-export const PANEL_IDS: readonly PanelId[] = ['palette', 'inspector', 'assistant', 'runs', 'unplaced', 'history']
+export const PANEL_IDS: readonly PanelId[] = [
+  'palette',
+  'inspector',
+  'assistant',
+  'runs',
+  'environment',
+  'unplaced',
+  'history',
+]
 
 export const PANEL_LABELS: Readonly<Record<PanelId, string>> = {
   palette: 'Palette',
   inspector: 'Inspector',
   assistant: 'Assistant',
   runs: 'Runs',
+  environment: 'Environment',
   unplaced: 'Unplaced files',
   history: 'History',
 }
@@ -60,7 +69,8 @@ export type DefaultPlacement =
       id: PanelId
       title: string
       /** Joins `referencePanel`'s group as another tab, rather than
-       *  splitting the grid (`unplaced` and `history` join `runs`). */
+       *  splitting the grid (`environment`, `unplaced` and `history` join
+       *  `runs`). */
       kind: 'group'
       referencePanel: AnchorId
     }
@@ -68,7 +78,8 @@ export type DefaultPlacement =
 /**
  * The shell's default arrangement (SPEC §4, D7): palette left of the
  * canvas, inspector right of it, the Assistant right of the inspector, and
- * a bottom group — Runs, Unplaced files and History tabbed together —
+ * a bottom group — Runs, Environment, Unplaced files and History tabbed
+ * together —
  * anchored at the grid's own bottom edge.
  *
  * Order matters only in that a later entry may name an earlier one as its
@@ -106,6 +117,7 @@ export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
     minimumWidth: 300,
   },
   { id: 'runs', title: 'Runs', kind: 'split', direction: 'below', initialHeight: 170, minimumHeight: 110 },
+  { id: 'environment', title: 'Environment', kind: 'group', referencePanel: 'runs' },
   { id: 'unplaced', title: 'Unplaced files', kind: 'group', referencePanel: 'runs' },
   { id: 'history', title: 'History', kind: 'group', referencePanel: 'runs' },
 ]

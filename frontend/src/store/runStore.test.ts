@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { latestRun, liveAgentKey, runsForAgent, spendLabel, stageSummary, useRunStore } from './runStore'
+import { activeRun, latestRun, liveAgentKey, runsForAgent, spendLabel, stageSummary, useRunStore } from './runStore'
 import type { RunView, StageState, StageStatus } from '../api/runTypes'
 import type { WsEvent } from '../api/types'
 
@@ -224,5 +224,38 @@ describe('stageSummary', () => {
       stages: [stage('10-extract', 'finished'), stage('20-classify', 'finished')],
     })
     expect(stageSummary(done)).toBe('finished · 2/2')
+  })
+})
+
+describe('run kind filters', () => {
+  const agentRun = run({ run_id: 'a1', status: 'finished', created_at: '2026-09-02T10:00:00Z' })
+  const scriptRun = run({
+    run_id: 's1',
+    kind: 'script',
+    status: 'running',
+    created_at: '2026-09-02T11:00:00Z',
+    stages: [],
+  })
+  const runs = { a1: agentRun, s1: scriptRun }
+
+  it('runsForAgent gives only agent runs unless asked', () => {
+    expect(runsForAgent(runs, 'agents/extractor').map((r) => r.run_id)).toEqual(['a1'])
+    expect(runsForAgent(runs, 'agents/extractor', { kind: 'script' }).map((r) => r.run_id)).toEqual(['s1'])
+    expect(runsForAgent(runs, 'agents/extractor', { kind: 'any' }).map((r) => r.run_id)).toEqual(['s1', 'a1'])
+  })
+
+  it('latestRun ignores a newer script run unless asked', () => {
+    expect(latestRun(runs, 'agents/extractor')?.run_id).toBe('a1')
+    expect(latestRun(runs, 'agents/extractor', { kind: 'any' })?.run_id).toBe('s1')
+  })
+
+  it('activeRun ignores a live script run unless asked', () => {
+    expect(activeRun(runs, 'agents/extractor')).toBeUndefined()
+    expect(activeRun(runs, 'agents/extractor', { kind: 'script' })?.run_id).toBe('s1')
+  })
+
+  it('liveAgentKey ignores a live script run unless asked', () => {
+    expect(liveAgentKey(runs)).toBe('')
+    expect(liveAgentKey(runs, { kind: 'any' })).toBe('agents/extractor')
   })
 })

@@ -6,12 +6,13 @@ import { errorMessage } from '../api/errorMessage'
 import { LoadFailed } from '../shell/LoadFailed'
 import { useLoad } from '../shell/useLoad'
 import { fileChangeSeq, useCanvasStore } from '../store/canvasStore'
+import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 import { topWindowPath, useWindowStore } from '../store/windowStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
 import { FileEditor } from './FileEditor'
-import { isImagePath, isRunFile, splitPath } from './paths'
+import { isEnvironmentLog, isImagePath, isRunFile, scriptAgent, splitPath } from './paths'
 import { shellArea } from './placement'
 
 /**
@@ -260,7 +261,7 @@ function FileWindowBody({
         path={path}
         initial={content.text}
         onSave={save}
-        readOnly={isRunFile(path)}
+        readOnly={isRunFile(path) || isEnvironmentLog(path)}
         onDraftChange={onDraftChange}
       />
     </>
@@ -311,6 +312,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const minimize = useWindowStore((s) => s.minimize)
   const toggleMaximize = useWindowStore((s) => s.toggleMaximize)
   const close = useWindowStore((s) => s.close)
+  const openRunScript = useShellStore((s) => s.openRunScript)
   const focused = useWindowStore((s) => topWindowPath(s) === path)
   const dirtyRef = useRef(false)
   const draftRef = useRef('')
@@ -347,6 +349,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
 
   const maximized = win.restoreTo !== null
   const { folder, name } = splitPath(path)
+  const scriptAgentOf = scriptAgent(path)
 
   return (
     <div
@@ -404,6 +407,15 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
             <span className="file-window-name">{name}</span>
             {folder && <span className="file-window-folder">{folder}</span>}
           </span>
+          {scriptAgentOf && (
+            <button
+              type="button"
+              title={`Run this script as a script run of agent ${scriptAgentOf}`}
+              onClick={() => openRunScript({ agent: scriptAgentOf, path })}
+            >
+              Run
+            </button>
+          )}
           <OpenInVsCode projectId={projectId} relpath={path} kind="file" label="VS Code" />
           <button type="button" aria-label="Minimize" title="Minimize" onClick={() => minimize(path)}>
             —

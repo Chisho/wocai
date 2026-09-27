@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import type { NodeView } from '../api/types'
+import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
+import { useShellStore } from '../store/shellStore'
 import { useWindowStore } from '../store/windowStore'
 import { AgentSettings } from './AgentSettings'
 import { Inspector } from './Inspector'
@@ -83,5 +85,23 @@ describe('Inspector', () => {
     rerender(<AgentSettings projectId="demo" agent={agent} onOpenSettings={() => {}} />)
     expect(await screen.findByTestId('agent-model-select')).toBeTruthy()
     expect(getSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('a run start refused because the environment is not ready opens the Environment panel', async () => {
+    const openPanel = vi.fn()
+    useShellStore.setState({ opener: openPanel })
+    useAppStore.setState({
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100 }],
+    })
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
+    vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [] })
+    vi.spyOn(api, 'startRun').mockRejectedValue(
+      new ApiError(409, 'environment_not_ready', 'Installing the environment failed.'),
+    )
+    select(agent)
+    render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
+    fireEvent.click(await screen.findByTestId('run-button'))
+    await act(async () => {})
+    expect(openPanel).toHaveBeenCalledWith('environment')
   })
 })

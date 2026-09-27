@@ -4,6 +4,7 @@ import { api } from './api/client'
 import { connectCanvasSocket } from './api/ws'
 import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
+import { RunScriptHost } from './runs/RunScriptDialog'
 import { Settings } from './settings/Settings'
 import { Layout, type LayoutHandle } from './shell/Layout.tsx'
 import { Toasts } from './shell/Toasts'
@@ -20,6 +21,7 @@ import { useAssistantStore } from './store/assistantStore'
 import { useCanvasStore } from './store/canvasStore'
 import { useHistoryStore } from './store/historyStore'
 import { useRunStore } from './store/runStore'
+import { useShellStore } from './store/shellStore'
 import { hasDirtyWindow, useWindowStore } from './store/windowStore'
 import { OpenInVsCode } from './vscode/OpenInVsCode'
 import { WindowLayer } from './windows/WindowLayer'
@@ -58,6 +60,7 @@ export function App() {
   const resetTurns = useAssistantStore((s) => s.resetTurns)
   const resetHistory = useHistoryStore((s) => s.resetHistory)
   const resetWindows = useWindowStore((s) => s.reset)
+  const closeRunScript = useShellStore((s) => s.closeRunScript)
   const loadApp = useAppStore((s) => s.load)
   const models = useAppStore((s) => s.models)
   const appSettings = useAppStore((s) => s.settings)
@@ -122,9 +125,11 @@ export function App() {
     // window from the last project would show a path that project has never
     // heard of.
     resetWindows()
+    // A Run dialog is for a script of the project it was opened in.
+    closeRunScript()
     const dispose = connectCanvasSocket(projectId, () => { void resync() })
     return dispose
-  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resync])
+  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, closeRunScript, resync])
 
   // D8: unsaved edits ask before close — and closing the browser tab (or
   // reloading it) closes every window at once. The browser shows its own
@@ -225,6 +230,7 @@ export function App() {
         <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />
       </div>
       <WindowLayer projectId={projectId} inert={showSettings} />
+      <RunScriptHost projectId={projectId} />
       {settingsOverlay}
       <Toasts />
     </>

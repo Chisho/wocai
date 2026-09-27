@@ -128,6 +128,18 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   await page.getByTestId('project-create').click()
   await expect(page.getByTestId('canvas')).toBeVisible()
 
+  // 0. Phase 8C: a new project starts its first sync. The Environment panel
+  // (a tab of the bottom group) shows it end at Ready, with the one log it
+  // wrote, before the run below needs the environment. The e2e backend's
+  // worker installs offline from local test wheels.
+  await page.locator('.dv-tab', { hasText: 'Environment' }).click()
+  await expect(page.getByTestId('environment-badge')).toHaveText('Ready', { timeout: 60_000 })
+  const envLogs = page.getByTestId('environment-log')
+  await expect(envLogs).toHaveCount(1)
+  await expect(envLogs).toContainText('sync ok')
+  // Back to Runs: only the active tab of a group is rendered.
+  await page.locator('.dv-tab', { hasText: 'Runs' }).click()
+
   // 1. Drop an input (an OS file drop — the one drag with no in-page source,
   // so it stays a synthetic DataTransfer rather than a real drag).
   const canvas = await center(page, '[data-testid=canvas]')

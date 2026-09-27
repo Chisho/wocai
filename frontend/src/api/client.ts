@@ -1,6 +1,7 @@
 import type {
   DirListing,
   EdgeType,
+  EnvironmentView,
   FileContent,
   MutationResponse,
   ProjectIdView,
@@ -259,6 +260,11 @@ export const api = {
     request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/runs/${seg(runId)}/resume`, { method: 'POST' }),
   cancelRun: (p: string, agent: string, runId: string) =>
     request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/runs/${seg(runId)}/cancel`, { method: 'POST' }),
+  // A script of the agent run as a run of its own (Phase 8C): `path` is a
+  // `.py` file under `agents/<agent>/`, project-relative; `args` are given
+  // to the script as they are.
+  startScriptRun: (p: string, agent: string, path: string, args: string[]) =>
+    request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/script-runs`, json({ path, args })),
   deleteRun: (p: string, agent: string, runId: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents/${seg(agent)}/runs/${seg(runId)}`, {
       method: 'DELETE',
@@ -280,6 +286,16 @@ export const api = {
     request<TurnView>(`/api/projects/${seg(p)}/assistant/turns`, json({ text, attachments })),
   cancelTurn: (p: string, turnId: string) =>
     request<TurnView>(`/api/projects/${seg(p)}/assistant/turns/${seg(turnId)}/cancel`, { method: 'POST' }),
+
+  // The project environment (Phase 8C). A sync answers at once with the
+  // `syncing` view; its log lines and its end come as `environment.line`
+  // and `environment.changed` frames. `update` moves every pin to the
+  // newest allowed version.
+  getEnvironment: (p: string) => request<EnvironmentView>(`/api/projects/${seg(p)}/environment`),
+  syncEnvironment: (p: string, update: boolean) =>
+    request<EnvironmentView>(`/api/projects/${seg(p)}/environment/sync`, json({ update })),
+  deleteEnvironmentLog: (p: string, name: string) =>
+    request<EnvironmentView>(`/api/projects/${seg(p)}/environment/logs/${seg(name)}`, { method: 'DELETE' }),
 
   getHistory: (p: string) =>
     request<HistoryPage>(`/api/projects/${seg(p)}/history`),

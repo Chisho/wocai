@@ -15,6 +15,25 @@ export function isRunFile(path: string): boolean {
   return parseRunPath(path) !== null
 }
 
+/**
+ * A sync log (`environment/logs/<name>`, Phase 8C) is a record of a sync,
+ * as a run file is of a run: its window opens read-only, and the
+ * Environment panel deletes it. `requirements.in` and `requirements.txt`
+ * stay editable: a human may edit the pins by hand.
+ */
+export function isEnvironmentLog(path: string): boolean {
+  return /^environment\/logs\/[^/]+/.test(path)
+}
+
+/**
+ * The agent a `.py` file belongs to when it is under `agents/<agent>/` —
+ * the scripts a script run can start (Phase 8C). Null for any other path.
+ */
+export function scriptAgent(path: string): string | null {
+  const match = /^agents\/([^/]+)\/.+\.py$/.exec(path)
+  return match ? match[1] : null
+}
+
 /** The four raster types the raw-file route serves (D8/D8a, SPEC §4, §11) —
  *  by extension here, so a window can decide which pane to render without a
  *  round trip; the route itself still sniffs the bytes and refuses (415)

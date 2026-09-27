@@ -6,6 +6,21 @@ import type { WsEvent } from '../api/types'
 export type RunsById = Record<string, RunView>
 
 /**
+ * Which runs a query counts (Phase 8C). A script run is a run of the
+ * agent's folder, but not of its workflow: it has no stages and no
+ * outputs, so the agent card, its run list, the Output pins and the edge
+ * animation count agent runs only. The run monitor shows both kinds.
+ */
+export interface RunFilter {
+  kind?: RunView['kind'] | 'any'
+}
+
+function matches(run: RunView, filter: RunFilter | undefined): boolean {
+  const kind = filter?.kind ?? 'agent'
+  return kind === 'any' || run.kind === kind
+}
+
+/**
  * One agent's runs, newest first.
  *
  * `created_at` is UTC ISO-8601 with a `Z` suffix for every run the server
@@ -18,9 +33,9 @@ export type RunsById = Record<string, RunView>
  * instead of calling a method that allocates a fresh array on every store
  * change and re-renders on every unrelated run event.
  */
-export function runsForAgent(runs: RunsById, agentPath: string): RunView[] {
+export function runsForAgent(runs: RunsById, agentPath: string, filter?: RunFilter): RunView[] {
   return Object.values(runs)
-    .filter((run) => run.agent_path === agentPath)
+    .filter((run) => run.agent_path === agentPath && matches(run, filter))
     .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 }
 
@@ -35,8 +50,8 @@ const TERMINAL: ReadonlySet<RunView['status']> = new Set([
   'interrupted',
 ])
 
-export function activeRun(runs: RunsById, agentPath: string): RunView | undefined {
-  return runsForAgent(runs, agentPath).find((run) => LIVE.has(run.status))
+export function activeRun(runs: RunsById, agentPath: string, filter?: RunFilter): RunView | undefined {
+  return runsForAgent(runs, agentPath, filter).find((run) => LIVE.has(run.status))
 }
 
 /**
@@ -46,14 +61,14 @@ export function activeRun(runs: RunsById, agentPath: string): RunView | undefine
  * the many `run.changed` frames that leave the set unchanged, so those frames
  * re-render nothing there.
  */
-export function liveAgentKey(runs: RunsById): string {
+export function liveAgentKey(runs: RunsById, filter?: RunFilter): string {
   const paths = new Set<string>()
-  for (const run of Object.values(runs)) if (LIVE.has(run.status)) paths.add(run.agent_path)
+  for (const run of Object.values(runs)) if (LIVE.has(run.status) && matches(run, filter)) paths.add(run.agent_path)
   return [...paths].sort().join('\n')
 }
 
-export function latestRun(runs: RunsById, agentPath: string): RunView | undefined {
-  return runsForAgent(runs, agentPath)[0]
+export function latestRun(runs: RunsById, agentPath: string, filter?: RunFilter): RunView | undefined {
+  return runsForAgent(runs, agentPath, filter)[0]
 }
 
 /**
@@ -88,8 +103,8 @@ interface RunStoreState {
   resyncRuns: (runs: RunView[]) => void
   upsertRun: (run: RunView) => void
   applyRunEvent: (event: WsEvent) => void
-  runsForAgent: (agentPath: string) => RunView[]
-  activeRun: (agentPath: string) => RunView | undefined
+  runsForAgent: (agentPath: string, filter?: RunFilter) => RunView[]
+  activeRun: (agentPath: string, filter?: RunFilter) => RunView | undefined
 }
 
 export const useRunStore = create<RunStoreState>((set, get) => ({
@@ -147,6 +162,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     set((state) => ({ seq: event.seq, runs: { ...state.runs, [run.run_id]: run } }))
   },
 
-  runsForAgent: (agentPath) => runsForAgent(get().runs, agentPath),
-  activeRun: (agentPath) => activeRun(get().runs, agentPath),
+  runsForAgent: (agentPath, filter) => runsForAgent(get().runs, agentPath, filter),
+  activeRun: (agentPath, filter) => activeRun(get().runs, agentPath, filter),
 }))

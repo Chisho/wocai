@@ -8,7 +8,9 @@ export function authorLabel(author: Author): string {
     case 'assistant':
       return `Assistant · turn ${author.id}`
     case 'agent_run':
-      return `Run ${author.id}`
+      // The pins a run start's install writes (Phase 8C) are entries of no
+      // run of its own: the backend names them `environment-install`.
+      return author.id === 'environment-install' ? 'Environment install' : `Run ${author.id}`
     case 'disk_edit':
       return author.id === 'startup' ? 'Edited while the app was off' : 'Edited on disk'
     default:

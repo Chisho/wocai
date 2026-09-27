@@ -8,6 +8,7 @@ describe('history format', () => {
     expect(authorLabel({ kind: 'user', id: 'local' })).toBe('You')
     expect(authorLabel({ kind: 'assistant', id: 't_1' })).toBe('Assistant · turn t_1')
     expect(authorLabel({ kind: 'agent_run', id: '20260916-100000' })).toBe('Run 20260916-100000')
+    expect(authorLabel({ kind: 'agent_run', id: 'environment-install' })).toBe('Environment install')
     expect(authorLabel({ kind: 'disk_edit', id: 'watcher' })).toBe('Edited on disk')
   })
   it('names the startup scan as an edit made while the app was off', () => {

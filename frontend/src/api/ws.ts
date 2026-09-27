@@ -1,9 +1,10 @@
 import { api } from './client'
+import { useEnvironmentStore } from '../environment/environmentStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
 import { useRunStore } from '../store/runStore'
-import type { WsEvent } from './types'
+import type { EnvironmentLinePayload, EnvironmentView, FileChangedPayload, WsEvent } from './types'
 
 const MAX_BACKOFF_MS = 10_000
 
@@ -19,6 +20,18 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
   let socket: WebSocket | null = null
   let attempt = 0
   let disposed = false
+
+  // The environment view: re-read on every open (the resync), and after a
+  // write under `environment/` — an edit of requirements.in makes the
+  // environment stale, and the server sends no `environment.changed` then.
+  const reloadEnvironment = () => {
+    useEnvironmentStore
+      .getState()
+      .load(projectId)
+      .catch(() => {
+        // Same reasoning as the runs resync below.
+      })
+  }
 
   const open = () => {
     if (disposed) return
@@ -57,6 +70,7 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
         .catch(() => {
           // Same reasoning as the runs resync above.
         })
+      reloadEnvironment()
     }
 
     socket.onmessage = (event) => {
@@ -77,6 +91,20 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
       if (frame.type === 'run.changed') {
         useRunStore.getState().applyRunEvent(frame)
         return
+      }
+      // The environment frames carry no `seq` order of their own to keep:
+      // each `environment.changed` is the whole view, and the lines are
+      // shown as they come.
+      if (frame.type === 'environment.changed') {
+        useEnvironmentStore.getState().applyView(frame.payload as EnvironmentView)
+        return
+      }
+      if (frame.type === 'environment.line') {
+        useEnvironmentStore.getState().appendLine(projectId, (frame.payload as EnvironmentLinePayload).line)
+        return
+      }
+      if (frame.type === 'file.changed' && (frame.payload as FileChangedPayload).path.startsWith('environment/')) {
+        reloadEnvironment()
       }
       store.getState().applyEvent(frame)
     }

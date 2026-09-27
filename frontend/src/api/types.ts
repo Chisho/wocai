@@ -30,6 +30,15 @@ export type FileChangedPayload = components['schemas']['FileChangedPayload']
  *  every wire view that carries one, and `history/format.ts`'s label. */
 export type Author = components['schemas']['Author']
 
+/** The project's Python environment (Phase 8C): its state, the live sync's
+ *  mode, the two requirements files and the sync logs, newest first. */
+export type EnvironmentView = Wire<components['schemas']['EnvironmentView']>
+export type EnvState = EnvironmentView['state']
+export type EnvLogInfo = Wire<components['schemas']['EnvLogInfo']>
+
+/** An `environment.line` frame's payload: one line of a live sync's log. */
+export type EnvironmentLinePayload = components['schemas']['EnvironmentLinePayload']
+
 /**
  * The envelope every WebSocket frame arrives in. Frontend-only, not a
  * `Wire<components["schemas"]["WsEvent"]>` alias: the backend's `WsEvent`
@@ -47,6 +56,8 @@ export interface WsEvent {
     | 'run.changed'
     | 'assistant.changed'
     | 'history.changed'
+    | 'environment.changed'
+    | 'environment.line'
   seq: number
   payload: unknown
   author: Author
