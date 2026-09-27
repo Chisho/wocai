@@ -14,6 +14,7 @@ const stage = (over: Partial<StageState>): StageState => ({
   usage: { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 },
   usage_known: true,
   cache_reported: true,
+  attempt_cache_reported: false,
   masking: [],
   attempt_iterations: 4,
   attempt_usage: { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 },
