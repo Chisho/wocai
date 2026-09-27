@@ -524,7 +524,10 @@ Each model call's usage has `cached_tokens`: the adapter reads
 cache* when the provider sent one of the two fields. `run.json` keeps
 `cached_tokens` in each spend (a stage's total, its latest attempt, the
 run), and `cache_reported` for each stage and for the run: true when any
-call reported the cache. The Assistant's transcript keeps the same for each
+call reported the cache; `attempt_cache_reported` is the same for the
+stage's latest attempt, and the attempt's figure uses it. Each run also
+keeps `masking_settings` and `masking_trigger_tokens`, what its latest
+stage ran under. The Assistant's transcript keeps the same for each
 turn. The **cache hit rate** is cached tokens ÷ prompt tokens. The stage
 timeline, the run monitor and the Assistant's turn footer show it only when
 the usage is known **and** the cache was reported; else they show nothing,
@@ -792,9 +795,10 @@ starts from:
    time, and no canvas snapshot.
 2. The **earlier turns** of the project, as plain text (each user message
    and each reply, never their tool calls). The window slides in batches:
-   it keeps every earlier turn up to 30; when there are more than 30, it
-   drops the oldest turns at once, down to 20, and grows again. So the
-   kept turns change only at a drop, not on every turn.
+   it keeps every earlier turn up to 30; above 30 it keeps between 20 and
+   29, and the first kept turn moves forward 10 turns at a time (at 31,
+   40, 50 … earlier turns). So the kept turns change only at a drop, not
+   on every turn.
 3. The **current user message**, which opens with `Canvas now:` and the
    canvas snapshot, then the user's words and the names of the
    attachments.

@@ -992,7 +992,27 @@ and WebSocket types come from the generated schema. One residual is
 BUG-032. Backend 874 passed, 1 skipped; frontend 425 passed; e2e 2 passed;
 the production image builds.
 
-### Phase 8 — Containers, environment, token economy (in progress)
+### Phase 8 — Containers, environment, token economy (complete, exit-tested 2026-09-26 to 2026-09-28)
+
+#### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
+
+Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
+`phase-8d-token-economy-design.md`, exit record `phase-8d-exit-test.md`.
+Each request puts fixed text first: the stage system message is the
+working agreement, the identity and soul, the position and rules; the
+run folder, manifest, deliverables and resume facts open the first user
+message; the Assistant's canvas snapshot opens its current user message
+and its earlier turns slide in batches. `Usage.cached_tokens` and
+`cache_reported` are read from the provider and recorded per stage,
+attempt, run and turn; the hit rate shows only when known. A pure
+masking view (`runtime/masking.py`) clears old read-only tool results in
+one batch above a trigger, with exact stubs, never a result the model
+has not received; clearings are in `run.json`, the report and
+`assistant.log`. Masking settings and a model's `context_window` in
+Settings. SPEC deltas D1–D23 applied. Suites: backend 1340 passed,
+frontend 577, e2e 3; four live checks on z.ai passed (78% cached on a
+normal run; a forced clearing; a fail and resume; Assistant turns about
+87% cached).
 
 #### TASK-067 — 8C Project environment, script runs, Assistant script tools — *done 2026-09-27*
 
@@ -1927,6 +1947,176 @@ convention, and placeholder matching. No amendment needed.
 
 
 ---
+
+### CR-009 — Phase 8 spec deltas — *closed 2026-09-28; C and D items flagged for the user's review where the SPEC says so*
+
+Proposed 2026-09-25 by the Phase 8 designs; the user approved the designs
+in the brainstorm. The SPEC text lands with each item's implementation:
+A1–A6 (8A: named volume, container link, no host path, §16 remote host),
+B1–B8 (8B, revised 2026-09-26: script worker, egress proxy, three
+containers, keys absent from the worker, VS Code attaches to the worker,
+`ended_by = "infrastructure"`, redacted tool results, known limits), C1–C8 (8C: `environment/`, Environment panel, run-start
+check, script run kind, the "every runnable object" principle, two
+Assistant tools, curated list leaves the image, local-wheel tests), D1–D5
+(8D: context order, masking, `context_window`, `cached_tokens`, masking
+settings, compaction in §16). Each item is listed in its design file. The
+8D rulings changed D1–D5 where they differ: D1's order is the design's
+(the working agreement first, R1 and the build ruling of D6), D2's stub is
+one of three (D9) and the message list is not stored on disk (D14), D3's
+canvas snapshot is in the current user message, not in the system message
+(D7), D5's budget stays prompt + completion (D16).
+
+The 8C rulings of 2026-09-27 (R1–R11, in
+[`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md))
+add C9–C19, one per ruling. Where the build's reviews changed a point, the
+item says so:
+
+- **C9** (R1, §3): `run.json` has a required `kind`, `agent` or `script`;
+  a `run.json` with no `kind` is not read (no legacy path).
+- **C10** (R2, §4, §14): a new project starts its first Sync in the
+  background, authored by the creator.
+- **C11** (R3, §3, §10): the venv is `/data/envs/venvs/<key>/`, the key is
+  the project's path under the projects root with `%` and `/` escaped (one
+  flat folder; in production the project's name); the uv cache is
+  `/data/envs/cache/`; `wocai-envs` is on the worker only. Build ruling:
+  uv copies packages into each venv (`UV_LINK_MODE=copy`), not hard links,
+  so an edit in one venv cannot change the cache or another project.
+- **C12** (R4, §5): `failed` = the pins are stale or the venv is not
+  built, and the newest log records a failure; a failed Update that left a
+  working venv reads `ready`.
+- **C13** (R5, §5): a script run ends `finished` on exit 0, `failed` on a
+  different exit, a timeout or a kill, `failed` with `infrastructure` on a
+  worker failure, `cancelled` on a cancel; it cannot be resumed. Build
+  rulings: `made` is capped at 200 names (`made_truncated`); a script path
+  or argument that holds a configured key is refused (script runs and an
+  agent's `run_script`). Final review: a script's arguments are capped
+  (256, each 4,096 characters, 65,536 in total; `arguments_too_large`, and
+  422 at the script-run route).
+- **C14** (R6, §12): the unplaced-files tray lists the latest run of each
+  kind per agent.
+- **C15** (R7, §5): a run start that finds `not_built` installs from the
+  pins; other run starts join that install. A user Sync refuses runs, and
+  runs refuse a user Sync. Build rulings: Sync keeps the old pins as
+  preferences, only Update moves every pin, and Update builds a new venv;
+  the requirements files are capped at 256 KiB and must be regular files
+  (`requirements_too_large`, `requirements_not_a_file`,
+  `requirements_unreadable`). Final review: a run start that finds
+  `not_built` while a run of the project is live refuses and names that
+  run (no install under a live run); an install writes only its log, never
+  `requirements.txt`.
+- **C16** (R8, §4): the Run action is on Script nodes and on `.py` file
+  windows under `agents/<agent>/`. Build rulings: Run is disabled while the
+  window has unsaved changes; the inspector's run list shows script runs
+  with a `script` badge (Delete, no Resume).
+- **C17** (R9, §5, §7): a project rename or delete forgets the venv (best
+  effort); both refuse while a sync runs. Build ruling, narrowed in the
+  final review: during a sync, undo, redo and "Undo this turn" refuse
+  (`environment_busy`) only when they change a file under `environment/`
+  or hold an entry of the Assistant turn that started the sync, so one
+  Assistant turn stays one undo step; a sync log is a record.
+- **C18** (R10, §11): the known limits — a sync can build a pure-Python
+  sdist; the options of `requirements.in` are honoured; the venv is
+  writable by uid 1000 (policy, not enforcement; a planted file stays
+  until an Update); `wocai-envs` is not backed up and its cache grows.
+  From the build: with an agent run and a script run of one agent live,
+  workspace-write attribution can name the other run; a Sync pressed while
+  a rename, a delete or an undo starts is not always refused (worst case,
+  an orphan venv); every `environment.changed` / `environment.line` event
+  is authored `agent_run/environment-install`, also for a user's Sync.
+- **C19** (R11, §9, §10): one image for the app and the worker; uv is in
+  both; the curated packages leave both.
+
+The 8D rulings of 2026-09-27 (R1–R16, in
+[`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md))
+add D6–D21, one per ruling. Where the build changed a point, the item says
+so:
+
+- **D6** (R1, §5): the stage system message is fixed text — the working
+  agreement first (shared by every agent as one cache prefix), then the
+  identity line and the soul, then the stage position and the rules; no run
+  folder, run id, date or time. The first user message holds `Run stage
+  X.`, `Your run folder for this run is …`, the manifest (both path forms),
+  the deliverables and the resume facts last. Build ruling: the working
+  agreement goes first, as the design says, not after the soul.
+- **D7** (R2, §6): the Assistant's system message holds the identity, the
+  object model, the house style, the working agreement, the models list,
+  the app memory and the project memory — no id, no time; the canvas
+  snapshot opens the current user message (`Canvas now:`); the earlier-turn
+  window keeps every turn up to 30, then drops the oldest at once down to
+  20.
+- **D8** (R3, §5): the tool order stays fixed, not sorted (corrects the
+  design); a test pins that the serialized tool list is byte-identical on
+  every call.
+- **D9** (R4, §5, §6): each toolset gives a map tool → stub kind. Agent:
+  `read_file`, `list_files` → `refetch`; `run_script` → `rerun_agent`.
+  Assistant: `get_canvas`, `read_file`, `list_files`, `get_run_status`,
+  `wait_for_run` → `refetch`; `run_script`, `sync_environment` →
+  `saved_output`. A tool not in the map is never cleared. The three stub
+  texts are in SPEC §5.
+- **D10** (R5, §5): the size estimate — the last reported `prompt_tokens`
+  plus characters ÷ 4 of the messages added since; without a report,
+  characters ÷ 4 of the whole view plus the JSON of the tool specs; always
+  the view that was sent.
+- **D11** (R6, §5, §8): the trigger is `trigger_ratio × context_window`,
+  else a flat 100,000 tokens. Build ruling: a model entry that no longer
+  exists gives the flat trigger, never a failed stage.
+- **D12** (R7, §5, §6): the head (every seeded message) is never cleared —
+  for an agent the system and first user messages, for the Assistant the
+  system message, the earlier turns and the current user message.
+- **D13** (R8, §5, §11): masking works after redaction; the stub's `<N>` is
+  the length of the redacted text.
+- **D14** (R9, §5): the masking state starts empty at each stage attempt
+  and each Assistant turn; the resume facts are in the head. The clearings
+  of an attempt go into `run.json` (with the attempt number) and into that
+  attempt's report section, also the `(INTERRUPTED)` section written at
+  resume. The message list lives in memory for one attempt only, not on
+  disk (corrects the design); tool-call arguments (for example
+  `write_file`'s `text`) are never cleared — a known limit for compaction.
+  Build rulings: one report line per clearing, "cleared 1 tool result" in
+  the singular; a result not longer than its stub is never cleared.
+- **D15** (R10, §6): the Assistant uses the same engine and settings, read
+  at the start of each turn, with its own state per turn; the trigger uses
+  the Assistant model's `context_window`; a clearing writes a line to
+  `assistant.log`, not a step in the panel.
+- **D16** (R11, §11): the stage token budget stays prompt + completion,
+  cached tokens included; the hit rate is shown beside it.
+- **D17** (R12, §8, §11): `defaults.masking` — `enabled` true,
+  `trigger_ratio` 0.6 (above 0, at most 0.95), `keep_recent` 5 (at least
+  1), `min_clear_tokens` 20000 (at least 0); an `app.json` with no
+  `masking` gets the defaults. `ModelEntry.context_window` (at least
+  1024); an explicit `null` in a PATCH clears it.
+- **D18** (R13, §5): `cache_reported` on the response, the stage, the run
+  and the turn record; the hit rate and "N cached" are shown only when the
+  usage is known and the cache was reported, never 0%. Build: when some
+  calls of a stage reported the cache and others did not, the percent is a
+  lower bound.
+- **D19** (R14): no Coding Plan cost figures in the code or the SPEC; the
+  exit check records the real `cached_tokens` and hit rate only.
+- **D20** (R15, §16): "Context compaction (TASK-071): an LLM summary step
+  in the request-view function, when masking is not enough."
+- **D21** (R16, §13): the prefix test compares message by message (the
+  canonical JSON of each earlier message, and the `tools` bytes); at a
+  clearing, the first changed message is after the head; the mock server
+  keeps the raw body.
+
+The final review of 2026-09-27 added two deltas. **Flagged for the user's
+review:**
+
+- **D22** (§5): a tool result is eligible for masking only after the model
+  has received it at least once (its index is before the length of the
+  previous request). Without this, one assistant message with more than
+  `keep_recent` parallel calls could lose an unread result, for example a
+  `run_script` output. Cost: masking clears one call later.
+- **D23** (§5): the `saved_output` stub names the saved files:
+  `[Old tool result cleared: <N> chars. The full output is in <path>[,
+  <path>…]; read it with read_file.]`, with the paths from the result's
+  `stdout_path`, `stderr_path` and `log_path` fields, in that order. A
+  result with none of these paths is not cleared. The old text pointed to
+  "the file named in the call's result", which the stub itself removed.
+
+**A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A); B1–B8 applied on
+2026-09-26 (8B); C1–C19 applied on 2026-09-27 (8C); D1–D23 applied on
+2026-09-27 (8D).** Closed on 2026-09-28, when the 8D exit check passed.
 
 ### CR-008 — Phase 7 spec deltas — *closed 2026-09-25, flagged for the user's review*
 

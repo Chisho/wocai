@@ -78,7 +78,7 @@ Frontend: **482 tests across 44 files** (`npm test`), `npm run lint` clean
 file window, and the Assistant's replies surviving a reload — against a
 second backend on a temporary root.
 
-Phase 8 (containers, environment, token economy) is in progress. 8A (the
+Phase 8 (containers, environment, token economy) is complete. 8A (the
 projects in the `wocai-projects` volume, "Open in VS Code" into the
 container) and 8B (scripts in the `wocai-worker` container, which has no
 keys, behind the `wocai-egress` proxy) are built and exit-tested
@@ -94,7 +94,8 @@ with the rulings R1–R11, spec deltas CR-009 C1–C19 (applied to SPEC.md on
 model; the Assistant has 18 tools. **8D (token economy) is built** to
 [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
 (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23, applied to SPEC.md on
-2026-09-27); its exit check is pending. Fixed text goes first in each
+2026-09-27) and exit-tested on 2026-09-28
+([`.docs/plans/phase-8d-exit-test.md`](plans/phase-8d-exit-test.md)). Fixed text goes first in each
 request so the provider's prompt cache can hit, `cached_tokens` and the hit
 rate are recorded and shown, and `runtime/masking.py` clears old read-only
 tool results from the request (a view; the stored list is not changed).
