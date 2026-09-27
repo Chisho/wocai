@@ -113,6 +113,10 @@ class _Transcript:
         self._redact = redact
         self._emit = emit
 
+    def ends_with(self, text: str) -> bool:
+        """True when `text`, redacted, is the last line already."""
+        return self.lines[-1:] == [self._redact(text)]
+
     async def line(self, text: str) -> None:
         text = self._redact(text)
         self.lines.append(text)
@@ -159,12 +163,18 @@ class EnvironmentManager:
     def _pins_current(self, files: EnvironmentFiles) -> bool:
         return files.in_sha256 is not None and files.txt_in_sha256 == files.in_sha256
 
-    def _derive(self, project: str, files: EnvironmentFiles, synced: EnvSynced | None) -> EnvironmentView:
+    def _derive(
+        self, project: str, files: EnvironmentFiles, synced: EnvSynced | None,
+        exclude: asyncio.Future[SyncOutcome] | None = None,
+    ) -> EnvironmentView:
         """No await here: the live slot is read at the same moment the
-        caller gets the view, so the two always agree."""
+        caller gets the view, so the two always agree. `exclude` is the
+        sync that asks for its own final view: it holds its slot until it
+        ends, but its view tells the state it leaves, never `syncing`."""
         newest = files.logs[0] if files.logs else None
         failed_log = newest.path if newest is not None and not newest.ok else None
-        live = self.live_mode(project)
+        slot = self._live.get(project)
+        live = slot[0] if slot is not None and slot[1] is not exclude else None
         state: EnvState
         if live is not None:
             state = "syncing"
@@ -187,7 +197,9 @@ class EnvironmentManager:
         except (WorkerUnavailable, WorkerRefused) as exc:
             raise PathError("worker_unavailable", f"The script worker is not available ({exc}).") from exc
 
-    async def _view_after(self, project: str) -> EnvironmentView:
+    async def _view_after(
+        self, project: str, exclude: asyncio.Future[SyncOutcome] | None = None
+    ) -> EnvironmentView:
         """The view at the end of a sync, which must not raise: a worker
         that does not answer reads as no venv built, and a project that
         is gone reads as one with no files."""
@@ -201,13 +213,14 @@ class EnvironmentManager:
                 synced = await self._state_of(project)
             except PathError:
                 log.warning("environment: the worker did not tell the state of %s", project)
-        return self._derive(project, files, synced)
+        return self._derive(project, files, synced, exclude)
 
-    async def _notify(self, project: str) -> None:
+    async def _notify(self, project: str, view: EnvironmentView | None = None) -> None:
+        """Send `view`, or the view now, to the monitor. Never raises."""
         if self._emit_view is None:
             return
         try:
-            await self._emit_view(project, await self._view_after(project))
+            await self._emit_view(project, view if view is not None else await self._view_after(project))
         except Exception:
             log.warning("environment: could not send the view of %s", project, exc_info=True)
 
@@ -237,7 +250,7 @@ class EnvironmentManager:
         task.add_done_callback(lambda done: self._release(project, done))
         return task
 
-    def _release(self, project: str, task: asyncio.Future[SyncOutcome] | None) -> None:
+    def _release(self, project: str, task: asyncio.Future[SyncOutcome]) -> None:
         slot = self._live.get(project)
         if slot is not None and slot[1] is task:
             del self._live[project]
@@ -270,9 +283,15 @@ class EnvironmentManager:
         # Shielded: a run start that is cancelled does not cancel the
         # install that other run starts wait for.
         outcome = await asyncio.shield(task)
-        if outcome.view.state != "ready":
+        if not outcome.ok:
             where = f"Read {outcome.log_path}, then press Sync." if outcome.log_path else "Press Sync."
             raise PathError("environment_not_ready", f"Installing the environment failed. {where}")
+        if outcome.view.state != "ready":
+            raise PathError(
+                "environment_not_ready",
+                "The environment was installed, but its files changed during the install. "
+                f"The environment is now {outcome.view.state}: press Sync (Environment panel).",
+            )
 
     async def forget(self, project_root: Path) -> None:
         """Remove a project's venv. Best effort: a worker that does not
@@ -316,10 +335,10 @@ class EnvironmentManager:
             + "\n".join(transcript.lines) + "\n"
         )
         log_path = await self._write_log(project, mode, text, author)
-        # Free the slot before the last view, so the view does not say "syncing".
-        self._release(project, asyncio.current_task())
-        view = await self._view_after(project)
-        await self._notify(project)
+        # The slot stays until the task ends, so wait_idle and a new Sync
+        # wait for the last emit too; the view leaves out this sync's own slot.
+        view = await self._view_after(project, exclude=asyncio.current_task())
+        await self._notify(project, view)
         return SyncOutcome(
             view=view, log_path=log_path, log_tail=text[-LOG_TAIL_CHARS:],
             pins_diff=pins_diff(old_pins, new_pins), ok=ok,
@@ -351,7 +370,10 @@ class EnvironmentManager:
             log.exception("environment: sync of %s failed", project)
             await transcript.line(f"sync failed: {type(exc).__name__}: {exc}")
             return None
-        # A failed result's error is already a line: the worker sends it as the last one.
+        # The worker sends a failure's reason as the last line. A defect in
+        # the worker sends it in `error` only: add it, so the log says why.
+        if result.status == "failed" and result.error and not transcript.ends_with(result.error):
+            await transcript.line(result.error)
         return result
 
     async def _write_pins(

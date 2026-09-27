@@ -19,6 +19,7 @@ from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.layout import DEFAULT_REQUIREMENTS
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
+from wocai.worker.schema import EnvSyncResult
 
 USER = Author(kind="user", id="local")
 KEY = "sk-test-0123456789abcdef"
@@ -291,6 +292,72 @@ async def test_log_lines_are_redacted(env, store, project, config_with_key, emit
 async def test_the_ready_env_helper_makes_a_project_ready(env, store, project):
     await ready_env(store, project)
     assert (await env.view(project)).state == "ready"
+
+
+async def test_the_slot_is_held_until_the_last_emit_and_the_outcome_is_never_syncing(env, store, project, spy_worker):
+    """Fix round 1: wait_idle does not return before the final emit, no
+    Sync can start in that time, and the outcome tells the state the sync
+    leaves. Checked for a user Sync and for an install that run starts join."""
+    events: list[str] = []
+    refused: list[str] = []
+
+    async def record(project_id, view):
+        events.append(f"view {view.state}")
+        if view.state != "syncing":
+            # The final emit: this sync still holds the slot.
+            assert env.live_mode(project_id) is not None
+            try:
+                env.start_sync(project_id, update=False, author=USER)
+            except PathError as exc:
+                refused.append(exc.code)
+
+    env._emit_view = record
+    task = env.start_sync(project, update=False, author=USER)
+
+    async def idle():
+        await env.wait_idle(project)
+        events.append("idle")
+
+    waiter = asyncio.create_task(idle())
+    outcome = await task
+    await waiter
+    assert events[-2:] == ["view ready", "idle"]
+    assert outcome.view.state == "ready" and outcome.view.live is None
+    assert refused == ["environment_busy"]
+    await env.forget(store.project_root(project))
+    events.clear()
+    await asyncio.gather(env.ensure_ready(project), env.ensure_ready(project))
+    assert events == ["view syncing", "view ready"] and refused == ["environment_busy"] * 2
+    assert env.live_mode(project) is None
+
+
+class FailingWorker(WorkerClient):
+    """A worker whose failed result carries its reason in `error` only, as
+    the worker's defect path does (`worker/app.py`)."""
+
+    def __init__(self, real: WorkerClient, error: str) -> None:
+        super().__init__(socket=real.socket)
+        self.error = error
+
+    async def sync(self, project_root, *, mode, on_line):
+        await on_line("Compiling requirements.in")
+        return EnvSyncResult(status="failed", pins=None, in_sha256=None, txt_sha256=None, error=self.error)
+
+
+async def test_a_failure_reason_sent_only_in_error_is_in_the_log(env, store, project, config_with_key, emitted):
+    env._worker = FailingWorker(env._worker, f"worker error: RuntimeError: boom {KEY}")
+    outcome = await env.sync(project, update=False, author=USER)
+    assert not outcome.ok
+    assert outcome.log_tail.endswith("Compiling requirements.in\nworker error: RuntimeError: boom [redacted]\n")
+    assert store.read_file(project, outcome.log_path).text == outcome.log_tail
+    assert emitted.lines[-1] == (project, "worker error: RuntimeError: boom [redacted]")
+
+
+async def test_an_error_that_is_already_the_last_line_is_not_repeated(env, store, project):
+    await write(store, project, "environment/requirements.in", "no-such-package-xyz\n")
+    outcome = await env.sync(project, update=False, author=USER)
+    last = outcome.log_tail.rstrip("\n").splitlines()[-1]
+    assert outcome.log_tail.count(last) == 1
 
 
 def test_pins_diff_reads_names_and_versions():
