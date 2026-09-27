@@ -206,6 +206,16 @@ class ConfigStore:
                 return entry
         raise PathError("not_found", f"No model labelled {label!r}")
 
+    def context_window(self, label: str) -> int | None:
+        """The context window of the entry `label`, or None when the entry
+        sets none or no longer exists (Phase 8D). The masking trigger then
+        uses its flat value: a lookup for masking never fails a stage or a
+        turn."""
+        for entry in self._read_models().models:
+            if entry.label == label:
+                return entry.context_window
+        return None
+
     def view(self, label: str) -> ModelView:
         return _view(self.entry(label))
 

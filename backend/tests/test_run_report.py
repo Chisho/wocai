@@ -29,13 +29,14 @@ def test_each_clearing_is_one_line_after_the_closing_figures():
     text = section(
         clearings=[
             MaskRecord(attempt=1, iteration=21, count=19, estimated_tokens=27_900),
-            MaskRecord(attempt=1, iteration=40, count=3, estimated_tokens=4_400),
+            MaskRecord(attempt=1, iteration=40, count=1, estimated_tokens=1_480),
         ]
     )
     after_closing = text.split("stage total: ", 1)[1].split("\n", 1)[1]
+    # Plural for 19, singular for 1.
     assert after_closing == (
         "\nContext masking: cleared 19 tool results, about 27900 tokens (iteration 21).\n"
-        "\nContext masking: cleared 3 tool results, about 4400 tokens (iteration 40).\n"
+        "\nContext masking: cleared 1 tool result, about 1480 tokens (iteration 40).\n"
     )
 
 

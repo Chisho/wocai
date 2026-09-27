@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from wocai.models.types import Usage
+from wocai.runtime.masking import describe
 from wocai.store.runstate import MaskRecord
 
 _SUFFIX = {
@@ -61,8 +62,8 @@ def stage_section(
         f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known, cache_reported)}; "
         f"stage total: {_figures(total_iterations, total_usage, usage_known, cache_reported)}{unknown}\n"
         + "".join(
-            f"\nContext masking: cleared {record.count} tool results, about "
-            f"{record.estimated_tokens} tokens (iteration {record.iteration}).\n"
+            f"\nContext masking: {describe(record.count, record.estimated_tokens)} "
+            f"(iteration {record.iteration}).\n"
             for record in clearings
         )
     )

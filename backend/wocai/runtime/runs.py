@@ -740,7 +740,7 @@ class RunManager:
             masking = MaskingSettings(**defaults.masking.model_dump())
             state.budget = budget
             state.script_limits = limits
-            state.masking_settings = masking
+            state.masking_settings = defaults.masking.model_copy()
             # Read before the reset below: what a resumed stage is told about
             # the attempt before it (BUG-033).
             previous = (
@@ -853,7 +853,7 @@ class RunManager:
         `redact` is the run's redactor, resolved once in `_drive`.
         `masking` is the masking rails `_drive` read for this attempt; the
         trigger comes from the context window of the stage's model entry."""
-        trigger = trigger_tokens(masking, self._config.entry(state.model["label"]).context_window)
+        trigger = trigger_tokens(masking, self._config.context_window(state.model["label"]))
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
         run_files, run_files_cut = self._list_run_folder(state.project, run_folder)

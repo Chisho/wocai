@@ -925,35 +925,6 @@
         "title": "Masking",
         "type": "object"
       },
-      "MaskingSettings": {
-        "description": "The masking rails. The same four fields as the config store's\n`Masking`; the caller builds this with `MaskingSettings(**m.model_dump())`.",
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "keep_recent": {
-            "title": "Keep Recent",
-            "type": "integer"
-          },
-          "min_clear_tokens": {
-            "title": "Min Clear Tokens",
-            "type": "integer"
-          },
-          "trigger_ratio": {
-            "title": "Trigger Ratio",
-            "type": "number"
-          }
-        },
-        "required": [
-          "enabled",
-          "trigger_ratio",
-          "keep_recent",
-          "min_clear_tokens"
-        ],
-        "title": "MaskingSettings",
-        "type": "object"
-      },
       "MemoryText": {
         "properties": {
           "text": {
@@ -1712,7 +1683,7 @@
           "masking_settings": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/MaskingSettings"
+                "$ref": "#/components/schemas/Masking"
               },
               {
                 "type": "null"

@@ -14,6 +14,7 @@ from wocai.runtime.masking import (
     MaskState,
     StubKind,
     build_request_view,
+    describe,
 )
 from wocai.runtime.tools import Toolset
 from wocai.store.runstate import Budget  # re-exported: `run_loop`'s signature uses it,
@@ -218,8 +219,7 @@ async def run_loop(
             if clearing is not None:
                 await emit(
                     "mask",
-                    f"cleared {clearing.count} tool results, "
-                    f"about {clearing.estimated_tokens} tokens",
+                    describe(clearing.count, clearing.estimated_tokens),
                     mask=clearing,
                 )
         response = await adapter.complete(view, specs)

@@ -167,6 +167,8 @@ async def test_a_50_iteration_stage_keeps_the_message_wise_prefix_between_cleari
         if index + 1 in cleared_at:
             assert changed and min(changed) >= head
             assert all(STUB_OPENING in (after[j].content or "") for j in changed)
+            # Only newly cleared results change: a stored stub never does.
+            assert all(STUB_OPENING not in (before[j].content or "") for j in changed)
         else:
             assert changed == [], f"the prefix changed between iterations {index} and {index + 1}"
 
@@ -331,8 +333,11 @@ def section_lines(report: str, marker: str) -> list[str]:
 
 
 def line(record: MaskRecord) -> str:
+    """The report line of a clearing. Every clearing in these runs clears
+    one result, so the noun is singular."""
+    assert record.count == 1
     return (
-        f"Context masking: cleared {record.count} tool results, about "
+        f"Context masking: cleared 1 tool result, about "
         f"{record.estimated_tokens} tokens (iteration {record.iteration})."
     )
 
@@ -349,7 +354,7 @@ async def test_each_clearing_is_in_run_json_and_in_the_stage_section(world):
     records = final.stages[0].masking
     assert [(r.attempt, r.iteration, r.count) for r in records] == [(1, 3, 1), (1, 4, 1)]
     assert all(r.estimated_tokens > 0 for r in records)
-    assert final.masking_settings == MaskingSettings(**MASK_SETTINGS.model_dump())
+    assert final.masking_settings == MASK_SETTINGS
 
     folder = f"agents/extractor/runs/{state.run_id}"
     report = store.read_file("demo", f"{folder}/run-report.md").text
@@ -357,7 +362,7 @@ async def test_each_clearing_is_in_run_json_and_in_the_stage_section(world):
     log = store.read_file("demo", f"{folder}/run.log").text
     mask_lines = [l for l in log.splitlines() if "[mask]" in l]
     assert len(mask_lines) == 2
-    assert f"10-extract #3 cleared 1 tool results, about {records[0].estimated_tokens} tokens" in mask_lines[0]
+    assert f"10-extract #3 cleared 1 tool result, about {records[0].estimated_tokens} tokens" in mask_lines[0]
     # The request of iteration 3 had the first result cleared.
     assert STUB_OPENING in (model.calls[2][3].content or "")
 
@@ -466,12 +471,76 @@ async def test_an_assistant_turn_masks_inside_the_turn_and_logs_the_line(world):
     assert done.status == "finished"
     # A clearing is not a step of the turn: the chat shows no line for it.
     assert AssistantService._step_for(
-        LoopEvent(kind="mask", iteration=3, detail="cleared 1 tool results, about 9 tokens")
+        LoopEvent(kind="mask", iteration=3, detail="cleared 1 tool result, about 9 tokens")
     ) is None
     assert STUB_OPENING in (model.calls[2][3].content or "")
     assert "Call read_file again with the same arguments" in model.calls[2][3].content
     log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
     mask_lines = [l for l in log.splitlines() if "[mask]" in l]
     assert len(mask_lines) == 2
-    assert "#3 cleared 1 tool results, about " in mask_lines[0]
-    assert "#4 cleared 1 tool results, about " in mask_lines[1]
+    assert "#3 cleared 1 tool result, about " in mask_lines[0]
+    assert "#4 cleared 1 tool result, about " in mask_lines[1]
+
+
+async def test_a_tool_result_seeded_in_the_head_is_never_stubbed():
+    """R7: the seeded messages are the head, even when one of them is a
+    large tool result. Clearings happen after it, never to it."""
+    seeded_call = ToolCall(id="seed", name="read_file", arguments='{"path": "big.txt"}')
+    messages = [
+        *seeded(),
+        Message(role="assistant", tool_calls=[seeded_call]),
+        Message(role="tool", tool_call_id="seed", content="s" * 40_000),
+    ]
+    replies = [metered(tool("read_file", path=f"f{n}.txt")) for n in range(25)]
+    model = ScriptedModel([*replies, metered(finish([], "Done."))])
+    outcome, events, _ = await _run(model, messages=messages, masking=settings())
+
+    assert outcome.status == "finished"
+    assert any(e.kind == "mask" for e in events)
+    assert any(STUB_OPENING in (m.content or "") for m in model.calls[-1])
+    for request in model.calls:
+        assert request[3].content == "s" * 40_000
+
+
+async def test_a_model_entry_deleted_between_stages_does_not_fail_the_next_stage(world):
+    """A missing entry at a stage start gives no context window, so the
+    flat trigger applies; the masking lookup adds no failure. With the
+    1024-token window, stage 20's three reads would clear at iterations 3
+    and 4; under the flat 100,000-token trigger nothing is cleared."""
+    store, config = world
+    await store.apply(CreateStage(project="demo", agent="extractor", name="report"), USER)
+
+    def delete_then_finish(messages):
+        config.delete_model("fake")
+        return finish([], "Stage 10 done.")
+
+    model = ScriptedModel([delete_then_finish, *reads(), finish([], "Read the three parts.")])
+    run = runner(store, config, model)
+    state = await run.start("demo", "extractor", USER)
+    await settle(run)
+
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert final.status == "finished", final.reason
+    assert [s.ended_by for s in final.stages] == ["finish_stage", "finish_stage"]
+    assert final.stages[1].masking == []
+    assert not any(STUB_OPENING in (m.content or "") for r in model.calls for m in r)
+
+
+async def test_an_assistant_turn_with_no_model_entry_uses_the_flat_trigger(world):
+    store, config = world
+    config.delete_model("fake")
+    model = ScriptedModel([*reads(), say("I read the three parts.")])
+    runs, environments = run_managers(
+        store=store, config=config, models=OneModel(model), executor=worker_client()
+    )
+    service = AssistantService(
+        store=store, config=config, runs=runs, environments=environments,
+        models=OneModel(model),
+    )
+    await service.start("demo", "read the three parts", USER)
+    await asyncio.gather(*list(service._tasks.values()), return_exceptions=True)
+
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished", done.reason
+    log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
+    assert "[mask]" not in log

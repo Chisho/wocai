@@ -68,6 +68,14 @@ def trigger_tokens(settings: MaskingSettings, context_window: int | None) -> int
     return round(settings.trigger_ratio * context_window)
 
 
+def describe(count: int, estimated_tokens: int) -> str:
+    """The words for one clearing, as run.log, assistant.log and the run
+    report give them: "cleared 1 tool result, about T tokens", or "results"
+    for any other count."""
+    noun = "tool result" if count == 1 else "tool results"
+    return f"cleared {count} {noun}, about {estimated_tokens} tokens"
+
+
 def _chars(messages: list[Message]) -> int:
     """The characters of messages, for the chars ÷ 4 estimate.
 

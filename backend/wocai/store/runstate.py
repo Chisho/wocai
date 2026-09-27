@@ -6,8 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
-from wocai.runtime.masking import MaskingSettings
 from wocai.store import confined
+from wocai.store.config import Masking
 from wocai.store.paths import PathError
 from wocai.worker.schema import ScriptLimits
 
@@ -140,8 +140,9 @@ class RunState(BaseModel):
     reason: str | None = None
     budget: Budget | None = None
     script_limits: ScriptLimits | None = None
-    masking_settings: MaskingSettings | None = None
-    """The rails the latest stage ran under, resolved from agent.json and the
+    masking_settings: Masking | None = None
+    """The rails the latest stage ran under (`budget`, `script_limits` and
+    `masking_settings`), resolved from agent.json and the
     app defaults at that stage's start and written here at that moment, so
     the spend counter's denominator is what the loop enforces. A record,
     like `model`: a later edit of the settings does not rewrite it."""

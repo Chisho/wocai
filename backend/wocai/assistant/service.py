@@ -331,7 +331,7 @@ class AssistantService:
         # Read once for the turn: one MaskState lives for the turn, and its
         # settings must not change under it (Phase 8D).
         masking = MaskingSettings(**defaults.masking.model_dump())
-        trigger = trigger_tokens(masking, self._config.entry(label).context_window)
+        trigger = trigger_tokens(masking, self._config.context_window(label))
 
         async def observe(event: LoopEvent) -> None:
             await self._log(view.project, event, author)
