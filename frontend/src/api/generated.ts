@@ -120,7 +120,13 @@ export interface paths {
         /** List Projects */
         get: operations["list_projects_api_projects_get"];
         put?: never;
-        /** Create Project */
+        /**
+         * Create Project
+         * @description The new project's first Sync starts in the background, by the
+         *     creator (R2). The answer does not wait for it: its progress comes as
+         *     `environment.*` events, and a failure is a failed log, never an error
+         *     here.
+         */
         post: operations["create_project_api_projects_post"];
         delete?: never;
         options?: never;
@@ -139,11 +145,18 @@ export interface paths {
         get: operations["get_project_api_projects__project_id__get"];
         put?: never;
         post?: never;
-        /** Delete Project */
+        /**
+         * Delete Project
+         * @description The project's venv is removed too (R9), best effort.
+         */
         delete: operations["delete_project_api_projects__project_id__delete"];
         options?: never;
         head?: never;
-        /** Rename Project */
+        /**
+         * Rename Project
+         * @description The venv of the old name is removed (R9): the venv is not state, and
+         *     the renamed project builds its own at its next Sync or run start.
+         */
         patch: operations["rename_project_api_projects__project_id__patch"];
         trace?: never;
     };
@@ -246,6 +259,27 @@ export interface paths {
         put?: never;
         /** Resume Run */
         post: operations["resume_run_api_projects__project_id__agents__agent__runs__run_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/agents/{agent}/script-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Script Run
+         * @description Answers when the run folder and run.json exist; the script runs on,
+         *     and its end comes as a `run.changed` event.
+         */
+        post: operations["start_script_run_api_projects__project_id__agents__agent__script_runs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -415,6 +449,62 @@ export interface paths {
         post?: never;
         /** Disconnect */
         delete: operations["disconnect_api_projects__project_id__edges__edge_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Environment */
+        get: operations["get_environment_api_projects__project_id__environment_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/environment/logs/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Environment Log */
+        delete: operations["delete_environment_log_api_projects__project_id__environment_logs__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/environment/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Environment
+         * @description Start a Sync or an Update and answer at once: the view says
+         *     `syncing`. The log lines and the end state come as
+         *     `environment.line` and `environment.changed` events.
+         */
+        post: operations["sync_environment_api_projects__project_id__environment_sync_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -937,6 +1027,49 @@ export interface components {
             /** Undo Of */
             undo_of: string[];
         };
+        /** EnvLogInfo */
+        EnvLogInfo: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "sync" | "update" | "install";
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+            /** Path */
+            path: string;
+        };
+        /**
+         * EnvironmentLinePayload
+         * @description The `environment.line` event's payload: one line of a live sync's
+         *     log, redacted, as it comes.
+         */
+        EnvironmentLinePayload: {
+            /** Line */
+            line: string;
+        };
+        /** EnvironmentView */
+        EnvironmentView: {
+            /** In Path */
+            in_path: string;
+            /** Last Failed Log */
+            last_failed_log: string | null;
+            /** Live */
+            live: ("sync" | "update" | "install") | null;
+            /** Logs */
+            logs: components["schemas"]["EnvLogInfo"][];
+            /** Project */
+            project: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "missing" | "stale" | "not_built" | "failed" | "syncing" | "ready";
+            /** Txt Path */
+            txt_path: string;
+        };
         /**
          * FileChangedPayload
          * @description The `file.changed` event's payload (`main.py`'s `on_change`): one path
@@ -1366,6 +1499,16 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** ScriptRunBody */
+        ScriptRunBody: {
+            /**
+             * Args
+             * @default []
+             */
+            args: string[];
+            /** Path */
+            path: string;
+        };
         /** StageOrder */
         StageOrder: {
             /** Order */
@@ -1435,6 +1578,14 @@ export interface components {
             text: string;
             /** Tool */
             tool?: string | null;
+        };
+        /** SyncBody */
+        SyncBody: {
+            /**
+             * Update
+             * @default false
+             */
+            update: boolean;
         };
         /** TestConnectionResult */
         TestConnectionResult: {
@@ -2309,6 +2460,42 @@ export interface operations {
             };
         };
     };
+    start_script_run_api_projects__project_id__agents__agent__script_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScriptRunBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_agent_settings_api_projects__project_id__agents__agent__settings_get: {
         parameters: {
             query?: never;
@@ -2707,6 +2894,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_environment_api_projects__project_id__environment_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_environment_log_api_projects__project_id__environment_logs__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_environment_api_projects__project_id__environment_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentView"];
                 };
             };
             /** @description Validation Error */

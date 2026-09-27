@@ -6,8 +6,9 @@ entries: the shapes `wocai.hub` and `wocai.main` broadcast over the WebSocket
 that no HTTP route returns directly, so the frontend's generated types can
 name them too. A payload a route already returns — `canvas.changed` is a
 `ProjectView` (`GET /projects/{id}`), `run.changed` a `RunView` (the run
-routes), `assistant.changed` a `TurnView` (the turn routes) — is already in
-the schema through that route and is not duplicated here.
+routes), `assistant.changed` a `TurnView` (the turn routes),
+`environment.changed` an `EnvironmentView` (the environment routes) — is
+already in the schema through that route and is not duplicated here.
 """
 
 from __future__ import annotations
@@ -39,6 +40,13 @@ class HistoryChangedPayload(BaseModel):
     cursor: HistoryCursorView
 
 
+class EnvironmentLinePayload(BaseModel):
+    """The `environment.line` event's payload: one line of a live sync's
+    log, redacted, as it comes."""
+
+    line: str
+
+
 class ProjectDeletedPayload(BaseModel):
     """The `project.deleted` event's payload: empty — the project is gone,
     there is nothing left to describe."""
@@ -60,7 +68,13 @@ class WsEvent(BaseModel):
 # below. A name a route already registered (`ProjectView`, `RunView`,
 # `TurnView`, and anything one of these nests, like `EntryView`) is left as
 # that route defined it — `setdefault` only fills in what is missing.
-_EXTRA_MODELS = (FileChangedPayload, HistoryChangedPayload, ProjectDeletedPayload, WsEvent)
+_EXTRA_MODELS = (
+    EnvironmentLinePayload,
+    FileChangedPayload,
+    HistoryChangedPayload,
+    ProjectDeletedPayload,
+    WsEvent,
+)
 
 
 def build_schema() -> dict:

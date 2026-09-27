@@ -35,6 +35,8 @@ def test_close_wakes_every_subscriber_and_refuses_new_ones():
 def test_a_socket_ends_with_going_away_when_the_hub_closes(app):
     with TestClient(app) as client:
         client.post("/api/projects", json={"name": "demo"})
+        # The create sync sends its own events: wait for its end first.
+        client.portal.call(app.state.environments.wait_idle, "demo")
         with client.websocket_connect("/ws?project=demo") as socket:
             client.portal.call(app.state.hub.close)
             message = socket.receive()

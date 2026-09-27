@@ -157,7 +157,12 @@ class EnvironmentManager:
         """Raises `worker_unavailable` when the state needs the worker's
         answer and the worker gives none."""
         files = self._store.read_environment(project)
-        synced = await self._state_of(project) if self._pins_current(files) else None
+        # A live sync makes the state `syncing` whatever the venv is, so
+        # the worker is not asked: the answer to a Sync press never
+        # depends on it. No await from this check to `_derive`.
+        if project in self._live or not self._pins_current(files):
+            return self._derive(project, files, None)
+        synced = await self._state_of(project)
         return self._derive(project, files, synced)
 
     def _pins_current(self, files: EnvironmentFiles) -> bool:

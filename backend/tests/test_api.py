@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -155,7 +156,7 @@ async def test_dir_lists_a_folder_and_stays_inside_the_project(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 36
+MUTATING_ROUTE_COUNT = 39
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -173,11 +174,21 @@ def test_every_mutating_route_carries_the_author_dependency():
     """
     from fastapi.routing import APIRoute
 
-    from wocai.api import assistant, config, files, graph, history, objects, projects, runs
+    from wocai.api import (
+        assistant,
+        config,
+        environment,
+        files,
+        graph,
+        history,
+        objects,
+        projects,
+        runs,
+    )
 
     mutating = [
         route
-        for module in (projects, objects, files, graph, config, runs, assistant, history)
+        for module in (projects, objects, files, graph, config, runs, assistant, history, environment)
         for route in module.router.routes
         if isinstance(route, APIRoute)
         and route.methods & {"POST", "PUT", "PATCH", "DELETE"}
@@ -201,6 +212,8 @@ async def test_a_mutation_broadcasts_a_canvas_changed_event(client):
     http, app = client
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
+        # The create sync sends its own events: wait for its end first.
+        await app.state.environments.wait_idle("demo")
         queue = app.state.hub.subscribe("demo")
         await http.post(
             "/api/projects/demo/agents",
@@ -225,7 +238,7 @@ async def test_every_route_is_reachable_through_http(client):
     never called, and it raised on every connection while the suite stayed green.
     A route that is only ever tested as a command is a route nobody has run.
     """
-    http, _ = client
+    http, app = client
     async with http:
         assert (await http.post("/api/projects", json={"name": "walk"})).status_code == 200
 
@@ -325,6 +338,32 @@ async def test_every_route_is_reachable_through_http(client):
             await http.delete("/api/projects/walk/file", params={"path": "files/dropped.txt"})
         ).status_code == 200
 
+        # The environment (Phase 8C): the create sync must end first, as a
+        # script run and a rename are refused while it runs.
+        await app.state.environments.wait_idle("walk")
+        environment = await http.get("/api/projects/walk/environment")
+        assert environment.status_code == 200 and environment.json()["state"] == "ready"
+        log_name = environment.json()["logs"][0]["name"]
+        synced = await http.post("/api/projects/walk/environment/sync", json={"update": False})
+        assert synced.status_code == 200 and synced.json()["state"] == "syncing"
+        await app.state.environments.wait_idle("walk")
+        assert (
+            await http.delete(f"/api/projects/walk/environment/logs/{log_name}")
+        ).status_code == 200
+        assert (
+            await http.put(
+                "/api/projects/walk/file",
+                params={"path": "agents/extractor/workspace/w.py"},
+                json={"text": "print('walk')\n"},
+            )
+        ).status_code == 200
+        script_run = await http.post(
+            "/api/projects/walk/agents/extractor/script-runs",
+            json={"path": "agents/extractor/workspace/w.py"},
+        )
+        assert script_run.status_code == 200, script_run.text
+        await asyncio.gather(*list(app.state.runs._tasks.values()))
+
         assert (
             await http.patch("/api/projects/walk/agents/extractor", json={"name": "puller"})
         ).status_code == 200
@@ -350,8 +389,11 @@ def test_the_websocket_endpoint_delivers_canvas_events(tmp_path, monkeypatch):
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     (tmp_path / "projects").mkdir()
 
-    with TestClient(create_app()) as client:
+    app = create_app()
+    with TestClient(app) as client:
         client.post("/api/projects", json={"name": "demo"})
+        # The create sync sends its own events: wait for its end first.
+        client.portal.call(app.state.environments.wait_idle, "demo")
         with client.websocket_connect("/ws?project=demo") as socket:
             client.post(
                 "/api/projects/demo/agents",

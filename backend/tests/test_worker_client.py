@@ -319,3 +319,71 @@ async def test_a_non_object_sync_frame_is_malformed(tmp_path):
     sock = await fake_worker(tmp_path, chunked_body=b"[1]\n")
     with pytest.raises(WorkerUnavailable, match="malformed"):
         await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)
+
+
+async def test_a_client_that_goes_away_during_a_sync_kills_uv_and_frees_the_key(tmp_path, monkeypatch):
+    """A cancelled sync (the app stops, a task is cancelled) closes the
+    connection: the worker kills uv's process group and frees the venv's
+    key, so the next sync or delete of the project is not refused. A second
+    worker finds a fake `uv` first on its PATH: it writes its pid and then
+    waits, so the cancel always comes while uv runs. No network."""
+    import os
+    import signal
+
+    from tests.worker_harness import start_worker
+
+    pids = tmp_path / "uv-pids"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_uv = bin_dir / "uv"
+    fake_uv.write_text(
+        f"#!/bin/sh\necho $$ >> {pids}\necho 'fake uv runs' >&2\nexec sleep 300\n", encoding="utf-8"
+    )
+    fake_uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    root = tmp_path / "root"
+    project = root / "p"
+    (project / "environment").mkdir(parents=True)
+    (project / "environment" / "requirements.in").write_text("tinyprint\n", encoding="utf-8")
+    sock = tmp_path / "w.sock"
+    proc = start_worker(sock, root, envs_root=tmp_path / "envs", wheels=Path(os.environ["WOCAI_WHEELS"]))
+    try:
+        client = WorkerClient(socket=sock)
+        lines: list[str] = []
+
+        async def on_line(line: str) -> None:
+            lines.append(line)
+
+        task = asyncio.create_task(client.sync(project, mode="sync", on_line=on_line))
+        async with asyncio.timeout(15):
+            while "fake uv runs" not in lines:
+                await asyncio.sleep(0.02)
+        uv_pid = int(pids.read_text(encoding="utf-8").split()[0])
+        # The sync is live: the worker refuses a delete of the same venv.
+        with pytest.raises(WorkerBusy):
+            await client.forget(project)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        async def gone() -> None:
+            while True:
+                try:
+                    os.kill(uv_pid, 0)
+                except ProcessLookupError:
+                    return
+                await asyncio.sleep(0.02)
+
+        async with asyncio.timeout(10):
+            await gone()
+        # The key is free: the delete is not refused any more.
+        async with asyncio.timeout(10):
+            while True:
+                try:
+                    await client.forget(project)
+                    break
+                except WorkerBusy:
+                    await asyncio.sleep(0.02)
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)

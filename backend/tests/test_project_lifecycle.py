@@ -115,3 +115,76 @@ async def test_apply_reports_the_author_to_the_change_listener(store):
     await store.apply(CreateProject(name="watched"), USER)
     assert seen[0][0] == "watched"
     assert seen[0][1]["author"] == {"kind": "user", "id": "local"}
+
+
+# -- the environment of a project (Phase 8C, R2 and R9), through the API ------
+
+
+@pytest.fixture
+async def app(tmp_path: Path, monkeypatch):
+    from wocai.main import create_app
+
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "config").mkdir()
+    app = create_app()
+    yield app
+    for name in list(app.state.environments._live):
+        await app.state.environments.wait_idle(name)
+
+
+@pytest.fixture
+async def client(app):
+    import httpx
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+def _venv(script_worker: Path, project_root: Path) -> Path:
+    """The venv folder of a project of the session worker."""
+    from wocai.worker.runner import venv_dir
+
+    return venv_dir(script_worker.parent / "envs", project_root.relative_to(script_worker.parent).as_posix())
+
+
+async def test_deleting_a_project_removes_its_venv(client, app, script_worker):
+    await client.post("/api/projects", json={"name": "gone"})
+    await app.state.environments.wait_idle("gone")
+    root = app.state.store.project_root("gone")
+    assert (_venv(script_worker, root) / ".wocai-synced").is_file()
+    assert (await client.delete("/api/projects/gone")).status_code == 204
+    assert not _venv(script_worker, root).exists()
+
+
+async def test_renaming_a_project_forgets_the_old_venv(client, app, script_worker):
+    await client.post("/api/projects", json={"name": "before"})
+    await app.state.environments.wait_idle("before")
+    old = app.state.store.project_root("before")
+    assert _venv(script_worker, old).is_dir()
+    renamed = await client.patch("/api/projects/before", json={"name": "after"})
+    assert renamed.status_code == 200 and renamed.json()["id"] == "after"
+    assert not _venv(script_worker, old).exists()
+    # The venv is not state: the renamed project needs a new install.
+    view = (await client.get("/api/projects/after/environment")).json()
+    assert view["state"] == "not_built"
+
+
+async def test_a_project_is_not_deleted_during_a_sync(client, app):
+    await client.post("/api/projects", json={"name": "busy"})
+    await app.state.environments.wait_idle("busy")
+    app.state.environments.start_sync("busy", update=False, author=USER)
+    response = await client.delete("/api/projects/busy")
+    assert response.status_code == 409 and response.json()["error"]["code"] == "environment_busy"
+    await app.state.environments.wait_idle("busy")
+    assert app.state.store.project_root("busy").is_dir()
+
+
+async def test_a_project_is_not_renamed_during_a_sync(client, app):
+    await client.post("/api/projects", json={"name": "busy"})
+    # The create sync is still live.
+    response = await client.patch("/api/projects/busy", json={"name": "other"})
+    assert response.status_code == 409 and response.json()["error"]["code"] == "environment_busy"
+    await app.state.environments.wait_idle("busy")
+    assert (await client.patch("/api/projects/busy", json={"name": "other"})).status_code == 200

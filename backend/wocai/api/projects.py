@@ -3,10 +3,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from wocai.api.deps import current_author, get_runs, get_store
-from wocai.store.commands import Author, CreateProject, DeleteProject, RenameProject
+from wocai.api.deps import current_author, get_environments, get_runs, get_store
 from wocai.api.objects import assert_no_live_run
+from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
+from wocai.store.commands import Author, CreateProject, DeleteProject, RenameProject
+from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore, ProjectSummary, ProjectView
 
 router = APIRouter()
@@ -24,6 +26,16 @@ class ProjectIdView(BaseModel):
     id: str
 
 
+def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> None:
+    """A rename or a delete under a live sync would leave the sync writing
+    its pins and its log into a folder that moved or is gone."""
+    if environments.live_mode(project_id) is not None:
+        raise PathError(
+            "environment_busy",
+            "A sync is running in this project. Rename or delete it when the sync has ended.",
+        )
+
+
 @router.get("/projects")
 async def list_projects(store: ProjectStore = Depends(get_store)) -> ProjectListView:
     return ProjectListView(projects=store.list_projects())
@@ -33,9 +45,15 @@ async def list_projects(store: ProjectStore = Depends(get_store)) -> ProjectList
 async def create_project(
     body: ProjectName,
     store: ProjectStore = Depends(get_store),
+    environments: EnvironmentManager = Depends(get_environments),
     author: Author = Depends(current_author),
 ) -> ProjectIdView:
+    """The new project's first Sync starts in the background, by the
+    creator (R2). The answer does not wait for it: its progress comes as
+    `environment.*` events, and a failure is a failed log, never an error
+    here."""
     result = await store.apply(CreateProject(name=body.name), author)
+    environments.start_sync(result.project_id, update=False, author=author)
     return ProjectIdView(id=result.project_id)
 
 
@@ -53,9 +71,16 @@ async def rename_project(
     store: ProjectStore = Depends(get_store),
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
+    environments: EnvironmentManager = Depends(get_environments),
 ) -> ProjectIdView:
+    """The venv of the old name is removed (R9): the venv is not state, and
+    the renamed project builds its own at its next Sync or run start."""
     assert_no_live_run(runs, project_id)
+    _refuse_during_sync(environments, project_id)
+    old_root = store.project_root(project_id)
     result = await store.apply(RenameProject(project=project_id, name=body.name), author)
+    if result.project_id != project_id:
+        await environments.forget(old_root)
     return ProjectIdView(id=result.project_id)
 
 
@@ -65,7 +90,12 @@ async def delete_project(
     store: ProjectStore = Depends(get_store),
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
+    environments: EnvironmentManager = Depends(get_environments),
 ) -> Response:
+    """The project's venv is removed too (R9), best effort."""
     assert_no_live_run(runs, project_id)
+    _refuse_during_sync(environments, project_id)
+    root = store.project_root(project_id)
     await store.apply(DeleteProject(project=project_id), author)
+    await environments.forget(root)
     return Response(status_code=204)

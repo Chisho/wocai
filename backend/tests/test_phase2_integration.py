@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.env_helpers import ready_env
+from tests.env_helpers import created_env
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
@@ -96,7 +96,7 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
 
     # 1. Build the project the way a user would: through the API.
     await http.post("/api/projects", json={"name": "smoke"})
-    await ready_env(app.state.store, "smoke")
+    await created_env(app, "smoke")
     agent = await http.post(
         "/api/projects/smoke/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
     )
@@ -196,7 +196,7 @@ async def test_the_same_run_resumed_after_a_failure_completes(app_client):
     http, app, tmp_path = app_client
 
     await http.post("/api/projects", json={"name": "smoke"})
-    await ready_env(app.state.store, "smoke")
+    await created_env(app, "smoke")
     await http.post(
         "/api/projects/smoke/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
     )

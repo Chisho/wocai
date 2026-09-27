@@ -533,6 +533,126 @@
         "title": "EntryView",
         "type": "object"
       },
+      "EnvLogInfo": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "sync",
+              "update",
+              "install"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "mode",
+          "ok"
+        ],
+        "title": "EnvLogInfo",
+        "type": "object"
+      },
+      "EnvironmentLinePayload": {
+        "description": "The `environment.line` event's payload: one line of a live sync's\nlog, redacted, as it comes.",
+        "properties": {
+          "line": {
+            "title": "Line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line"
+        ],
+        "title": "EnvironmentLinePayload",
+        "type": "object"
+      },
+      "EnvironmentView": {
+        "properties": {
+          "in_path": {
+            "title": "In Path",
+            "type": "string"
+          },
+          "last_failed_log": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failed Log"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sync",
+                  "update",
+                  "install"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live"
+          },
+          "logs": {
+            "items": {
+              "$ref": "#/components/schemas/EnvLogInfo"
+            },
+            "title": "Logs",
+            "type": "array"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "stale",
+              "not_built",
+              "failed",
+              "syncing",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "txt_path": {
+            "title": "Txt Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "state",
+          "live",
+          "in_path",
+          "txt_path",
+          "last_failed_log",
+          "logs"
+        ],
+        "title": "EnvironmentView",
+        "type": "object"
+      },
       "FileChangedPayload": {
         "description": "The `file.changed` event's payload (`main.py`'s `on_change`): one path\nfrom `CommandResult.changed_paths` or `refreshed`, broadcast once per path.",
         "properties": {
@@ -1696,6 +1816,27 @@
         "title": "ScriptRecord",
         "type": "object"
       },
+      "ScriptRunBody": {
+        "properties": {
+          "args": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ScriptRunBody",
+        "type": "object"
+      },
       "StageOrder": {
         "properties": {
           "order": {
@@ -1870,6 +2011,17 @@
           "text"
         ],
         "title": "Step",
+        "type": "object"
+      },
+      "SyncBody": {
+        "properties": {
+          "update": {
+            "default": false,
+            "title": "Update",
+            "type": "boolean"
+          }
+        },
+        "title": "SyncBody",
         "type": "object"
       },
       "TestConnectionResult": {
@@ -2536,6 +2688,7 @@
         "summary": "List Projects"
       },
       "post": {
+        "description": "The new project's first Sync starts in the background, by the\ncreator (R2). The answer does not wait for it: its progress comes as\n`environment.*` events, and a failure is a failed log, never an error\nhere.",
         "operationId": "create_project_api_projects_post",
         "requestBody": {
           "content": {
@@ -2574,6 +2727,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
+        "description": "The project's venv is removed too (R9), best effort.",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {
@@ -2641,6 +2795,7 @@
         "summary": "Get Project"
       },
       "patch": {
+        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start.",
         "operationId": "rename_project_api_projects__project_id__patch",
         "parameters": [
           {
@@ -3159,6 +3314,65 @@
           }
         },
         "summary": "Resume Run"
+      }
+    },
+    "/api/projects/{project_id}/agents/{agent}/script-runs": {
+      "post": {
+        "description": "Answers when the run folder and run.json exist; the script runs on,\nand its end comes as a `run.changed` event.",
+        "operationId": "start_script_run_api_projects__project_id__agents__agent__script_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScriptRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Script Run"
       }
     },
     "/api/projects/{project_id}/agents/{agent}/settings": {
@@ -3810,6 +4024,143 @@
           }
         },
         "summary": "Disconnect"
+      }
+    },
+    "/api/projects/{project_id}/environment": {
+      "get": {
+        "operationId": "get_environment_api_projects__project_id__environment_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Environment"
+      }
+    },
+    "/api/projects/{project_id}/environment/logs/{name}": {
+      "delete": {
+        "operationId": "delete_environment_log_api_projects__project_id__environment_logs__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Environment Log"
+      }
+    },
+    "/api/projects/{project_id}/environment/sync": {
+      "post": {
+        "description": "Start a Sync or an Update and answer at once: the view says\n`syncing`. The log lines and the end state come as\n`environment.line` and `environment.changed` events.",
+        "operationId": "sync_environment_api_projects__project_id__environment_sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Environment"
       }
     },
     "/api/projects/{project_id}/file": {

@@ -36,6 +36,12 @@ class RunListView(BaseModel):
     runs: list[RunView]
 
 
+class ScriptRunBody(BaseModel):
+    path: str
+    """Project-relative: a `.py` file under `agents/<agent>/`."""
+    args: list[str] = []
+
+
 @router.post("/projects/{project_id}/agents/{agent}/runs")
 async def start_run(
     project_id: str,
@@ -44,6 +50,19 @@ async def start_run(
     author: Author = Depends(current_author),
 ) -> RunView:
     return run_view(await runs.start(project_id, agent, author))
+
+
+@router.post("/projects/{project_id}/agents/{agent}/script-runs")
+async def start_script_run(
+    project_id: str,
+    agent: str,
+    body: ScriptRunBody,
+    runs: RunManager = Depends(get_runs),
+    author: Author = Depends(current_author),
+) -> RunView:
+    """Answers when the run folder and run.json exist; the script runs on,
+    and its end comes as a `run.changed` event."""
+    return run_view(await runs.start_script(project_id, agent, body.path, body.args, author))
 
 
 @router.get("/projects/{project_id}/runs")

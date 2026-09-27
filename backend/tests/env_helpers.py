@@ -48,3 +48,11 @@ def run_managers(
 def run_manager(**kwargs) -> RunManager:
     """`run_managers`, for a test that needs the run manager only."""
     return run_managers(**kwargs)[0]
+
+
+async def created_env(app, project: str) -> None:
+    """Wait for the sync that creating a project over the API starts (R2),
+    and check that it made the environment ready."""
+    await app.state.environments.wait_idle(project)
+    view = await app.state.environments.view(project)
+    assert view.state == "ready", view

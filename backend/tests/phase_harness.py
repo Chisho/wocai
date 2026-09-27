@@ -16,7 +16,7 @@ from typing import AsyncIterator
 
 import httpx
 
-from tests.env_helpers import ready_env
+from tests.env_helpers import created_env
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import AppSettings, ConfigStore, ModelEntry
@@ -77,7 +77,7 @@ async def make_world(
     try:
         async with http:
             await http.post("/api/projects", json={"name": project_name})
-            await ready_env(app.state.store, project_name)
+            await created_env(app, project_name)
             await http.post(
                 f"/api/projects/{project_name}/files",
                 data={"x": "0", "y": "200"},

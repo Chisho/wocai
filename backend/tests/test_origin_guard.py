@@ -102,6 +102,8 @@ def test_the_socket_refuses_a_foreign_origin_and_accepts_a_loopback_one(app):
     good_host = {"Host": "localhost"}
     with TestClient(app, base_url="http://localhost") as client:
         client.post("/api/projects", json={"name": "demo"})
+        # The create sync sends its own events: wait for its end first.
+        client.portal.call(app.state.environments.wait_idle, "demo")
         with pytest.raises(WebSocketDisconnect) as refused:
             with client.websocket_connect("/ws?project=demo", headers=good_host | EVIL_ORIGIN):
                 pass

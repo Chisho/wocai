@@ -6,6 +6,7 @@ from starlette.requests import HTTPConnection
 from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub
 from wocai.models.manager import ModelManager
+from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.settings import Settings
 from wocai.store.commands import Author
@@ -39,6 +40,10 @@ def get_models(request: Request) -> ModelManager:
 
 def get_runs(request: Request) -> RunManager:
     return request.app.state.runs
+
+
+def get_environments(request: Request) -> EnvironmentManager:
+    return request.app.state.environments
 
 
 def get_assistant(request: Request) -> AssistantService:

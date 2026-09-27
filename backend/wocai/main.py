@@ -18,7 +18,7 @@ from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub
 from wocai.models.manager import ModelManager
-from wocai.runtime.environment import EnvironmentManager
+from wocai.runtime.environment import SYSTEM_AUTHOR, EnvironmentManager, EnvironmentView
 from wocai.runtime.runs import RunManager
 from wocai.runtime.worker_client import WorkerClient
 from wocai.settings import load_settings
@@ -76,6 +76,10 @@ _STATUS_FOR_CODE = {
     "invalid_base_url": 400,
     # Phase 7 (BUG-027 review W3): no run starts while the backend stops.
     "backend_stopping": 503,
+    # Phase 8C.
+    "environment_busy": 409,
+    "environment_not_ready": 409,
+    "worker_unavailable": 503,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -155,10 +159,27 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             {"kind": "agent_run", "id": state.run_id},
         )
 
+    # The environment events carry no user: a sync's view and its log lines
+    # are the system's report, as a run's progress is. The pins a Sync
+    # writes are history entries with the author of the Sync.
+    env_author = SYSTEM_AUTHOR.model_dump()
+
+    async def on_environment_change(project_id: str, view: EnvironmentView) -> None:
+        # The whole view, replace-not-reconcile — the run.changed discipline.
+        await hub.broadcast(project_id, "environment.changed", view.model_dump(), env_author)
+
+    async def on_environment_line(project_id: str, line: str) -> None:
+        await hub.broadcast(project_id, "environment.line", {"line": line}, env_author)
+
     # Built before `runs`, which checks the environment at every start; the
     # lambda reads `runs` when a Sync asks, so the two refer to each other.
     environments = EnvironmentManager(
-        store=store, worker=executor, config=config, busy=lambda project: runs.busy(project)
+        store=store,
+        worker=executor,
+        config=config,
+        busy=lambda project: runs.busy(project),
+        emit_view=on_environment_change,
+        emit_line=on_environment_line,
     )
     runs = RunManager(
         store=store,
@@ -229,6 +250,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.config = config
     app.state.models = models
     app.state.runs = runs
+    app.state.environments = environments
     app.state.watcher = watcher
     app.state.assistant = assistant
     app.include_router(router, prefix="/api")

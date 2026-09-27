@@ -1,7 +1,18 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from wocai.api import assistant, config, files, graph, history, objects, projects, runs, runtime
+from wocai.api import (
+    assistant,
+    config,
+    environment,
+    files,
+    graph,
+    history,
+    objects,
+    projects,
+    runs,
+    runtime,
+)
 
 router = APIRouter()
 router.include_router(projects.router)
@@ -13,6 +24,7 @@ router.include_router(runs.router)
 router.include_router(assistant.router)
 router.include_router(history.router)
 router.include_router(runtime.router)
+router.include_router(environment.router)
 
 
 class HealthView(BaseModel):
