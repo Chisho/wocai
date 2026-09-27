@@ -37,10 +37,22 @@ _fake_servers: list[asyncio.base_events.Server] = []
 async def _close_fake_workers():
     """Every `fake_worker` server this test opened is closed at its end
     (fix round 1, Minor): `fake_worker` returns only the socket path, so
-    this is the one place that holds the servers to close."""
+    this is the one place that holds the servers to close. `wait_closed`
+    too (fix round 2, Minor), so the fixture does not return before the
+    server has actually released its socket — `fake_worker`'s own handler
+    always answers and returns, so this resolves quickly. Bounded all the
+    same: a test whose handler never returns (a deliberate stall) manages
+    its own server locally instead of through `fake_worker` for exactly
+    this reason, but the bound stays here too, so a future test that gets
+    this wrong fails fast instead of hanging the whole suite."""
     yield
     for server in _fake_servers:
         server.close()
+    for server in _fake_servers:
+        try:
+            await asyncio.wait_for(server.wait_closed(), 5)
+        except TimeoutError:
+            pass
     _fake_servers.clear()
 
 
@@ -253,4 +265,57 @@ async def test_a_sync_refusal_body_over_the_cap_is_unavailable(tmp_path):
     answer."""
     sock = await fake_worker(tmp_path, status=400, body=b'{"error":"' + b"x" * 100_000 + b'"}')
     with pytest.raises(WorkerUnavailable, match="too large"):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)
+
+
+async def test_an_on_line_timeout_error_reaches_the_caller_unchanged(tmp_path):
+    """Fix round 2, Important 1: the fix round 1 change moved parsing out of
+    `on_line`'s way, but `await on_line(...)` still sat inside the same
+    `except (TimeoutError, httpx.ReadTimeout)` that reports the deadline —
+    so a `TimeoutError` the callback itself raises was still reclassified
+    as "no answer before the deadline", exactly the bug round 1 was meant
+    to close, for one particular exception type."""
+    sock = await fake_worker(tmp_path, chunked_body=b'{"line":"x"}\n')
+
+    async def bad_on_line(_: str) -> None:
+        raise TimeoutError("mine")
+
+    with pytest.raises(TimeoutError, match="mine"):
+        await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=bad_on_line)
+
+
+async def test_a_sync_deadline_expiry_is_still_worker_unavailable(tmp_path, monkeypatch):
+    """The other half of fix round 2, Important 1: distinguishing on_line's
+    own TimeoutError from the deadline's own must not break the deadline
+    case itself. SYNC_TIMEOUT_S is shrunk so the deadline can actually be
+    reached inside a test.
+
+    Its server manages its own lifecycle with a plain `try/finally`, the
+    same as `test_a_stalled_worker_ends_by_the_apps_deadline` above —
+    not through `fake_worker`/`_fake_servers` — because its handler never
+    returns (it holds the connection open past the deadline on purpose),
+    so `_close_fake_workers`' `wait_closed()` would wait on it forever."""
+    monkeypatch.setattr("wocai.runtime.worker_client.SYNC_TIMEOUT_S", 0.2)
+    sock = tmp_path / "stall.sock"
+
+    async def handle(reader, writer):
+        await reader.read(65536)
+        await asyncio.sleep(3600)
+
+    server = await asyncio.start_unix_server(handle, path=str(sock))
+    try:
+        with pytest.raises(WorkerUnavailable, match="deadline"):
+            await asyncio.wait_for(
+                WorkerClient(socket=sock, grace_s=0.1).sync(tmp_path, mode="sync", on_line=noop), 10
+            )
+    finally:
+        server.close()
+
+
+async def test_a_non_object_sync_frame_is_malformed(tmp_path):
+    """Fix round 2, Minor: a top-level JSON value that is not an object
+    (a number, a list, ...) must be "malformed answer", not a bare
+    TypeError from an unguarded dict-shaped check."""
+    sock = await fake_worker(tmp_path, chunked_body=b"[1]\n")
+    with pytest.raises(WorkerUnavailable, match="malformed"):
         await WorkerClient(socket=sock).sync(tmp_path, mode="sync", on_line=noop)

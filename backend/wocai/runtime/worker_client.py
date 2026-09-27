@@ -83,9 +83,13 @@ def _parse_sync_frame(line: str, *, have_result: bool) -> tuple[str, str | EnvSy
     `have_result` is already true, is treated the same as any other
     malformed line.
 
-    Every failure here — bad JSON, neither key present, a `"result"` that
-    does not validate — raises `WorkerUnavailable("malformed answer")`
-    directly, never a bare `ValueError` or `ValidationError` (fix round 1,
+    Every failure here — bad JSON, a top-level value that is not a JSON
+    object (fix round 2, Minor: a bare number crashes an unguarded `in`
+    check with a `TypeError`; a list can too, whenever it happens to hold
+    the literal string "line" or "result"), neither key present, a
+    `"result"` that does not validate — raises
+    `WorkerUnavailable("malformed answer")` directly, never a bare
+    `ValueError`, `TypeError` or `ValidationError` (fix round 1,
     Important 1): the caller's own `on_line` is awaited outside this
     function, so nothing it raises ever reaches here to be mistaken for a
     parse failure of the worker's answer."""
@@ -93,6 +97,8 @@ def _parse_sync_frame(line: str, *, have_result: bool) -> tuple[str, str | EnvSy
         frame = json.loads(line)
     except ValueError as exc:
         raise WorkerUnavailable("malformed answer") from exc
+    if not isinstance(frame, dict):
+        raise WorkerUnavailable("malformed answer")
     if "line" in frame:
         return "line", str(frame["line"])
     if "result" in frame and not have_result:
@@ -156,25 +162,30 @@ class WorkerClient:
         `on_line` is the caller's own code, not part of the worker's
         answer: an exception it raises propagates unchanged, never folded
         into `WorkerUnavailable("malformed answer")` (fix round 1,
-        Important 1). Each line's own shape — valid JSON, a "line" or a
-        "result" key, a result that validates — is checked in its own
-        narrow step, and only THAT step's failure becomes
-        `WorkerUnavailable`; `on_line` is called outside every such step.
+        Important 1) and never into `WorkerUnavailable("no answer before
+        the deadline")` either, even when what it raises happens to be a
+        `TimeoutError` of its own (fix round 2, Important 1) — the two are
+        told apart by asking the `asyncio.timeout` context itself whether
+        IT is what expired (`cm.expired()`), not by the exception's type,
+        since both wear the same type. Each line's own shape — valid JSON,
+        a JSON object, a "line" or a "result" key, a result that validates
+        — is checked in its own narrow step, and only THAT step's failure
+        becomes `WorkerUnavailable`; `on_line` is called outside every such
+        step.
 
         One deadline over the whole exchange (`SYNC_TIMEOUT_S` plus the
         worker's own kill grace) still bounds all of this, `on_line`
         included: the worker applies its own deadline only while uv itself
         runs (`env.py`), never while it waits to send a line to a client
         that has stopped reading — so the client is the one that must give
-        up and close the connection, and a `TimeoutError` reaching this
-        call from the deadline itself is still reported as
-        `WorkerUnavailable`."""
+        up and close the connection, and a genuine deadline expiry (or an
+        `httpx.ReadTimeout`) still becomes `WorkerUnavailable`."""
         body = SyncRequest(project_root=str(project_root), mode=mode).model_dump_json()
         deadline = SYNC_TIMEOUT_S + self._grace_s
         total = 0
         result: EnvSyncResult | None = None
         try:
-            async with asyncio.timeout(deadline):
+            async with asyncio.timeout(deadline) as cm:
                 async with httpx.AsyncClient(transport=self._transport(), timeout=self._timeout(deadline)) as client:
                     async with client.stream(
                         "POST", "http://worker/env/sync", content=body,
@@ -195,7 +206,14 @@ class WorkerClient:
                                 await on_line(value)
                             else:
                                 result = value
-        except (TimeoutError, httpx.ReadTimeout) as exc:
+        except TimeoutError as exc:
+            # A TimeoutError that is NOT the deadline's own is on_line's —
+            # cm.expired() is the only reliable way to tell them apart,
+            # since both raise the identical builtin exception type.
+            if not cm.expired():
+                raise
+            raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
+        except httpx.ReadTimeout as exc:
             raise WorkerUnavailable(f"no answer before the deadline ({deadline:.0f} s)") from exc
         except httpx.HTTPError as exc:
             raise WorkerUnavailable(f"{type(exc).__name__}: {exc}") from exc
