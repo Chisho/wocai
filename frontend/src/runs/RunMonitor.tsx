@@ -5,53 +5,12 @@ import type { RunView } from '../api/runTypes'
 import { spendLabel, stageSummary, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
 import { RunLinks } from './RunLinks'
+import { ScriptDetail } from './ScriptDetail'
+import { commandLine } from './scriptRun'
 import { StageTimeline } from './StageTimelineView'
 
 const LIVE = new Set<RunView['status']>(['pending', 'running'])
 const RECENT_LIMIT = 4
-
-/** The command line of a script run, as one line: the path and its
- *  arguments, an argument with a space in quotes. */
-function commandLine(script: NonNullable<RunView['script']>): string {
-  return [script.path, ...script.args.map((arg) => (/\s/.test(arg) || arg === '' ? JSON.stringify(arg) : arg))].join(' ')
-}
-
-/** How a script run ended, in words: the exit code when it exited. */
-function scriptEnd(script: NonNullable<RunView['script']>): string {
-  const took = script.duration_s !== null ? ` after ${script.duration_s.toFixed(1)} s` : ''
-  switch (script.ended) {
-    case null:
-      return 'running'
-    case 'exit':
-      return `exit code ${script.exit_code ?? '?'}${took}`
-    case 'timeout':
-      return `stopped at the time limit${took}`
-    case 'killed':
-      // The script exited, but a process it started was still running.
-      return `exit code ${script.exit_code ?? '?'}, a process it started was killed${took}`
-    case 'cancelled':
-      return `cancelled${took}`
-    case 'infrastructure':
-      return 'the worker did not answer'
-  }
-}
-
-/** A script run's detail (Phase 8C), in place of the stage list: what ran,
- *  how it ended, and how many files it made. */
-function ScriptDetail({ script }: { script: NonNullable<RunView['script']> }) {
-  return (
-    <div className="run-script-detail" data-testid="run-script-detail">
-      <code>{commandLine(script)}</code>
-      <span>{scriptEnd(script)}</span>
-      {script.made.length > 0 && (
-        <span>
-          made {script.made.length}
-          {script.made_truncated ? '+' : ''} file{script.made.length === 1 ? '' : 's'}
-        </span>
-      )}
-    </div>
-  )
-}
 
 /**
  * The strip along the bottom of the canvas (SPEC §4): active runs, the stage

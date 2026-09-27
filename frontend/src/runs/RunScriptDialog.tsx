@@ -66,52 +66,63 @@ export function RunScriptDialog({
       })
   }
 
+  // The Settings overlay's pattern (BUG-032): App.tsx makes everything
+  // under the dialog `inert` while it is open, so focus cannot leave it;
+  // the backdrop shows that the rest cannot be used.
   return (
-    <div
-      className="run-script-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Run script"
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
-        event.preventDefault()
-        onClose()
-      }}
-    >
-      <form onSubmit={submit}>
-        <h2>Run script</h2>
-        <p className="run-script-path">
-          <code>{path}</code>
-        </p>
-        <p className="settings-hint">
-          The script runs in the project environment, in a new run folder of agent {agent}.
-        </p>
-        <label className="settings-field">
-          <span>Arguments</span>
-          <input
-            type="text"
-            value={text}
-            autoFocus
-            spellCheck={false}
-            placeholder='for example: input.csv --limit 10 "a b"'
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
-        {problem && (
-          <p className="settings-problem" role="alert">
-            {problem}
+    <>
+      <div className="run-script-backdrop" />
+      <div
+        className="run-script-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Run script"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          onClose()
+        }}
+      >
+        <form onSubmit={submit}>
+          <h2>Run script</h2>
+          <p className="run-script-path">
+            <code>{path}</code>
           </p>
-        )}
-        <div className="run-script-actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={busy}>
-            Run
-          </button>
-        </div>
-      </form>
-    </div>
+          <p className="settings-hint">
+            The script runs in the project environment, in a new run folder of agent {agent}.
+          </p>
+          <label className="settings-field">
+            <span>Arguments</span>
+            <input
+              type="text"
+              value={text}
+              autoFocus
+              spellCheck={false}
+              placeholder='for example: input.csv --limit 10 "a b"'
+              onChange={(event) => setText(event.target.value)}
+            />
+          </label>
+          {busy && (
+            <p className="settings-hint" role="status">
+              Starting… The environment can install first.
+            </p>
+          )}
+          {problem && (
+            <p className="settings-problem" role="alert">
+              {problem}
+            </p>
+          )}
+          <div className="run-script-actions">
+            <button type="button" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={busy}>
+              Run
+            </button>
+          </div>
+        </form>
+      </div>
+    </>
   )
 }
 

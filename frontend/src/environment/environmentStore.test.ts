@@ -56,6 +56,17 @@ describe('environmentStore', () => {
     expect(lines[lines.length - 1]).toBe(`line ${MAX_LINES + 4}`)
   })
 
+  it('forget drops the view and the lines of one project only', () => {
+    const store = useEnvironmentStore.getState()
+    store.applyView(view())
+    store.applyView(view({ project: 'other' }))
+    store.appendLine('demo', 'old')
+    store.forget('demo')
+    expect(useEnvironmentStore.getState().views.demo).toBeUndefined()
+    expect(useEnvironmentStore.getState().lines.demo).toBeUndefined()
+    expect(useEnvironmentStore.getState().views.other).toBeDefined()
+  })
+
   it('applies the answer to a Sync press', async () => {
     useEnvironmentStore.getState().applyView(view())
     vi.spyOn(api, 'syncEnvironment').mockResolvedValue(view({ state: 'syncing', live: 'sync' }))

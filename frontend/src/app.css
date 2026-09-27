@@ -53,6 +53,8 @@
   --shadow-s: 0 1px 3px rgba(0, 0, 0, 0.3);
   --shadow-m: 0 4px 12px rgba(0, 0, 0, 0.4);
   --shadow-l: 0 8px 24px rgba(0, 0, 0, 0.5);
+  /* Under a dialog: the rest of the app cannot be used. */
+  --scrim: rgba(0, 0, 0, 0.45);
 
   /* The type scale (Phase 7, workstream D). 12 px is the floor — badges,
      timestamps, the smallest meta line; 13 px is secondary text (hints,
@@ -3305,6 +3307,13 @@ input[type='checkbox'] {
   margin-top: var(--space-xs);
   padding: 0 var(--space-s);
   font-size: var(--text-xs);
+}
+
+.run-script-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: var(--z-overlay);
 }
 
 .run-script-dialog {

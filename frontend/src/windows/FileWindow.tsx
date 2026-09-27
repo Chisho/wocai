@@ -410,7 +410,9 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
           {scriptAgentOf && (
             <button
               type="button"
-              title={`Run this script as a script run of agent ${scriptAgentOf}`}
+              // A run starts the file on disk: unsaved text would not run.
+              disabled={win.dirty}
+              title={win.dirty ? 'Save the file first' : `Run this script as a script run of agent ${scriptAgentOf}`}
               onClick={() => openRunScript({ agent: scriptAgentOf, path })}
             >
               Run

@@ -4,6 +4,8 @@ import { ReactFlowProvider, type NodeProps } from 'reactflow'
 
 import type { NodeView } from '../../api/types'
 import { useShellStore } from '../../store/shellStore'
+import { useWindowStore } from '../../store/windowStore'
+import { openArea } from '../../windows/placement'
 import { ObjectNode, type ObjectNodeData } from './ObjectNode'
 
 const node = (overrides: Partial<NodeView>): NodeView => ({
@@ -30,7 +32,10 @@ function renderNode(view: NodeView) {
   )
 }
 
-beforeEach(() => useShellStore.setState({ runScript: null }))
+beforeEach(() => {
+  useShellStore.setState({ runScript: null })
+  useWindowStore.getState().reset()
+})
 afterEach(() => cleanup())
 
 describe('ObjectNode', () => {
@@ -38,6 +43,15 @@ describe('ObjectNode', () => {
     renderNode(node({}))
     fireEvent.click(screen.getByRole('button', { name: 'Run' }))
     expect(useShellStore.getState().runScript).toEqual({ agent: 'a', path: 'agents/a/workspace/tool.py' })
+  })
+
+  it('Run is disabled while an open window of the script holds unsaved text', () => {
+    useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
+    useWindowStore.getState().setDirty('agents/a/workspace/tool.py', true)
+    renderNode(node({}))
+    const run = screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement
+    expect(run.disabled).toBe(true)
+    expect(run.title).toBe('Save the file first')
   })
 
   it('an input, a script outside agents/ and a missing script have none', () => {

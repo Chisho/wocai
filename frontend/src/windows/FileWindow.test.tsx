@@ -428,6 +428,19 @@ describe('FileWindow', () => {
     expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
   })
 
+  it('Run is disabled while the window holds unsaved text', async () => {
+    vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))
+    useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
+    render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
+    await screen.findByDisplayValue('print(1)')
+    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(2)' } })
+    const run = screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement
+    expect(run.disabled).toBe(true)
+    expect(run.title).toBe('Save the file first')
+    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(1)' } })
+    expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('a binary, non-image file says so instead of showing an editor', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(
       fileContent({ path: 'files/data.bin', text: null, binary: true }),

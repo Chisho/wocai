@@ -25,6 +25,9 @@ interface EnvironmentState {
   deleteLog: (project: string, name: string) => Promise<void>
   applyView: (view: EnvironmentView) => void
   appendLine: (project: string, line: string) => void
+  /** Drops the view and the lines of `project` (a project is opened
+   *  again): the panel shows "Loading…" until the server answers. */
+  forget: (project: string) => void
 }
 
 export const useEnvironmentStore = create<EnvironmentState>((set, get) => {
@@ -60,6 +63,15 @@ export const useEnvironmentStore = create<EnvironmentState>((set, get) => {
           views: { ...state.views, [view.project]: view },
           lines: starts ? { ...state.lines, [view.project]: [] } : state.lines,
         }
+      }),
+
+    forget: (project) =>
+      set((state) => {
+        const views = { ...state.views }
+        const lines = { ...state.lines }
+        delete views[project]
+        delete lines[project]
+        return { views, lines }
       }),
 
     appendLine: (project, line) =>

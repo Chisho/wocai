@@ -6,6 +6,7 @@ import type { AgentSettingsView, RunView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
 import { outputsOf, templateFromOutputNodes } from '../canvas/outputs'
 import { RunLinks } from '../runs/RunLinks'
+import { ScriptDetail } from '../runs/ScriptDetail'
 import { StageTimeline } from '../runs/StageTimelineView'
 import { LoadFailed } from '../shell/LoadFailed'
 import { useLoad } from '../shell/useLoad'
@@ -72,7 +73,9 @@ export function AgentSettings({
   })
   const settings = state.status === 'ready' ? state.value : null
 
-  const mine = useMemo(() => runsForAgent(runs, agent.path), [runs, agent.path])
+  // Both kinds (Phase 8C): this list is where a run is deleted (SPEC §7),
+  // a script run too.
+  const mine = useMemo(() => runsForAgent(runs, agent.path, { kind: 'any' }), [runs, agent.path])
   // The current output template, read off the canvas view's own derived
   // Output rows (D2) rather than this pane's one-time settings fetch —
   // TASK-056b: kept in step by every `canvas.changed` frame (the Assistant,
@@ -80,7 +83,8 @@ export function AgentSettings({
   // live baseline to reseed from or flag a conflict against, never a copy
   // that can only go stale until this whole pane remounts.
   const liveOutputs = useMemo(() => templateFromOutputNodes(outputsOf(nodes, agent.id)), [nodes, agent.id])
-  const live = mine.find((run) => run.status === 'running' || run.status === 'pending')
+  // Agent runs only: a live script run does not block an agent run.
+  const live = mine.find((run) => run.kind === 'agent' && (run.status === 'running' || run.status === 'pending'))
 
   // A narrow PATCH only (D2's partial-merge design): `patch` carries exactly
   // the field(s) this one edit changed — `modelPatch`/`budgetsPatch` below
@@ -222,14 +226,19 @@ export function AgentSettings({
           <li key={run.run_id} className={`run-item run-item-${run.status}`}>
             <div className="run-item-head">
               <code>{run.run_id}</code>
+              {run.kind === 'script' && <span className="run-kind-badge">script</span>}
               <span className={`run-status run-status-${run.status}`}>{run.status}</span>
               <span className="run-spend">{spendLabel(run.usage, run.usage_known)}</span>
             </div>
-            <div className="run-item-detail">
-              {stageSummary(run)} · {run.model.label}
-            </div>
+            {run.script ? (
+              <ScriptDetail script={run.script} />
+            ) : (
+              <div className="run-item-detail">
+                {stageSummary(run)} · {run.model.label}
+              </div>
+            )}
             {run.reason && <div className="run-reason">{run.reason}</div>}
-            <StageTimeline run={run} />
+            {!run.script && <StageTimeline run={run} />}
             <RunLinks projectId={projectId} run={run} />
             <div className="run-item-actions">
               {(run.status === 'running' || run.status === 'pending') && (
@@ -237,7 +246,9 @@ export function AgentSettings({
                   Cancel
                 </button>
               )}
-              {(run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted') && (
+              {/* A script run has no stage to resume from: run it again. */}
+              {run.kind === 'agent' &&
+                (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted') && (
                 // SPEC §5: a re-run resumes from the failed stage; earlier
                 // stages' outputs are files that already exist.
                 <button type="button" onClick={() => act(api.resumeRun(projectId, slug, run.run_id))}>

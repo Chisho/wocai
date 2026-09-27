@@ -2,6 +2,7 @@ import { Handle, Position, type NodeProps } from 'reactflow'
 
 import type { NodeType, NodeView } from '../../api/types'
 import { useShellStore } from '../../store/shellStore'
+import { useWindowStore } from '../../store/windowStore'
 import { scriptAgent } from '../../windows/paths'
 import { MissingBadge } from './MissingBadge'
 
@@ -47,6 +48,9 @@ export function ObjectNode({ data }: NodeProps<ObjectNodeData>) {
   // A script of an agent can run on its own (Phase 8C); a missing one
   // cannot.
   const agent = node.type === 'script' && !missing ? scriptAgent(node.path) : null
+  // A run starts the file on disk: while a window holds unsaved text of
+  // it, that text would not run.
+  const dirty = useWindowStore((s) => s.windows[node.path]?.dirty ?? false)
 
   return (
     <div
@@ -65,7 +69,8 @@ export function ObjectNode({ data }: NodeProps<ObjectNodeData>) {
           type="button"
           // `nodrag`: a press on the button is not the start of a node drag.
           className="wocai-node-run-script nodrag"
-          title={`Run ${node.path} as a script run of agent ${agent}`}
+          disabled={dirty}
+          title={dirty ? 'Save the file first' : `Run ${node.path} as a script run of agent ${agent}`}
           onClick={(event) => {
             event.stopPropagation()
             openRunScript({ agent, path: node.path })

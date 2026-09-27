@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { api } from './api/client'
 import type { AppSettings, ModelView } from './api/runTypes'
+import { useShellStore } from './store/shellStore'
 import { useWindowStore } from './store/windowStore'
 import { openArea } from './windows/placement'
 
@@ -170,6 +171,25 @@ describe('App', () => {
     expect(shell.hasAttribute('inert')).toBe(false)
     expect(windows.hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('makes the shell and the windows inert under the Run dialog, with a backdrop (Phase 8C)', async () => {
+    mockAppLoad()
+    render(<App />)
+    await screen.findByTestId('canvas')
+    const shell = document.querySelector('.app-shell')!
+    const windows = document.querySelector('.window-layer')!
+    act(() => useShellStore.getState().openRunScript({ agent: 'a', path: 'agents/a/workspace/tool.py' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Run script' })
+    expect(shell.hasAttribute('inert')).toBe(true)
+    expect(windows.hasAttribute('inert')).toBe(true)
+    expect(document.querySelector('.run-script-backdrop')).toBeTruthy()
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Arguments'))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Run script' })).toBeNull()
+    expect(shell.hasAttribute('inert')).toBe(false)
+    expect(windows.hasAttribute('inert')).toBe(false)
   })
 
   it('asks before leaving the project while a window is dirty (I-3)', async () => {

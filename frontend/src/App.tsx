@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from './api/client'
 import { connectCanvasSocket } from './api/ws'
+import { useEnvironmentStore } from './environment/environmentStore'
 import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
 import { RunScriptHost } from './runs/RunScriptDialog'
@@ -61,6 +62,8 @@ export function App() {
   const resetHistory = useHistoryStore((s) => s.resetHistory)
   const resetWindows = useWindowStore((s) => s.reset)
   const closeRunScript = useShellStore((s) => s.closeRunScript)
+  const forgetEnvironment = useEnvironmentStore((s) => s.forget)
+  const scriptDialogOpen = useShellStore((s) => s.runScript !== null)
   const loadApp = useAppStore((s) => s.load)
   const models = useAppStore((s) => s.models)
   const appSettings = useAppStore((s) => s.settings)
@@ -127,9 +130,12 @@ export function App() {
     resetWindows()
     // A Run dialog is for a script of the project it was opened in.
     closeRunScript()
+    // The environment view and lines of an earlier visit are old: the
+    // panel and the socket load the view again.
+    forgetEnvironment(projectId)
     const dispose = connectCanvasSocket(projectId, () => { void resync() })
     return dispose
-  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, closeRunScript, resync])
+  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, closeRunScript, forgetEnvironment, resync])
 
   // D8: unsaved edits ask before close — and closing the browser tab (or
   // reloading it) closes every window at once. The browser shows its own
@@ -211,7 +217,7 @@ export function App() {
 
   return (
     <>
-      <div className="app-shell" inert={showSettings}>
+      <div className="app-shell" inert={showSettings || scriptDialogOpen}>
         <header>
           <button onClick={leaveProject}>← Projects</button>
           <span className="app-title">{projectId}</span>
@@ -220,7 +226,7 @@ export function App() {
           <ViewMenu layout={layoutRef} />
           <HistoryControls
             projectId={projectId}
-            shortcuts={!showSettings}
+            shortcuts={!showSettings && !scriptDialogOpen}
             onOpenHistory={() => layoutRef.current?.openPanel('history')}
           />
           <button type="button" onClick={openSettings}>
@@ -229,7 +235,7 @@ export function App() {
         </header>
         <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />
       </div>
-      <WindowLayer projectId={projectId} inert={showSettings} />
+      <WindowLayer projectId={projectId} inert={showSettings || scriptDialogOpen} />
       <RunScriptHost projectId={projectId} />
       {settingsOverlay}
       <Toasts />

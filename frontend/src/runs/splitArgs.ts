@@ -3,6 +3,8 @@
  * splits them: spaces split, single and double quotes group, and a
  * backslash escapes the next character (outside single quotes). No
  * variables, no globs: each argument goes to the script as it is.
+ * Unlike a POSIX shell, a backslash inside double quotes also escapes any
+ * character, not only `"`, `\`, `$` and a backquote.
  * An unclosed quote throws `Error("unclosed quote")`.
  */
 export function splitArgs(text: string): string[] {

@@ -90,6 +90,15 @@ describe('RunScriptDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('says that it is starting while the run start waits (an install can come first)', async () => {
+    vi.spyOn(api, 'startScriptRun').mockReturnValue(new Promise(() => {}))
+    renderDialog()
+    expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+    expect(screen.getByRole('status').textContent).toBe('Starting… The environment can install first.')
+    expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('Cancel closes it', () => {
     const onClose = renderDialog()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))

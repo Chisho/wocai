@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
+import type { RunView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
@@ -104,4 +105,44 @@ describe('Inspector', () => {
     await act(async () => {})
     expect(openPanel).toHaveBeenCalledWith('environment')
   })
+
+  it('lists script runs too, with a script badge, Delete and no Resume; a live one does not block Run', async () => {
+    useAppStore.setState({
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100 }],
+    })
+    const base: RunView = {
+      project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status: 'failed',
+      created_at: '2026-09-27T10:00:00Z', finished_at: '2026-09-27T10:00:05Z', resumed_at: null,
+      model: { label: 'm', name: 'm' }, inputs: [], upstream: [], stages: [],
+      usage: { prompt_tokens: 0, completion_tokens: 0 }, usage_known: true, reason: null,
+      budget: null, script_limits: null, script: null, run_id: 'agent-run',
+    }
+    const script = {
+      path: 'agents/a/workspace/tool.py', args: [], exit_code: 1, ended: 'exit' as const,
+      duration_s: 0.5, made: [], made_truncated: false,
+    }
+    const failedScript: RunView = { ...base, kind: 'script', run_id: 'script-failed', created_at: '2026-09-27T11:00:00Z', script }
+    const liveScript: RunView = {
+      ...base, kind: 'script', status: 'running', run_id: 'script-live', created_at: '2026-09-27T12:00:00Z',
+      finished_at: null, script: { ...script, exit_code: null, ended: null, duration_s: null },
+    }
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
+    vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [base, failedScript, liveScript] })
+    select(agent)
+    render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
+
+    const runButton = (await screen.findByTestId('run-button')) as HTMLButtonElement
+    expect(runButton.disabled).toBe(false)
+    const rows = screen.getAllByText(/^(agent-run|script-failed|script-live)$/).map((code) => code.closest('li')!)
+    expect(rows).toHaveLength(3)
+    const [live, failed, agentRow] = rows
+    expect(live.querySelector('.run-kind-badge')?.textContent).toBe('script')
+    expect(failed.querySelector('.run-kind-badge')?.textContent).toBe('script')
+    expect(failed.textContent).toContain('exit code 1')
+    expect(within(failed).queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(within(failed).getByRole('button', { name: 'Delete' })).toBeTruthy()
+    expect(within(agentRow).getByRole('button', { name: 'Resume' })).toBeTruthy()
+    expect(agentRow.querySelector('.run-kind-badge')).toBeNull()
+  })
 })
+
