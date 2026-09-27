@@ -77,11 +77,107 @@ docker compose up -d --build
 - `docker compose up -d --build` builds the new images and starts all
   three containers.
 
+## Upgrading to the project environment (one time)
+
+This version adds one Python environment to each project. The packages for
+scripts (pandas and the others) are no longer in the image. Run once:
+
+```
+docker compose up -d --build
+```
+
+- This builds the new image and creates the volume `wocai-envs`. The
+  volume holds the environments, on the worker only.
+- An older project has no `environment/` folder yet. Its runs do not
+  start until it has an environment. Open the project and press **Sync**
+  in the Environment panel: Sync writes the default
+  `environment/requirements.in`, then builds the environment. A project
+  that already has `requirements.txt` but no built environment (for
+  example after you deleted `wocai-envs`) gets it at its next run start,
+  or when you press Sync.
+- A `run.json` file of an older version has no `kind` field, and this
+  version does not read it: such a run does not show. To keep an old run,
+  add `"kind": "agent"` to its `run.json` (in VS Code, through "Open in VS
+  Code"). Or delete the old run.
+
+## The project environment
+
+Each project has one Python environment. Every agent of the project, and
+the Assistant, run their scripts in it. You and the Assistant change it.
+Agents do not.
+
+Open it with **View → Environment**. The panel shows the state, the two
+files, the **Sync** and **Update** buttons, the log of the sync that runs
+now, and the logs of past syncs.
+
+### The files
+
+The files are in the project folder, in `environment/`:
+
+- `requirements.in` — the packages the project wants, one per line. You
+  edit it (or the Assistant does). Edits are undoable.
+- `requirements.txt` — the exact versions (the pins). Sync writes it. Do
+  not edit it by hand. Its first line names the `requirements.in` it came
+  from.
+- `logs/` — one log per sync. A log is a record: undo does not remove it.
+  You can delete a log in the panel.
+
+A new project starts with numpy, pandas, openpyxl, pillow and pypdf. It
+starts its first Sync at once: the panel shows `Syncing…`, then `Ready`.
+
+### Sync and Update
+
+- **Sync** applies `requirements.in`. Pins that are already there stay
+  where they can; only a package that you added or changed gets a new pin.
+  Then Sync installs the pins.
+- **Update** moves every pin to the newest version that `requirements.in`
+  allows, and builds the environment again from nothing.
+
+You cannot sync while a run is live in the project, and you cannot start a
+run while a sync runs. Undo and redo also wait until the sync ends. A run
+that finds `Not synced` or `Failed` does not start: press Sync first. When
+the last sync failed, open its log: it tells why.
+
+### Wheels only
+
+The image has no C compiler. A package must come as a wheel (a ready
+build). Most common packages have wheels for Python 3.12 on Linux. A
+package that needs a compiler fails, and the log says so.
+
+### Disk space and backup
+
+- The environments are in the volume `wocai-envs`, not in the project.
+  `wocai-envs` is **not** in the backup below, and you do not need it:
+  Sync builds each environment again from `requirements.txt`.
+- Each project has its own copy of each package. A project with the
+  default list uses about 100 to 200 MB. The download cache in `wocai-envs`
+  also grows with time. To get the space back, delete the volume while
+  Wocai is stopped (`docker compose down`, then
+  `docker volume rm wocai-envs`, then `docker compose up -d`), and press
+  Sync in each project.
+- A script can change files in the environment. Such a change stays until
+  the next **Update**. If an environment acts strangely, press Update.
+
+### Do not put a token in `requirements.in`
+
+`requirements.in` can name a different package index (`--index-url`). Do
+not put a token or a password in that URL: the project folder is portable,
+and the file goes with it.
+
+### Run a script
+
+A Script node, and a `.py` file window under an agent, has a **Run**
+button. It asks for the arguments and runs the script alone, with no
+model, in the project environment. The run shows in the run monitor with a
+`script` badge. Its folder has `stdout.txt`, `stderr.txt` and a report.
+Save the file first: Run is disabled while the file has unsaved changes.
+Do not put a key in the arguments: Wocai refuses it.
+
 ## Scripts and the network
 
-A script an agent runs can reach public internet addresses, through a
-proxy. It cannot reach your computer, your local network, or the app
-itself.
+A script an agent runs, and a sync, can reach public internet addresses,
+through a proxy. They cannot reach your computer, your local network, or
+the app itself.
 
 ## Back up and move projects
 

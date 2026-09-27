@@ -6,7 +6,7 @@ records the architecture as it stands and is updated as code lands; where the
 implementation does not exist yet, that is stated explicitly rather than
 invented.
 
-**Status (2026-09-25):** Phase 1 (Skeleton) complete and exit-tested — see
+**Status (2026-09-27):** Phase 1 (Skeleton) complete and exit-tested — see
 [`.docs/plans/phase-1-exit-test.md`](plans/phase-1-exit-test.md). Phase 2
 (Runtime) complete and exit-tested, automated half on 2026-09-03 and live half
 against z.ai / `glm-5.3-flash` on 2026-09-14 — see
@@ -77,6 +77,20 @@ Frontend: **482 tests across 44 files** (`npm test`), `npm run lint` clean
 file window, and the Assistant's replies surviving a reload — against a
 second backend on a temporary root.
 
+Phase 8 (containers, environment, token economy) is in progress. 8A (the
+projects in the `wocai-projects` volume, "Open in VS Code" into the
+container) and 8B (scripts in the `wocai-worker` container, which has no
+keys, behind the `wocai-egress` proxy) are built and exit-tested
+([`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md),
+[`.docs/plans/phase-8b-exit-test.md`](plans/phase-8b-exit-test.md)). **8C
+(the project environment, script runs, the Assistant's script tools) is
+built; its exit check is pending** — plan
+[`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md)
+with the rulings R1–R11, spec deltas CR-009 C1–C19 (applied to SPEC.md on
+2026-09-27). Each project has one uv venv in the worker, made from
+`environment/requirements.in`; a `script` run kind runs one `.py` with no
+model; the Assistant has 18 tools. 8D (token economy) is designed.
+
 **Open, and said plainly:** no open bug. Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
@@ -90,7 +104,7 @@ of a running agent under a live run.
 
 ## Directory Layout
 
-### Repository (as of Phase 7)
+### Repository (as of Phase 8C)
 
 `archive/` still holds its own subtree unchanged from before implementation
 (`CLAUDE.md`, `extractor/`, `docs/`, `work/`, `tools/` — read-only reference,
@@ -99,27 +113,28 @@ never modified).
 ```
 .
 ├── Wocai/
-│   └── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
-│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25)
+│   ├── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
+│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27)
+│   └── USER-GUIDE.md        # the user documentation: prerequisites, the projects, the environment, backup
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/, skills/)
 ├── .docs/                   # architecture, todo, todo_done, plans/
 │   └── plans/                 # one implementation plan per build phase + each phase's exit-test record
 ├── Dockerfile               # four stages: frontend-build (node), base, dev (bind-mounted source, --reload),
-│                            #   runtime (non-editable install of wocai + the script libs, the built UI at /app/static,
+│                            #   runtime (non-editable install of wocai + uv, the built UI at /app/static,
 │                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3); dev and runtime both install
 │                            #   backend/requirements.lock with --require-hashes, then run pip check, and both
-│                            #   create /run/wocai for the worker's socket (Phase 8B)
+│                            #   create /run/wocai for the worker's socket (Phase 8B) and /data/envs (Phase 8C)
 ├── docker-compose.yml       # PRODUCTION (project name `wocai`): three containers from two images — `wocai` (the
 │                            #   app: API, UI, the tool loop, the keys), `wocai-worker` (runs scripts, no keys,
 │                            #   "Open in VS Code" attaches here), `wocai-egress` (squid, the worker's only network
 │                            #   exit); app-net / worker-net (internal) / egress-net; the wocai-projects,
-│                            #   wocai-socket and wocai-home volumes + ./config mounted; init, no-new-privileges,
-│                            #   cap_drop ALL on every container (Phase 8B)
+│                            #   wocai-socket and wocai-home volumes + ./config mounted; wocai-envs on the worker
+│                            #   only (Phase 8C); init, no-new-privileges, cap_drop ALL on every container (Phase 8B)
 ├── docker-compose.dev.yml   # DEV (project name `wocai-dev`): backend (`wocai-dev`), worker-dev
 │                            #   (`wocai-dev-worker`, VS Code attaches here), egress-dev (`wocai-dev-egress`);
 │                            #   bind-mounted source, uvicorn --reload, port 8700, WOCAI_WATCH_FORCE_POLLING=1
-│                            #   (the Windows bind mount delivers no inotify events)
+│                            #   (the Windows bind mount delivers no inotify events); wocai-dev-envs on worker-dev
 ├── docker/
 │   └── egress/
 │       └── squid.conf         # the proxy's ACL (Phase 8B): refuses the host, the app and private, loopback,
@@ -131,8 +146,8 @@ never modified).
 ├── projects/                # dev only: bind-mounted /data/projects, shared by the backend and worker-dev
 │                            #   (production uses the wocai-projects volume)
 ├── backend/
-│   ├── pyproject.toml       # + httpx, watchfiles; the `scripts` extra = pandas, openpyxl, Pillow, pypdf
-│   ├── requirements.lock    # pip-compile --generate-hashes: runtime deps, the `scripts` extra and setuptools
+│   ├── pyproject.toml       # + httpx, watchfiles; the `worker` extra = uv (Phase 8C; no package for scripts)
+│   ├── requirements.lock    # pip-compile --generate-hashes: runtime deps, the `worker` extra and setuptools
 │                            #   (never `dev`, never wocai itself); its header has the refresh command (BUG-024)
 │   ├── openapi.json         # generated by api/schema.py; frontend/src/api/generated.ts is generated from it
 │   ├── wocai/
@@ -145,7 +160,9 @@ never modified).
 │   │   ├── api/
 │   │   │   ├── __init__.py    # router, /health
 │   │   │   ├── deps.py        # current_author() — the inert auth seam — plus settings/store/config/models/runs
-│   │   │   ├── projects.py    # project lifecycle routes
+│   │   │   ├── projects.py    # project lifecycle routes; create starts the first Sync, rename and delete refuse
+│   │   │   │                  #   during a sync and forget the venv (Phase 8C)
+│   │   │   ├── environment.py # GET /environment, POST /environment/sync ({update}), DELETE /environment/logs/{name}
 │   │   │   ├── objects.py     # agent / stage / script routes (no output route — the template lives on
 │   │   │   │                  #   agent settings, api/config.py)
 │   │   │   ├── files.py       # GET /file (returns sha), PUT /file (optional base_sha -> 409 write_conflict),
@@ -155,9 +172,10 @@ never modified).
 │   │   │   ├── config.py      # model registry CRUD, connection test, app defaults, agent settings incl. the
 │   │   │   │                  #   output template (PATCH .../agents/{a}/settings), GET/PUT /config/memory
 │   │   │   ├── runtime.py     # GET /runtime: the container name and the projects root (Phase 8A)
-│   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; RunView
+│   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs; RunView
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
+│   │   │   │                  #   (also environment_busy while a sync runs, Phase 8C)
 │   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1)
 │   │   │   ├── static.py      # SpaStaticFiles + mount_frontend: the built UI from the image, mounted after the routers
 │   │   │   ├── ws.py          # /ws endpoint: project id and Origin checked before accept; ends on the hub's sentinel
@@ -169,35 +187,47 @@ never modified).
 │   │   │   ├── openai_compat.py  # the single v1 adapter, with bounded retry/backoff
 │   │   │   └── manager.py     # label -> adapter, one shared httpx client, test-connection
 │   │   ├── runtime/
-│   │   │   ├── worker_client.py  # WorkerClient: the run(*, script, cwd, args, limits) -> ScriptResult interface,
+│   │   │   ├── environment.py # EnvironmentManager (Phase 8C): the derived state, Sync/Update, the install a run
+│   │   │   │                  #   start begins and others join, forget, the log and the pins through the store,
+│   │   │   │                  #   environment.changed / environment.line
+│   │   │   ├── worker_client.py  # WorkerClient: run(*, project_root, script, cwd, args, limits) -> ScriptResult;
+│   │   │   │                  #   env_state, sync (NDJSON lines, one overall deadline), forget (Phase 8C);
 │   │   │   │                  #   now an HTTP call to the worker over a Unix socket (WOCAI_WORKER_SOCKET), its
 │   │   │   │                  #   own deadline, a size-capped strict parse; WorkerUnavailable / WorkerRefused
 │   │   │   │                  #   both end the run as infrastructure (Phase 8B; the old in-process subprocess
 │   │   │   │                  #   runner is gone from this package — see `wocai/worker/` below)
-│   │   │   ├── scope.py       # AgentScope: resolve_read / resolve_write / resolve_script
-│   │   │   ├── tools.py       # the six tools + AgentToolset; the Toolset Protocol; read_window (read_file's
+│   │   │   ├── scope.py       # AgentScope: resolve_read / resolve_write / resolve_script; read adds
+│   │   │   │                  #   environment/requirements.txt (Phase 8C)
+│   │   │   ├── tools.py       # the six tools + AgentToolset; the Toolset Protocol; refuse_secret_arguments; read_window (read_file's
 │   │   │   │                  #   20 000-character window, offset/limit, 50 MB refusal — shared with the Assistant)
 │   │   │   ├── loop.py        # run_loop: the shared engine. Knows no store — emits to an observer
 │   │   │   ├── context.py     # Manifest + stage context assembly (paths, never inlined content); PreviousAttempt,
 │   │   │   │                  #   what a resumed stage is told
-│   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total) and run.log
-│   │   │   │                  #   lines — pure text
+│   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total), a script run's
+│   │   │   │                  #   header and `## Script — <date>` section, and run.log lines — pure text
 │   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first
 │   │   │   └── runs.py        # RunManager: run folders, stage sequencing, the observer as the one spend accumulator,
 │   │   │                      #   rails resolved per stage and recorded, ended_by, resume (the route is the identity),
-│   │   │                      #   stop() at shutdown (backend_stopping while it runs)
+│   │   │                      #   stop() at shutdown (backend_stopping while it runs); the environment check at every
+│   │   │                      #   start; start_script and script runs; busy(project) for the environment (Phase 8C)
 │   │   ├── worker/             # the script worker (Phase 8B) — ships in its own container, imports only
 │   │   │   │                   #   wocai.worker.* and pydantic (a subprocess test asserts no wocai.store,
 │   │   │   │                   #   wocai.models or wocai.settings module loads)
-│   │   │   ├── schema.py        # RunRequest, ScriptResult, ScriptLimits — pydantic only
+│   │   │   ├── schema.py        # RunRequest (+ project_root), ScriptResult, ScriptLimits, EnvRequest, SyncRequest,
+│   │   │   │                   #   EnvSynced, EnvSyncResult, SYNC_TIMEOUT_S, PINS_HEADER — pydantic only
 │   │   │   ├── runner.py        # the spawn/capture/kill code: cwd lock, timeout, memory cap, output cap, env
-│   │   │   │                   #   scrub, unconditional process-group kill; Linux only
-│   │   │   ├── app.py           # a minimal ASGI app, not FastAPI: GET /health, POST /run; cancel-on-disconnect
-│   │   │   │                   #   SIGKILLs the script's process group at once; shutdown waits for it to die
-│   │   │   ├── __main__.py      # binds /run/wocai/worker.sock, mode 0600, serves with uvicorn.Server
+│   │   │   │                   #   scrub, unconditional process-group kill; Linux only; check_project, venv_dir,
+│   │   │   │                   #   the project venv's interpreter (Phase 8C)
+│   │   │   ├── env.py           # uv (Phase 8C): compile, venv, pip sync, the marker, the uv environment allowlist
+│   │   │   │                   #   (UV_LINK_MODE=copy), the per-key claim, the capped requirements read
+│   │   │   ├── app.py           # a minimal ASGI app, not FastAPI: GET /health, POST /run, POST /env/state,
+│   │   │   │                   #   POST /env/sync (NDJSON), POST /env/delete; cancel-on-disconnect SIGKILLs the
+│   │   │   │                   #   process group at once; shutdown waits for it to die
+│   │   │   ├── __main__.py      # binds /run/wocai/worker.sock, mode 0600, serves with uvicorn.Server; WOCAI_ENVS_ROOT
 │   │   │   └── health.py        # the healthcheck probe: a stdlib GET /health over the socket
 │   │   ├── assistant/
-│   │   │   ├── tools.py       # AssistantToolset: 16 tools (canvas, authoring, remember/forget, runs), no run_script
+│   │   │   ├── tools.py       # AssistantToolset: 18 tools (canvas, authoring, remember/forget, runs, run_script,
+│   │   │   │                  #   sync_environment); may not write requirements.txt or environment/logs/
 │   │   │   ├── prompt.py      # build_turn_context: identity, object model, house style, the two memories, snapshot
 │   │   │   ├── service.py     # AssistantService: one turn = one background task on the shared loop
 │   │   │   ├── changelog.py   # summarize(): a turn's Change list -> one compact line
@@ -209,13 +239,15 @@ never modified).
 │   │       │                  #   at each component, a link anywhere refused (security C1)
 │   │       ├── canvas.py      # canvas.json v2 models (input|agent|stage|script nodes, data_in|chain|attach
 │   │       │                  #   edges; Node.path validated at read), atomic read/write, edge legality
-│   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position
+│   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position; ENV_IN, ENV_TXT,
+│   │       │                  #   ENV_LOGS, DEFAULT_REQUIREMENTS (Phase 8C)
 │   │       ├── scaffold.py    # project / agent / stage folder creation + stubs (a stage's "Done when" names the
-│   │       │                  #   output template's files)
+│   │       │                  #   output template's files); a project's default requirements.in
 │   │       ├── config.py      # ConfigStore: the /data/config model registry (a base_url with no query, fragment
 │   │       │                  #   or user-info), app settings (optional rails), the app-wide memory file,
 │   │       │                  #   contains_secret; files written 0600
-│   │       ├── runstate.py    # RunState / StageState (+ Budget, ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED
+│   │       ├── runstate.py    # RunState (kind: agent | script, required) / StageState / ScriptRecord (+ Budget,
+│   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
 │   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step, transcript.md section formatting, parse_turn_line
 │   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
@@ -229,6 +261,7 @@ never modified).
 │   │       │   │                  #   Assistant's own trail
 │   │       │   ├── runs.py        # run folders, run state (WriteRunState refreshes the canvas on a terminal
 │   │       │   │                  #   status only), DeleteRun (RunManager, api/runs.py)
+│   │       │   ├── environment.py # WriteEnvironmentLog, DeleteEnvironmentLog — a sync log is a record (Phase 8C)
 │   │       │   └── disk.py        # ReconcileDiskChange — the watcher's one command
 │   │       ├── history.py     # FileOp/CanvasOp/HistoryEntry, BlobStore, LogFile, HistoryIndex (derive, prune), build_entry
 │   │       ├── tx.py          # Tx: the recording filesystem facade — captures before-content by construction
@@ -236,11 +269,13 @@ never modified).
 │   │       │                  #   canvas.json hand edits reverted through their canvas ops, a formatting-only one
 │   │       │                  #   skipped (_formatting_only), apply in reverse
 │   │       ├── mirror.py      # Mirror: the watcher's last-known state (history/mirror.json), the recording surface
+│   │       │                  #   (+ requirements.in and requirements.txt; not environment/logs/)
 │   │       ├── watcher.py     # ProjectWatcher: watchfiles → ReconcileDiskChange through apply; the startup scan
 │   │       └── store.py       # ProjectStore: apply() (+ the entry; a partial entry when a handler raises after writing),
 │   │                          #   the read model (derived Output nodes, resolved through the in-memory run
 │   │                          #   index; template_error), read_file(max_bytes), walk_dir, list_turns_page,
-│   │                          #   undo/redo/undo_turn/turn_range, per-project lock
+│   │                          #   undo/redo/undo_turn/turn_range, per-project lock; read_environment,
+│   │                          #   kind-aware Outputs and tray (Phase 8C)
 │   └── tests/
 │       ├── fake_llm.py, mock_openai.py            # the two test doubles; no test spends a token
 │       ├── run_fixtures.py                        # a finished (or failed) run folder built through the store,
@@ -275,8 +310,14 @@ never modified).
 │       ├── test_redaction.py, test_runtime_api.py # Phase 8B: the key-redaction function, GET /runtime
 │       ├── worker_harness.py                      # starts `python -m wocai.worker` on a temporary socket for
 │       │                                          #   every test that needs a real worker (conftest's `script_worker`)
+│       ├── test_worker_env.py, test_environment_store.py, test_environment_manager.py,
+│       │   test_environment_api.py, test_script_runs.py, test_phase8c_assistant.py, test_wheels.py
+│       │                                          # Phase 8C: uv in the worker, the environment files, the
+│       │                                          #   manager, its routes, script runs, the Assistant's two tools
+│       ├── wheels.py, env_helpers.py              # small local wheels built with zipfile; ready environments
 │       ├── conftest.py                            # WOCAI_ALLOWED_HOSTS for the test clients' Host header; the
-│       │                                          #   session-wide `script_worker` fixture (Phase 8B)
+│       │                                          #   session-wide `script_worker` fixture (Phase 8B); the wheels
+│       │                                          #   folder and the envs root, uv offline (Phase 8C)
 │       └── e2e_backend.py                         # the browser test's backend: a temp root + MockOpenAI(policy=)
 │                                                  #   + its own worker subprocess (Phase 8B)
 └── frontend/
@@ -338,7 +379,8 @@ never modified).
         │   ├── windowStore.ts     # Zustand: open file windows — position, size, z-order, minimized, maximized
         │   │                      #   (restoreTo), dirty (hasDirtyWindow), one window per path; a new window
         │   │                      #   cascades on the first free slot inside the area it is given (+ .test.ts)
-        │   └── toastStore.ts      # Zustand: the app's one error/confirmation channel (D13a/B3) (+ .test.ts)
+        │   ├── toastStore.ts      # Zustand: the app's one error/confirmation channel (D13a/B3) (+ .test.ts)
+        │   └── shellStore.ts      # Zustand: the script a Run button asked to start, and a panel to open (Phase 8C)
         ├── projects/
         │   └── ProjectPicker.tsx   # list / create / rename / delete projects
         ├── settings/
@@ -382,8 +424,16 @@ never modified).
         │   │                       #   +N overflow past six (+ .test.tsx)
         │   ├── paths.ts            # isRunFile / isImagePath: what a window opens read-only or as an image (+ .test.ts)
         │   └── editorTheme.ts      # the one CodeMirror theme, reading app.css's :root tokens
+        ├── environment/
+        │   ├── EnvironmentPanel.tsx  # the state badge, the two files, Sync and Update, the live log, past logs
+        │   │                       #   (open, delete), Open in VS Code (Phase 8C) (+ .test.tsx)
+        │   └── environmentStore.ts # Zustand: the view per project, the live lines, fed by environment.* (+ .test.ts)
         ├── runs/
-        │   ├── RunMonitor.tsx      # the strip along the canvas: active runs, expandable rows
+        │   ├── RunMonitor.tsx      # the strip along the canvas: active runs, expandable rows, the `script` badge
+        │   ├── RunScriptDialog.tsx # the modal Run dialog: arguments on one line (splitArgs), then POST
+        │   │                       #   …/script-runs (Phase 8C) (+ .test.tsx)
+        │   ├── splitArgs.ts        # a shell-like split of the argument line (+ .test.ts)
+        │   ├── scriptRun.ts, ScriptDetail.tsx  # a script run's command line and its row detail
         │   ├── StageTimelineView.tsx  # one row per stage: glyph, iterations/limit, spend/budget, duration, hard stop
         │   ├── stageTimeline.ts    # hardStop (chosen by ended_by), stageGlyph, stageDuration (+ .test.ts)
         │   ├── RunLinks.tsx        # report, log, the run folder's files (read-only), Open in VS Code
@@ -484,12 +534,23 @@ projects/<project>/
         rules.md
     workspace/             # agent's free scratch space, persists across runs
     runs/<run-id>/         # run-id is YYYYMMDD-HHMMSS, so lexical order is chronological
-      run.json             # RunState: status, per-stage status/attempts/usage/outputs, the latest
-                           #   attempt's attempt_iterations/attempt_usage. App-managed
-      run-report.md        # one `## Stage <nn> — <date>` section per ATTEMPT, appended, never rewritten
+      run.json             # RunState: kind (agent | script — required, R1), status, per-stage
+                           #   status/attempts/usage/outputs, the latest attempt's attempt_iterations/
+                           #   attempt_usage; a script run: `script` (ScriptRecord). App-managed
+      run-report.md        # one `## Stage <nn> — <date>` section per ATTEMPT, appended, never rewritten;
+                           #   a script run: one `## Script — <date>` section
       run.log              # the loop trail: iterations, tool calls, tool results
-      <agent files>        # everything the agent wrote — including failed attempts, kept on purpose;
-                           #   an Output resolves to a file named here, but a run never writes canvas.json (D3)
+      stdout.txt, stderr.txt  # a script run only: the script's streams, capped, redacted
+      <agent files>        # everything the agent (or the script) wrote — including failed attempts, kept on
+                           #   purpose; an Output resolves to a file of an agent run, never of a script
+                           #   run, and a run never writes canvas.json (D3)
+  environment/             # the project's Python environment as files (Phase 8C)
+    requirements.in        # the packages the project wants; the user and the Assistant edit it; undoable
+    requirements.txt       # the pins; first line `# wocai: requirements.in sha256=<hex>`; written by
+                           #   Sync, authored by who started it (undoable); the Assistant may not write it
+    logs/<YYYYMMDD-HHMMSS>[-<n>]-<sync|update|install>.log
+                           # one per sync; first line `# wocai: <mode> <ok|failed> in=<sha|-> txt=<sha|->`;
+                           #   a record (never undoable), deletable
   assistant/                # store-owned, like canvas.json and run.json — except memory.md
     transcript.md            # every turn, human-readable: one ## Turn <n> section
     transcript.jsonl         # every turn, machine-readable: one TurnRecord per line (messages, attachments)
@@ -519,15 +580,27 @@ are written once per distinct content and unlinked only by the pruner's
 `BlobStore.collect`. The watcher never writes; the mirror is saved by `apply`
 after the write it describes.
 
-Mounted volumes (Phase 8B): on `wocai`, `wocai-projects → /data/projects`
+Mounted volumes (Phase 8B, 8C): on `wocai`, `wocai-projects → /data/projects`
 (a named volume), `./config → /data/config`, `wocai-socket → /run/wocai`
 (read-only — connecting to a socket works on a read-only mount); on
 `wocai-worker`, the same `wocai-projects` volume (read-write), `wocai-socket
-→ /run/wocai` (read-write — it binds the socket there) and `wocai-home →
-/home/wocai` (the VS Code server); the worker gets **no** `/data/config`
-mount, so it never sees a key. Development: `./backend`, `./projects →
-/data/projects` and `./config → /data/config` on the app, `./backend` and
-`./projects` on `worker-dev`, each with its own socket volume.
+→ /run/wocai` (read-write — it binds the socket there), `wocai-home →
+/home/wocai` (the VS Code server) and `wocai-envs → /data/envs` (the venvs
+and the uv cache, Phase 8C — on the worker only); the worker gets **no**
+`/data/config` mount, so it never sees a key. Development: `./backend`,
+`./projects → /data/projects` and `./config → /data/config` on the app,
+`./backend`, `./projects` and `wocai-dev-envs` on `worker-dev`, each with
+its own socket volume.
+
+**Outside the project: the venvs (Phase 8C).** `/data/envs/venvs/<key>/`
+is a project's venv, where the key is the project root relative to the
+worker's projects root with `%` and `/` escaped (`runner.venv_dir` — one
+flat folder per project; in production the project's name). It holds
+`.wocai-synced` (`EnvSynced`: the sha256 of the `requirements.txt` it was
+installed from, and the Python version — a new base interpreter makes
+every venv stale). `/data/envs/cache/` is uv's cache. A venv is **not
+state**: it is derived from `requirements.txt`, rebuilt by Sync, not in any
+backup, and forgotten on a project rename or delete.
 `config/` holds `models.json`, `app.json`, `assistant-memory.md` (the
 Assistant's app-wide memory) and any key file a model entry names.
 **Config holds API keys; projects never do** — a project folder is portable,
@@ -624,13 +697,17 @@ with clear boundaries (Phase 8B).
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant, different toolsets. | Python (async) | built |
 | **Assistant** | a builder's toolset on the same loop engine: canvas/authoring/run tools, turn service, changelog | Python (async) | built |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx | built |
-| **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; no `/data/config` mount (its own copy of that folder is empty), so no key | Python (`wocai.worker`), uvicorn | built |
+| **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; builds each project's venv with uv (Phase 8C); no `/data/config` mount (its own copy of that folder is empty), so no key | Python (`wocai.worker`), uvicorn, uv | built |
+| **Environment manager** | the app side of the project environment: the derived state, Sync/Update, the install a run start begins, the pins and logs through the store, `environment.*` events (Phase 8C) | Python (async) | built |
 | **Egress proxy** | the worker's only network exit; refuses the host, the app and private, loopback, link-local and CGNAT addresses | squid | built |
 
-Shipped in both images for agent scripts: Python 3.12, pandas, openpyxl,
-Pillow, pypdf (the `scripts` extra in `backend/pyproject.toml`, pinned and
-hashed in `backend/requirements.lock`, installed in the `dev` and the
-`runtime` stage alike).
+No package for scripts ships in the image (Phase 8C, R11): one image
+serves the app and the worker, and it holds Python 3.12 and uv (the
+`worker` extra in `backend/pyproject.toml`, pinned and hashed in
+`backend/requirements.lock`, installed in the `dev` and the `runtime`
+stage alike). pandas and the other former curated packages are the default
+`requirements.in` of a new project (`layout.DEFAULT_REQUIREMENTS`: numpy,
+pandas, openpyxl, pillow, pypdf). The image has no C compiler: wheels only.
 
 ### Data flow
 
@@ -639,7 +716,7 @@ hashed in `backend/requirements.lock`, installed in the `dev` and the
   mirror, all inside the project lock → `canvas.changed` / `file.changed` /
   `history.changed` over the hub → canvas and history panel update.
 - **Undo:** `POST …/history/undo` (or `redo`, `undo-turn`) → the route's guard
-  (no live turn, no live run on a touched agent) → `ProjectStore.undo` builds
+  (no live turn, no live run on a touched agent, no live sync) → `ProjectStore.undo` builds
   a `Revert` command → `revert.dry_run` checks every op against disk and
   canvas without writing (a conflict is `409 history_conflict`, skippable
   with `force`) → `apply_reverse` plays the ops backwards through the same
@@ -655,6 +732,15 @@ hashed in `backend/requirements.lock`, installed in the `dev` and the
   dispatches tools → tools write through `ProjectStore.apply` and run scripts
   through `WorkerClient` to the script worker → `run.changed` over the hub →
   the canvas node glows, then turns red with the cause or links its outputs.
+  Every start first calls `EnvironmentManager.ensure_ready` (Phase 8C).
+- **Sync (Phase 8C):** `POST …/environment/sync` → `EnvironmentManager.start_sync`
+  claims the project's slot (refused while a run or a sync is live) and
+  answers `syncing` at once → `WorkerClient.sync` streams uv's lines from
+  `POST /env/sync` (NDJSON) → each line, redacted, goes out as
+  `environment.line` → the app writes `requirements.txt` (a `WriteFile`,
+  authored by who pressed Sync) and the log (`WriteEnvironmentLog`, a
+  record) through `ProjectStore.apply` → `environment.changed` with the
+  final view.
 
 ### The three handler tables (the main structural change to Phase 1's store)
 
@@ -782,7 +868,8 @@ offset to read on from; a file over 50 MB (`READ_MAX_BYTES`) is refused as
 `max_bytes`). The Assistant's `read_file` shares the same window and adds
 `tail`, the last lines that fit (right for `run.log`). `runtime/scope.py`
 gates them with three verbs, not one — read (workspace, run folder, own
-workflow, and the exact wired inputs and upstream outputs), write (workspace
+workflow, the exact wired inputs and upstream outputs, and
+`environment/requirements.txt` since Phase 8C), write (workspace
 and run folder, minus `RUNTIME_OWNED`), and execute, which is narrower than
 read on purpose: a stage's `scripts/` folder is runnable but never writable.
 Every check is two gates in order — `resolve_in_project` first, then
@@ -798,7 +885,7 @@ B "become Output nodes" wording is superseded: a stage output is not
 promoted to a canvas node until a human or the Assistant adds it to the
 template). Everything else a run produced stays on disk, is named in the
 report, and surfaces in the unplaced-files tray: `ProjectStore._unplaced`
-covers each agent's **latest** run, excluding `RUNTIME_OWNED` names, every
+covers each agent's **latest** run of each kind (agent and script, R6), excluding `RUNTIME_OWNED` names, every
 template name and every name a stage already declared (D5) — a run file that
 is genuinely unclaimed offers "promote to template" instead of drag-to-place,
 since a run's own file has no node of its own.
@@ -831,6 +918,107 @@ so far. A backend that stops mid-run leaves `run.json` saying `running`;
 `read_run` reports that as **`interrupted`** when no task is actually running
 it — derived at read time and never written back, because a read that repairs
 state is a canvas that lies about when it was repaired.
+
+### The project environment and script runs (SPEC.md §5) — built, Phase 8C
+
+**The state is derived, never stored.** `EnvironmentManager.view`
+(`runtime/environment.py`) reads `ProjectStore.read_environment` (the
+sha256 of `requirements.in`, of `requirements.txt` and the hash in its
+header line, and the logs, newest first) and, only when the pins are
+current and no sync is live, asks the worker `POST /env/state` for the
+venv's marker. The states: `missing` (no `requirements.in`), `stale` (the
+header hash is not the `.in`'s), `not_built` (the marker is absent or names
+a different `requirements.txt`), `failed` (`stale` or `not_built` **and**
+the newest log is a failure — R4; a failed Update that left a working venv
+reads `ready`), `syncing` (the manager's slot for the project is taken),
+`ready`. The API's `EnvironmentView` carries the state, the live mode, the
+two paths, `last_failed_log` and the logs.
+
+**One slot per project.** `_live[project] = (mode, task)`; the check and
+the claim have no await between them, so two Sync presses cannot both
+start (the second gets `environment_busy`). `start_sync` also refuses while
+`RunManager.busy(project)` names a live or starting run of either kind.
+`sync` (the Assistant's path) shields the task: a cancelled turn stops
+waiting, the sync goes on to its log. The task never raises: every
+failure — the worker busy, refused or unavailable, the redactor missing, a
+write refused — becomes a line of the log and a failed outcome.
+
+**The worker (`worker/env.py`).** Three routes beside `/run`:
+`POST /env/state` (`EnvRequest` → `EnvStateAnswer{synced}`), `POST /env/sync`
+(`SyncRequest{project_root, mode}` → NDJSON: `{"line": …}` per uv stderr
+line, then one `{"result": EnvSyncResult}`), `POST /env/delete` (removes
+the venv; `must_exist=False`, so a renamed or deleted project still frees
+it). Modes: `sync` compiles only when the pins are not current, with the
+old pins as uv's `-o` preference file (a copy under the envs root — the
+worker never writes into a project), so a pin moves only when the `.in`
+needs it; `update` compiles with `--upgrade` and makes a new venv, so no
+planted file stays; `install` uses the pins on disk as they are (refused
+`pins_missing` / `pins_stale` otherwise). The marker is removed before the
+install and written after it, so a half install reads `not_built`. uv runs
+with an environment allowlist (`uv_env`: `UV_CACHE_DIR`, `UV_LINK_MODE=copy`,
+`UV_NO_CONFIG`, `UV_PYTHON_DOWNLOADS=never`, low concurrency to stay under
+`pids_limit`, the proxy variables, and `WOCAI_UV_INDEX_URL` /
+`WOCAI_UV_FIND_LINKS` / `WOCAI_UV_OFFLINE` mapped for the tests). Copy mode,
+not hard links: with hard links an in-place edit in one venv changes the
+cache and every other project, and survives a rebuild. The venv is made
+with `uv venv --python /usr/local/bin/python3.12` (`WOCAI_ENV_PYTHON`) and
+no system site packages, so a script cannot import the backend's
+packages. `read_requirements` opens with `O_NOFOLLOW`, requires a regular
+file and reads at most 256 KiB (`requirements_not_a_file`,
+`requirements_too_large`, `requirements_unreadable`). A per-key claim
+refuses a second sync or a delete of the same venv (`env_busy`). One sync
+has `SYNC_TIMEOUT_S = 900`; the app keeps one overall deadline over the
+whole stream. `/run` refuses `env_not_built` when the venv has no marker,
+and runs the script with the venv's interpreter.
+
+**Run starts (R7).** `RunManager.start`, `start_script` and `resume` do the
+cheap refusals, then `ensure_ready`: `ready` returns; `not_built` starts an
+`install` (authored `agent_run/environment-install`, so its log is a
+record) and every other run start in the project joins it (shielded);
+anything else, or a user's Sync or Update, raises `environment_not_ready`
+naming the action and the failed log. From its return to the run's claim
+there is no await, so a Sync cannot slip in.
+
+**Script runs.** `POST …/agents/{a}/script-runs {path, args}` →
+`RunManager.start_script`: the command line is refused (`invalid_name`)
+when `ConfigStore.contains_secret` finds a key in the path or an argument
+(`refuse_secret_arguments`; the agent's `run_script` has the same check);
+the path must be a `.py` resolving under `agents/<agent>/`. The run folder,
+the report header and `run.json` (`kind="script"`, a `ScriptRecord`) are
+written before the script starts. The script runs in the worker with the
+app's script limits; the streams go to `stdout.txt` / `stderr.txt`,
+redacted; `ScriptRecord` gets the exit code, `ended` (`exit`, `timeout`,
+`killed`, `cancelled`, `infrastructure`), the duration and `made` (at most
+200 names, `made_truncated`); the report gets one `## Script — <date>`
+section. Status (R5): exit 0 `finished`; otherwise `failed`; a cancel
+`cancelled`. `resume` refuses a script run. The "one live agent run per
+agent" rule does not apply: script runs and an agent run of one agent run
+together. Outputs follow agent runs only, and a pin to a script run is
+refused (`store/commands/agents.py`). The tray lists the latest run of
+each kind per agent (R6).
+
+**History.** `requirements.in` and `requirements.txt` are on the mirror's
+recording surface, so a VS Code edit is a `disk_edit` entry;
+`environment/logs/` is not (the watcher only refreshes on a log coming or
+going). `WriteEnvironmentLog` and `DeleteEnvironmentLog` are
+`NEVER_UNDOABLE`. The history routes refuse undo, redo and undo-turn with
+`environment_busy` while a sync is live, so a turn's `requirements.in` is
+never reverted under the sync that reads it.
+
+**Project lifecycle (R2, R9).** `POST /projects` scaffolds the default
+`requirements.in` and starts a Sync authored by the creator. Rename and
+delete refuse `environment_busy` during a sync, and then call
+`EnvironmentManager.forget` (best effort) for the old root.
+
+**Known limits** (SPEC §11): a sync can build a pure-Python sdist; the
+options of `requirements.in` (`--index-url`, `-r`, `file://`, VCS URLs)
+are honoured; the venv is writable by uid 1000, so "agents cannot change
+it" is a policy — a planted file stays until an Update; `wocai-envs` is not
+backed up and its cache grows; with an agent run and a script run of one
+agent live at once, the workspace-write attribution can name the other run
+(both are records); a Sync pressed in the narrow window while a rename, a
+delete or an undo is in progress is not refused (worst case an orphan
+venv).
 
 ### The loop is the seam Phase 3 reuses
 
@@ -865,7 +1053,15 @@ toolset, `AssistantToolset` (`assistant/tools.py`): canvas tools (`get_canvas`,
 runtime-owned run files and `agent.json`, SPEC §6 delta 2), the two memory
 tools (`remember`, `forget` — TASK-048, below), and run tools
 (`start_run`, `resume_run`, `wait_for_run`, `get_run_status`, reading reports,
-logs and outputs) — sixteen tools total, no `run_script`. `add_node` never
+logs and outputs), and, since Phase 8C, `run_script` (start a script run
+and wait: the exit code, how it ended, the last 4,000 characters of each
+stream, the paths of the streams and of the files it made) and
+`sync_environment` (Sync or Update and wait: the state, the last 4,000
+characters of the log, the log path and a one-line pins diff) — eighteen
+tools total. The Assistant edits `requirements.in` with `write_file`; it
+may not write `requirements.txt` or `environment/logs/` (`store_owned`).
+The prompt teaches the loop edit `.in` → `sync_environment` →
+`run_script` → read → fix, and one full agent run at the end. `add_node` never
 creates an Output and `connect` never draws an Agent → Output edge (an
 Output is a template entry, not a canvas node), and `update_node`'s
 agent-settings branch carries `outputs` — the Assistant declares an output the same partial way a `PATCH .../settings`
@@ -1120,6 +1316,14 @@ One more: `write_conflict` (409) — a `PUT /file` carried `base_sha` and the
 file's current hash does not match it (D8a's stale-save guard); nothing is
 written and no history entry is made.
 
+Phase 8C added three: `environment_busy` (409) — a Sync while a run or a
+sync is live, a second Sync, a run start during a user's Sync, and a
+project rename or delete, an undo, a redo or an undo-turn while a sync
+runs; `environment_not_ready` (409) — a run start that finds the
+environment `missing`, `stale`, `failed` or being synced, or whose install
+failed (the message names the action and the log); `worker_unavailable`
+(503) — the environment state needs the worker, and it does not answer.
+
 Phase 7 added two: `invalid_base_url` (400) — a model entry's `base_url`
 carries a query, a fragment or user-info, or is not an http(s) URL with a
 host (BUG-025) — and `backend_stopping` (503) — a run was started or
@@ -1158,6 +1362,13 @@ pressed it, not by the turn it reverses). A disk edit the watcher records
 raises `file.changed`, `canvas.changed` when a path appeared or vanished,
 and `history.changed`, authored `disk_edit`.
 
+Phase 8C added **`environment.changed`** (payload `EnvironmentView`, at a
+sync's start and at its end) and **`environment.line`**
+(payload `{line}`, one redacted uv log line of the live sync). Both are
+authored `agent_run/environment-install`, also for a user's Sync (a known
+cosmetic limit). `run.changed` carries script runs too (`RunView.kind`,
+`RunView.script`).
+
 ---
 
 ## Invariants
@@ -1178,7 +1389,10 @@ These are the load-bearing rules. Full statements live in
    script worker (`wocai.worker`, a separate container reached over a Unix
    socket, Phase 8B) spawns a child process whose cwd is a run folder the
    store already created, and binds its own socket — it opens no project file
-   of its own and never sees `/data/config`; and `store/config.py` owns
+   of its own and never sees `/data/config`; since Phase 8C it also writes
+   under `/data/envs/` (the venvs and the uv cache), never into a project —
+   the app writes `requirements.txt` and the logs from what the worker
+   returns; and `store/config.py` owns
    `/data/config`, which is outside every project. One more sanctioned reader
    since Phase 5:
    `api/static.py` serves the built frontend from the image's own files
@@ -1293,10 +1507,14 @@ These are the load-bearing rules. Full statements live in
   proxy variables), process-group signalling, its own non-root user, no
   `/data/config` mount, and no network route except the egress proxy (which
   refuses the host, the app and private, loopback, link-local and CGNAT
-  addresses — SPEC.md §11). *Known v1 limitations:* a script can read every
-  project in the volume, not only its own, and can reach public internet
-  addresses through the proxy; per-script sandboxing is deferred hardening
-  (§16).
+  addresses — SPEC.md §11). Since Phase 8C a script runs with its
+  project's venv interpreter, and a script command line that holds a
+  configured key is refused before it reaches the worker. *Known v1
+  limitations:* a script can read every project in the volume, not only its
+  own, and can reach public internet addresses through the proxy; a sync
+  runs third-party build code of a pure-Python sdist; a script can write
+  into the venv (policy, not enforcement, until the next Update);
+  per-script sandboxing is deferred hardening (§16).
 
 ## Build phases (SPEC.md §15)
 
@@ -1323,7 +1541,8 @@ code is written.
 3. **Assistant** — *built and exit-tested 2026-09-16*, to
    [`.docs/plans/phase-3-assistant.md`](plans/phase-3-assistant.md). Chat
    panel, the 14-tool `AssistantToolset` (canvas, authoring, runs; 16 since
-   TASK-048's memory tools), the turn
+   TASK-048's memory tools, 18 since Phase 8C's `run_script` and
+   `sync_environment`), the turn
    service on the shared loop, per-event streaming over `assistant.changed`,
    changelog grouping. Both SPEC §15 exit flows pass under the fake LLM in
    `backend/tests/test_phase3_integration.py`: "add an extractor agent wired
@@ -1389,6 +1608,15 @@ code is written.
    exit record is
    [`.docs/plans/phase-7-exit-test.md`](plans/phase-7-exit-test.md). No
    bug is open; SPEC §16 and the post-v1 backlog remain.
+8. **Containers, environment, token economy** — four items, each its own
+   design, plan and exit record. **8A** (the `wocai-projects` volume, "Open
+   in VS Code" into the container) and **8B** (the `wocai-worker` container
+   with no keys, the `wocai-egress` proxy) are built and exit-tested
+   2026-09-26. **8C** (the project environment, script runs, `run_script`
+   and `sync_environment`) is built to
+   [`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md)
+   (10 tasks, rulings R1–R11, spec deltas CR-009 C1–C19); its exit check
+   is pending. **8D** (token economy) is designed.
 
 ## Testing strategy (SPEC.md §13)
 
@@ -1431,7 +1659,20 @@ code is written.
   (`test_worker_app.py`), `WorkerClient` against a real worker subprocess
   and its `WorkerUnavailable`/`WorkerRefused` errors (`test_worker_client.py`),
   key redaction in tool results and `run.log` (`test_redaction.py`), and
-  `GET /runtime` naming the worker (`test_runtime_api.py`).
+  `GET /runtime` naming the worker (`test_runtime_api.py`). Phase 8C: uv in
+  the worker against local wheels — compile, sync, update, the caps, the
+  claim, a client disconnect that kills uv (`test_worker_env.py`,
+  `test_worker_app.py`, `test_worker_client.py`); the environment files,
+  the pins header and the logs (`test_environment_store.py`); the derived
+  states, the install join, the redaction of the log
+  (`test_environment_manager.py`); the routes, two Sync presses, create,
+  rename and delete (`test_environment_api.py`, `test_project_lifecycle.py`);
+  script runs — folder, record, report, streams, a crash, Outputs and pins,
+  a script run beside an agent run, the key refusal (`test_script_runs.py`,
+  `test_pin_output.py`); the Assistant's two tools and the undo guard
+  (`test_phase8c_assistant.py`). uv runs `--offline`
+  against a folder of small wheels built with `zipfile` in the session
+  (`tests/wheels.py`); no test uses the network.
 - **Integration** — `tests/test_phase2_integration.py`: two tests that build a
   project through the real API and drive a multi-stage workflow — including a
   deliberately crashing script, to prove self-recovery — with
@@ -1453,7 +1694,8 @@ code is written.
   The host bind mount (what the container's watcher tests cannot reach) is
   checked by hand, recorded in each phase's exit-test record.
 - **Frontend** — store, pure-logic and component tests under Vitest (the
-  latter with `@testing-library/react`, added Phase 6): 495 across 44 files.
+  latter with `@testing-library/react`, added Phase 6): 533 across 50 files (2026-09-27, Phase 8C). Backend:
+  1215 passed, 1 skipped on the same day.
   The Playwright happy path (`frontend/e2e/happy-path.spec.ts`, `npm run
   e2e`, Chromium) drags an input drop and an agent through the palette,
   dockview and React Flow, declares an output through the inspector's
@@ -1500,7 +1742,8 @@ route to the internet). Volumes: `wocai-projects` on the app and the worker
 (both read-write); `./config` on the app only; `wocai-socket`
 (`/run/wocai/worker.sock`) read-only on the app, read-write on the worker,
 which binds it; `wocai-home` on the worker only (it keeps the VS Code
-server). Every container runs with `init`, `no-new-privileges` and every
+server); `wocai-envs` (`/data/envs`, the venvs and the uv cache, Phase 8C)
+on the worker only — not state, not in the backup. Every container runs with `init`, `no-new-privileges` and every
 capability dropped; the worker also gets `mem_limit: 2g`, `pids_limit: 256`
 and a 15 s `stop_grace_period` (it waits for a running script to be killed
 before it exits). A named volume delivers native file events, so production
@@ -1530,7 +1773,7 @@ ends what the drain cannot reach.
 
 Pinned dependencies (BUG-024, SPEC §10): `backend/requirements.lock` is a
 `pip-compile --generate-hashes` lock of the runtime dependencies, the
-`scripts` extra and setuptools (the build backend), never the `dev` extra
+`worker` extra (uv) and setuptools (the build backend), never the `dev` extra
 and never wocai itself. Both image stages install it with
 `--require-hashes`; the `dev` stage then installs the package editable
 with the `dev` extra (the one set that still resolves afresh), and both

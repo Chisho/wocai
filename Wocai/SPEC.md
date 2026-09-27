@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -87,6 +87,23 @@ every run-log line is redacted, so a key a script prints or a file holds
 never reaches the model or the log (§4, §5, §6, §9, §10, §11, §12, §16).
 The reasoning for each point is recorded as CR-009, items B1–B8, in
 `.docs/todo.md`.
+
+Amended 2026-09-27, with the user's approval (the 8C design and the rulings
+R1–R11 of 2026-09-27), for Phase 8C: each project has one Python
+environment, made by uv in the worker from `environment/requirements.in`
+(§3, §9, §10); an Environment panel, a Run action on scripts and a `script`
+badge (§4); the environment check at every run start, the script run kind
+and the rule that every object that can run has a Run action (§5); the
+Assistant's `run_script` and `sync_environment` (§6); the pins and the logs
+of a sync in history, and what a live sync refuses (§7); the known limits
+of the environment (§11); the tray's latest run of each kind (§12); tests
+with local wheels (§13); and the first Sync of a new project (§14). Some
+points came from the reviews of the build, and are flagged for the user's
+review: uv copies packages into each venv (no hard links); Sync keeps the
+old pins where it can and only Update moves every pin; the requirements
+files have a size cap; a script command line that holds a key is refused;
+undo is refused during a sync. The reasoning for each point is recorded as
+CR-009, items C1–C19, in `.docs/todo.md`.
 
 ---
 
@@ -185,7 +202,9 @@ deterministic work alike.
 
 **Scripts.** Python only in v1. Scripts attached to stages are part of the
 design (versioned by history); scripts an agent writes mid-run live in its
-workspace or run folder and are part of the execution record.
+workspace or run folder and are part of the execution record. A script
+under an agent's folder can also run alone, with no model, as a script run
+(§5). Every script runs in the project's environment (§5).
 
 **Outputs.** An agent declares what it delivers in its **output
 template**: an ordered list in `agent.json` of entries with a file name, a
@@ -228,7 +247,12 @@ projects/<project>/
       20-classify/
         rules.md
     workspace/             # agent's free scratch space (persists across runs)
-    runs/<run-id>/         # per-run: outputs, run.json, run-report.md, run.log, agent-written files
+    runs/<run-id>/         # per-run (an agent run or a script run): outputs, run.json, run-report.md,
+                           #   run.log, agent-written files; a script run also has stdout.txt, stderr.txt
+  environment/             # the project's Python packages (§5)
+    requirements.in        # the packages the project wants — the human and the Assistant edit it
+    requirements.txt       # the exact pins — written by Sync
+    logs/<stamp>-<mode>.log  # one per sync — a record
   assistant/              # the Assistant's own conversation (store-owned)
     memory.md             # what the Assistant remembers about this project — the one file here a human may edit
     transcript.md         # every turn, human-readable
@@ -259,13 +283,34 @@ projects/<project>/
   iteration limit, a model or internal error, a cancel), and the budget
   and script limits its latest stage ran under — numbers only, never a
   key. Everything a human needs to read is in `run-report.md`; `run.json`
-  is the machine copy. `assistant/transcript.md` is the Assistant's conversation,
+  is the machine copy. `run.json` also records the run's `kind`: `agent`
+  (a run of the workflow) or `script` (one script, §5). The field is
+  required: a `run.json` with no `kind` is not read as a run.
+  `assistant/transcript.md` is the Assistant's conversation,
   human-readable; `transcript.jsonl` is the same turns for the app (status,
   changes, spend) and `assistant.log` is the Assistant's tool trail — the
   Assistant's equivalent of a run's `run-report.md` and `run.log`.
   `assistant/memory.md` is the one file in the store-owned `assistant/`
   folder a human and the inspector may write; the watcher records edits
   to it (§6).
+- `environment/requirements.in` lists the packages the project wants.
+  `requirements.txt` holds the exact pins that Sync compiled from it; its
+  first line, `# wocai: requirements.in sha256=<hex>`, names the
+  `requirements.in` the pins came from. Each sync writes one log,
+  `environment/logs/<YYYYMMDD-HHMMSS>-<sync|update|install>.log`; its first
+  line gives the mode, `ok` or `failed`, and the two hashes. A new project
+  gets a default `requirements.in`: numpy, pandas, openpyxl, pillow, pypdf,
+  one per line, with no pins.
+- The **venv** that holds the installed packages is not state and is not
+  in the project. It is in the worker's volume `wocai-envs` (§10), at
+  `/data/envs/venvs/<key>/`. The key is the project's path under the
+  projects root, with `%` and `/` escaped, so each venv is one folder; in
+  production the key is the project's name. The uv cache is
+  `/data/envs/cache/`. uv copies each package into the venv (no hard
+  links): an edit in one venv cannot change the cache or the venv of a
+  different project, and a new build repairs it. The venv holds a marker
+  with the hash of the `requirements.txt` it was built from. Sync can
+  always build the venv again from `requirements.txt`.
 - A project folder is self-contained and portable: zip it, copy it,
   git it, move it between home and work. It contains **no secrets** —
   model API keys live in app config, never in projects (§8).
@@ -284,8 +329,9 @@ Single-page web app, opened at `localhost:8700`.
 stays fixed in the center; every other panel — the **palette** of object
 types (drag onto canvas to create), the **inspector**, the **Assistant
 chat**, the **run monitor** (active runs, stage progress, token spend), the
-**unplaced-files tray** and the **history** — can be resized, moved to
-another dock position, closed and reopened from the View menu. The layout
+**unplaced-files tray**, the **history** and the **Environment** panel —
+can be resized, moved to another dock position, closed and reopened from
+the View menu. The layout
 is remembered per browser. A settings screen holds models and app options.
 
 **Inspector and file windows:** the inspector is a summary of the selected
@@ -299,10 +345,30 @@ if the file changed since (the Assistant, a run or VS Code wrote it), the
 save is refused and the window offers to reload, to overwrite, or to show
 the difference.
 
+**Environment panel:** the state of the project's environment (§5) as a
+badge — `No requirements.in`, `Not synced`, `Not built`, `Failed`,
+`Syncing…` or `Ready` — with one line that says what to do; buttons that
+open `requirements.in` and `requirements.txt` in file windows; **Sync** and
+**Update** (disabled while a sync runs); the live log of the sync that runs
+now; the list of past logs, newest first, each one to open or delete; a
+link to the failed log when the state is `Failed`; "Open in VS Code" on the
+`environment/` folder.
+
+**Run on a script:** a Script node, and a file window of a `.py` file under
+`agents/<agent>/`, has a **Run** button. It is disabled while the window has
+unsaved changes ("Save the file first"): a run uses the file on disk. A
+modal dialog asks for the arguments (one line, split like a shell command
+line) and says when the run starts. The run shows in the run monitor. A
+script run has a `script` badge in every run list. The inspector's run list
+of an agent shows both kinds: Delete on each run, Resume on agent runs only.
+
 **Canvas interactions (all manual, no LLM involved):**
 
 - Drag from palette to create; drag to move; click to select/inspect;
   connect ports to wire; delete with confirmation.
+- Creating a project scaffolds `environment/requirements.in` with the
+  default list and starts the first Sync in the background, authored by
+  the creator (§5).
 - Creating an agent scaffolds its folder (`soul.md` stub, empty workflow,
   workspace). Creating a stage scaffolds its numbered folder + `rules.md`
   stub. Dropping OS files onto the canvas copies them into `files/` and
@@ -342,6 +408,8 @@ are in `Wocai/USER-GUIDE.md`.
 
 Pressing Run on an agent (human button or Assistant tool):
 
+0. Check the project environment (below). If it is not ready, the run
+   refuses to start and says what to do.
 1. Resolve wiring: collect connected Input files and upstream Output
    files (each Output resolved through its pin). If a required upstream
    Output has no file yet, the
@@ -389,10 +457,10 @@ is not run again. Tools, deliberately small:
 
 | Tool | Scope |
 |---|---|
-| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow rules. One read returns at most 20 000 characters, cut at a line boundary; optional `offset`/`limit` (in lines) read a part, and a cut result ends with a note giving the file's size and the `offset` to read on from; a file over 50 MB is refused — process it with a script |
+| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow rules, and `environment/requirements.txt` (read-only, so the agent can see what is installed). One read returns at most 20 000 characters, cut at a line boundary; optional `offset`/`limit` (in lines) read a part, and a cut result ends with a note giving the file's size and the `offset` to read on from; a file over 50 MB is refused — process it with a script |
 | `write_file` | workspace and run folder only — except the run's own `run.json`, `run-report.md` and `run.log`, which the runtime owns; the agent's account of a stage reaches the report through `finish_stage` |
 | `list_files` | same scopes as read |
-| `run_script` | execute a Python script (stage-attached or agent-written); cwd locked to the run folder; stdout/stderr returned to the loop; timeout + output-size caps |
+| `run_script` | execute a Python script (stage-attached or agent-written) with the interpreter of the project environment; cwd locked to the run folder; stdout/stderr returned to the loop; timeout + output-size caps; a script path or argument that holds a configured key is refused |
 | `finish_stage` | declare the stage done: named output files + a short report (becomes the run-report section) |
 | `fail_stage` | give up explicitly: what was tried, what is needed (becomes the red node's error text) |
 
@@ -443,6 +511,97 @@ keeps every file produced so far — including failed script attempts, so
 the agent's debugging trail is inspectable in the workspace, the run
 folder, and the run report.
 
+### Every object that can run has a Run action
+
+Every object that can run has a Run action, for the human and for the
+Assistant, through the same path, and the result is a real run folder. In
+v1 two objects can run: an agent (an agent run) and a script (a script
+run). A stage run and a chain run are future work.
+
+### The project environment
+
+Each project has one Python environment. All agents of the project and the
+Assistant use it. The human and the Assistant change it; agents do not. The
+files control it (§3): `requirements.in` says what is wanted, and a
+**Sync** applies it with uv in the worker. There is no "install one
+package" action.
+
+| State | Rule |
+|---|---|
+| `missing` | no `requirements.in` |
+| `stale` | no `requirements.txt`, or its header hash is not the sha256 of `requirements.in` |
+| `not_built` | the pins are current, but the venv is missing or was built from a different `requirements.txt` |
+| `failed` | the state is `stale` or `not_built` by the rules above, **and** the newest log records a failure (the log is named). A failed Update that left a working venv reads `ready` |
+| `syncing` | a sync runs now |
+| `ready` | the pins are current and the venv was built from them |
+
+The app derives the state from the files and one question to the worker
+(the hash in the marker of the venv). Nothing stores the state.
+
+- **Sync.** Refused (`environment_busy`) while a run of either kind or a
+  different sync is live in the project. If `requirements.in` is missing,
+  Sync first writes the default list. When the pins are not current, the
+  worker compiles `requirements.in` and gives uv the old pins as
+  preferences, so a pin moves only when the new `requirements.in` needs
+  it. Then it makes the venv if there is none, and installs the pins. The
+  log lines go to the Environment panel while the sync works. At the end
+  the app writes `requirements.txt` (only when it changed) and the log
+  through the project store — one write path. One sync takes at most
+  900 s.
+- **Update.** The same as Sync, but it always compiles, with `--upgrade`,
+  so every pin moves to the newest allowed version, and it builds a new
+  venv, so no file left in the old venv stays.
+- **At the start of a run** (an agent run, a script run or a resume):
+  `ready` starts. `not_built` installs from the pins (the same versions, so
+  it is safe), writes an `install` log, then starts; a second run start in
+  the same project during that install waits for it and does not refuse.
+  If the install fails, the run refuses and names the log. `missing`,
+  `stale` and `failed` refuse with `environment_not_ready`: "The
+  environment is not synced — press Sync (Environment panel)", with the
+  failed log when there is one. A user's Sync or Update refuses every run
+  start while it runs, and a live run refuses a user's Sync. This is the
+  "name what must run first" rule.
+- A project **rename** or **delete** removes the venv of the project (best
+  effort — the venv is not state). Both are refused (`environment_busy`)
+  while a sync runs.
+- The worker refuses a requirements file larger than 256 KiB
+  (`requirements_too_large`), one that is not a regular file, for example
+  a symbolic link (`requirements_not_a_file`), and one it cannot read
+  (`requirements_unreadable`). The sync then fails, and its log gives the
+  reason.
+
+### Script runs
+
+A script run runs one `.py` file under `agents/<agent>/` (a stage script or
+a workspace script) with no model. The file must resolve under the folder
+of that agent; a link to the script of a different agent is refused.
+
+- Its folder is `agents/<agent>/runs/<run-id>/`, the same shape as an agent
+  run. `run.json` has `kind: "script"` and records the script path, the
+  arguments, the exit code, how it ended (`exit`, `timeout`, `killed`,
+  `cancelled` or `infrastructure`), the duration, the script limits and the
+  files the script made in the run folder (at most 200 names; the record
+  says when the list is cut).
+- `run-report.md` holds one `## Script — <date>` section: the command line,
+  the exit code, how it ended, the duration and the files the script made.
+  `stdout.txt` and `stderr.txt` hold the full streams, within the output
+  cap, redacted.
+- cwd is the run folder. The interpreter is the one of the project venv.
+  The limits are the app's script limits.
+- The status: exit code 0 → `finished`; a different exit code, a timeout
+  or a kill → `failed`; a worker failure → `failed`, ended by
+  `infrastructure`; a cancel → `cancelled`. A script run cannot be resumed:
+  start a new one.
+- A script run can run while an agent run of the same agent runs; the
+  "one live run per agent" rule applies to agent runs only. Two script
+  runs of one agent can run at the same time.
+- **A script run never changes an Output.** Outputs follow the latest
+  successful **agent** run, or their pin; a pin to a script run is refused.
+  The files a script run made show in the unplaced-files tray (§12).
+- A script path or argument that holds a configured key is refused before
+  the run starts: the command line goes to the worker, which holds no key.
+- It is deleted like any run. It is not undoable.
+
 ---
 
 ## 6. The Assistant
@@ -455,8 +614,26 @@ tool-loop engine** as agents, with a builder's toolset:
 | Tool group | Tools |
 |---|---|
 | Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input, agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
-| Authoring | read/write any project file — souls, rules, scripts, inputs, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`, and `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager). Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
-| Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, read run reports, logs, and outputs |
+| Authoring | read/write any project file — souls, rules, scripts, inputs, `environment/requirements.in`, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`; `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager); and `environment/requirements.txt` and `environment/logs/`, which Sync writes. Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
+| Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, `run_script`, read run reports, logs, and outputs |
+| Environment | `sync_environment` |
+| Memory | `remember`, `forget` |
+
+- `run_script(path, args=[])` starts a script run (§5) and waits for it.
+  It returns the run id, the exit code, how the script ended, the **last
+  4,000 characters** of stdout and of stderr, and the paths of
+  `stdout.txt`, `stderr.txt` and the files the script made. For more, the
+  Assistant uses `read_file` with paging.
+- `sync_environment(update=false)` runs Sync (or Update, §5) and waits. It
+  returns the state, the **last 4,000 characters** of the log, the log
+  path, and one line that tells how the pins changed (added, removed,
+  changed). A failed sync is an error result that carries the same fields.
+  When the Assistant's turn stops during a sync, the sync continues to its
+  end and its log.
+- The system prompt teaches the loop: edit `requirements.in`, call
+  `sync_environment`, call `run_script`, read the output, fix, and do it
+  again; one full agent run at the end. When a sync fails: read the log,
+  correct `requirements.in`, and sync again.
 
 The Assistant's tool results are redacted the same way as an agent's (§5):
 a configured key in one becomes `[redacted]`.
@@ -561,6 +738,15 @@ works even on edits made in VS Code.
    including when it is made in VS Code; a removal made through the API
    also removes that Output's chain edges in the same entry. Runs never
    change the canvas.
+10. **The environment.** `requirements.in` is an ordinary file. The
+    `requirements.txt` that a Sync writes is an entry authored by who
+    started the Sync — the user, or the Assistant turn that called
+    `sync_environment` — so an undo of that turn reverts both files. A
+    sync log is a record, not an undoable entry, like the files of a run;
+    it is deleted explicitly. An install that a run start began writes
+    only a log. Undo, redo and "Undo this turn" are refused
+    (`environment_busy`) while a sync runs, so one Assistant turn stays
+    one undo step.
 8. **A formatting-only hand edit of `canvas.json`** (whitespace, key
    order, the order of the node or edge lists — no node or edge changed) is skipped on undo with a note, not
    refused as a conflict, as long as the graph on disk is still the one
@@ -617,11 +803,15 @@ problem off the shelf.
 | **Project store** | the file-first layer: project folders, `canvas.json`, path-safety validation, file watcher, history log. *The only component that touches disk.* Serving the built frontend from the image is a read of the image's own files, not of project or config state, and is not covered by this rule. The seam for the future database swap. | Python, watchfiles |
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant (different toolsets, same engine). | Python (async) |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx |
-| **Script worker** | a separate container (`wocai-worker`) reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; no API keys | Python (`wocai.worker`), uvicorn |
+| **Script worker** | a separate container (`wocai-worker`) reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; builds and keeps each project's environment (a venv per project); no API keys | Python (`wocai.worker`), uvicorn, uv |
 | **Egress proxy** | the worker's only network exit; refuses the host, the app and private addresses | squid |
 
-**Ships in the image for agent scripts:** Python 3.12+, pandas, openpyxl,
-Pillow, pypdf (curated list, extendable by rebuilding the image).
+**Packages for agent scripts:** each project's environment (§5), not the
+image. One image serves the app and the worker. It holds Python 3.12 and
+uv (in both containers), but no package for scripts: the packages a script
+imports are installed per project from `requirements.in`. The default list
+of a new project is numpy, pandas, openpyxl, Pillow and pypdf. The image
+has no C compiler, so a package must come as a wheel.
 
 **Team-readiness seam (built, not activated):** every API route carries an
 author identity (defaulting to "local user"), history entries record it,
@@ -641,7 +831,7 @@ canvas.
 ### Production (using Wocai)
 
 - **Two images** (Wocai's own, multi-stage — stage 1 builds the frontend,
-  the final stage is Python + curated libs + the built static frontend —
+  the final stage is Python, uv, the backend and the built static frontend —
   and a pinned squid image for the proxy), **three containers**:
   - `wocai` — the app: the API, the built UI, the tool loop, the keys
     (`/data/config`)
@@ -667,9 +857,11 @@ canvas.
   | `./config` → `/data/config` | rw | absent | — |
   | `wocai-socket` → `/run/wocai` | read-only | rw | — |
   | `wocai-home` → `/home/wocai` | absent | rw (the VS Code server) | — |
+  | `wocai-envs` → `/data/envs` | absent | rw (the venvs and the uv cache) | — |
 
   `wocai-projects` is a named volume and delivers native file events, so
-  the watcher does not poll.
+  the watcher does not poll. `wocai-envs` holds no state: it is not in the
+  backup, and Sync builds each venv again.
 - Browser to `http://localhost:8700`.
 - The backend's Python dependencies are pinned in a lockfile the image
   installs from; it is refreshed on purpose, not on every build.
@@ -718,6 +910,29 @@ remote-host work (§16).
   volume and reach public internet addresses; it is not further isolated
   inside the worker (§16); a process on the host can call the API and
   change a model's `base_url` until authentication (TASK-072).
+- **Environment rails:** scripts and syncs reach the internet only
+  through the egress proxy. A sync takes at most 900 s. The requirements
+  files are read with a cap of 256 KiB and must be regular files. A script
+  path or argument that holds a configured key is refused (for a script run
+  and for an agent's `run_script`): the worker must hold no key. The venv
+  has no system site packages, so a script cannot import the backend's
+  packages. The image has no compiler: wheels only. Known limits:
+  - A sync can build a pure-Python source distribution. That runs
+    third-party code in the worker, with the same trust as a script.
+  - The options of `requirements.in` are honoured: `--index-url`, `-r`,
+    `file://` and VCS URLs. Do not put a token in an index URL: the project
+    folder is portable, and `requirements.in` is in it.
+  - The venv is writable by the worker's user (uid 1000). "Agents cannot
+    change the environment" is a policy, not an enforcement: a script can
+    put a file in the venv, and that file stays until the next Update.
+  - `wocai-envs` is not backed up, and its uv cache grows. uv copies each
+    package into each venv, so each project uses its own disk space.
+  - When an agent run and a script run of the same agent are live at the
+    same time, a write in the workspace can be attributed to the other of
+    the two runs. Both are records; neither is undoable.
+  - A Sync pressed in the short time while a rename, a delete or an undo
+    starts is not always refused. The worst case is a venv with no project
+    (disk space only).
 - **Budget rails:** per-stage token budget and max loop iterations, with
   app defaults and per-agent overrides; both are optional and off by
   default (no limit), a visible spend counter and a hard stop when set. The spend counter shows a stage's spend against its budget while
@@ -757,9 +972,14 @@ remote-host work (§16).
   listed in a canvas banner with a delete action. An agent whose
   `agent.json` is missing or not valid shows no Outputs, and its node says
   what is wrong with the file. The unplaced-files tray lists files under `files/`
-  with no node, and files in an agent's latest run that neither the output
-  template nor any stage declared; they can be dragged onto the canvas or
-  promoted to the template.
+  with no node, and files in an agent's latest run of each kind (agent and
+  script) that neither the output template nor any stage declared; they can
+  be dragged onto the canvas or promoted to the template.
+- **The environment:** a failed sync makes the state `failed`, and its log
+  gives the uv error. A run start that finds the environment not ready
+  refuses (`environment_not_ready`) and names the action and the failed
+  log. When the worker does not answer, Sync and Run fail with "script
+  worker unavailable" (`worker_unavailable`).
 - **Save conflicts:** a save over a file that changed since the editor
   loaded it is refused, never merged silently (§4).
 - **Assistant mistakes** are handled by the undo system, not by
@@ -791,6 +1011,8 @@ remote-host work (§16).
   temporary root, with a scripted OpenAI-compatible endpoint standing in
   for the model; it is started by `npm run e2e`, not by the unit suites,
   and it never reads the repository's `config/`.
+- **Environment:** the tests build a folder of small local wheels in the
+  test session, and uv runs offline against it. No test uses the network.
 
 ---
 
@@ -801,7 +1023,8 @@ remote-host work (§16).
    connection, set it as the Assistant's model.
 3. Create the first project (the setup screen asks for a name) and land
    on its empty canvas with the Assistant greeting; either drag from the
-   palette or tell the Assistant what to build. The setup can be skipped
+   palette or tell the Assistant what to build. The new project starts its
+   first Sync at once (§5). The setup can be skipped
    for the session; Settings offers the same steps later.
 
 ---

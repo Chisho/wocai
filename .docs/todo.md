@@ -160,7 +160,12 @@ One uv venv per project from `environment/requirements.in` → `.txt`; Sync
 and Update with visible logs; a `script` run kind; `run_script` and
 `sync_environment` for the Assistant; curated packages leave the image.
 Needs TASK-066. Design:
-[`.docs/plans/phase-8c-project-environment-design.md`](plans/phase-8c-project-environment-design.md).
+[`.docs/plans/phase-8c-project-environment-design.md`](plans/phase-8c-project-environment-design.md);
+plan with the rulings R1–R11:
+[`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md).
+**Built (Tasks 1–9) and documented (C1–C19 in `Wocai/SPEC.md`). The exit
+check is pending:** the production upgrade, the manual checks and the exit
+record `.docs/plans/phase-8c-exit-test.md`.
 
 #### TASK-068 — 8D Token economy: caching and masking — **High**
 
@@ -220,7 +225,16 @@ Deferred from Phase 6 (review C) to keep that phase's scope. Candidates:
 undo/redo, open file, run agent, focus Assistant, toggle panels, a Ctrl+K
 palette over the same actions. Confirm with the user before it is scheduled.
 
-*Tally: 72 total (9 open, 63 done)*
+#### TASK-073 — Agents install packages — revisit after use (8C design backlog) — **Low**
+
+From the 8C design's backlog. In 8C, only the human and the Assistant
+change the project environment; agents do not. The user is not sure that
+this is correct. Look at it again after real use of 8C. If agents must
+install packages, decide how (a tool that edits `requirements.in` and
+syncs, or an agent-only environment), and how that agrees with the rule
+that a live run refuses a Sync. Needs a spec ruling.
+
+*Tally: 73 total (10 open, 63 done)*
 
 ---
 
@@ -252,8 +266,62 @@ check, script run kind, the "every runnable object" principle, two
 Assistant tools, curated list leaves the image, local-wheel tests), D1–D5
 (8D: context order, masking, `context_window`, `cached_tokens`, masking
 settings, compaction in §16). Each item is listed in its design file.
+
+The 8C rulings of 2026-09-27 (R1–R11, in
+[`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md))
+add C9–C19, one per ruling. Where the build's reviews changed a point, the
+item says so:
+
+- **C9** (R1, §3): `run.json` has a required `kind`, `agent` or `script`;
+  a `run.json` with no `kind` is not read (no legacy path).
+- **C10** (R2, §4, §14): a new project starts its first Sync in the
+  background, authored by the creator.
+- **C11** (R3, §3, §10): the venv is `/data/envs/venvs/<key>/`, the key is
+  the project's path under the projects root with `%` and `/` escaped (one
+  flat folder; in production the project's name); the uv cache is
+  `/data/envs/cache/`; `wocai-envs` is on the worker only. Build ruling:
+  uv copies packages into each venv (`UV_LINK_MODE=copy`), not hard links,
+  so an edit in one venv cannot change the cache or another project.
+- **C12** (R4, §5): `failed` = the pins are stale or the venv is not
+  built, and the newest log records a failure; a failed Update that left a
+  working venv reads `ready`.
+- **C13** (R5, §5): a script run ends `finished` on exit 0, `failed` on a
+  different exit, a timeout or a kill, `failed` with `infrastructure` on a
+  worker failure, `cancelled` on a cancel; it cannot be resumed. Build
+  rulings: `made` is capped at 200 names (`made_truncated`); a script path
+  or argument that holds a configured key is refused (script runs and an
+  agent's `run_script`).
+- **C14** (R6, §12): the unplaced-files tray lists the latest run of each
+  kind per agent.
+- **C15** (R7, §5): a run start that finds `not_built` installs from the
+  pins; other run starts join that install. A user Sync refuses runs, and
+  runs refuse a user Sync. Build rulings: Sync keeps the old pins as
+  preferences, only Update moves every pin, and Update builds a new venv;
+  the requirements files are capped at 256 KiB and must be regular files
+  (`requirements_too_large`, `requirements_not_a_file`,
+  `requirements_unreadable`).
+- **C16** (R8, §4): the Run action is on Script nodes and on `.py` file
+  windows under `agents/<agent>/`. Build rulings: Run is disabled while the
+  window has unsaved changes; the inspector's run list shows script runs
+  with a `script` badge (Delete, no Resume).
+- **C17** (R9, §5, §7): a project rename or delete forgets the venv (best
+  effort); both refuse while a sync runs. Build ruling: undo, redo and
+  "Undo this turn" also refuse (`environment_busy`) while a sync runs, so
+  one Assistant turn stays one undo step; a sync log is a record.
+- **C18** (R10, §11): the known limits — a sync can build a pure-Python
+  sdist; the options of `requirements.in` are honoured; the venv is
+  writable by uid 1000 (policy, not enforcement; a planted file stays
+  until an Update); `wocai-envs` is not backed up and its cache grows.
+  From the build: with an agent run and a script run of one agent live,
+  workspace-write attribution can name the other run; a Sync pressed while
+  a rename, a delete or an undo starts is not always refused (worst case,
+  an orphan venv).
+- **C19** (R11, §9, §10): one image for the app and the worker; uv is in
+  both; the curated packages leave both.
+
 **A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A); B1–B8 applied on
-2026-09-26 (8B).** C and D stay open until their items are built.
+2026-09-26 (8B); C1–C19 applied on 2026-09-27 (8C).** CR-009 stays open
+until the D items are built.
 
 *Tally: 9 total (2 open, 7 done)*
 
