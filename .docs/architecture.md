@@ -1199,9 +1199,11 @@ which opens with the project snapshot from `get_canvas` and attachment
 names (Phase 8D R2, so the provider's prompt cache can hit on the system
 message and the earlier turns' shared prefix). The earlier-turn window
 slides in batches (`kept_prior_turns`): it holds every earlier turn up to
-`PRIOR_TURNS_MAX` (30), then drops to `PRIOR_TURNS_KEEP` (20) and grows
-again, so the kept turns — and the prompt's shared prefix — change only at
-a drop, not on every turn. Each turn runs the masking view (above) with
+`PRIOR_TURNS_MAX` (30); past that, the kept turns start at a fixed earlier
+turn that moves only every ten turns (21 to 29 kept for 31 to 39 earlier
+turns, then 20 to 29 for each next ten, `PRIOR_TURNS_KEEP` being 20), so
+the kept turns and the prompt's shared prefix change only at a drop, not
+on every turn. Each turn runs the masking view (above) with
 its own state, the settings read at the turn's start, and the trigger from
 the Assistant model's `context_window`; a `TurnRecord` keeps
 `cache_reported` beside its usage, and the turn footer shows the hit rate.

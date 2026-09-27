@@ -155,6 +155,14 @@ def test_the_window_slides_in_batches(count, kept):
     assert count_prior_turns_in(context(prior=prior(count))) == kept
 
 
+@pytest.mark.parametrize("first, last, start", [(31, 39, 10), (40, 49, 20), (50, 59, 30)])
+def test_the_start_of_the_kept_turns_stays_fixed_between_drops(first, last, start):
+    """The kept turns start at the same earlier turn for every count between
+    two drops, so the kept prefix does not change."""
+    for count in range(first, last + 1):
+        assert count - kept_prior_turns(count) == start
+
+
 def test_the_assistant_is_told_which_model_it_is_and_what_undo_means():
     system = context()[0].content
     assert "You are running on zai" in system
@@ -183,6 +191,18 @@ def test_a_failed_prior_turn_says_so_instead_of_inventing_a_reply():
 
 def test_the_todo_marker_never_appears():
     assert "{{TODO" not in context()[0].content
+
+
+def test_the_system_message_gives_the_models_then_the_app_memory_then_the_project_memory():
+    """R2 and SPEC §6: the fixed text, then the models list, then the app
+    memory, then the project memory."""
+    system = context(app_memory="- app fact", project_memory="- project fact")[0].content
+    models = system.index("You are running on zai")
+    app = system.index("What you remember (app-wide, from every project):")
+    project = system.index("What you remember about this project:")
+    agreement = system.index("Memory. You have two memory files")
+    assert agreement < models < app < project
+    assert system.rstrip().endswith("- project fact")
 
 
 def test_memories_and_models_are_still_in_the_system_message():

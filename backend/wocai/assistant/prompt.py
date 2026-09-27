@@ -30,11 +30,18 @@ def kept_prior_turns(count: int) -> int:
     keeps (Phase 8D R2).
 
     The provider's prompt cache hits only on an identical prefix. A window
-    that slid by one turn every turn would change the kept text — and so
-    the prompt's shared prefix — on every single turn. Instead the window
-    grows one turn at a time from PRIOR_TURNS_KEEP to PRIOR_TURNS_MAX, then
-    drops back to PRIOR_TURNS_KEEP all at once: the kept turns change only
-    at a drop, once every ten turns past PRIOR_TURNS_MAX.
+    that slid by one turn every turn would change the kept text, and so the
+    prompt's shared prefix, on every turn. Instead:
+
+    - Up to PRIOR_TURNS_MAX earlier turns, every turn is kept.
+    - Past it, the kept turns start at a fixed earlier turn, which moves
+      only at a drop, once every ten turns. For 31 to 39 earlier turns the
+      kept turns start at turn 10 (the window grows from 21 to 29); at 40
+      the window drops to 20 and the start moves to turn 20 (the window
+      grows from 20 to 29 for 40 to 49); and so on.
+
+    Between two drops, only new turns are added after the kept ones, so
+    the prefix stays the same.
     """
     if count <= PRIOR_TURNS_MAX:
         return count
@@ -265,8 +272,8 @@ def build_turn_context(
 
     The provider's prompt cache hits only on an identical prefix, so the
     system message carries no id, no date and no canvas snapshot — only
-    IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT, the models list
-    and the two memory files, all the same from one turn to the next unless
+    IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT, the models list,
+    the app memory and the project memory, in that order, all the same from one turn to the next unless
     a memory or the model list actually changed. The canvas snapshot opens
     the current user message instead, since it changes on almost every
     turn; between two turns where only the canvas changed, every message
@@ -278,9 +285,9 @@ def build_turn_context(
             OBJECT_MODEL,
             HOUSE_STYLE,
             WORKING_AGREEMENT,
+            _models_section(models, assistant_model),
             _memory_section("What you remember (app-wide, from every project):", app_memory),
             _memory_section("What you remember about this project:", project_memory),
-            _models_section(models, assistant_model),
         ]
     )
     return [
