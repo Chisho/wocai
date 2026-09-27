@@ -935,6 +935,7 @@ export interface components {
              * @default 1048576
              */
             history_mirror_cap_bytes: number;
+            masking?: components["schemas"]["Masking"];
             /** Max Iterations */
             max_iterations?: number | null;
             /**
@@ -1149,6 +1150,52 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["EntryView"][];
         };
+        /**
+         * MaskRecord
+         * @description One clearing of old tool results in a stage (Phase 8D): the attempt
+         *     and the iteration of that attempt whose model call it came before, how
+         *     many results it cleared, and the estimate of the tokens it removed.
+         */
+        MaskRecord: {
+            /** Attempt */
+            attempt: number;
+            /** Count */
+            count: number;
+            /** Estimated Tokens */
+            estimated_tokens: number;
+            /** Iteration */
+            iteration: number;
+        };
+        /**
+         * Masking
+         * @description The masking rails (R12). The tool loop reads these to find out when to
+         *     clear old tool results from a request sent to the model.
+         *
+         *     An `app.json` written before this field existed loads these values
+         *     through the pydantic default below — not through a legacy path.
+         */
+        Masking: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Keep Recent
+             * @default 5
+             */
+            keep_recent: number;
+            /**
+             * Min Clear Tokens
+             * @default 20000
+             */
+            min_clear_tokens: number;
+            /**
+             * Trigger Ratio
+             * @default 0.6
+             */
+            trigger_ratio: number;
+        };
         /** MemoryText */
         MemoryText: {
             /** Text */
@@ -1167,7 +1214,8 @@ export interface components {
          *     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
          *     from an explicit null by `model_fields_set`, because a UI that renders the
          *     masked view and submits the form back must not blank the key it was never
-         *     shown.
+         *     shown. `context_window` follows the same rule (R12): absent keeps the
+         *     stored value, an explicit null clears it.
          */
         ModelRequest: {
             /** Api Key */
@@ -1176,6 +1224,8 @@ export interface components {
             api_key_file?: string | null;
             /** Base Url */
             base_url?: string | null;
+            /** Context Window */
+            context_window?: number | null;
             /** Label */
             label?: string | null;
             /** Max Tokens */
@@ -1197,6 +1247,8 @@ export interface components {
         ModelView: {
             /** Base Url */
             base_url: string;
+            /** Context Window */
+            context_window: number | null;
             /** Key File */
             key_file: string | null;
             /** Key Set */
@@ -1410,6 +1462,11 @@ export interface components {
             /** Agent Path */
             agent_path: string;
             budget?: components["schemas"]["Budget"] | null;
+            /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
             /** Created At */
             created_at: string;
             /** Finished At */
@@ -1421,6 +1478,7 @@ export interface components {
              * @enum {string}
              */
             kind: "agent" | "script";
+            masking_settings?: components["schemas"]["Masking"] | null;
             /** Model */
             model?: {
                 [key: string]: string;
@@ -1527,6 +1585,11 @@ export interface components {
              * @default 0
              */
             attempts: number;
+            /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
             /** Ended By */
             ended_by?: ("finish_stage" | "fail_stage" | "budget" | "iterations" | "model_error" | "internal_error" | "infrastructure" | "cancelled") | null;
             /** Finished At */
@@ -1538,6 +1601,8 @@ export interface components {
              * @default 0
              */
             iterations: number;
+            /** Masking */
+            masking?: components["schemas"]["MaskRecord"][];
             /** Outputs */
             outputs?: string[];
             /** Reason */
@@ -1631,6 +1696,11 @@ export interface components {
             /** Attachments */
             attachments?: string[];
             /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
+            /**
              * Changelog
              * @default
              */
@@ -1686,6 +1756,11 @@ export interface components {
         };
         /** Usage */
         Usage: {
+            /**
+             * Cached Tokens
+             * @default 0
+             */
+            cached_tokens: number;
             /**
              * Completion Tokens
              * @default 0

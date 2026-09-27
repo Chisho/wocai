@@ -1,6 +1,6 @@
 import type { NodeView } from '../api/types'
 import type { Step, TurnView } from '../api/assistantTypes'
-import { spendLabel } from '../store/runStore'
+import { hitRateLabel, spendLabel } from '../store/runStore'
 
 /** One line per step, as the panel lists them while a turn works. */
 export function stepLabel(step: Step): string {
@@ -23,7 +23,11 @@ export function turnStatusLabel(turn: TurnView): string {
     : turn.status === 'failed' ? `failed: ${turn.reason ?? 'no reason recorded'}`
     : turn.status === 'interrupted' ? 'interrupted'
     : 'cancelled'
-  return `${head} · ${turn.iterations} iterations · ${spendLabel(turn.usage, turn.usage_known)}`
+  const cached = hitRateLabel(turn.usage, turn.usage_known, turn.cache_reported)
+  return (
+    `${head} · ${turn.iterations} iterations · ${spendLabel(turn.usage, turn.usage_known)}` +
+    (cached ? ` · ${cached}` : '')
+  )
 }
 
 /** A turn may carry at most this many attachments (D11) — mirrors the

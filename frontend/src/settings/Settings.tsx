@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
-import type { AppSettings, Defaults, ModelPayload, ModelView } from '../api/runTypes'
+import type { AppSettings, ModelPayload, ModelView } from '../api/runTypes'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
 // Explicit extension, unlike every other import in this codebase: this
@@ -12,13 +12,21 @@ import { useToastStore } from '../store/toastStore'
 // macOS — `./ModelForm` silently resolves to the logic module. The extension
 // removes the ambiguity; `allowImportingTsExtensions` is already on.
 import { ModelForm } from './ModelForm.tsx'
+import { TRIGGER_MAX, TRIGGER_MIN, maskingDraftFrom, maskingProblem, toMasking, type MaskingDraft } from './masking'
 import { AppMemoryEditor } from '../assistant/MemoryDrawer'
 
 const NEW_MODEL = '\u0000new'
 
 // The two loop rails are optional: a blank field is null, "no limit"
 // (the app default). The script and history caps always hold a number.
-const DEFAULT_FIELDS: { key: keyof Defaults; label: string; hint: string; optional?: boolean }[] = [
+// Masking is a block of its own, below.
+type RailKey =
+  | 'stage_token_budget'
+  | 'max_iterations'
+  | 'script_timeout_s'
+  | 'script_memory_cap_mb'
+  | 'script_output_cap_bytes'
+const DEFAULT_FIELDS: { key: RailKey; label: string; hint: string; optional?: boolean }[] = [
   {
     key: 'stage_token_budget',
     label: 'Stage token budget',
@@ -75,6 +83,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [models, setModels] = useState<ModelView[]>([])
   const [app, setApp] = useState<AppSettings | null>(null)
   const [appDraft, setAppDraft] = useState<AppSettings | null>(null)
+  // The Masking block is edited as strings (see `masking.ts`), so an
+  // out-of-range or half-typed value is named instead of saved.
+  const [maskingDraft, setMaskingDraft] = useState<MaskingDraft | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [tests, setTests] = useState<Record<string, string>>({})
   const [inUse, setInUse] = useState<InUse | null>(null)
@@ -93,6 +104,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       .then(([, settings]) => {
         setApp(settings)
         setAppDraft(settings)
+        setMaskingDraft(maskingDraftFrom(settings.defaults.masking))
       })
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
   }, [loadModels, pushToast])
@@ -152,21 +164,35 @@ export function Settings({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const maskingError = maskingDraft ? maskingProblem(maskingDraft) : null
+  // The PUT replaces the whole document, as for the other rails: send the
+  // draft, with the Masking block as numbers again when it is valid.
+  const appToSave =
+    appDraft && maskingDraft && maskingError === null
+      ? { ...appDraft, defaults: { ...appDraft.defaults, masking: toMasking(maskingDraft) } }
+      : appDraft
+
   const saveApp = async () => {
-    if (!appDraft) return
+    if (!appToSave || maskingError) return
     try {
-      const saved = await api.saveAppSettings(appDraft)
+      const saved = await api.saveAppSettings(appToSave)
       // Both copies come from the response, not from the draft: the server is
       // authoritative, and it may normalize what it was sent.
       setApp(saved)
       setAppDraft(saved)
+      setMaskingDraft(maskingDraftFrom(saved.defaults.masking))
       useAppStore.getState().setSettings(saved)
     } catch (failure) {
       pushToast({ kind: 'error', message: errorMessage(failure) })
     }
   }
 
-  const appDirty = app !== null && appDraft !== null && JSON.stringify(app) !== JSON.stringify(appDraft)
+  // A masking draft with a problem is unsaved work too, even though it has
+  // no valid document to compare yet.
+  const appDirty =
+    app !== null &&
+    appToSave !== null &&
+    (maskingError !== null || JSON.stringify(app) !== JSON.stringify(appToSave))
 
   return (
     <div className="settings">
@@ -328,8 +354,73 @@ export function Settings({ onClose }: { onClose: () => void }) {
             </label>
           ))}
 
+          {maskingDraft && (
+            <fieldset className="settings-masking">
+              <legend>Masking</legend>
+              <p className="settings-hint">
+                In a long stage or Assistant turn, old tool results fill the context. Masking
+                replaces the old ones with a short note in the request to the model. The stored
+                messages do not change.
+              </p>
+              <label className="settings-radio">
+                <input
+                  type="checkbox"
+                  checked={maskingDraft.enabled}
+                  onChange={(event) => setMaskingDraft({ ...maskingDraft, enabled: event.target.checked })}
+                />
+                <span>Clear old tool results</span>
+              </label>
+              <label className="settings-field">
+                <span>Clear when the context is this full</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={TRIGGER_MIN}
+                  max={TRIGGER_MAX}
+                  value={maskingDraft.triggerRatio}
+                  onChange={(event) => setMaskingDraft({ ...maskingDraft, triggerRatio: event.target.value })}
+                />
+                <small className="settings-hint">
+                  A share of the model's context window, from {TRIGGER_MIN} to {TRIGGER_MAX}. A model
+                  with no context window set clears at 100,000 tokens.
+                </small>
+              </label>
+              <label className="settings-field">
+                <span>Keep the last N results</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={maskingDraft.keepRecent}
+                  onChange={(event) => setMaskingDraft({ ...maskingDraft, keepRecent: event.target.value })}
+                />
+                <small className="settings-hint">The newest tool results always stay in full.</small>
+              </label>
+              <label className="settings-field">
+                <span>Clear only when at least this many tokens can go</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={maskingDraft.minClearTokens}
+                  onChange={(event) => setMaskingDraft({ ...maskingDraft, minClearTokens: event.target.value })}
+                />
+                <small className="settings-hint">
+                  Each clearing changes the start of the context, so the provider's cache must fill
+                  again. A small clearing can cost more than it saves.
+                </small>
+              </label>
+              {maskingError && <p className="settings-problem">{maskingError}</p>}
+            </fieldset>
+          )}
+
           <div className="model-form-actions">
-            <button type="button" className="primary" onClick={() => void saveApp()} disabled={!appDirty}>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void saveApp()}
+              disabled={!appDirty || maskingError !== null}
+            >
               Save application settings
             </button>
             {appDirty && <span className="dirty" title="Unsaved changes">●</span>}

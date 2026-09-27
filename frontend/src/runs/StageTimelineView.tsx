@@ -1,10 +1,12 @@
 import type { RunView } from '../api/runTypes'
 import { spendLabel } from '../store/runStore'
-import { hardStop, stageDuration, stageGlyph } from './stageTimeline'
+import { CacheRate } from './CacheRate'
+import { hardStop, maskingSummary, stageDuration, stageGlyph } from './stageTimeline'
 
 /**
  * One row per stage: status, folder, attempt, iterations against the limit,
- * spend against the budget, duration; the reason under a failed row and
+ * spend against the budget, the cache hit rate when known, the masking
+ * clearings when there were any, duration; the reason under a failed row and
  * the hard-stop sentence when a rail ended it (SPEC §4, §8, §11). Used by
  * the run monitor and by the agent pane's run list.
  */
@@ -17,6 +19,7 @@ export function StageTimeline({ run }: { run: RunView }) {
     <ol className="stage-timeline" data-testid="stage-timeline">
       {run.stages.map((stage) => {
         const stop = hardStop(stage, run)
+        const masking = maskingSummary(stage)
         return (
           <li key={stage.folder} className={`stage-row stage-row-${stage.status}`}>
             <span className="stage-glyph" aria-label={stage.status}>
@@ -31,6 +34,12 @@ export function StageTimeline({ run }: { run: RunView }) {
             <span className="stage-spend" title="tokens spent, of the run's current budget">
               {spendLabel(stage.usage, stage.usage_known, run.budget?.stage_token_budget)}
             </span>
+            <CacheRate usage={stage.usage} usageKnown={stage.usage_known} cacheReported={stage.cache_reported} />
+            {masking && (
+              <span className="stage-masking" title={masking.title}>
+                {masking.text}
+              </span>
+            )}
             <span className="stage-duration">{stageDuration(stage, now)}</span>
             {stop ? (
               <p className="stage-hard-stop" role="alert">{stop}</p>

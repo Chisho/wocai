@@ -12,6 +12,7 @@ const STORED: ModelView = {
   key_file: null,
   temperature: 0.2,
   max_tokens: 4096,
+  context_window: null,
 }
 
 const draft = (overrides: Partial<ModelDraft> = {}): ModelDraft => ({
@@ -24,7 +25,7 @@ const draft = (overrides: Partial<ModelDraft> = {}): ModelDraft => ({
 
 describe('toModelPayload', () => {
   it('sends a typed key', () => {
-    const payload = toModelPayload(draft({ key: 'sk-typed-value' }))
+    const payload = toModelPayload(draft({ key: 'sk-typed-value' }), 'create')
     expect(payload.api_key).toBe('sk-typed-value')
     expect(payload).toMatchObject({
       label: 'glm',
@@ -37,46 +38,79 @@ describe('toModelPayload', () => {
     // The whole point of this module. An empty string would overwrite a
     // working key with nothing; an absent member tells the server to keep the
     // key it already stores.
-    const payload = toModelPayload(draft({ key: '' }))
+    const payload = toModelPayload(draft({ key: '' }), 'create')
     expect('api_key' in payload).toBe(false)
     expect(JSON.stringify(payload)).not.toContain('api_key')
   })
 
   it('treats a whitespace-only key field as untouched', () => {
-    expect('api_key' in toModelPayload(draft({ key: '   ' }))).toBe(false)
+    expect('api_key' in toModelPayload(draft({ key: '   ' }), 'create')).toBe(false)
   })
 
   it('trims the key it does send, so a pasted trailing newline cannot break auth', () => {
-    expect(toModelPayload(draft({ key: '  sk-pasted\n' })).api_key).toBe('sk-pasted')
+    expect(toModelPayload(draft({ key: '  sk-pasted\n' }), 'create').api_key).toBe('sk-pasted')
   })
 
   it('sends the key file name instead of a key when the source is a file', () => {
-    const payload = toModelPayload(draft({ keySource: 'file', keyFile: 'zai.key' }))
+    const payload = toModelPayload(draft({ keySource: 'file', keyFile: 'zai.key' }), 'create')
     expect(payload.api_key_file).toBe('zai.key')
     expect('api_key' in payload).toBe(false)
   })
 
   it('omits both key members when a file-backed entry names no file', () => {
-    const payload = toModelPayload(draft({ keySource: 'file', keyFile: '' }))
+    const payload = toModelPayload(draft({ keySource: 'file', keyFile: '' }), 'create')
     expect('api_key' in payload).toBe(false)
     expect('api_key_file' in payload).toBe(false)
   })
 
   it('omits blank sampling fields so the server keeps its own defaults', () => {
-    const payload = toModelPayload(draft({ temperature: '', maxTokens: '' }))
+    const payload = toModelPayload(draft({ temperature: '', maxTokens: '' }), 'create')
     expect('temperature' in payload).toBe(false)
     expect('max_tokens' in payload).toBe(false)
   })
 
   it('sends sampling fields as numbers, not strings', () => {
-    const payload = toModelPayload(draft({ temperature: '0.2', maxTokens: '4096' }))
+    const payload = toModelPayload(draft({ temperature: '0.2', maxTokens: '4096' }), 'create')
     expect(payload.temperature).toBe(0.2)
     expect(payload.max_tokens).toBe(4096)
   })
 
   it('trims the label, base url and model name', () => {
-    const payload = toModelPayload(draft({ label: ' glm ', base_url: ' http://x/v1 ', model: ' m ' }))
+    const payload = toModelPayload(draft({ label: ' glm ', base_url: ' http://x/v1 ', model: ' m ' }), 'create')
     expect(payload).toMatchObject({ label: 'glm', base_url: 'http://x/v1', model: 'm' })
+  })
+})
+
+describe('the context window', () => {
+  it('omits the field on create when it is blank', () => {
+    expect('context_window' in toModelPayload(draft({ contextWindow: '' }), 'create')).toBe(false)
+    expect('context_window' in toModelPayload(draft({ contextWindow: '  ' }), 'create')).toBe(false)
+  })
+
+  it('sends null on edit when it is blank, so a cleared field clears the stored value', () => {
+    const payload = toModelPayload(draft({ contextWindow: '' }), 'edit')
+    expect('context_window' in payload).toBe(true)
+    expect(payload.context_window).toBeNull()
+  })
+
+  it('sends a number when one is typed', () => {
+    expect(toModelPayload(draft({ contextWindow: ' 32768 ' }), 'create').context_window).toBe(32_768)
+    expect(toModelPayload(draft({ contextWindow: '1024' }), 'edit').context_window).toBe(1_024)
+  })
+
+  it('round-trips a stored value, and a stored none as blank', () => {
+    expect(draftFromView({ ...STORED, context_window: 131_072 }).contextWindow).toBe('131072')
+    expect(draftFromView(STORED).contextWindow).toBe('')
+    expect(toModelPayload(draftFromView({ ...STORED, context_window: 131_072 }), 'edit').context_window).toBe(131_072)
+  })
+
+  it.each(['1023', '0', '-5', '4096.5', 'big'])('refuses %j', (value) => {
+    expect(draftProblem(draft({ key: 'sk-x', contextWindow: value }), 'create')).toMatch(/Context window/)
+  })
+
+  it('accepts blank and the minimum', () => {
+    expect(draftProblem(draft({ key: 'sk-x', contextWindow: '' }), 'create')).toBeNull()
+    expect(draftProblem(draft({ key: 'sk-x', contextWindow: '1024' }), 'create')).toBeNull()
   })
 })
 
@@ -97,7 +131,7 @@ describe('draftFromView', () => {
   })
 
   it('produces a payload that keeps the stored key when nothing is edited', () => {
-    expect('api_key' in toModelPayload(draftFromView(STORED))).toBe(false)
+    expect('api_key' in toModelPayload(draftFromView(STORED), 'edit')).toBe(false)
   })
 })
 

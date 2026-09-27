@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest'
 import type { AppSettings, ModelView } from '../api/runTypes'
 import { decideSetup, needsSetup, setupStep } from './setup'
 
-const model: ModelView = { label: 'zai', base_url: 'https://x', model: 'glm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 4096 }
+const model: ModelView = { label: 'zai', base_url: 'https://x', model: 'glm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 4096, context_window: null }
 const settings = (assistant: string | null): AppSettings => ({
   version: 1,
   assistant_model: assistant,
-  defaults: { stage_token_budget: 1, max_iterations: 1, script_timeout_s: 1, script_memory_cap_mb: 1, script_output_cap_bytes: 1, history_max_entries: 1, history_max_bytes: 1, history_blob_cap_bytes: 1, history_mirror_cap_bytes: 1 },
+  defaults: { stage_token_budget: 1, max_iterations: 1, script_timeout_s: 1, script_memory_cap_mb: 1, script_output_cap_bytes: 1, history_max_entries: 1, history_max_bytes: 1, history_blob_cap_bytes: 1, history_mirror_cap_bytes: 1, masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 } },
 })
 
 describe('needsSetup', () => {

@@ -50,6 +50,7 @@ const model: ModelView = {
   key_file: null,
   temperature: 0.2,
   max_tokens: 4096,
+  context_window: null,
 }
 
 const settings: AppSettings = {
@@ -65,6 +66,7 @@ const settings: AppSettings = {
     history_max_bytes: 1,
     history_blob_cap_bytes: 1,
     history_mirror_cap_bytes: 1,
+    masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
   },
 }
 

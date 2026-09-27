@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import type { RunView } from '../api/runTypes'
 import { spendLabel, stageSummary, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
+import { CacheRate } from './CacheRate'
 import { RunLinks } from './RunLinks'
 import { ScriptDetail } from './ScriptDetail'
 import { commandLine } from './scriptRun'
@@ -87,6 +88,7 @@ export function RunMonitor({ projectId }: { projectId: string }) {
                   {/* A run's own budget is per stage, not for the run as a
                       whole (SPEC §11) — no denominator here. */}
                   <span className="run-spend">{spendLabel(run.usage, run.usage_known)}</span>
+                  <CacheRate usage={run.usage} usageKnown={run.usage_known} cacheReported={run.cache_reported} />
                   {/* The cause travels with the run, so the strip can state it
                       without anyone opening the report first. */}
                   {run.reason && (

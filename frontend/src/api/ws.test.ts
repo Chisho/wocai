@@ -86,7 +86,7 @@ it('routes assistant frames to the assistant store, not the canvas store', async
       payload: {
         turn_id: 't1', project: 'demo', status: 'running', created_at: '2026-09-16T10:00:00Z',
         finished_at: null, requested_by: { kind: 'user', id: 'local' }, user_text: 'x',
-        reply_text: null, messages: [], changes: [], changelog: '', usage: { prompt_tokens: 0, completion_tokens: 0 },
+        reply_text: null, messages: [], changes: [], changelog: '', usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
         usage_known: true, iterations: 0, reason: null, steps: [],
       },
       author: { kind: 'assistant', id: 't1' },

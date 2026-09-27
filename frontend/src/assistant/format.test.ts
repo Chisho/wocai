@@ -33,13 +33,19 @@ describe('stepLabel', () => {
 })
 
 describe('turnStatusLabel', () => {
-  const base = { reason: null, iterations: 3, usage: { prompt_tokens: 900, completion_tokens: 100 }, usage_known: true } as TurnView
+  const base = { reason: null, iterations: 3, usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 }, usage_known: true } as TurnView
   it('says how a turn stands', () => {
     expect(turnStatusLabel({ ...base, status: 'running' })).toBe('working · 3 iterations · 1,000 tok')
     expect(turnStatusLabel({ ...base, status: 'finished' })).toBe('done · 3 iterations · 1,000 tok')
     expect(turnStatusLabel({ ...base, status: 'failed', reason: 'auth: refused' })).toBe('failed: auth: refused · 3 iterations · 1,000 tok')
     expect(turnStatusLabel({ ...base, status: 'cancelled' })).toBe('cancelled · 3 iterations · 1,000 tok')
     expect(turnStatusLabel({ ...base, status: 'finished', usage_known: false })).toBe('done · 3 iterations · unknown')
+  })
+  it('adds the cache hit rate only when the usage is known and a call reported the cache', () => {
+    const cached = { ...base, status: 'finished', usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 450 } } as TurnView
+    expect(turnStatusLabel({ ...cached, cache_reported: true })).toBe('done · 3 iterations · 1,000 tok · 50% cached')
+    expect(turnStatusLabel({ ...cached, cache_reported: false })).toBe('done · 3 iterations · 1,000 tok')
+    expect(turnStatusLabel({ ...cached, cache_reported: true, usage_known: false })).toBe('done · 3 iterations · unknown')
   })
   it('says a turn left running when the backend stopped is interrupted', () => {
     expect(turnStatusLabel({ ...base, status: 'interrupted' })).toBe('interrupted · 3 iterations · 1,000 tok')

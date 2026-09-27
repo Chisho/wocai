@@ -10,10 +10,12 @@ const stage = (over: Partial<StageState>): StageState => ({
   started_at: null,
   finished_at: null,
   iterations: 0,
-  usage: { prompt_tokens: 0, completion_tokens: 0 },
+  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   usage_known: true,
+  cache_reported: false,
+  masking: [],
   attempt_iterations: 0,
-  attempt_usage: { prompt_tokens: 0, completion_tokens: 0 },
+  attempt_usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   outputs: [],
   reason: null,
   ended_by: null,
@@ -24,7 +26,7 @@ const run = { budget: { stage_token_budget: 200_000, max_iterations: 40 } } as R
 
 describe('hardStop', () => {
   it('names the budget rail with both numbers', () => {
-    const s = stage({ status: 'failed', ended_by: 'budget', usage: { prompt_tokens: 201_000, completion_tokens: 340 } })
+    const s = stage({ status: 'failed', ended_by: 'budget', usage: { prompt_tokens: 201_000, completion_tokens: 340, cached_tokens: 0 } })
     expect(hardStop(s, run)).toBe(
       'Hard stop — this stage used 201,340 of 200,000 tokens (its budget). Raise the budget in the agent’s settings, then resume.',
     )
@@ -40,7 +42,7 @@ describe('hardStop', () => {
     expect(hardStop(stage({ status: 'finished', ended_by: 'finish_stage' }), run)).toBeNull()
   })
   it('does not invent a denominator when the run has no budget record', () => {
-    const s = stage({ status: 'failed', ended_by: 'budget', usage: { prompt_tokens: 5, completion_tokens: 5 } })
+    const s = stage({ status: 'failed', ended_by: 'budget', usage: { prompt_tokens: 5, completion_tokens: 5, cached_tokens: 0 } })
     expect(hardStop(s, { budget: null } as RunView)).toBe(
       'Hard stop — this stage used 10 tokens and reached its budget. Raise the budget in the agent’s settings, then resume.',
     )

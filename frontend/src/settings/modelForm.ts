@@ -20,7 +20,13 @@ export interface ModelDraft {
    *  distinguishable from 0 — blank means "let the server decide". */
   temperature: string
   maxTokens: string
+  /** The model's context window in tokens, as typed. Blank means none: the
+   *  backend then uses its flat trigger for masking (Phase 8D, R12). */
+  contextWindow: string
 }
+
+/** The smallest context window the server accepts. */
+export const MIN_CONTEXT_WINDOW = 1024
 
 export const EMPTY_DRAFT: ModelDraft = {
   label: '',
@@ -31,6 +37,7 @@ export const EMPTY_DRAFT: ModelDraft = {
   keyFile: '',
   temperature: '',
   maxTokens: '',
+  contextWindow: '',
 }
 
 export function draftFromView(view: ModelView): ModelDraft {
@@ -47,10 +54,11 @@ export function draftFromView(view: ModelView): ModelDraft {
     keyFile: view.key_file ?? '',
     temperature: String(view.temperature),
     maxTokens: String(view.max_tokens),
+    contextWindow: view.context_window === null ? '' : String(view.context_window),
   }
 }
 
-export function toModelPayload(draft: ModelDraft): ModelPayload {
+export function toModelPayload(draft: ModelDraft, mode: 'create' | 'edit'): ModelPayload {
   const payload: ModelPayload = {
     label: draft.label.trim(),
     base_url: draft.base_url.trim(),
@@ -82,6 +90,14 @@ export function toModelPayload(draft: ModelDraft): ModelPayload {
   if (draft.maxTokens.trim() !== '' && Number.isInteger(maxTokens)) {
     payload.max_tokens = maxTokens
   }
+
+  // The context window, by the PATCH rule the server applies to it: an
+  // absent member keeps the stored value, an explicit null clears it. On an
+  // edit the form shows the stored value, so a blank field is a clear. On a
+  // create there is nothing to clear, and the member is left out.
+  const contextWindow = draft.contextWindow.trim()
+  if (contextWindow !== '') payload.context_window = Number(contextWindow)
+  else if (mode === 'edit') payload.context_window = null
   return payload
 }
 
@@ -100,6 +116,13 @@ export function draftProblem(draft: ModelDraft, mode: 'create' | 'edit'): string
   }
   if (draft.maxTokens.trim() !== '' && !Number.isInteger(Number(draft.maxTokens.trim()))) {
     return 'Max tokens must be a whole number.'
+  }
+  const contextWindow = draft.contextWindow.trim()
+  if (contextWindow !== '') {
+    const value = Number(contextWindow)
+    if (!Number.isInteger(value) || value < MIN_CONTEXT_WINDOW) {
+      return `Context window must be a whole number, at least ${MIN_CONTEXT_WINDOW}, or blank.`
+    }
   }
   return null
 }

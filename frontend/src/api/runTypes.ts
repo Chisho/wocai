@@ -40,6 +40,14 @@ export type Budget = Wire<components['schemas']['Budget']>
 /** SPEC §11's script rails, resolved at every stage's start (BUG-006). */
 export type ScriptLimits = Wire<components['schemas']['ScriptLimits']>
 
+/** The masking rails (Phase 8D, R12): when the tool loop clears old tool
+ *  results from what it sends to the model. Under `defaults.masking` in
+ *  app.json; a run records the ones its latest stage ran under. */
+export type Masking = Wire<components['schemas']['Masking']>
+
+/** One clearing of old tool results in a stage (Phase 8D). */
+export type MaskRecord = Wire<components['schemas']['MaskRecord']>
+
 export type StageState = Wire<components['schemas']['StageState']>
 export type RunView = Wire<components['schemas']['RunView']>
 

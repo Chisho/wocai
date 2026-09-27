@@ -25,6 +25,7 @@ const settings: AppSettings = {
     history_max_bytes: 1,
     history_blob_cap_bytes: 1,
     history_mirror_cap_bytes: 1,
+    masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
   },
 }
 
@@ -40,8 +41,9 @@ const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => (
   messages: [],
   changes: [],
   changelog: 'no changes',
-  usage: { prompt_tokens: 900, completion_tokens: 100 },
+  usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
   usage_known: true,
+  cache_reported: false,
   iterations: 3,
   reason: null,
   steps: [],

@@ -42,3 +42,19 @@ export function stageDuration(stage: StageState, now: number): string {
   const rest = seconds % 60
   return minutes > 0 ? `${minutes}m ${String(rest).padStart(2, '0')}s` : `${rest}s`
 }
+
+/**
+ * How often masking cleared old tool results in a stage (Phase 8D), with
+ * the sum of what it cleared for the title — or `null` when it never did.
+ * Each clearing is one `MaskRecord` in `stage.masking`, across attempts.
+ */
+export function maskingSummary(stage: StageState): { text: string; title: string } | null {
+  const records = stage.masking
+  if (records.length === 0) return null
+  const results = records.reduce((sum, record) => sum + record.count, 0)
+  const tokens = records.reduce((sum, record) => sum + record.estimated_tokens, 0)
+  return {
+    text: `Masking: ${records.length} ${records.length === 1 ? 'clearing' : 'clearings'}`,
+    title: `Cleared ${results} old tool ${results === 1 ? 'result' : 'results'}, about ${tokens.toLocaleString()} tokens.`,
+  }
+}

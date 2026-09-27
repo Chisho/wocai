@@ -1,7 +1,14 @@
 import { useState, type FormEvent } from 'react'
 
 import type { ModelPayload, ModelView } from '../api/runTypes'
-import { EMPTY_DRAFT, draftFromView, draftProblem, toModelPayload, type ModelDraft } from './modelForm'
+import {
+  EMPTY_DRAFT,
+  MIN_CONTEXT_WINDOW,
+  draftFromView,
+  draftProblem,
+  toModelPayload,
+  type ModelDraft,
+} from './modelForm'
 
 export function ModelForm({
   mode,
@@ -24,7 +31,7 @@ export function ModelForm({
     if (problem) return
     setBusy(true)
     try {
-      await onSubmit(toModelPayload(draft))
+      await onSubmit(toModelPayload(draft, mode))
     } finally {
       setBusy(false)
     }
@@ -139,6 +146,21 @@ export function ModelForm({
           />
         </label>
       </div>
+
+      <label className="settings-field">
+        <span>Context window (tokens)</span>
+        <input
+          type="number"
+          min={MIN_CONTEXT_WINDOW}
+          step={1}
+          value={draft.contextWindow}
+          onChange={(event) => set({ contextWindow: event.target.value })}
+          placeholder="none"
+        />
+        <small className="settings-hint">
+          Set this for a model with a small window, or masking starts too late.
+        </small>
+      </label>
 
       {problem && <p className="settings-problem">{problem}</p>}
 

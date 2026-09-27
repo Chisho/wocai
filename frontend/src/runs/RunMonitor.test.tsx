@@ -18,8 +18,10 @@ const base: RunView = {
   inputs: [],
   upstream: [],
   stages: [],
-  usage: { prompt_tokens: 0, completion_tokens: 0 },
+  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   usage_known: true,
+  cache_reported: false,
+  masking_settings: null,
   reason: null,
   budget: null,
   script_limits: null,
@@ -67,5 +69,19 @@ describe('RunMonitor', () => {
     const detail = screen.getByTestId('run-script-detail')
     expect(detail.textContent).toContain('agents/a/workspace/tool.py --fast')
     expect(detail.textContent).toContain('exit code 3')
+  })
+
+  it('shows the cache hit rate beside the spend only when the provider reported the cache', () => {
+    const usage = { prompt_tokens: 1_000, completion_tokens: 20, cached_tokens: 820 }
+    useRunStore.getState().replaceRuns([
+      { ...base, run_id: 'r1', agent: 'reported', usage, cache_reported: true },
+      { ...base, run_id: 'r2', agent: 'silent', usage, cache_reported: false },
+      { ...base, run_id: 'r3', agent: 'unknown', usage, cache_reported: true, usage_known: false },
+    ])
+    render(<RunMonitor projectId="demo" />)
+    const row = (agent: string) => screen.getByRole('button', { name: agent }).closest('li')!
+    expect(row('reported').textContent).toContain('82% cached')
+    expect(row('silent').textContent).not.toContain('cached')
+    expect(row('unknown').textContent).not.toContain('cached')
   })
 })

@@ -86,6 +86,21 @@ export function spendLabel(usage: Usage, usageKnown: boolean, budget?: number | 
   return budget ? `${spent} / ${budget.toLocaleString()} tok` : `${spent} tok`
 }
 
+/**
+ * What share of the prompt tokens the provider's cache served, as one
+ * rounded percent ("82% cached") — or `null`, and nothing is shown.
+ *
+ * Shown only when the usage is known AND some call reported a cache field
+ * (`cache_reported`). A provider that never reports the cache is not a 0%
+ * hit rate; it is an unknown one, and "0%" would lie the same way a spend
+ * of 0 would. A call with no cache field still counts its prompt tokens, so
+ * the percent is a lower bound; one rounded percent claims no more than that.
+ */
+export function hitRateLabel(usage: Usage, usageKnown: boolean, cacheReported: boolean): string | null {
+  if (!usageKnown || !cacheReported || usage.prompt_tokens <= 0) return null
+  return `${Math.round((usage.cached_tokens / usage.prompt_tokens) * 100)}% cached`
+}
+
 /** "20-classify · 1/2" — where a run stands, in one line. */
 export function stageSummary(run: RunView): string {
   const done = run.stages.filter((s) => s.status === 'finished' || s.status === 'skipped').length

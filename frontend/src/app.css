@@ -1663,14 +1663,16 @@ input[type='checkbox'] {
   margin-bottom: var(--space-xs);
 }
 
-.settings-keys {
+.settings-keys,
+.settings-masking {
   border: 1px solid var(--line-1);
   border-radius: var(--radius-m);
   padding: 10px 12px;
   margin: 0 0 12px;
 }
 
-.settings-keys legend {
+.settings-keys legend,
+.settings-masking legend {
   font-size: var(--text-s);
   font-weight: 600;
   color: var(--ink-2);
@@ -1849,7 +1851,8 @@ input[type='checkbox'] {
   border-color: var(--state-error);
 }
 
-.run-spend {
+.run-spend,
+.cache-rate {
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
@@ -2062,6 +2065,7 @@ input[type='checkbox'] {
 .stage-attempt,
 .stage-iterations,
 .stage-spend,
+.stage-masking,
 .stage-duration {
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
