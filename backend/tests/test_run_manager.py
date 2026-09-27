@@ -181,6 +181,96 @@ async def test_spend_is_live_per_iteration_and_never_double_counted(world):
     assert [s.ended_by for s in final.stages] == ["finish_stage", "finish_stage"]
 
 
+async def test_cached_tokens_reach_run_json_and_the_report(world):
+    """8D: the cached share of the prompt is summed by the one accumulator
+    and printed in the report when the provider reported it."""
+    store, config, _ = world
+    model = ScriptedModel(
+        [
+            tool("read_file", path="files/input.csv", prompt=1000, completion=10, cached=800),
+            tool("finish_stage", outputs=[], report="done", prompt=1200, completion=10, cached=1000),
+            finish([], "two"),
+        ]
+    )
+    runner = manager(store, config, model)
+    started = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+
+    state = store.read_run("demo", "extractor", started.run_id, live=set())
+    stage = state.stages[0]
+    assert stage.usage.cached_tokens == 1800 and stage.attempt_usage.cached_tokens == 1800
+    assert state.usage.cached_tokens == 1800 and stage.cache_reported and state.cache_reported
+    assert not state.stages[1].cache_reported
+    report = store.read_file("demo", f"agents/extractor/runs/{started.run_id}/run-report.md").text
+    assert "2200 prompt / 20 completion tokens, 1800 cached (82%)" in report
+
+
+async def test_no_cache_field_shows_no_cached_figure(world):
+    store, config, _ = world
+    model = ScriptedModel(
+        [
+            tool("read_file", path="files/input.csv", prompt=1000, completion=10),
+            tool("finish_stage", outputs=[], report="done", prompt=1200, completion=10),
+            finish([], "two"),
+        ]
+    )
+    runner = manager(store, config, model)
+    started = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+
+    state = store.read_run("demo", "extractor", started.run_id, live=set())
+    assert state.usage.cached_tokens == 0
+    assert not state.cache_reported
+    assert not any(stage.cache_reported for stage in state.stages)
+    report = store.read_file("demo", f"agents/extractor/runs/{started.run_id}/run-report.md").text
+    assert "cached" not in report
+
+
+async def test_a_resumed_stage_does_not_count_cached_tokens_twice(world):
+    """BUG-012 with the cached figure: the stage total is the sum of its
+    attempts, cached tokens included, and each section gives its own."""
+    store, config, _ = world
+    model = ScriptedModel(
+        [
+            say("thinking", prompt=100, completion=10, cached=40),
+            say("still thinking", prompt=100, completion=10, cached=60),
+            fail("tried", "needed"),
+        ]
+    )
+    runner = manager(store, config, model)
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    first = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
+    runner._models = OneModel(
+        ScriptedModel(
+            [
+                tool("finish_stage", outputs=[], report="done", prompt=200, completion=3, cached=150),
+                finish([], "two"),
+            ]
+        )
+    )
+    await runner.resume("demo", "extractor", state.run_id, USER)
+    await settle(runner)
+
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    stage = final.stages[0]
+    assert first.usage.cached_tokens == 100
+    assert stage.attempt_usage.cached_tokens == 150
+    assert stage.usage == first.usage + stage.attempt_usage
+    assert stage.usage.cached_tokens == 250
+    assert final.usage.cached_tokens == sum(s.usage.cached_tokens for s in final.stages) == 250
+    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
+    # The fail call reported no cache field: it adds 10 prompt tokens and 0 cached.
+    assert (
+        "this attempt: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (48%); "
+        "stage total: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (48%)"
+    ) in report
+    assert (
+        "this attempt: 1 iterations, 200 prompt / 3 completion tokens, 150 cached (75%); "
+        "stage total: 4 iterations, 410 prompt / 28 completion tokens, 250 cached (61%)"
+    ) in report
+
+
 async def test_each_way_a_stage_ends_is_recorded(world):
     store, config, _ = world
     config.save_app_settings(

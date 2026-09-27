@@ -106,6 +106,13 @@ def test_turn_section_shape():
     assert "3 iterations; 900 prompt / 100 completion tokens" in section
 
 
+def test_turn_section_gives_the_cached_share_only_when_reported():
+    usage = Usage(prompt_tokens=900, completion_tokens=100, cached_tokens=600)
+    reported = turn_section(record(usage=usage, cache_reported=True), number=1)
+    assert "3 iterations; 900 prompt / 100 completion tokens, 600 cached (67%)" in reported
+    assert "cached" not in turn_section(record(usage=usage), number=1)
+
+
 def test_attachments_defaults_to_empty_so_an_older_record_still_loads():
     """No compatibility path (D11) — a field default, exercised through the
     same `TurnRecord` every record uses, on a JSON line that simply predates

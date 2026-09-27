@@ -35,6 +35,9 @@ class LoopEvent(BaseModel):
     usage_reported: bool = True
     """False on a "replied" event when the provider sent no usage block, so
     an observer that accumulates spend live can say "unknown" rather than 0."""
+    cache_reported: bool = False
+    """True on a "replied" event when the provider sent a cached-tokens
+    field, so an observer can tell "0 cached" from "not reported"."""
 
 
 Observer = Callable[[LoopEvent], Awaitable[None]]
@@ -108,6 +111,7 @@ async def run_loop(
         spend: Usage | None = None,
         content: str | None = None,
         reported: bool = True,
+        cache_reported: bool = False,
     ) -> None:
         if observer is not None:
             await observer(
@@ -118,6 +122,7 @@ async def run_loop(
                     usage=spend,
                     content=content,
                     usage_reported=reported,
+                    cache_reported=cache_reported,
                 )
             )
 
@@ -186,6 +191,7 @@ async def run_loop(
             response.usage,
             content=message.content,
             reported=response.usage_reported,
+            cache_reported=response.cache_reported,
         )
 
         if not message.tool_calls:

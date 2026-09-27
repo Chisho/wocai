@@ -31,6 +31,7 @@ def stage_section(
     total_iterations: int,
     total_usage: Usage,
     usage_known: bool,
+    cache_reported: bool,
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
 
@@ -41,6 +42,8 @@ def stage_section(
     The closing line gives this attempt's own iterations and spend, then the
     stage's total so far, each labelled (BUG-033): a reader adding up the
     sections of a resumed stage must not count earlier attempts twice.
+    When the provider reported cached tokens, each figure also gives the
+    cached share of the prompt (Phase 8D).
     """
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
@@ -50,14 +53,14 @@ def stage_section(
         f"## Stage {number} — {when}{_SUFFIX.get(status, '')}{retry}\n\n"
         f"{report.strip()}\n\n"
         f"outputs: {listed}; "
-        f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known)}; "
-        f"stage total: {_figures(total_iterations, total_usage, usage_known)}{unknown}\n"
+        f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known, cache_reported)}; "
+        f"stage total: {_figures(total_iterations, total_usage, usage_known, cache_reported)}{unknown}\n"
     )
 
 
-def _figures(iterations: int, usage: Usage, usage_known: bool) -> str:
+def _figures(iterations: int, usage: Usage, usage_known: bool, cache_reported: bool) -> str:
     spend = (
-        f"{usage.prompt_tokens} prompt / {usage.completion_tokens} completion tokens"
+        usage.figures(cache_reported)
         if usage_known
         # Not "0": the provider never reported usage, and a report that prints
         # a confident zero is worse than one that admits the gap.

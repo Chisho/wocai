@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.env_helpers import run_managers
-from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool
+from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool, unmetered
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
 from wocai.store.commands import Author, CreateProject, WriteFile
@@ -102,6 +102,40 @@ async def test_a_turn_builds_something_and_is_recorded(world):
     assert kinds.count("tool_call") == 2 and kinds.count("tool_result") == 2
     assert kinds[-2] == "reply" and kinds[-1] == "end"
     assert events[-1].steps[-2].text == "Added the extractor agent and wrote its soul."
+
+
+async def test_an_assistant_turn_records_cached_tokens(world):
+    store, config, make = world
+    model = ScriptedModel(
+        [
+            tool("add_node", type="agent", name="extractor", prompt=1000, completion=10, cached=700),
+            say("Added the extractor agent.", prompt=1200, completion=20, cached=900),
+        ]
+    )
+    service = make(model)
+    await service.start("demo", "add an extractor agent", USER)
+    await settle(service)
+
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished"
+    assert done.usage.prompt_tokens == 2200 and done.usage.cached_tokens == 1600
+    assert done.cache_reported
+    md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert "2 iterations; 2200 prompt / 30 completion tokens, 1600 cached (73%)" in md
+
+
+async def test_an_unmetered_turn_records_its_spend_as_unknown(world):
+    """The observer is the one accumulator of a turn: it also carries
+    `usage_known`, which the loop's outcome used to overwrite."""
+    store, config, make = world
+    service = make(ScriptedModel([unmetered("Nothing to change.")]))
+    await service.start("demo", "look around", USER)
+    await settle(service)
+
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished" and not done.usage_known and not done.cache_reported
+    md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
+    assert "spend unknown" in md
 
 
 async def test_a_tool_result_containing_the_word_error_is_not_flagged_as_one(world):

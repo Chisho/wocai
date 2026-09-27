@@ -339,7 +339,11 @@ class AssistantService:
                 await self._persist(view, author)
             view.iterations = max(view.iterations, event.iteration)
             if event.usage is not None:
+                # The one accumulator of the turn's spend (BUG-012's rule):
+                # the loop's own total is not copied over this sum later.
                 view.usage = view.usage + event.usage
+                view.usage_known = view.usage_known and event.usage_reported
+                view.cache_reported = view.cache_reported or event.cache_reported
             await self._notify(view)
 
         try:
@@ -355,8 +359,6 @@ class AssistantService:
         except ModelError as exc:
             await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)
             return
-        view.usage = outcome.usage
-        view.usage_known = outcome.usage_known
         view.iterations = outcome.iterations
         if outcome.status == "finished":
             view.reply_text = outcome.report

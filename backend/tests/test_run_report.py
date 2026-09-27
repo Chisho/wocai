@@ -15,6 +15,7 @@ def section(**overrides) -> str:
         total_iterations=6,
         total_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
         usage_known=True,
+        cache_reported=False,
     )
     fields.update(overrides)
     return stage_section(**fields)
@@ -79,6 +80,35 @@ def test_an_unmetered_run_reports_unknown_rather_than_zero():
     footer = section(attempt_usage=Usage(), total_usage=Usage(), usage_known=False).strip().splitlines()[-1]
     assert "unknown" in footer.lower()
     assert "0 prompt" not in footer
+
+
+def test_the_footer_gives_the_cached_share_when_the_provider_reported_it():
+    footer = section(
+        attempt_usage=Usage(prompt_tokens=1000, completion_tokens=10, cached_tokens=800),
+        total_usage=Usage(prompt_tokens=2200, completion_tokens=20, cached_tokens=1800),
+        cache_reported=True,
+    ).strip().splitlines()[-1]
+    assert footer == (
+        "outputs: 10-items.csv; "
+        "this attempt: 6 iterations, 1000 prompt / 10 completion tokens, 800 cached (80%); "
+        "stage total: 6 iterations, 2200 prompt / 20 completion tokens, 1800 cached (82%)"
+    )
+
+
+def test_no_cached_figure_when_the_provider_did_not_report_one():
+    assert "cached" not in section(cache_reported=False)
+
+
+def test_no_cached_figure_when_the_usage_is_unknown():
+    assert "cached" not in section(usage_known=False, cache_reported=True)
+
+
+def test_no_percent_when_the_prompt_is_zero():
+    footer = section(
+        attempt_usage=Usage(), total_usage=Usage(), cache_reported=True
+    ).strip().splitlines()[-1]
+    assert "0 prompt / 0 completion tokens, 0 cached;" in footer
+    assert "%" not in footer
 
 
 def test_a_stage_with_no_outputs_says_none_rather_than_leaving_a_gap():

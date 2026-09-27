@@ -84,6 +84,8 @@ class TurnRecord(BaseModel):
     changelog: str = ""
     usage: Usage = Field(default_factory=Usage)
     usage_known: bool = True
+    cache_reported: bool = False
+    """True once any call of the turn reported cached tokens (Phase 8D)."""
     iterations: int = 0
     reason: str | None = None
 
@@ -141,7 +143,7 @@ def turn_section(record: TurnRecord, number: int) -> str:
     else:
         reply = f"(no reply — {record.status}: {record.reason or 'no reason recorded'})"
     spend = (
-        f"{record.usage.prompt_tokens} prompt / {record.usage.completion_tokens} completion tokens"
+        record.usage.figures(record.cache_reported)
         if record.usage_known
         else "spend unknown (this provider does not report token usage)"
     )

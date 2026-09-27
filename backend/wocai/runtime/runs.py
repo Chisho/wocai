@@ -453,6 +453,7 @@ class RunManager:
                     total_iterations=stage.iterations,
                     total_usage=stage.usage,
                     usage_known=stage.usage_known,
+                    cache_reported=stage.cache_reported,
                 ),
                 author,
             )
@@ -909,11 +910,13 @@ class RunManager:
                 # already spent (BUG-010).
                 stage.usage = stage.usage + event.usage
                 stage.usage_known = stage.usage_known and event.usage_reported
+                stage.cache_reported = stage.cache_reported or event.cache_reported
                 stage.iterations = base_iterations + event.iteration
                 stage.attempt_usage = stage.attempt_usage + event.usage
                 stage.attempt_iterations = event.iteration
                 state.usage = state.usage + event.usage
                 state.usage_known = state.usage_known and event.usage_reported
+                state.cache_reported = state.cache_reported or event.cache_reported
                 await self._persist(state, author)
 
         return await run_loop(
@@ -1058,6 +1061,7 @@ class RunManager:
                 total_iterations=stage.iterations,
                 total_usage=stage.usage,
                 usage_known=stage.usage_known,
+                cache_reported=stage.cache_reported,
             ),
             author,
         )

@@ -75,6 +75,9 @@ class StageState(BaseModel):
     each attempt's start and kept live with them (BUG-033). The report's
     closing line gives both figures; an attempt the backend stop ended gets
     its section at resume, after a restart, so these live on disk."""
+    cache_reported: bool = False
+    """True once any call of the stage, in any attempt, reported cached
+    tokens (Phase 8D). False: `usage.cached_tokens` is not known, not 0."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None
@@ -117,6 +120,8 @@ class RunState(BaseModel):
     stages: list[StageState] = Field(default_factory=list)
     usage: Usage = Field(default_factory=Usage)
     usage_known: bool = True
+    cache_reported: bool = False
+    """True once any call of the run reported cached tokens (Phase 8D)."""
     reason: str | None = None
     budget: Budget | None = None
     script_limits: ScriptLimits | None = None

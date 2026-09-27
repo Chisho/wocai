@@ -1558,6 +1558,11 @@
               }
             ]
           },
+          "cache_reported": {
+            "default": false,
+            "title": "Cache Reported",
+            "type": "boolean"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -1870,6 +1875,11 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "cache_reported": {
+            "default": false,
+            "title": "Cache Reported",
+            "type": "boolean"
+          },
           "ended_by": {
             "anyOf": [
               {
@@ -2132,6 +2142,11 @@
             },
             "title": "Attachments",
             "type": "array"
+          },
+          "cache_reported": {
+            "default": false,
+            "title": "Cache Reported",
+            "type": "boolean"
           },
           "changelog": {
             "default": "",
