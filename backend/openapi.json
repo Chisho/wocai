@@ -1690,6 +1690,17 @@
               }
             ]
           },
+          "masking_trigger_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masking Trigger Tokens"
+          },
           "model": {
             "additionalProperties": {
               "type": "string"

@@ -267,7 +267,8 @@ never modified).
 │   │       │                  #   Defaults.masking), the app-wide memory file, contains_secret; files written 0600
 │   │       ├── runstate.py    # RunState (kind: agent | script, required) / StageState / ScriptRecord (+ Budget,
 │   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES;
-│   │       │                  #   cache_reported, MaskRecord, masking_settings (Phase 8D)
+│   │       │                  #   cache_reported, attempt_cache_reported, MaskRecord, masking_settings,
+│   │       │                  #   masking_trigger_tokens (Phase 8D)
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
 │   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step, transcript.md section formatting, parse_turn_line
 │   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
@@ -857,12 +858,15 @@ gives both, labelled — `this attempt: …; stage total: …` — so a reader
 adding up a resumed stage's sections never counts an earlier attempt twice
 (BUG-033). Since Phase 8D each `Usage` also carries `cached_tokens`, and
 the stage and the run keep `cache_reported` (true once any call reported
-the cache); the closing line adds "N cached (P%)" only when it is true.
+the cache), and the stage keeps `attempt_cache_reported` for its latest
+attempt; each figure of the closing line adds "N cached (P%)" only when its
+own flag is true, and the percent is rounded down.
 The stage's `masking` list holds one `MaskRecord` per clearing (attempt,
 iteration, count, estimated tokens), persisted when the clearing happens,
 so a section written at resume lists the clearings of its attempt; the
-run's `masking_settings` is the rail the latest stage ran under, beside
-`budget` and `script_limits`.
+run's `masking_settings` is the rail the latest stage ran under, and
+`masking_trigger_tokens` the trigger computed from it at that stage's
+start, beside `budget` and `script_limits`.
 
 **Stopping.** At shutdown `main.py`'s lifespan calls `RunManager.stop`
 (BUG-027): every live run's inner task is cancelled and the manager waits at

@@ -1479,6 +1479,8 @@ export interface components {
              */
             kind: "agent" | "script";
             masking_settings?: components["schemas"]["Masking"] | null;
+            /** Masking Trigger Tokens */
+            masking_trigger_tokens?: number | null;
             /** Model */
             model?: {
                 [key: string]: string;

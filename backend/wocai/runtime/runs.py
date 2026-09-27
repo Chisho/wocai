@@ -739,9 +739,13 @@ class RunManager:
             # Read once for the stage attempt: one MaskState lives for the
             # attempt, and its settings must not change under it.
             masking = MaskingSettings(**defaults.masking.model_dump())
+            # The trigger comes from the context window of the stage's model
+            # entry (none when the entry is gone: the flat trigger).
+            trigger = trigger_tokens(masking, self._config.context_window(state.model["label"]))
             state.budget = budget
             state.script_limits = limits
             state.masking_settings = defaults.masking.model_copy()
+            state.masking_trigger_tokens = trigger
             # Read before the reset below: what a resumed stage is told about
             # the attempt before it (BUG-033).
             previous = (
@@ -768,7 +772,7 @@ class RunManager:
             try:
                 outcome = await self._run_stage(
                     state, wiring, stage, index, budget, limits, adapter, produced, author,
-                    settings, previous, redact, masking,
+                    settings, previous, redact, masking, trigger,
                 )
             except (WorkerUnavailable, WorkerRefused) as exc:
                 # SPEC §5's infrastructure breakage (Phase 8B): the worker gave
@@ -847,15 +851,14 @@ class RunManager:
     async def _run_stage(
         self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
         previous: PreviousAttempt | None, redact: Callable[[str], str],
-        masking: MaskingSettings,
+        masking: MaskingSettings, trigger: int,
     ) -> LoopOutcome:
         """`settings` is the agent's settings `_drive` already read for this
         stage's budget — passed in rather than re-read, so one stage is
         driven by one version of `agent.json` (TASK-052 review finding).
         `redact` is the run's redactor, resolved once in `_drive`.
-        `masking` is the masking rails `_drive` read for this attempt; the
-        trigger comes from the context window of the stage's model entry."""
-        trigger = trigger_tokens(masking, self._config.context_window(state.model["label"]))
+        `masking` is the masking rails `_drive` read for this attempt, and
+        `trigger` the request size, in tokens, that starts a clearing."""
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
         run_files, run_files_cut = self._list_run_folder(state.project, run_folder)

@@ -355,6 +355,7 @@ async def test_each_clearing_is_in_run_json_and_in_the_stage_section(world):
     assert [(r.attempt, r.iteration, r.count) for r in records] == [(1, 3, 1), (1, 4, 1)]
     assert all(r.estimated_tokens > 0 for r in records)
     assert final.masking_settings == MASK_SETTINGS
+    assert final.masking_trigger_tokens == 512  # 0.5 × the 1024-token window
 
     folder = f"agents/extractor/runs/{state.run_id}"
     report = store.read_file("demo", f"{folder}/run-report.md").text
@@ -523,6 +524,7 @@ async def test_a_model_entry_deleted_between_stages_does_not_fail_the_next_stage
     assert final.status == "finished", final.reason
     assert [s.ended_by for s in final.stages] == ["finish_stage", "finish_stage"]
     assert final.stages[1].masking == []
+    assert final.masking_trigger_tokens == 100_000  # stage 20 ran under the flat trigger
     assert not any(STUB_OPENING in (m.content or "") for r in model.calls for m in r)
 
 

@@ -207,6 +207,17 @@ async def test_a_provider_that_reports_no_usage_says_so_rather_than_claiming_zer
             False,
         ),
         ({"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": None}, 0, False),
+        # A bool is not a count: JSON true would read as 1 in Python.
+        (
+            {"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": True}},
+            0,
+            False,
+        ),
+        (
+            {"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": False}},
+            0,
+            False,
+        ),
     ],
 )
 async def test_the_adapter_reads_cached_tokens(usage, cached, reported):

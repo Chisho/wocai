@@ -145,8 +145,11 @@ class RunState(BaseModel):
     budget: Budget | None = None
     script_limits: ScriptLimits | None = None
     masking_settings: Masking | None = None
-    """The rails the latest stage ran under (`budget`, `script_limits` and
-    `masking_settings`), resolved from agent.json and the
+    masking_trigger_tokens: int | None = None
+    """The rails the latest stage ran under (`budget`, `script_limits`,
+    `masking_settings` and `masking_trigger_tokens`, the request size in
+    tokens that starts a clearing, from the model entry's context window or
+    the flat trigger), resolved from agent.json and the
     app defaults at that stage's start and written here at that moment, so
     the spend counter's denominator is what the loop enforces. A record,
     like `model`: a later edit of the settings does not rewrite it."""
