@@ -6,6 +6,7 @@ from typing import Callable, Literal, Protocol
 from pydantic import BaseModel, Field
 
 from wocai.models.types import ToolCall, ToolSpec
+from wocai.runtime.masking import StubKind
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.worker_client import WorkerClient
 from wocai.store.commands import Author, WriteFile
@@ -283,6 +284,15 @@ TOOL_SPECS: list[ToolSpec] = [
 ]
 
 _NAMES = ", ".join(sorted(spec.name for spec in TOOL_SPECS))
+
+CLEARABLE: dict[str, StubKind] = {
+    "read_file": "refetch",
+    "list_files": "refetch",
+    "run_script": "rerun_agent",
+}
+"""The agent tools whose old results masking may clear (Phase 8D, R4), with
+the stub each gets. write_file, finish_stage and fail_stage are not in it:
+their results are short, and they say what the agent did."""
 
 
 class _MissingArgument(PathError):

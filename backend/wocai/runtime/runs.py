@@ -10,10 +10,12 @@ from pathlib import Path
 from wocai.models.types import ModelError, Usage
 from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
 from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
+from wocai.runtime.masking import MaskingSettings, trigger_tokens
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.report import log_line, report_header, script_header, script_section, stage_section
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.tools import (
+    CLEARABLE,
     AgentToolset,
     redact_stream,
     refuse_oversized_arguments,
@@ -34,6 +36,7 @@ from wocai.store.runstate import (
     RUN_LOG_FILE,
     RUN_REPORT_FILE,
     Budget,
+    MaskRecord,
     RunKind,
     RunState,
     ScriptRecord,
@@ -83,6 +86,12 @@ def _now() -> str:
 
 def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _clearings(stage: StageState) -> list[MaskRecord]:
+    """The clearings of the stage's latest attempt: the ones its section
+    lists (Phase 8D)."""
+    return [record for record in stage.masking if record.attempt == stage.attempts]
 
 
 class RunManager:
@@ -454,6 +463,7 @@ class RunManager:
                     total_usage=stage.usage,
                     usage_known=stage.usage_known,
                     cache_reported=stage.cache_reported,
+                    clearings=_clearings(stage),
                 ),
                 author,
             )
@@ -725,8 +735,12 @@ class RunManager:
                 memory_cap_mb=defaults.script_memory_cap_mb,
                 output_cap_bytes=defaults.script_output_cap_bytes,
             )
+            # Read once for the stage attempt: one MaskState lives for the
+            # attempt, and its settings must not change under it.
+            masking = MaskingSettings(**defaults.masking.model_dump())
             state.budget = budget
             state.script_limits = limits
+            state.masking_settings = masking
             # Read before the reset below: what a resumed stage is told about
             # the attempt before it (BUG-033).
             previous = (
@@ -752,7 +766,7 @@ class RunManager:
             try:
                 outcome = await self._run_stage(
                     state, wiring, stage, index, budget, limits, adapter, produced, author,
-                    settings, previous, redact,
+                    settings, previous, redact, masking,
                 )
             except (WorkerUnavailable, WorkerRefused) as exc:
                 # SPEC §5's infrastructure breakage (Phase 8B): the worker gave
@@ -831,11 +845,15 @@ class RunManager:
     async def _run_stage(
         self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
         previous: PreviousAttempt | None, redact: Callable[[str], str],
+        masking: MaskingSettings,
     ) -> LoopOutcome:
         """`settings` is the agent's settings `_drive` already read for this
         stage's budget — passed in rather than re-read, so one stage is
         driven by one version of `agent.json` (TASK-052 review finding).
-        `redact` is the run's redactor, resolved once in `_drive`."""
+        `redact` is the run's redactor, resolved once in `_drive`.
+        `masking` is the masking rails `_drive` read for this attempt; the
+        trigger comes from the context window of the stage's model entry."""
+        trigger = trigger_tokens(masking, self._config.entry(state.model["label"]).context_window)
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
         run_files, run_files_cut = self._list_run_folder(state.project, run_folder)
@@ -918,6 +936,18 @@ class RunManager:
                 state.usage_known = state.usage_known and event.usage_reported
                 state.cache_reported = state.cache_reported or event.cache_reported
                 await self._persist(state, author)
+            if event.kind == "mask" and event.mask is not None:
+                # Persisted now: a section written at resume, after a
+                # backend stop, lists the clearings of its attempt.
+                stage.masking.append(
+                    MaskRecord(
+                        attempt=stage.attempts,
+                        iteration=event.iteration,
+                        count=event.mask.count,
+                        estimated_tokens=event.mask.estimated_tokens,
+                    )
+                )
+                await self._persist(state, author)
 
         return await run_loop(
             adapter=adapter,
@@ -926,6 +956,9 @@ class RunManager:
             redact=redact,
             budget=budget,
             observer=observe,
+            masking=masking,
+            trigger_tokens=trigger,
+            clearable=CLEARABLE,
         )
 
     async def _drive_script(self, state: RunState, script: Path, author: Author) -> None:
@@ -1062,6 +1095,7 @@ class RunManager:
                 total_usage=stage.usage,
                 usage_known=stage.usage_known,
                 cache_reported=stage.cache_reported,
+                clearings=_clearings(stage),
             ),
             author,
         )

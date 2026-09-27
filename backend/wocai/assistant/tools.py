@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from wocai.assistant.placement import next_position
 from wocai.models.types import ToolCall, ToolSpec
 from wocai.runtime.environment import EnvironmentManager
+from wocai.runtime.masking import StubKind
 from wocai.runtime.runs import RunManager
 from wocai.runtime.tools import (
     LINE_LIMIT,
@@ -398,6 +399,20 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
 ]
 
 _NAMES = ", ".join(sorted(spec.name for spec in ASSISTANT_TOOL_SPECS))
+
+ASSISTANT_CLEARABLE: dict[str, StubKind] = {
+    "get_canvas": "refetch",
+    "read_file": "refetch",
+    "list_files": "refetch",
+    "get_run_status": "refetch",
+    "wait_for_run": "refetch",
+    "run_script": "saved_output",
+    "sync_environment": "saved_output",
+}
+"""The Assistant tools whose old results masking may clear inside one turn
+(Phase 8D, R4), with the stub each gets. A script run and a sync keep their
+full output in a file, so their stub names that file. The mutating tools are
+not in it: their short results are the record of what the turn changed."""
 
 
 class _BadArguments(PathError):

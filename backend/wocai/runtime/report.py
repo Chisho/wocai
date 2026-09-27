@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from wocai.models.types import Usage
+from wocai.store.runstate import MaskRecord
 
 _SUFFIX = {
     "failed": " (FAILED)",
@@ -32,6 +35,7 @@ def stage_section(
     total_usage: Usage,
     usage_known: bool,
     cache_reported: bool,
+    clearings: Sequence[MaskRecord],
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
 
@@ -43,7 +47,8 @@ def stage_section(
     stage's total so far, each labelled (BUG-033): a reader adding up the
     sections of a resumed stage must not count earlier attempts twice.
     When the provider reported cached tokens, each figure also gives the
-    cached share of the prompt (Phase 8D).
+    cached share of the prompt (Phase 8D). Then one line for each clearing
+    of old tool results in this attempt (`clearings`, Phase 8D).
     """
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
@@ -55,6 +60,11 @@ def stage_section(
         f"outputs: {listed}; "
         f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known, cache_reported)}; "
         f"stage total: {_figures(total_iterations, total_usage, usage_known, cache_reported)}{unknown}\n"
+        + "".join(
+            f"\nContext masking: cleared {record.count} tool results, about "
+            f"{record.estimated_tokens} tokens (iteration {record.iteration}).\n"
+            for record in clearings
+        )
     )
 
 

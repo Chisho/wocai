@@ -865,6 +865,35 @@
         "title": "HistoryPage",
         "type": "object"
       },
+      "MaskRecord": {
+        "description": "One clearing of old tool results in a stage (Phase 8D): the attempt\nand the iteration of that attempt whose model call it came before, how\nmany results it cleared, and the estimate of the tokens it removed.",
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "estimated_tokens": {
+            "title": "Estimated Tokens",
+            "type": "integer"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt",
+          "iteration",
+          "count",
+          "estimated_tokens"
+        ],
+        "title": "MaskRecord",
+        "type": "object"
+      },
       "Masking": {
         "description": "The masking rails (R12). The tool loop reads these to find out when to\nclear old tool results from a request sent to the model.\n\nAn `app.json` written before this field existed loads these values\nthrough the pydantic default below \u2014 not through a legacy path.",
         "properties": {
@@ -894,6 +923,35 @@
           }
         },
         "title": "Masking",
+        "type": "object"
+      },
+      "MaskingSettings": {
+        "description": "The masking rails. The same four fields as the config store's\n`Masking`; the caller builds this with `MaskingSettings(**m.model_dump())`.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "keep_recent": {
+            "title": "Keep Recent",
+            "type": "integer"
+          },
+          "min_clear_tokens": {
+            "title": "Min Clear Tokens",
+            "type": "integer"
+          },
+          "trigger_ratio": {
+            "title": "Trigger Ratio",
+            "type": "number"
+          }
+        },
+        "required": [
+          "enabled",
+          "trigger_ratio",
+          "keep_recent",
+          "min_clear_tokens"
+        ],
+        "title": "MaskingSettings",
         "type": "object"
       },
       "MemoryText": {
@@ -1651,6 +1709,16 @@
             "title": "Kind",
             "type": "string"
           },
+          "masking_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaskingSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model": {
             "additionalProperties": {
               "type": "string"
@@ -1978,6 +2046,13 @@
             "default": 0,
             "title": "Iterations",
             "type": "integer"
+          },
+          "masking": {
+            "items": {
+              "$ref": "#/components/schemas/MaskRecord"
+            },
+            "title": "Masking",
+            "type": "array"
           },
           "outputs": {
             "items": {

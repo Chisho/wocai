@@ -1,10 +1,13 @@
+import json
 from pathlib import Path
 
 import pytest
 
+from tests.mock_openai import MockOpenAI, ok_tool_call
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool, unmetered
 from tests.env_helpers import ready_env
 from tests.worker_harness import worker_client
+from wocai.models.openai_compat import OpenAICompatAdapter
 from wocai.models.types import Message, ModelError, ToolSpec
 from wocai.runtime.loop import Budget, run_loop
 from wocai.runtime.scope import AgentScope
@@ -507,3 +510,78 @@ async def test_a_failed_stages_reason_is_redacted_when_it_falls_back_to_the_repo
     assert outcome.status == "failed"
     assert KEY not in outcome.reason
     assert "[redacted]" in outcome.reason
+
+
+def _mock_adapter(mock):
+    async def sleep(seconds: float) -> None:
+        pass
+
+    return OpenAICompatAdapter(
+        label="mock", base_url="http://mock", model="mock-1", api_key="mock-key-0123456789",
+        temperature=0.2, max_tokens=256, client=mock.client(), sleep=sleep,
+    )
+
+
+def _tools_bytes(raw: bytes) -> bytes:
+    """The exact bytes of the request's `tools` array, as sent."""
+    start = raw.index(b'"tools":') + len(b'"tools":')
+    text = raw.decode("utf-8")
+    # Characters and bytes agree here: the request is plain ASCII.
+    _, end = json.JSONDecoder().raw_decode(text, start)
+    return raw[start:end]
+
+
+async def test_the_serialized_tools_are_byte_identical_on_every_call():
+    """R3: the tool specs are part of the cached prefix, so their bytes on
+    the wire do not change between the calls of one stage."""
+    mock = MockOpenAI()
+    mock.push(
+        ok_tool_call("read_file", '{"path": "a.txt"}', call_id="c1"),
+        ok_tool_call("read_file", '{"path": "b.txt"}', call_id="c2"),
+        ok_tool_call("finish_stage", "{}", call_id="c3"),
+    )
+    tools = RecordingToolset(
+        {
+            "read_file": ToolResult(content="text"),
+            "finish_stage": ToolResult(content="ok", terminal="finish", report="done"),
+        }
+    )
+    await run_loop(
+        adapter=_mock_adapter(mock),
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text,
+        budget=plain_budget(),
+    )
+    assert len(mock.raw_bodies) == 3
+    sent = [_tools_bytes(raw) for raw in mock.raw_bodies]
+    assert sent[0] and sent[0] == sent[1] == sent[2]
+
+
+async def test_tool_call_arguments_go_back_as_the_raw_string_the_model_gave():
+    """G2: the arguments the model sent are replayed as its own string —
+    spacing and key order kept — after redaction only, never parsed and
+    serialized again (which would change the bytes of the cached prefix)."""
+    raw_arguments = '{ "path" :"a.txt",  "note": "' + KEY + '" ,"b":1 }'
+    mock = MockOpenAI()
+    mock.push(
+        ok_tool_call("read_file", raw_arguments, call_id="c1"),
+        ok_tool_call("finish_stage", "{}", call_id="c2"),
+    )
+    tools = RecordingToolset(
+        {
+            "read_file": ToolResult(content="text"),
+            "finish_stage": ToolResult(content="ok", terminal="finish", report="done"),
+        }
+    )
+    await run_loop(
+        adapter=_mock_adapter(mock),
+        messages=list(START),
+        toolset=tools,
+        redact=lambda text: text.replace(KEY, "[redacted]"),
+        budget=plain_budget(),
+    )
+    second = json.loads(mock.raw_bodies[1])
+    replayed = second["messages"][1]["tool_calls"][0]["function"]["arguments"]
+    assert replayed == raw_arguments.replace(KEY, "[redacted]")
+    assert KEY.encode() not in mock.raw_bodies[1]

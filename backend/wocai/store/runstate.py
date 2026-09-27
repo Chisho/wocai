@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
+from wocai.runtime.masking import MaskingSettings
 from wocai.store import confined
 from wocai.store.paths import PathError
 from wocai.worker.schema import ScriptLimits
@@ -57,6 +58,17 @@ class Budget(BaseModel):
     stage_token_budget: int | None
 
 
+class MaskRecord(BaseModel):
+    """One clearing of old tool results in a stage (Phase 8D): the attempt
+    and the iteration of that attempt whose model call it came before, how
+    many results it cleared, and the estimate of the tokens it removed."""
+
+    attempt: int
+    iteration: int
+    count: int
+    estimated_tokens: int
+
+
 class StageState(BaseModel):
     folder: str
     status: StageStatus = "pending"
@@ -78,6 +90,9 @@ class StageState(BaseModel):
     cache_reported: bool = False
     """True once any call of the stage, in any attempt, reported cached
     tokens (Phase 8D). False: `usage.cached_tokens` is not known, not 0."""
+    masking: list[MaskRecord] = Field(default_factory=list)
+    """Every clearing of the stage, in all attempts, in order. Kept live, so
+    a section written at resume lists the clearings of its attempt."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None
@@ -125,6 +140,7 @@ class RunState(BaseModel):
     reason: str | None = None
     budget: Budget | None = None
     script_limits: ScriptLimits | None = None
+    masking_settings: MaskingSettings | None = None
     """The rails the latest stage ran under, resolved from agent.json and the
     app defaults at that stage's start and written here at that moment, so
     the spend counter's denominator is what the loop enforces. A record,

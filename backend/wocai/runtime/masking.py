@@ -159,7 +159,8 @@ def build_request_view(
 ) -> tuple[list[Message], MaskState, Clearing | None]:
     """The view to send, the new state, and the clearing made now (or None).
 
-    `messages` and `state` are not changed. `head` is the number of seeded
+    `messages` and `state` are not changed. The caller keeps `settings` the
+    same for the life of one `state`. `head` is the number of seeded
     messages (R7): they are never cleared. `clearable` maps a tool name to
     its stub kind (R4); a tool not in it is never cleared.
 

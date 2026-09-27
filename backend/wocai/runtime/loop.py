@@ -1,11 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from typing import Awaitable, Literal
 
 from pydantic import BaseModel, Field
 
 from wocai.models.types import Message, ModelAdapter, Usage
+from wocai.runtime.masking import (
+    FLAT_TRIGGER_TOKENS,
+    Clearing,
+    MaskingSettings,
+    MaskState,
+    StubKind,
+    build_request_view,
+)
 from wocai.runtime.tools import Toolset
 from wocai.store.runstate import Budget  # re-exported: `run_loop`'s signature uses it,
 # and `from wocai.runtime.loop import Budget` keeps working for every caller.
@@ -20,7 +29,7 @@ NUDGE = (
 
 
 class LoopEvent(BaseModel):
-    kind: Literal["iteration", "tool_call", "tool_result", "nudge", "end"]
+    kind: Literal["iteration", "tool_call", "tool_result", "nudge", "end", "mask"]
     iteration: int
     detail: str
     usage: Usage | None = None
@@ -38,6 +47,9 @@ class LoopEvent(BaseModel):
     cache_reported: bool = False
     """True on a "replied" event when the provider sent a cached-tokens
     field, so an observer can tell "0 cached" from "not reported"."""
+    mask: Clearing | None = None
+    """On a "mask" event only: the clearing made before this iteration's
+    model call (Phase 8D)."""
 
 
 Observer = Callable[[LoopEvent], Awaitable[None]]
@@ -62,6 +74,9 @@ async def run_loop(
     budget: Budget,
     observer: Observer | None = None,
     text_ends_loop: bool = False,
+    masking: MaskingSettings | None = None,
+    trigger_tokens: int = FLAT_TRIGGER_TOKENS,
+    clearable: Mapping[str, StubKind] = MappingProxyType({}),
 ) -> LoopOutcome:
     """The shared engine (SPEC §5, §6). One model call is one iteration.
 
@@ -91,10 +106,26 @@ async def run_loop(
     terminal tool — it is done when it talks to the user — so with the flag
     set, a reply with no tool call ends the loop as `finished` with the
     reply text as the report (CR-003 delta 4).
+
+    `masking` (Phase 8D): with settings, each model call sends the view
+    `build_request_view` makes, not `messages`. The seeded messages (the
+    head) are never cleared; `clearable` names the tools whose old results
+    may be; `trigger_tokens` is the request size that starts a clearing. A
+    clearing is a "mask" event. `messages` itself is never changed by
+    masking: the caller keeps every original result. The settings stay the
+    same for the whole call, as the one MaskState requires. None: every call
+    sends the full list.
     """
     usage = Usage()
     usage_known = True
     iterations = 0
+    # The masking inputs of the next call (Phase 8D). `sent_upto`: the
+    # length of the view the previous call sent (0 before the first call).
+    # `last_prompt_tokens`: the prompt tokens the provider reported for that
+    # call, or 0 when it reported no usage.
+    mask_state = MaskState()
+    sent_upto = 0
+    last_prompt_tokens = 0
 
     # A stage's or a turn's seeded context (soul.md, rules.md, an Assistant
     # system prompt) is a project file a human can edit — the one path a key
@@ -104,6 +135,7 @@ async def run_loop(
     for index, seeded in enumerate(messages):
         if isinstance(seeded.content, str):
             messages[index] = seeded.model_copy(update={"content": redact(seeded.content)})
+    head = len(messages)
 
     async def emit(
         kind: str,
@@ -112,6 +144,7 @@ async def run_loop(
         content: str | None = None,
         reported: bool = True,
         cache_reported: bool = False,
+        mask: Clearing | None = None,
     ) -> None:
         if observer is not None:
             await observer(
@@ -123,6 +156,7 @@ async def run_loop(
                     content=content,
                     usage_reported=reported,
                     cache_reported=cache_reported,
+                    mask=mask,
                 )
             )
 
@@ -166,7 +200,31 @@ async def run_loop(
 
         iterations += 1
         await emit("iteration", f"calling {adapter.label}")
-        response = await adapter.complete(messages, toolset.specs())
+        specs = toolset.specs()
+        if masking is None:
+            view = list(messages)
+        else:
+            view, mask_state, clearing = build_request_view(
+                messages,
+                mask_state,
+                masking,
+                head=head,
+                tools=specs,
+                last_prompt_tokens=last_prompt_tokens,
+                sent_upto=sent_upto,
+                trigger=trigger_tokens,
+                clearable=clearable,
+            )
+            if clearing is not None:
+                await emit(
+                    "mask",
+                    f"cleared {clearing.count} tool results, "
+                    f"about {clearing.estimated_tokens} tokens",
+                    mask=clearing,
+                )
+        response = await adapter.complete(view, specs)
+        sent_upto = len(view)
+        last_prompt_tokens = response.usage.prompt_tokens if response.usage_reported else 0
         usage = usage + response.usage
         usage_known = usage_known and response.usage_reported
         # The model's own words are read again on every later call in this

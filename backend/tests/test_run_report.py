@@ -1,5 +1,6 @@
 from wocai.models.types import Usage
 from wocai.runtime.report import log_line, report_header, stage_section
+from wocai.store.runstate import MaskRecord
 
 
 def section(**overrides) -> str:
@@ -16,9 +17,30 @@ def section(**overrides) -> str:
         total_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
         usage_known=True,
         cache_reported=False,
+        clearings=(),
     )
     fields.update(overrides)
     return stage_section(**fields)
+
+
+def test_each_clearing_is_one_line_after_the_closing_figures():
+    """Phase 8D: a clearing of old tool results is part of what the attempt
+    did, so its section says so, one line each, in order."""
+    text = section(
+        clearings=[
+            MaskRecord(attempt=1, iteration=21, count=19, estimated_tokens=27_900),
+            MaskRecord(attempt=1, iteration=40, count=3, estimated_tokens=4_400),
+        ]
+    )
+    after_closing = text.split("stage total: ", 1)[1].split("\n", 1)[1]
+    assert after_closing == (
+        "\nContext masking: cleared 19 tool results, about 27900 tokens (iteration 21).\n"
+        "\nContext masking: cleared 3 tool results, about 4400 tokens (iteration 40).\n"
+    )
+
+
+def test_no_clearing_adds_no_line():
+    assert "Context masking" not in section()
 
 
 def test_the_heading_matches_the_house_style():

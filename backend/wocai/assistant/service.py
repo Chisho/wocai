@@ -13,10 +13,11 @@ from datetime import datetime, timezone
 
 from wocai.assistant.changelog import summarize
 from wocai.assistant.prompt import build_turn_context
-from wocai.assistant.tools import AssistantToolset
+from wocai.assistant.tools import ASSISTANT_CLEARABLE, AssistantToolset
 from wocai.models.types import ModelError
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.environment import EnvironmentManager
+from wocai.runtime.masking import MaskingSettings, trigger_tokens
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn
@@ -226,7 +227,7 @@ class AssistantService:
             # `turn_in_progress` on.
             self._live.pop(project, None)
             raise
-        self._spawn(view, toolset, adapter, messages, author, redact)
+        self._spawn(view, toolset, adapter, label, messages, author, redact)
         return view
 
     async def cancel(self, project: str, turn_id: str, requested_by: Author) -> TurnView:
@@ -276,13 +277,14 @@ class AssistantService:
         return normalized
 
     def _spawn(
-        self, view: TurnView, toolset, adapter, messages, author: Author, redact: Callable[[str], str]
+        self, view: TurnView, toolset, adapter, label: str, messages, author: Author,
+        redact: Callable[[str], str],
     ) -> None:
         key = f"{view.project}/{view.turn_id}"
 
         async def supervise() -> None:
             inner = asyncio.create_task(
-                self._drive(view, toolset, adapter, messages, author, redact)
+                self._drive(view, toolset, adapter, label, messages, author, redact)
             )
             self._inner[key] = inner
             try:
@@ -316,13 +318,20 @@ class AssistantService:
         self._tasks[key] = asyncio.create_task(supervise())
 
     async def _drive(
-        self, view: TurnView, toolset, adapter, messages, author: Author, redact: Callable[[str], str]
+        self, view: TurnView, toolset, adapter, label: str, messages, author: Author,
+        redact: Callable[[str], str],
     ) -> None:
+        """`label` is the Assistant model the turn runs on: its entry's
+        context window gives the masking trigger."""
         defaults = self._config.app_settings().defaults
         budget = Budget(
             max_iterations=defaults.max_iterations,
             stage_token_budget=defaults.stage_token_budget,
         )
+        # Read once for the turn: one MaskState lives for the turn, and its
+        # settings must not change under it (Phase 8D).
+        masking = MaskingSettings(**defaults.masking.model_dump())
+        trigger = trigger_tokens(masking, self._config.entry(label).context_window)
 
         async def observe(event: LoopEvent) -> None:
             await self._log(view.project, event, author)
@@ -354,6 +363,9 @@ class AssistantService:
                 budget=budget,
                 observer=observe,
                 text_ends_loop=True,
+                masking=masking,
+                trigger_tokens=trigger,
+                clearable=ASSISTANT_CLEARABLE,
             )
         except ModelError as exc:
             await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)
@@ -368,6 +380,8 @@ class AssistantService:
 
     @staticmethod
     def _step_for(event: LoopEvent) -> Step | None:
+        """The chat step of an event, or None. A "mask" event is no step:
+        `_log` writes it to assistant.log, and the chat shows nothing."""
         if event.kind == "iteration":
             if event.content is None or "replied" not in event.detail:
                 return None
