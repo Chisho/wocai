@@ -29,7 +29,7 @@ from wocai.store.paths import (
     slugify,
     validate_segment,
 )
-from wocai.store.runstate import RUNTIME_OWNED, run_dir
+from wocai.store.runstate import RUNTIME_OWNED, read_run_state, run_dir
 from wocai.store.scaffold import scaffold_agent, scaffold_stage
 from wocai.store.tx import Tx
 
@@ -522,6 +522,12 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
             if not confined.is_file(tx.root, pinned):
                 raise PathError(
                     "not_found", f"Run {pin.run_id!r} of {cmd.agent!r} holds no {pin.name!r}"
+                )
+            state = read_run_state(tx.root, cmd.agent, pin.run_id)
+            if state is not None and state.kind == "script":
+                raise PathError(
+                    "invalid_name",
+                    f"Run {pin.run_id!r} is a script run; an Output can pin only an agent run",
                 )
         changes["outputs"] = [
             entry.model_copy(update={"pin": pin.run_id}) if entry.name == pin.name else entry

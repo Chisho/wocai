@@ -39,6 +39,7 @@ const run = (stages: StageState[]): RunView => ({
   project: 'demo',
   agent: 'a',
   agent_path: 'agents/a',
+  kind: 'agent',
   run_id: 'r1',
   status: 'running',
   created_at: '2026-09-02T10:00:00Z',
@@ -53,6 +54,7 @@ const run = (stages: StageState[]): RunView => ({
   reason: null,
   budget: null,
   script_limits: null,
+  script: null,
 })
 
 describe('stagesOf', () => {

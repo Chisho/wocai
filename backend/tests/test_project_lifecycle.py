@@ -23,6 +23,7 @@ async def test_creating_a_project_scaffolds_its_folder(store):
     assert sorted(p.name for p in root.iterdir()) == [
         "agents",
         "canvas.json",
+        "environment",
         "files",
         "history",
     ]

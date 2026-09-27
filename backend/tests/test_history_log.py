@@ -92,7 +92,7 @@ async def test_trail_files_are_not_entries(store):
     await store.apply(CreateAgent(project="demo", name="x", position=Position(x=0, y=0)), USER)
     before = len(entries(store))
     await store.apply(CreateRunFolder(project="demo", agent="x", run_id="r1"), RUN)
-    state = RunState(run_id="r1", project="demo", agent="x", created_at="2026-09-16T10:00:00Z")
+    state = RunState(run_id="r1", project="demo", agent="x", kind="agent", created_at="2026-09-16T10:00:00Z")
     await store.apply(WriteRunState(project="demo", agent="x", run_id="r1", state=state), RUN)
     await store.apply(AppendFile(project="demo", path="agents/x/runs/r1/run.log", text="l\n"), RUN)
     await store.apply(AppendFile(project="demo", path="agents/x/runs/r1/run-report.md", text="# r\n"), RUN)

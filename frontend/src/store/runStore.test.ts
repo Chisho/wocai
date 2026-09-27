@@ -24,6 +24,7 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   project: 'demo',
   agent: 'extractor',
   agent_path: 'agents/extractor',
+  kind: 'agent',
   status: 'running',
   created_at: '2026-09-02T10:00:00Z',
   finished_at: null,
@@ -37,6 +38,7 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   reason: null,
   budget: null,
   script_limits: null,
+  script: null,
   ...overrides,
 })
 

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
+import re
 from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
@@ -34,6 +36,7 @@ from wocai.store.commands import (
     CommandResult,
     CreateProject,
     CreateRunFolder,
+    DeleteEnvironmentLog,
     DeleteProject,
     DeleteRun,
     OutputEntry,
@@ -43,9 +46,11 @@ from wocai.store.commands import (
     RenameProject,
     Revert,
     UpdateAgentSettings,
+    WriteEnvironmentLog,
     WriteRunState,
     read_agent_settings,
 )
+from wocai.store.commands.environment import LOG_NAME
 from wocai.store.config import Defaults
 from wocai.store.history import (
     UNDOABLE_KINDS,
@@ -61,7 +66,7 @@ from wocai.store.history import (
     sha256,
     undone_ids,
 )
-from wocai.store.layout import WORKFLOW_DIR, parse_stage_folder
+from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
 from wocai.store.mirror import Mirror
 from wocai.store.paths import (
     CANVAS_FILE,
@@ -74,12 +79,15 @@ from wocai.store.paths import (
 from wocai.store.runstate import (
     RUN_STATE_FILE,
     RUNTIME_OWNED,
+    SCRIPT_STREAM_FILES,
     RunState,
+    read_run_state,
     run_dir,
     runs_dir,
 )
 from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord, parse_turn_line
 from wocai.store.tx import Tx
+from wocai.worker.schema import PINS_HEADER, SyncMode
 
 ChangeListener = Callable[[str, dict], Awaitable[None]]
 
@@ -90,9 +98,12 @@ TRANSCRIPT = f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
 # Commands whose writes are the trail itself. Logging them would be a log of
 # the log (CR-004 delta 1).
 TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTurn})
-# Records of a run: logged so the panel shows "run started", never captured,
-# never undoable (SPEC §7.1; DeleteRun per CR-002 delta G).
-NEVER_UNDOABLE = frozenset({CreateRunFolder, DeleteRun})
+# Records of a run or of a sync: logged so the panel shows "run started", never
+# captured, never undoable (SPEC §7.1; DeleteRun per CR-002 delta G; the
+# environment logs per Phase 8C).
+NEVER_UNDOABLE = frozenset(
+    {CreateRunFolder, DeleteRun, WriteEnvironmentLog, DeleteEnvironmentLog}
+)
 
 
 def _is_trail_append(cmd: Command) -> bool:
@@ -204,6 +215,76 @@ class FileContent(BaseModel):
     (D8a, SPEC §4, §12)."""
 
 
+class EnvLogInfo(BaseModel):
+    name: str
+    """`20260927-101500-sync.log`."""
+    path: str
+    """`environment/logs/<name>`."""
+    mode: SyncMode
+    ok: bool
+
+
+class EnvironmentFiles(BaseModel):
+    """The project's environment as its files say (Phase 8C). The hashes are
+    sha256 hex of the raw bytes, as `FileContent.sha`."""
+
+    in_sha256: str | None
+    """None: there is no requirements.in."""
+    txt_sha256: str | None
+    txt_in_sha256: str | None
+    """The hash that requirements.txt's header names, or None."""
+    logs: list[EnvLogInfo]
+    """Newest first."""
+
+
+_LOG_FIRST_LINE = re.compile(r"^# wocai: (sync|update|install) (ok|failed)(?:\s|$)")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_FIRST_LINE_CAP = 4096
+"""The most bytes read of a file's first line (a log, the pins header)."""
+_HASH_BLOCK = 64 * 1024
+
+
+def _first_line(root: Path, relpath: str) -> str:
+    """The first line of a file, without its line ending. At most
+    `_FIRST_LINE_CAP` bytes are read; bytes that do not decode are replaced."""
+    with confined.open_file(root, relpath) as handle:
+        head = handle.readline(_FIRST_LINE_CAP)
+    return head.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def _file_sha256(root: Path, relpath: str) -> str:
+    """sha256 hex of a file's raw bytes, read in blocks: a requirements file
+    of any size is never held whole in memory."""
+    digest = hashlib.sha256()
+    with confined.open_file(root, relpath) as handle:
+        while block := handle.read(_HASH_BLOCK):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _env_log_info(root: Path, name: str) -> EnvLogInfo | None:
+    """None for a name that is not a log name. A log whose first line does
+    not parse, or names another mode than its name, is `ok=False`."""
+    match = LOG_NAME.match(name)
+    if match is None:
+        return None
+    mode = match.group(2)
+    relpath = f"{ENV_LOGS}/{name}"
+    try:
+        line = _LOG_FIRST_LINE.match(_first_line(root, relpath))
+    except (OSError, PathError):
+        line = None
+    ok = line is not None and line.group(1) == mode and line.group(2) == "ok"
+    return EnvLogInfo(name=name, path=relpath, mode=mode, ok=ok)
+
+
+def _env_log_order(log: EnvLogInfo) -> tuple[str, int]:
+    """Date and time, then the `-<n>` counter of logs of one second."""
+    match = LOG_NAME.match(log.name)
+    counter = match.group(1) if match is not None else None
+    return log.name[:15], int(counter[1:]) if counter else 0
+
+
 def _status_for(root: Path, node: Node) -> str:
     """Derive a stored node's status from disk.
 
@@ -250,15 +331,11 @@ def _stamp(root: Path, state_file: str) -> tuple[int, int] | None:
     return found.st_mtime_ns, found.st_size
 
 
-def _read_indexed(root: Path, state_file: str) -> _IndexedRun:
+def _read_indexed(root: Path, agent: str, run_id: str) -> _IndexedRun:
     # Stamp first: a write landing between the stat and the read leaves an
     # older stamp, so the next read looks again rather than missing it.
-    stamp = _stamp(root, state_file)
-    try:
-        state = RunState.model_validate_json(confined.read_text(root, state_file))
-    except (ValidationError, UnicodeDecodeError, FileNotFoundError, NotADirectoryError, PathError):
-        state = None
-    return _IndexedRun(stamp=stamp, state=state)
+    stamp = _stamp(root, f"{run_dir(agent, run_id)}/{RUN_STATE_FILE}")
+    return _IndexedRun(stamp=stamp, state=read_run_state(root, agent, run_id))
 
 
 _TAIL_BLOCK = 64 * 1024
@@ -342,6 +419,30 @@ def _as_read(state: RunState, live_key: str, live: set[str] | None) -> RunState:
             }
         )
     return state
+
+
+def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[str]:
+    """The newest run folder of each kind, oldest first; `runs` is the
+    agent's run index, which gives each run's kind.
+
+    A folder whose run.json is not written yet (or does not parse) has no
+    kind. When it is the newest folder of all, it is the agent run that is
+    starting, and the tray shows what it has made so far; any other such
+    folder is not shown. Run ids are `YYYYMMDD-HHMMSS`, so lexical order is
+    chronological order.
+    """
+    runs_root = runs_dir(agent)
+    if not confined.is_dir(root, runs_root):
+        return []
+    names = sorted(name for name, what in confined.listdir(root, runs_root) if what == "dir")
+    newest: dict[str, str] = {}
+    for name in names:
+        state = runs.get(name)
+        if state is not None:
+            newest[state.kind] = name
+    if names and names[-1] not in runs:
+        newest["agent"] = names[-1]
+    return sorted(newest.values())
 
 
 class ProjectStore:
@@ -449,7 +550,8 @@ class ProjectStore:
         self, root: Path, agent: Node, slug: str, entry: OutputEntry, runs: dict[str, RunState]
     ) -> NodeView:
         """SPEC §2, D3: a pinned entry shows its run's file; an unpinned one
-        the newest succeeded run's. One existence check per Output — `runs`,
+        the newest succeeded agent run's — a script run is never an answer
+        of the workflow (Phase 8C), and a pin cannot name one. One existence check per Output — `runs`,
         the agent's run index, answers which run that is."""
         status, resolved = "placeholder", None
         if entry.pin is not None:
@@ -459,7 +561,7 @@ class ProjectStore:
             succeeded = [
                 (state.created_at, run_id)
                 for run_id, state in runs.items()
-                if state.status == "finished"
+                if state.kind == "agent" and state.status == "finished"
             ]
             if succeeded:
                 candidate = f"{run_dir(slug, max(succeeded)[1])}/{entry.name}"
@@ -504,29 +606,35 @@ class ProjectStore:
         in the app, which is "the canvas never lies" failing in the quiet
         direction.
 
-        Only the LATEST run per agent, deliberately. Every run of every agent
+        Only the LATEST run of each kind per agent, deliberately: the newest
+        agent run and the newest script run (Phase 8C), so a script run does
+        not hide what the agent run before it left. Every run of every agent
         would grow without bound and bury today's work under last week's, and
-        older runs are reachable from the run list anyway.
+        older runs are reachable from the run list anyway. A script run's
+        stdout.txt and stderr.txt are the runtime's record of the script and
+        stay out, as RUNTIME_OWNED does.
         """
         found: list[str] = []
         if confined.is_dir(root, "files"):
             found += confined.walk_files(root, "files")
         for slug, template in templates.items():
-            latest = self._latest_run_id(root, slug)
-            if latest is None:
-                continue
-            state = runs.get(slug, {}).get(latest)
-            declared = {path for stage in state.stages for path in stage.outputs} if state else set()
+            agent_runs = runs.get(slug, {})
             names = {entry.name for entry in template}
-            folder = run_dir(slug, latest)
-            found += [
-                f"{folder}/{name}"
-                for name, what in confined.listdir(root, folder)
-                if what == "file"
-                and name not in RUNTIME_OWNED
-                and name not in names
-                and f"{folder}/{name}" not in declared
-            ]
+            for latest in _latest_run_ids(root, slug, agent_runs):
+                state = agent_runs.get(latest)
+                declared = {path for stage in state.stages for path in stage.outputs} if state else set()
+                hidden = RUNTIME_OWNED | (
+                    SCRIPT_STREAM_FILES if state is not None and state.kind == "script" else set()
+                )
+                folder = run_dir(slug, latest)
+                found += [
+                    f"{folder}/{name}"
+                    for name, what in confined.listdir(root, folder)
+                    if what == "file"
+                    and name not in hidden
+                    and name not in names
+                    and f"{folder}/{name}" not in declared
+                ]
         shown = {node.path for node in canvas.nodes} | {
             view.resolved_path for view in views if view.resolved_path is not None
         }
@@ -557,13 +665,13 @@ class ProjectStore:
             if confined.is_dir(root, runs_root):
                 for name, what in confined.listdir(root, runs_root):
                     if what == "dir":
-                        index[name] = _read_indexed(root, f"{run_dir(agent, name)}/{RUN_STATE_FILE}")
+                        index[name] = _read_indexed(root, agent, name)
             self._runs[key] = index
         else:
             for run_id, known in list(index.items()):
                 state_file = f"{run_dir(agent, run_id)}/{RUN_STATE_FILE}"
                 if _stamp(root, state_file) != known.stamp:
-                    index[run_id] = _read_indexed(root, state_file)
+                    index[run_id] = _read_indexed(root, agent, run_id)
         return {run_id: known.state for run_id, known in index.items() if known.state is not None}
 
     def _drop_runs(self, project_id: str, agents: set[str] | None = None) -> None:
@@ -703,12 +811,9 @@ class ProjectStore:
         resolve_in_project(root, state_file)
         if not confined.is_file(root, state_file):
             raise PathError("not_found", f"No run {run_id!r} for agent {agent!r}")
-        try:
-            state = RunState.model_validate_json(confined.read_text(root, state_file))
-        except ValidationError as exc:
-            raise PathError(
-                "not_found", f"{run_id}/{RUN_STATE_FILE} is not valid run state"
-            ) from exc
+        state = read_run_state(root, agent, run_id)
+        if state is None:
+            raise PathError("not_found", f"{run_id}/{RUN_STATE_FILE} is not valid run state")
         return _as_read(state, f"{agent}/{run_id}", live)
 
     def list_runs(
@@ -898,6 +1003,33 @@ class ProjectStore:
         resolve_in_project(root, relpath)
         return confined.is_file(root, relpath)
 
+    # -- the environment (Phase 8C) -------------------------------------
+
+    def read_environment(self, project_id: str) -> EnvironmentFiles:
+        """What the environment's files say: the hash of requirements.in, of
+        requirements.txt and of the requirements.in its header names, and
+        the sync logs. Only reads; whether the pins are current, and whether
+        the worker's venv matches them, the caller decides."""
+        root = self.project_root(project_id)
+        in_sha = _file_sha256(root, ENV_IN) if confined.is_file(root, ENV_IN) else None
+        txt_sha = txt_in_sha = None
+        if confined.is_file(root, ENV_TXT):
+            txt_sha = _file_sha256(root, ENV_TXT)
+            header = _first_line(root, ENV_TXT)
+            if header.startswith(PINS_HEADER):
+                named = header[len(PINS_HEADER):].strip()
+                txt_in_sha = named if _SHA256_HEX.match(named) else None
+        logs: list[EnvLogInfo] = []
+        if confined.is_dir(root, ENV_LOGS):
+            for name, what in confined.listdir(root, ENV_LOGS):
+                info = _env_log_info(root, name) if what == "file" else None
+                if info is not None:
+                    logs.append(info)
+        logs.sort(key=_env_log_order, reverse=True)
+        return EnvironmentFiles(
+            in_sha256=in_sha, txt_sha256=txt_sha, txt_in_sha256=txt_in_sha, logs=logs
+        )
+
     # -- history --------------------------------------------------------
 
     def history(self, project_id: str) -> HistoryIndex:
@@ -1032,22 +1164,6 @@ class ProjectStore:
         await self.apply(cmd, author)
         return index.entries[-1], self.get_project(project_id)
 
-    def _latest_run_id(self, root: Path, agent: str) -> str | None:
-        """The newest run folder's name, by name alone — a run whose folder
-        exists and whose first run.json is not written yet is still the
-        latest run, and the tray shows what it has produced.
-
-        Run ids are `YYYYMMDD-HHMMSS`, so lexical order is chronological order.
-        """
-        runs_root = runs_dir(agent)
-        if not confined.is_dir(root, runs_root):
-            return None
-        names = sorted(
-            (name for name, what in confined.listdir(root, runs_root) if what == "dir"),
-            reverse=True,
-        )
-        return names[0] if names else None
-
     def _agent_slugs(self, root: Path) -> list[str]:
         if not confined.is_dir(root, "agents"):
             return []
@@ -1093,11 +1209,12 @@ class ProjectStore:
                     if isinstance(cmd, (RenameProject, DeleteProject)):
                         self.forget_history(cmd.project)
                     if isinstance(cmd, CreateProject) and project_id is not None:
-                        # The scaffold's canvas.json is the app's own write: the
-                        # mirror must know it, or the watcher's echo of it would
-                        # read as a disk edit.
+                        # The scaffold's canvas.json and requirements.in are the
+                        # app's own writes: the mirror must know them, or the
+                        # watcher's echo of them would read as a disk edit.
                         mirror = self.mirror(project_id)
                         mirror.refresh("canvas.json")
+                        mirror.refresh(ENV_IN)
                         mirror.save()
                     entry = cursor = None
                     undone: set[str] = set()

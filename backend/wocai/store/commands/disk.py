@@ -9,6 +9,7 @@ from pydantic import Field
 
 from wocai.store import confined
 from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult, shapes_the_canvas
+from wocai.store.layout import is_env_log
 from wocai.store.mirror import is_temp_path, on_surface
 from wocai.store.paths import PathError, normalize_relpath, resolve_in_project
 from wocai.store.tx import Tx
@@ -82,10 +83,14 @@ def _reconcile_disk_change(tx: Tx, cmd: ReconcileDiskChange) -> CommandResult:
         if not on_surface(relpath):
             # Under runs/ or a temp name: no entry, but a file appearing or
             # vanishing there changes what an Output node and the tray say.
+            # A sync's log is a record too: no entry, and the frame names it
+            # so the environment panel reads again; the canvas is unchanged.
             parts = PurePosixPath(relpath).parts
             if parts[:1] == ("agents",) and "runs" in parts:
                 refreshed.append(relpath)
                 canvas_changed = True
+            elif is_env_log(relpath):
+                refreshed.append(relpath)
             continue
         known = mirror.state.get(relpath)
         before_sha = known.sha if known else None

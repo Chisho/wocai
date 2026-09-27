@@ -1460,6 +1460,14 @@
             "title": "Inputs",
             "type": "array"
           },
+          "kind": {
+            "enum": [
+              "agent",
+              "script"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "model": {
             "additionalProperties": {
               "type": "string"
@@ -1496,6 +1504,16 @@
           "run_id": {
             "title": "Run Id",
             "type": "string"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScriptRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "script_limits": {
             "anyOf": [
@@ -1547,6 +1565,7 @@
           "run_id",
           "project",
           "agent",
+          "kind",
           "created_at",
           "agent_path"
         ],
@@ -1601,6 +1620,75 @@
           "output_cap_bytes"
         ],
         "title": "ScriptLimits",
+        "type": "object"
+      },
+      "ScriptRecord": {
+        "description": "What one script run ran and how it ended (Phase 8C).",
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exit",
+                  "timeout",
+                  "killed",
+                  "cancelled",
+                  "infrastructure"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "made": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Made",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "args"
+        ],
+        "title": "ScriptRecord",
         "type": "object"
       },
       "StageOrder": {

@@ -75,6 +75,7 @@ const run: RunView = {
   project: 'demo',
   agent: 'a',
   agent_path: 'agents/a',
+  kind: 'agent',
   run_id: 'r1',
   status: 'running',
   created_at: '2026-09-02T10:00:00Z',
@@ -92,6 +93,7 @@ const run: RunView = {
   reason: null,
   budget: null,
   script_limits: null,
+  script: null,
 }
 
 function baseProps(data: AgentNodeData): NodeProps<AgentNodeData> {

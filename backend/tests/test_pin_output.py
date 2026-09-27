@@ -15,6 +15,7 @@ from wocai.store.commands import (
     CreateAgent,
     CreateProject,
     DeleteRun,
+    PinEdit,
     UpdateAgentSettings,
 )
 from wocai.store.paths import PathError
@@ -116,6 +117,21 @@ async def test_pinning_to_a_run_without_that_file_is_refused_and_writes_nothing(
     assert info.value.code == "not_found" and "r9" in info.value.message
     with pytest.raises(PathError):
         await pin(store, "../r1")
+    assert template(store) == before
+
+
+async def test_a_pin_to_a_script_run_is_refused(store):
+    """Phase 8C: a script run is no answer of the agent's workflow, so an
+    Output can never name one."""
+    await make_run(store, "r3", {"report.md": "from a script"}, kind="script")
+    before = template(store)
+    with pytest.raises(PathError, match="script run"):
+        await store.apply(
+            UpdateAgentSettings(
+                project="demo", agent="extractor", pin=PinEdit(name="report.md", run_id="r3")
+            ),
+            USER,
+        )
     assert template(store) == before
 
 

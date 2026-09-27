@@ -141,6 +141,30 @@ async def test_a_file_inside_a_run_folder_that_is_not_runtime_owned_is_writable(
     assert (store.project_root("demo") / "agents/extractor/runs/r1/fix.py").is_file()
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "environment/requirements.txt",
+        "environment/logs/20260927-101500-sync.log",
+        "Environment/Requirements.TXT",
+    ],
+)
+async def test_write_file_refuses_the_pins_and_the_logs(world, path):
+    """Phase 8C: Sync writes these; the Assistant edits requirements.in."""
+    store, make = world
+    _, toolset = make(ScriptedModel([]))
+    result = await call(toolset, "write_file", path=path, text="x")
+    assert result.is_error and "Sync" in result.content and "requirements.in" in result.content
+    assert toolset.changes == []
+
+
+async def test_write_file_may_edit_requirements_in(world):
+    store, make = world
+    _, toolset = make(ScriptedModel([]))
+    payload(await call(toolset, "write_file", path="environment/requirements.in", text="tinyprint\n"))
+    assert (store.project_root("demo") / "environment/requirements.in").read_text() == "tinyprint\n"
+
+
 async def test_read_file_caps_from_the_front_or_the_tail(world):
     store, make = world
     _, toolset = make(ScriptedModel([]))

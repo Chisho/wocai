@@ -29,13 +29,26 @@ def tx(project: Path) -> Tx:
     return Tx(root=project, blobs=BlobStore(project), capture=True, blob_cap=1024)
 
 
-def test_a_new_project_has_the_four_top_level_entries(project):
+def test_a_new_project_has_the_five_top_level_entries(project):
     assert sorted(p.name for p in project.iterdir()) == [
         "agents",
         "canvas.json",
+        "environment",
         "files",
         "history",
     ]
+
+
+def test_a_new_project_has_the_default_requirements_in(tmp_path):
+    scaffold_project(tmp_path / "p")
+    assert (tmp_path / "p/environment/requirements.in").read_text() == "numpy\npandas\nopenpyxl\npillow\npypdf\n"
+
+
+def test_scaffolding_keeps_an_existing_requirements_in(tmp_path):
+    (tmp_path / "p/environment").mkdir(parents=True)
+    (tmp_path / "p/environment/requirements.in").write_text("tinyprint\n")
+    scaffold_project(tmp_path / "p")
+    assert (tmp_path / "p/environment/requirements.in").read_text() == "tinyprint\n"
 
 
 def test_a_new_project_starts_with_an_empty_canvas(project):

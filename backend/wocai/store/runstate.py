@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
+from wocai.store import confined
+from wocai.store.paths import PathError
 from wocai.worker.schema import ScriptLimits
 
 StageStatus = Literal[
@@ -32,7 +35,17 @@ SPEC §5 gives the agent the whole run folder; this is the one carve-out
 (delta C). The agent's account of a stage reaches the report through
 `finish_stage` — letting it rewrite `run-report.md` directly would let a run
 edit its own trail, and the trail is the point.
+
+The runtime also writes the two `SCRIPT_STREAM_FILES` in a script run. They
+are not in this set: an agent may write a file named `stdout.txt` in its own
+run folder.
 """
+
+SCRIPT_STREAM_FILES = frozenset({"stdout.txt", "stderr.txt"})
+"""The files where a script run keeps the script's stdout and stderr."""
+
+RunKind = Literal["agent", "script"]
+ScriptEnd = Literal["exit", "timeout", "killed", "cancelled", "infrastructure"]
 
 
 class Budget(BaseModel):
@@ -67,10 +80,27 @@ class StageState(BaseModel):
     ended_by: EndedBy | None = None
 
 
+class ScriptRecord(BaseModel):
+    """What one script run ran and how it ended (Phase 8C)."""
+
+    path: str
+    """Project-relative, under `agents/<agent>/`."""
+    args: list[str]
+    exit_code: int | None = None
+    ended: ScriptEnd | None = None
+    duration_s: float | None = None
+    made: list[str] = Field(default_factory=list)
+    """The run-folder files the script made."""
+
+
 class RunState(BaseModel):
     run_id: str
     project: str
     agent: str
+    kind: RunKind
+    """`agent`: a run of the agent's workflow. `script`: one script run with
+    no model (Phase 8C). Required: an old run.json without it does not
+    validate (R1, no legacy)."""
     status: RunStatus = "pending"
     created_at: str
     finished_at: str | None = None
@@ -90,6 +120,8 @@ class RunState(BaseModel):
     app defaults at that stage's start and written here at that moment, so
     the spend counter's denominator is what the loop enforces. A record,
     like `model`: a later edit of the settings does not rewrite it."""
+    script: ScriptRecord | None = None
+    """Set on a `script` run only."""
     # No `agent_path` property here. `api.runs.RunView` declares it as a real
     # field, and a property of the same name on the parent shadows it — pydantic
     # warns, and one of the two would silently win. The API shape is the one
@@ -102,3 +134,17 @@ def runs_dir(agent: str) -> str:
 
 def run_dir(agent: str, run_id: str) -> str:
     return f"{runs_dir(agent)}/{run_id}"
+
+
+def read_run_state(root: Path, agent: str, run_id: str) -> RunState | None:
+    """The one reader of a run.json. None when the file is missing, is not
+    a regular file, or does not validate — a run.json without `kind` too."""
+    try:
+        return RunState.model_validate_json(
+            confined.read_text(root, f"{run_dir(agent, run_id)}/{RUN_STATE_FILE}")
+        )
+    except (
+        ValidationError, UnicodeDecodeError, FileNotFoundError, NotADirectoryError,
+        IsADirectoryError, PathError,
+    ):
+        return None

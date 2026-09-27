@@ -433,6 +433,8 @@ def describe(command_name: str, cmd, result) -> str:
         "RepointNode": lambda: f"re-pointed a node at {g('path')}",
         "RemoveNode": lambda: "removed a node" + (" and deleted its files" if g("delete_backing") else ""),
         "DeleteRun": lambda: f"deleted run {g('run_id')} of {g('agent')}",
+        "WriteEnvironmentLog": lambda: f"wrote environment log {g('name')}",
+        "DeleteEnvironmentLog": lambda: f"deleted environment log {g('name')}",
         "Connect": lambda: f"wired {g('source')} → {g('target')} ({g('type')})",
         "Disconnect": lambda: f"removed connection {g('edge')}",
         "PlaceFile": lambda: f"placed {g('path')} on the canvas",
@@ -476,7 +478,7 @@ def build_entry(
     if reason_override is not None:
         reason = reason_override
     elif never_undoable:
-        reason = "a record of a run, not an edit"
+        reason = "a record of a run or a sync, not an edit"
     elif author.kind not in UNDOABLE_KINDS:
         reason = f"written by a run ({author.id})"
     elif over_cap:

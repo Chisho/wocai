@@ -171,6 +171,7 @@ class RunManager:
             run_id=run_id,
             project=project,
             agent=agent,
+            kind="agent",
             status="running",
             created_at=_now(),
             model={"label": entry.label, "name": entry.model},

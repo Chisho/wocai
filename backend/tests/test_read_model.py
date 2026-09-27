@@ -14,6 +14,7 @@ from wocai.store.commands import (
     DeleteRun,
     ReconcileDiskChange,
     UpdateAgentSettings,
+    WriteFile,
     WriteRunState,
 )
 from wocai.store.paths import PathError
@@ -339,7 +340,7 @@ async def test_a_terminal_run_state_refreshes_the_canvas_and_a_spend_update_does
     """D3: the canvas.changed that refreshes docked Outputs fires when a run
     ends — not on every model call's spend update."""
     await demo.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r1"), USER)
-    state = RunState(run_id="r1", project="demo", agent="extractor", status="running", created_at="t")
+    state = RunState(run_id="r1", project="demo", agent="extractor", kind="agent", status="running", created_at="t")
     runner = Author(kind="agent_run", id="r1")
     first = await demo.apply(WriteRunState(project="demo", agent="extractor", run_id="r1", state=state), runner)
     again = await demo.apply(WriteRunState(project="demo", agent="extractor", run_id="r1", state=state), runner)
@@ -503,3 +504,67 @@ async def test_a_file_an_output_resolves_to_never_shows_in_the_tray(demo, agent)
     await make_run(demo, "r2", {"report.md": "two", "notes.md": "n"})
     await demo.apply(demo.pin_command("demo", outputs(demo)["report.md"].id, "r1"), USER)
     assert demo.get_project("demo").unplaced == ["agents/extractor/runs/r2/notes.md"]
+
+
+# -- script runs (Phase 8C): Outputs and the tray know the run's kind --------
+
+
+async def test_outputs_ignore_a_newer_finished_script_run(demo, agent):
+    """An agent run finished with report.md; a script run finished later and
+    also wrote report.md. The Output stays on the agent run."""
+    await make_run(demo, "20260927-100000", {"report.md": "agent"})
+    await make_run(demo, "20260927-110000", {"report.md": "script"}, kind="script")
+    view = outputs(demo)["report.md"]
+    assert view.resolved_path == "agents/extractor/runs/20260927-100000/report.md"
+
+
+async def test_the_tray_lists_the_latest_run_of_each_kind(demo, agent):
+    agent_run, script_run = "20260927-100000", "20260927-110000"
+    await make_run(demo, agent_run, {"report.md": "one", "extra.txt": "x"})
+    await make_run(
+        demo, script_run, {"made.txt": "m", "stdout.txt": "out", "stderr.txt": ""}, kind="script"
+    )
+    unplaced = demo.get_project("demo").unplaced
+    assert f"agents/extractor/runs/{agent_run}/extra.txt" in unplaced
+    assert f"agents/extractor/runs/{script_run}/made.txt" in unplaced
+    assert f"agents/extractor/runs/{script_run}/stdout.txt" not in unplaced
+    assert f"agents/extractor/runs/{script_run}/stderr.txt" not in unplaced
+
+
+async def test_the_tray_shows_only_the_newest_run_of_one_kind(demo, agent):
+    await make_run(demo, "20260927-090000", {"old.txt": "x"}, kind="script")
+    await make_run(demo, "20260927-100000", {"new.txt": "x"}, kind="script")
+    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/20260927-100000/new.txt"]
+
+
+async def test_an_agent_run_may_leave_its_own_stdout_txt_in_the_tray(demo, agent):
+    await make_run(demo, "20260927-100000", {"stdout.txt": "mine"})
+    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/20260927-100000/stdout.txt"]
+
+
+async def test_a_starting_run_with_no_run_json_is_the_newest_agent_run(demo, agent):
+    """The folder of the newest run exists before its first run.json: it is
+    the agent run that is starting, and the tray shows what it makes."""
+    await make_run(demo, "20260927-090000", {"old.txt": "x"})
+    await make_run(demo, "20260927-100000", {"made.txt": "x"}, kind="script")
+    runner = Author(kind="agent_run", id="20260927-110000")
+    await demo.apply(CreateRunFolder(project="demo", agent="extractor", run_id="20260927-110000"), runner)
+    await demo.apply(
+        WriteFile(project="demo", path="agents/extractor/runs/20260927-110000/early.txt", text="x"),
+        runner,
+    )
+    assert demo.get_project("demo").unplaced == [
+        "agents/extractor/runs/20260927-100000/made.txt",
+        "agents/extractor/runs/20260927-110000/early.txt",
+    ]
+
+
+async def test_a_run_folder_with_no_run_json_that_is_not_the_newest_is_not_shown(demo, agent):
+    runner = Author(kind="agent_run", id="20260927-090000")
+    await demo.apply(CreateRunFolder(project="demo", agent="extractor", run_id="20260927-090000"), runner)
+    await demo.apply(
+        WriteFile(project="demo", path="agents/extractor/runs/20260927-090000/stray.txt", text="x"),
+        runner,
+    )
+    await make_run(demo, "20260927-100000", {"made.txt": "x"})
+    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/20260927-100000/made.txt"]

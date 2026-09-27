@@ -1283,6 +1283,11 @@ export interface components {
             finished_at?: string | null;
             /** Inputs */
             inputs?: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "agent" | "script";
             /** Model */
             model?: {
                 [key: string]: string;
@@ -1295,6 +1300,7 @@ export interface components {
             resumed_at?: string | null;
             /** Run Id */
             run_id: string;
+            script?: components["schemas"]["ScriptRecord"] | null;
             script_limits?: components["schemas"]["ScriptLimits"] | null;
             /** Stages */
             stages?: components["schemas"]["StageState"][];
@@ -1336,6 +1342,24 @@ export interface components {
             output_cap_bytes: number;
             /** Timeout S */
             timeout_s: number;
+        };
+        /**
+         * ScriptRecord
+         * @description What one script run ran and how it ended (Phase 8C).
+         */
+        ScriptRecord: {
+            /** Args */
+            args: string[];
+            /** Duration S */
+            duration_s?: number | null;
+            /** Ended */
+            ended?: ("exit" | "timeout" | "killed" | "cancelled" | "infrastructure") | null;
+            /** Exit Code */
+            exit_code?: number | null;
+            /** Made */
+            made?: string[];
+            /** Path */
+            path: string;
         };
         /** StageOrder */
         StageOrder: {

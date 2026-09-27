@@ -1,6 +1,8 @@
+import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -37,6 +39,7 @@ def state(run_id: str = "20260902-101500", **overrides) -> RunState:
         run_id=run_id,
         project="demo",
         agent="extractor",
+        kind="agent",
         status="running",
         created_at="2026-09-02T10:15:00Z",
         model={"label": "glm", "name": "glm-test"},
@@ -186,6 +189,7 @@ async def test_a_running_stage_of_an_interrupted_run_reads_as_interrupted(store)
         run_id="r2",
         project="demo",
         agent="extractor",
+        kind="agent",
         status="running",
         created_at="2026-09-18T10:00:00Z",
         stages=[
@@ -223,3 +227,23 @@ async def test_a_runs_undeclared_files_surface_in_the_unplaced_tray(store):
     assert "agents/extractor/runs/r1/report.md" in unplaced
     # run.log is the runtime's own bookkeeping, not something the agent left.
     assert "agents/extractor/runs/r1/run.log" not in unplaced
+
+
+def test_a_run_json_without_kind_does_not_validate():
+    """R1, no legacy: a run.json from before Phase 8C is not read as an agent run."""
+    with pytest.raises(ValidationError):
+        RunState.model_validate(
+            {"run_id": "r", "project": "p", "agent": "a", "created_at": "2026-09-27T00:00:00Z"}
+        )
+
+
+async def test_a_run_json_without_kind_is_not_a_run_the_store_names(store):
+    await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r1"), RUNNER)
+    old = state("r1").model_dump(mode="json")
+    del old["kind"]
+    (store.project_root("demo") / "agents/extractor/runs/r1/run.json").write_text(
+        json.dumps(old), encoding="utf-8"
+    )
+    assert store.list_runs("demo", "extractor") == []
+    with pytest.raises(PathError):
+        store.read_run("demo", "extractor", "r1")

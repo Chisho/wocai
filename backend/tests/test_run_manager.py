@@ -243,7 +243,7 @@ async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log
     run_id = "20260918-090000"
     await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id=run_id), USER)
     state = RunState(
-        run_id=run_id, project="demo", agent="extractor", status="running",
+        run_id=run_id, project="demo", agent="extractor", kind="agent", status="running",
         created_at="2026-09-18T09:00:00Z", model={"label": "fake", "name": "fake-1"},
         stages=[
             StageState(folder="10-extract", status="running", attempts=2, iterations=5,

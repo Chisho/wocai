@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import PurePosixPath
 
 from wocai.store.canvas import Position
 from wocai.store.paths import PathError
@@ -10,6 +11,23 @@ _STAGE_RE = re.compile(r"^(\d+)-(.+)$")
 WORKFLOW_DIR = "workflow"
 """The folder under `agents/<a>/` that holds the stage folders. A folder,
 never a canvas node (SPEC §3)."""
+
+ENV_DIR = "environment"
+"""The project's Python environment as files (Phase 8C): what the user asks
+for, the pins Sync compiles from it, and the logs of each sync. The venv
+itself is never in the project."""
+ENV_IN = f"{ENV_DIR}/requirements.in"
+ENV_TXT = f"{ENV_DIR}/requirements.txt"
+ENV_LOGS = f"{ENV_DIR}/logs"
+DEFAULT_REQUIREMENTS = "numpy\npandas\nopenpyxl\npillow\npypdf\n"
+"""The requirements.in of a new project."""
+
+
+def is_env_log(relpath: str) -> bool:
+    """True for a path under environment/logs/: a record of a sync."""
+    parts = PurePosixPath(relpath).parts
+    return len(parts) > 2 and parts[:2] == (ENV_DIR, "logs")
+
 
 CHILD_X = 520
 """Right of the agent: clears the agent node, whose stage and Output rows

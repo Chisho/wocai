@@ -212,7 +212,7 @@ async def test_a_run_ending_changes_what_an_output_shows_and_leaves_nothing_to_u
     cursor_before = store.history_status("demo").undo
     await store.apply(CreateRunFolder(project="demo", agent="x", run_id="r1"), RUN)
     await store.apply(WriteFile(project="demo", path="agents/x/runs/r1/report.md", text="r"), RUN)
-    state = RunState(run_id="r1", project="demo", agent="x", status="finished", created_at="t")
+    state = RunState(run_id="r1", project="demo", agent="x", kind="agent", status="finished", created_at="t")
     await store.apply(WriteRunState(project="demo", agent="x", run_id="r1", state=state), RUN)
     assert (root / "canvas.json").read_bytes() == canvas_before
     view = next(n for n in store.get_project("demo").canvas.nodes if n.type == "output")

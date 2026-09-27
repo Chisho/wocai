@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any, Callable
 
 from pydantic import ValidationError
@@ -58,6 +59,7 @@ from wocai.store.commands import (
     WriteFile,
 )
 from wocai.store.config import ConfigStore, memory_line, remove_fact
+from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
 from wocai.store.runstate import RUNTIME_OWNED, RunState
 from wocai.store.store import NodeView, ProjectStore
@@ -869,6 +871,9 @@ def run_summary(state: RunState) -> dict[str, Any]:
 
 
 _RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)
+_SYNC_PINS = PurePosixPath(ENV_TXT).parts
+_SYNC_LOGS = PurePosixPath(ENV_LOGS).parts
+"""The files Sync writes (Phase 8C), as case-folded path parts."""
 
 
 def _assert_assistant_writable(path: str) -> None:
@@ -879,6 +884,8 @@ def _assert_assistant_writable(path: str) -> None:
     folder — a component that can rewrite run-report.md can edit the trail
     (the same reasoning as CR-002 delta C) — and agent.json, whose model
     label must pass the registry check that only update_node performs.
+    Phase 8C adds the files Sync writes: requirements.txt and the logs. The
+    Assistant edits requirements.in and calls sync_environment instead.
     """
     # Case-folded like the agent-side gate (security M-2): on the Windows
     # bind mount `RUN-REPORT.MD` is `run-report.md`.
@@ -888,6 +895,11 @@ def _assert_assistant_writable(path: str) -> None:
             "store_owned",
             f"{path!r} is written by the runtime and records what the run did; the "
             "Assistant may not edit it. Fix the cause and resume the run instead.",
+        )
+    if parts == _SYNC_PINS or parts[:2] == _SYNC_LOGS:
+        raise PathError(
+            "store_owned",
+            f"`{path}` is written by Sync. Edit `{ENV_IN}`, then call sync_environment.",
         )
     if len(parts) == 3 and parts[0] == "agents" and parts[2] == "agent.json":
         raise PathError(
