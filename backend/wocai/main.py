@@ -211,7 +211,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         )
 
     assistant = AssistantService(
-        store=store, config=config, runs=runs, models=models, emit=on_turn_change
+        store=store, config=config, runs=runs, environments=environments, models=models,
+        emit=on_turn_change,
     )
 
     @asynccontextmanager

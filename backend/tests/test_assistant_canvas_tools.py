@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_manager
+from tests.env_helpers import ready_env, run_managers
 from tests.fake_llm import ScriptedModel, finish
 from tests.worker_harness import worker_client
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
@@ -46,14 +46,15 @@ async def world(tmp_path: Path):
         ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
     )
     await store.apply(CreateProject(name="demo"), USER)
-    runs = run_manager(
+    runs, environments = run_managers(
         store=store,
         config=config,
         models=OneModel(ScriptedModel([finish([], "done")])),
         executor=worker_client(),
     )
     toolset = AssistantToolset(
-        store=store, config=config, runs=runs, project="demo", author=TURN, redact=lambda text: text
+        store=store, config=config, runs=runs, environments=environments,
+        project="demo", author=TURN, redact=lambda text: text,
     )
     return store, config, runs, toolset
 
@@ -69,15 +70,15 @@ def payload(result) -> dict:
     return json.loads(result.content)
 
 
-def test_the_tool_names_are_the_sixteen_the_design_names():
+def test_the_tool_names_are_the_eighteen_the_design_names():
     assert sorted(spec.name for spec in ASSISTANT_TOOL_SPECS) == sorted(
         [
             "get_canvas", "add_node", "update_node", "remove_node", "connect", "disconnect",
             "move_node", "read_file", "write_file", "list_files", "remember", "forget",
             "start_run", "resume_run", "wait_for_run", "get_run_status",
+            "run_script", "sync_environment",
         ]
     )
-    assert "run_script" not in {spec.name for spec in ASSISTANT_TOOL_SPECS}
 
 
 async def test_add_agent_places_it_and_records_the_change(world):
@@ -383,7 +384,7 @@ async def test_wrongly_shaped_arguments_are_a_tool_error_not_an_exception(world)
 
 async def test_unknown_tools_and_bad_json_are_tool_errors_not_exceptions(world):
     _, _, _, toolset = world
-    unknown = await toolset.dispatch(ToolCall(id="c", name="run_script", arguments="{}"))
+    unknown = await toolset.dispatch(ToolCall(id="c", name="finish_stage", arguments="{}"))
     assert unknown.is_error and "no tool called" in unknown.content
     bad = await toolset.dispatch(ToolCall(id="c", name="get_canvas", arguments="{not json"))
     assert bad.is_error and "JSON" in bad.content

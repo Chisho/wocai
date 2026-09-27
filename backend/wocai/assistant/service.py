@@ -16,6 +16,7 @@ from wocai.assistant.prompt import build_turn_context
 from wocai.assistant.tools import AssistantToolset
 from wocai.models.types import ModelError
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
+from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn
@@ -51,12 +52,14 @@ class AssistantService:
         store: ProjectStore,
         config: ConfigStore,
         runs: RunManager,
+        environments: EnvironmentManager,
         models,
         emit=None,
     ) -> None:
         self._store = store
         self._config = config
         self._runs = runs
+        self._environments = environments
         self._models = models
         self._emit = emit
         self._live: dict[str, TurnView] = {}
@@ -193,6 +196,7 @@ class AssistantService:
             store=self._store,
             config=self._config,
             runs=self._runs,
+            environments=self._environments,
             project=project,
             author=author,
             redact=redact,

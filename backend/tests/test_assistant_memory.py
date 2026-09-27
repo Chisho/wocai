@@ -15,7 +15,7 @@ from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, CreateProject, WriteFile
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
-from tests.env_helpers import run_manager
+from tests.env_helpers import run_managers
 from tests.test_config_store import SECRET, entry
 from tests.worker_harness import worker_client
 
@@ -35,9 +35,10 @@ async def world(tmp_path: Path):
     # would carry a dir-op for the store-owned folder, which no undo may
     # reverse — and this fixture would be testing a world no turn sees.
     await store.apply(AppendAssistantLog(project="demo", text="start t1\n"), TURN)
-    runs = run_manager(store=store, config=config, models=None, executor=worker_client())
+    runs, environments = run_managers(store=store, config=config, models=None, executor=worker_client())
     toolset = AssistantToolset(
-        store=store, config=config, runs=runs, project="demo", author=TURN, redact=lambda text: text
+        store=store, config=config, runs=runs, environments=environments,
+        project="demo", author=TURN, redact=lambda text: text,
     )
     return store, config, toolset, tmp_path
 
@@ -138,9 +139,10 @@ async def test_remember_in_a_project_no_turn_has_touched_is_still_undoable(tmp_p
     store = ProjectStore(projects_root=tmp_path / "projects")
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="fresh"), Author())
-    runs = run_manager(store=store, config=config, models=None, executor=worker_client())
+    runs, environments = run_managers(store=store, config=config, models=None, executor=worker_client())
     toolset = AssistantToolset(
-        store=store, config=config, runs=runs, project="fresh", author=TURN, redact=lambda text: text
+        store=store, config=config, runs=runs, environments=environments,
+        project="fresh", author=TURN, redact=lambda text: text,
     )
     assert not (store.project_root("fresh") / "assistant").exists()
     result = await call(toolset, "remember", scope="project", fact="first fact ever")

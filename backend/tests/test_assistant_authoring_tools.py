@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_manager
+from tests.env_helpers import ready_env, run_managers
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from tests.worker_harness import worker_client
 from wocai.assistant.tools import AssistantToolset
@@ -66,14 +66,15 @@ async def world(tmp_path: Path):
     await ready_env(store, "demo")
 
     def make(model) -> tuple[RunManager, AssistantToolset]:
-        runs = run_manager(
+        runs, environments = run_managers(
             store=store,
             config=config,
             models=OneModel(model),
             executor=worker_client(),
         )
         return runs, AssistantToolset(
-            store=store, config=config, runs=runs, project="demo", author=TURN, redact=lambda text: text
+            store=store, config=config, runs=runs, environments=environments,
+            project="demo", author=TURN, redact=lambda text: text,
         )
 
     return store, make

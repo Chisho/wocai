@@ -172,3 +172,14 @@ def test_done_when_and_the_output_template_are_kept_in_sync_and_budgets_left_uns
     system = _flat(context()[0].content)
     assert 'Keep each stage\'s "Done when" and the agent\'s output template in sync' in system
     assert "Leave an agent's budgets unset (no limit) unless the user asks for a limit." in system
+
+
+def test_the_assistant_runs_scripts_and_syncs_the_environment_itself():
+    """Phase 8C: the edit-sync-run loop, and the environment in the object model."""
+    system = _flat(context()[0].content)
+    assert "run_script" in system and "sync_environment" in system
+    assert "You do not run scripts yourself" not in system
+    assert "You can run an agent's script yourself (run_script) to test it before a full agent run" in system
+    assert "edit environment/requirements.in, call sync_environment" in system
+    assert "environment/requirements.txt (exact pins, written by sync_environment; never edit it)" in system
+    assert "Finish with one full agent run." in system

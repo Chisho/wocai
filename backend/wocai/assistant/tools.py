@@ -1,6 +1,6 @@
 """The Assistant's toolset (SPEC §6): a builder's tools on the same engine.
 
-Sixteen tools in three groups — canvas, authoring, runs. Every mutation is
+Eighteen tools in three groups — canvas, authoring, runs. Every mutation is
 a `ProjectStore.apply(command, author)` with the SAME commands the HTTP
 routes apply, so an Assistant edit and a drag on the canvas are the same
 thing to the store, to the history log (Phase 4) and to every subscriber.
@@ -9,7 +9,10 @@ The author is the turn: `Author(kind="assistant", id=<turn-id>)`.
 Differences from `AgentToolset`, on purpose:
 - no scope object: the Assistant is unscoped inside the project (SPEC §6),
   and project confinement is the store's (`resolve_in_project` fails closed);
-- no executor and no run_script: it designs and repairs, agents execute;
+- no executor of its own: run_script starts a script run through the run
+  manager (Phase 8C), so the script runs in the project's environment, in a
+  run folder of its own; sync_environment goes through the environment
+  manager. These are the same calls the Run and Sync buttons make;
 - mutating tools answer with a JSON object, so the model — and a scripted
   test — can read ids back from the result;
 - every mutating tool appends a `Change`, which becomes the turn's changelog.
@@ -30,6 +33,7 @@ from pydantic import ValidationError
 
 from wocai.assistant.placement import next_position
 from wocai.models.types import ToolCall, ToolSpec
+from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.runtime.tools import (
     LINE_LIMIT,
@@ -39,6 +43,7 @@ from wocai.runtime.tools import (
     ToolResult,
     read_window,
 )
+from wocai.runtime.worker_client import WorkerRefused, WorkerUnavailable
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -68,6 +73,11 @@ from wocai.store.transcript import Change
 EDGE_TYPES: tuple[str, ...] = ("data_in", "chain", "attach")
 WAIT_DEFAULT_S = 300
 WAIT_CAP_S = 600
+TAIL_CHARS = 4000
+"""The last characters of stdout, stderr and a sync log in a tool result;
+read_file reads the rest."""
+SCRIPT_WAIT_MARGIN_S = 30
+"""run_script waits for the time limit of the script plus this margin."""
 MEMORY_HEADING_PROJECT = "# Assistant memory (this project)"
 _SECRET_IN_MEMORY = "That looks like an API key. Memory may not hold a key, token or password."
 FORGET_NEEDLE_MIN = 3
@@ -348,6 +358,41 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "required": ["agent"],
         },
     ),
+    ToolSpec(
+        name="run_script",
+        description=(
+            "Run one Python script of an agent (a .py file under agents/<agent>/) in the project's "
+            "environment, as a script run with its own run folder, and wait for it. Returns the exit "
+            "code, how it ended, the last 4,000 characters of stdout and stderr, and the paths of "
+            "stdout.txt, stderr.txt and the files the script made. Read more with read_file."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project-relative path of the script."},
+                "args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Command-line arguments.",
+                },
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    ),
+    ToolSpec(
+        name="sync_environment",
+        description=(
+            "Apply environment/requirements.in: compile the pins into environment/requirements.txt and "
+            "install them. update=true moves every pin to the newest allowed version. Waits. Returns the "
+            "state, the last 4,000 characters of the log, the log path and a one-line diff of the pins."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"update": {"type": "boolean"}},
+            "additionalProperties": False,
+        },
+    ),
 ]
 
 _NAMES = ", ".join(sorted(spec.name for spec in ASSISTANT_TOOL_SPECS))
@@ -365,6 +410,7 @@ class AssistantToolset:
         store: ProjectStore,
         config: ConfigStore,
         runs: RunManager,
+        environments: EnvironmentManager,
         project: str,
         author: Author,
         redact: Callable[[str], str],
@@ -374,6 +420,7 @@ class AssistantToolset:
         self._store = store
         self._config = config
         self._runs = runs
+        self._environments = environments
         self._project = project
         self._author = author
         self._redact = redact
@@ -817,7 +864,79 @@ class AssistantToolset:
             return _error(f"Agent {agent!r} has no runs yet.")
         return _ok(**run_summary(runs[0]))
 
+    async def _tool_run_script(self, arguments: dict) -> ToolResult:
+        path = _require(arguments, "path", "run_script")
+        args = arguments.get("args") or []
+        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+            return _error("run_script's 'args' must be a list of strings.")
+        parts = normalize_relpath(path).parts
+        if len(parts) < 3 or parts[0] != "agents":
+            return _error("run_script runs a .py file under agents/<agent>/.")
+        agent = parts[1]
+        try:
+            state = await self._runs.start_script(self._project, agent, path, args, self._author)
+            self._record("run_script", f"ran {path} (run {state.run_id})", [])
+            limits = state.script_limits
+            assert limits is not None
+            state = await self._runs.wait(
+                self._project, agent, state.run_id, timeout_s=limits.timeout_s + SCRIPT_WAIT_MARGIN_S
+            )
+        except (WorkerUnavailable, WorkerRefused) as exc:
+            return _error(f"The script worker is not available: {exc}. Try again later.")
+        record = state.script
+        assert record is not None
+        folder = f"agents/{agent}/runs/{state.run_id}"
+        if record.ended == "infrastructure":
+            # The worker gave no usable answer, so the script did not run.
+            # The run is failed with the reason; this is not the script's answer.
+            return _error(
+                f"The script worker is not available: {state.reason}. The script did not "
+                f"run; the run folder {folder} records the attempt."
+            )
+        stdout_path, stderr_path = f"{folder}/stdout.txt", f"{folder}/stderr.txt"
+        return _ok(
+            run_id=state.run_id,
+            status=state.status,
+            reason=state.reason,
+            exit_code=record.exit_code,
+            ended=record.ended,
+            stdout_tail=self._tail(stdout_path),
+            stderr_tail=self._tail(stderr_path),
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            made=[f"{folder}/{name}" for name in record.made],
+            made_truncated=record.made_truncated,
+        )
+
+    async def _tool_sync_environment(self, arguments: dict) -> ToolResult:
+        update = arguments.get("update", False)
+        if not isinstance(update, bool):
+            return _error("sync_environment's 'update' must be true or false.")
+        outcome = await self._environments.sync(self._project, update=update, author=self._author)
+        what = "updated the environment" if update else "synced the environment"
+        fields = {
+            "state": outcome.view.state,
+            "log_path": outcome.log_path,
+            "log_tail": self._redact(outcome.log_tail),
+            "pins_diff": outcome.pins_diff,
+        }
+        if not outcome.ok:
+            # The log this sync wrote is of this turn, so the change is
+            # recorded; the model gets an error result to act on.
+            self._record("sync_environment", f"{what} (failed)", [outcome.log_path] if outcome.log_path else [])
+            return ToolResult(content=json.dumps({"ok": False, **fields}), is_error=True)
+        self._record("sync_environment", f"{what}: {outcome.pins_diff}", [ENV_TXT])
+        return _ok(**fields)
+
     # -- helpers ---------------------------------------------------------
+
+    def _tail(self, path: str) -> str:
+        """The last TAIL_CHARS characters of a text file, or "" when the file
+        is not there (a script run that ended before it wrote its streams)."""
+        if not self._store.file_exists(self._project, path):
+            return ""
+        text = self._store.read_file(self._project, path).text or ""
+        return self._redact(text)[-TAIL_CHARS:]
 
     async def _apply(self, cmd):
         return await self._store.apply(cmd, self._author)
