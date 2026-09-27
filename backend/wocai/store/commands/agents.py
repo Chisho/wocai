@@ -523,11 +523,14 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
                 raise PathError(
                     "not_found", f"Run {pin.run_id!r} of {cmd.agent!r} holds no {pin.name!r}"
                 )
+            # Fail closed: a run whose run.json is gone or does not parse
+            # cannot show that it is an agent run.
             state = read_run_state(tx.root, cmd.agent, pin.run_id)
-            if state is not None and state.kind == "script":
+            if state is None or state.kind != "agent":
                 raise PathError(
                     "invalid_name",
-                    f"Run {pin.run_id!r} is a script run; an Output can pin only an agent run",
+                    f"Run {pin.run_id!r} has no readable record or is a script run; "
+                    "an Output can pin only an agent run",
                 )
         changes["outputs"] = [
             entry.model_copy(update={"pin": pin.run_id}) if entry.name == pin.name else entry

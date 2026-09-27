@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import logging
 import os
@@ -238,10 +239,55 @@ class EnvironmentFiles(BaseModel):
 
 
 _LOG_FIRST_LINE = re.compile(r"^# wocai: (sync|update|install) (ok|failed)(?:\s|$)")
-_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_PINS_HEAD = re.compile(re.escape(PINS_HEADER.encode("utf-8")) + rb"([0-9a-f]{64})\n")
+"""The pins header as the worker checks it (`worker.env._current_pins`):
+the exact bytes at the start of the file, LF only, nothing after the hash."""
+_PINS_HEAD_LEN = len(PINS_HEADER.encode("utf-8")) + 65
 _FIRST_LINE_CAP = 4096
-"""The most bytes read of a file's first line (a log, the pins header)."""
+"""The most bytes read of a log's first line."""
 _HASH_BLOCK = 64 * 1024
+
+
+class _FileFacts(NamedTuple):
+    """What one streamed read of a file gives: the sha256 hex of its raw
+    bytes, its first `_PINS_HEAD_LEN` bytes, and whether all of it decodes
+    as UTF-8."""
+
+    sha: str
+    head: bytes
+    utf8: bool
+
+
+def _file_facts(root: Path, relpath: str) -> _FileFacts | None:
+    """One pass in blocks, so a file of any size is never held whole in
+    memory. None when the file is not a regular file — also when it goes
+    away, or becomes a link, between the check and the read (a Sync that
+    writes the pins, a user who deletes them): the same answer as a file
+    that was never there."""
+    if not confined.is_file(root, relpath):
+        return None
+    digest = hashlib.sha256()
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    head = b""
+    utf8 = True
+    try:
+        with confined.open_file(root, relpath) as handle:
+            while block := handle.read(_HASH_BLOCK):
+                digest.update(block)
+                if len(head) < _PINS_HEAD_LEN:
+                    head += block[: _PINS_HEAD_LEN - len(head)]
+                if utf8:
+                    try:
+                        decoder.decode(block)
+                    except UnicodeDecodeError:
+                        utf8 = False
+        if utf8:
+            decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        utf8 = False
+    except (FileNotFoundError, NotADirectoryError, PathError):
+        return None
+    return _FileFacts(sha=digest.hexdigest(), head=head, utf8=utf8)
 
 
 def _first_line(root: Path, relpath: str) -> str:
@@ -250,16 +296,6 @@ def _first_line(root: Path, relpath: str) -> str:
     with confined.open_file(root, relpath) as handle:
         head = handle.readline(_FIRST_LINE_CAP)
     return head.decode("utf-8", errors="replace").rstrip("\r\n")
-
-
-def _file_sha256(root: Path, relpath: str) -> str:
-    """sha256 hex of a file's raw bytes, read in blocks: a requirements file
-    of any size is never held whole in memory."""
-    digest = hashlib.sha256()
-    with confined.open_file(root, relpath) as handle:
-        while block := handle.read(_HASH_BLOCK):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _env_log_info(root: Path, name: str) -> EnvLogInfo | None:
@@ -1011,14 +1047,15 @@ class ProjectStore:
         the sync logs. Only reads; whether the pins are current, and whether
         the worker's venv matches them, the caller decides."""
         root = self.project_root(project_id)
-        in_sha = _file_sha256(root, ENV_IN) if confined.is_file(root, ENV_IN) else None
+        requirements = _file_facts(root, ENV_IN)
+        in_sha = requirements.sha if requirements is not None else None
+        pins = _file_facts(root, ENV_TXT)
         txt_sha = txt_in_sha = None
-        if confined.is_file(root, ENV_TXT):
-            txt_sha = _file_sha256(root, ENV_TXT)
-            header = _first_line(root, ENV_TXT)
-            if header.startswith(PINS_HEADER):
-                named = header[len(PINS_HEADER):].strip()
-                txt_in_sha = named if _SHA256_HEX.match(named) else None
+        if pins is not None:
+            txt_sha = pins.sha
+            # The worker's rule: pins that are not UTF-8 name no requirements.in.
+            named = _PINS_HEAD.match(pins.head) if pins.utf8 else None
+            txt_in_sha = named.group(1).decode("ascii") if named is not None else None
         logs: list[EnvLogInfo] = []
         if confined.is_dir(root, ENV_LOGS):
             for name, what in confined.listdir(root, ENV_LOGS):

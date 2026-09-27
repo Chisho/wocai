@@ -135,6 +135,21 @@ async def test_a_pin_to_a_script_run_is_refused(store):
     assert template(store) == before
 
 
+@pytest.mark.parametrize("record", [None, "{not json", '{"run_id": "r3"}'])
+async def test_a_pin_to_a_run_with_no_readable_record_is_refused(store, record):
+    """Fail closed: a run whose run.json is gone or does not validate cannot
+    show that it is an agent run."""
+    folder = store.project_root("demo") / "agents/extractor/runs/r3"
+    folder.mkdir()
+    (folder / "report.md").write_text("three", encoding="utf-8")
+    if record is not None:
+        (folder / "run.json").write_text(record, encoding="utf-8")
+    before = template(store)
+    with pytest.raises(PathError, match="no readable record"):
+        await pin(store, "r3")
+    assert template(store) == before
+
+
 async def test_only_an_output_can_be_pinned(store):
     agent_id = next(n.id for n in read_canvas(store.project_root("demo")).nodes if n.type == "agent")
     with pytest.raises(PathError) as info:

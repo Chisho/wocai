@@ -120,3 +120,70 @@ async def test_the_scaffolds_requirements_in_is_mirrored_so_its_echo_is_no_edit(
         Author(kind="disk_edit", id="watcher"),
     )
     assert result.noop and len(store.history(project).entries) == before
+
+
+# -- the pins header, read by the worker's rule (fix round 1) -----------------
+
+IN_SHA = hashlib.sha256(b"numpy\npandas\nopenpyxl\npillow\npypdf\n").hexdigest()
+HEADER = f"# wocai: requirements.in sha256={IN_SHA}".encode()
+
+
+@pytest.mark.parametrize(
+    ("pins", "named"),
+    [
+        (HEADER + b"\ntinyprint==2.0\n", IN_SHA),
+        (HEADER + b"\n", IN_SHA),
+        (HEADER + b"\r\ntinyprint==2.0\r\n", None),
+        (HEADER + b" \ntinyprint==2.0\n", None),
+        (HEADER + b"\t\ntinyprint==2.0\n", None),
+        (HEADER, None),
+        (HEADER + b"\ntinyprint==2.0\n\xff\xfe\n", None),
+        (b"tinyprint==2.0\n", None),
+        (HEADER.upper() + b"\n", None),
+    ],
+    ids=["exact", "header-only", "crlf", "space", "tab", "no-newline", "not-utf8-later", "no-header", "upper-hex"],
+)
+async def test_the_header_names_requirements_in_only_as_the_worker_reads_it(store, project, pins, named):
+    """The store and the worker (`_current_pins`) must agree: the exact bytes
+    `<PINS_HEADER><sha>\\n` at the start, and the whole file UTF-8."""
+    (store.project_root(project) / "environment/requirements.txt").write_bytes(pins)
+    env = store.read_environment(project)
+    assert env.txt_in_sha256 == named
+    assert env.txt_sha256 == hashlib.sha256(pins).hexdigest()
+
+
+async def test_invalid_utf8_past_the_first_block_is_seen(store, project):
+    pins = HEADER + b"\n" + b"a" * (200 * 1024) + b"\xc3"
+    (store.project_root(project) / "environment/requirements.txt").write_bytes(pins)
+    assert store.read_environment(project).txt_in_sha256 is None
+
+
+async def test_a_link_at_a_requirements_file_reads_as_no_file(store, project, tmp_path):
+    """`confined.is_file` is False for a link, so a link reads as absent —
+    never followed, and no error."""
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("tinyprint\n")
+    root = store.project_root(project)
+    (root / "environment/requirements.in").unlink()
+    (root / "environment/requirements.in").symlink_to(target)
+    (root / "environment/requirements.txt").symlink_to(target)
+    env = store.read_environment(project)
+    assert env.in_sha256 is None and env.txt_sha256 is None and env.txt_in_sha256 is None
+
+
+async def test_a_file_that_vanishes_between_the_check_and_the_read_reads_as_absent(store, project, monkeypatch):
+    """A Sync that rewrites the pins, or a user who deletes them, between the
+    existence check and the open: absent, not an error."""
+    import wocai.store.store as store_module
+
+    (store.project_root(project) / "environment/requirements.txt").write_bytes(HEADER + b"\n")
+    real = store_module.confined.open_file
+
+    def vanishing(root, relpath):
+        if relpath.startswith("environment/requirements."):
+            raise FileNotFoundError(relpath)
+        return real(root, relpath)
+
+    monkeypatch.setattr(store_module.confined, "open_file", vanishing)
+    env = store.read_environment(project)
+    assert env.in_sha256 is None and env.txt_sha256 is None and env.txt_in_sha256 is None
