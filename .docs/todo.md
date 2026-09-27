@@ -163,7 +163,7 @@ condition). Design:
 [`.docs/plans/phase-8d-token-economy-design.md`](plans/phase-8d-token-economy-design.md).
 Plan (rulings R1–R16):
 [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md).
-**Built on branch `phase-8d` (Tasks 1–8; SPEC D1–D21 applied); the exit
+**Built on branch `phase-8d` (Tasks 1–8; SPEC D1–D23 applied); the exit
 check (the production upgrade and the live checks) is pending.**
 
 ### Post-v1 backlog
@@ -397,8 +397,23 @@ so:
   clearing, the first changed message is after the head; the mock server
   keeps the raw body.
 
+The final review of 2026-09-27 added two deltas. **Flagged for the user's
+review:**
+
+- **D22** (§5): a tool result is eligible for masking only after the model
+  has received it at least once (its index is before the length of the
+  previous request). Without this, one assistant message with more than
+  `keep_recent` parallel calls could lose an unread result, for example a
+  `run_script` output. Cost: masking clears one call later.
+- **D23** (§5): the `saved_output` stub names the saved files:
+  `[Old tool result cleared: <N> chars. The full output is in <path>[,
+  <path>…]; read it with read_file.]`, with the paths from the result's
+  `stdout_path`, `stderr_path` and `log_path` fields, in that order. A
+  result with none of these paths is not cleared. The old text pointed to
+  "the file named in the call's result", which the stub itself removed.
+
 **A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A); B1–B8 applied on
-2026-09-26 (8B); C1–C19 applied on 2026-09-27 (8C); D1–D21 applied on
+2026-09-26 (8B); C1–C19 applied on 2026-09-27 (8C); D1–D23 applied on
 2026-09-27 (8D).** CR-009 stays open until the 8D exit check passes.
 
 *Tally: 9 total (2 open, 7 done)*

@@ -92,7 +92,7 @@ with the rulings R1–R11, spec deltas CR-009 C1–C19 (applied to SPEC.md on
 `environment/requirements.in`; a `script` run kind runs one `.py` with no
 model; the Assistant has 18 tools. **8D (token economy) is built** to
 [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
-(9 tasks, rulings R1–R16, spec deltas CR-009 D1–D21, applied to SPEC.md on
+(9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23, applied to SPEC.md on
 2026-09-27); its exit check is pending. Fixed text goes first in each
 request so the provider's prompt cache can hit, `cached_tokens` and the hit
 rate are recorded and shown, and `runtime/masking.py` clears old read-only
@@ -1139,7 +1139,11 @@ and emits a `mask` event for a clearing. The state starts empty for each
 never written to disk. The estimate (R5), the trigger (`trigger_tokens`:
 `trigger_ratio × context_window`, else `FLAT_TRIGGER_TOKENS` = 100,000,
 R6), the batch minimum, `keep_recent`, "not longer than its stub is not
-eligible" and the three stub texts are in SPEC §5. The clearable maps
+eligible", "only a result the model has received (index before
+`sent_upto`) is eligible" (D22) and the three stub texts are in SPEC §5.
+The `saved_output` stub names the saved files, which `saved_paths` reads
+from the result's `stdout_path`, `stderr_path` and `log_path`; a result
+with none of them is not eligible (D23). The clearable maps
 are `runtime/tools.py`'s `CLEARABLE` and `assistant/tools.py`'s
 `ASSISTANT_CLEARABLE` (R4). The view reads only `messages`, which the loop
 redacted before it stored them (R8).
@@ -1749,7 +1753,7 @@ code is written.
    2026-09-27. **8D** (token economy: the fixed-first context order,
    `cached_tokens` and the hit rate, masking of old tool results) is built
    to [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
-   (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D21); its exit check
+   (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23); its exit check
    is pending.
 
 ## Testing strategy (SPEC.md §13)

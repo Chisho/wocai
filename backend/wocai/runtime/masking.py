@@ -109,9 +109,33 @@ def estimate(
     return (_chars(view) + tools_chars) // 4
 
 
-def stub(kind: StubKind, tool: str, length: int) -> str:
+SAVED_PATH_FIELDS = ("stdout_path", "stderr_path", "log_path")
+"""The fields of a saved-output result that name a saved file, in the order
+the stub gives them (D23)."""
+
+
+def saved_paths(content: str | None) -> list[str]:
+    """The saved file paths in a saved-output result (D23): the values of
+    `SAVED_PATH_FIELDS`, in that order, that are non-empty strings. An empty
+    list when the content is not a JSON object or holds none of them."""
+    try:
+        data = json.loads(content or "")
+    except ValueError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    return [
+        value
+        for value in (data.get(field) for field in SAVED_PATH_FIELDS)
+        if isinstance(value, str) and value
+    ]
+
+
+def stub(kind: StubKind, tool: str, length: int, paths: list[str] | None = None) -> str:
     """The text that replaces a cleared tool result. `length` is the length
-    of the content the stub replaces: the redacted text the loop stored (R8)."""
+    of the content the stub replaces: the redacted text the loop stored (R8).
+    `paths` are the saved files of a "saved_output" result (`saved_paths`);
+    the other kinds do not use them."""
     head = f"[Old tool result cleared: {length} chars."
     if kind == "refetch":
         return f"{head} Call {tool} again with the same arguments if you need it.]"
@@ -120,10 +144,7 @@ def stub(kind: StubKind, tool: str, length: int) -> str:
             f"{head} Running the script again repeats what it does. "
             "To keep output, have the script write it to a file.]"
         )
-    return (
-        f"{head} The full output is in the file named in the call's result; "
-        "read it with read_file.]"
-    )
+    return f"{head} The full output is in {', '.join(paths or [])}; read it with read_file.]"
 
 
 def _call_name(messages: list[Message], index: int) -> str | None:
@@ -173,9 +194,11 @@ def build_request_view(
     its stub kind (R4); a tool not in it is never cleared.
 
     A tool result is eligible when all of these are true: its index is at or
-    after `head`; it is not cleared; its call is found and the call's tool is
-    in `clearable`; it is not one of the last `keep_recent` tool results of
-    the list; its content is longer than its stub. When the estimate of the
+    after `head`; the model has received it at least once (its index is
+    before `sent_upto`, D22); it is not cleared; its call is found and the
+    call's tool is in `clearable`; it is not one of the last `keep_recent`
+    tool results of the list; for a "saved_output" tool, its content names
+    at least one saved file (D23); its content is longer than its stub. When the estimate of the
     current view is above `trigger` and the saving of all eligible results
     is at least `min_clear_tokens`, all of them are cleared in this step."""
     if not settings.enabled:
@@ -191,13 +214,18 @@ def build_request_view(
     new: dict[int, str] = {}
     saving = 0
     for index in tool_indices:
-        if index < head or index in state.cleared or index in kept:
+        if index < head or index >= sent_upto or index in state.cleared or index in kept:
             continue
         name = _call_name(messages, index)
         if name is None or name not in clearable:
             continue
-        length = len(messages[index].content or "")
-        text = stub(clearable[name], name, length)
+        content = messages[index].content
+        kind = clearable[name]
+        paths = saved_paths(content) if kind == "saved_output" else []
+        if kind == "saved_output" and not paths:
+            continue
+        length = len(content or "")
+        text = stub(kind, name, length, paths)
         if length <= len(text):
             continue
         new[index] = text

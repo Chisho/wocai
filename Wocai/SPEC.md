@@ -118,7 +118,7 @@ from the reviews of the build, and are flagged for the user's review: a
 model entry that no longer exists gives the flat trigger; a result not
 longer than its stub is never cleared; with mixed calls the hit rate is a
 lower bound. The reasoning for each point is recorded as CR-009, items
-D1–D21, in `.docs/todo.md`.
+D1–D23, in `.docs/todo.md`.
 
 ---
 
@@ -558,8 +558,11 @@ the stored list:
   eligible results together remove at least `min_clear_tokens`. Then it
   clears all of them in one step.
 - **Eligible.** A tool result is eligible when all of these are true: it
-  is after the head; its tool is in the toolset's clearable map; it is not
-  one of the last `keep_recent` tool results; it is longer than its stub.
+  is after the head; the model has received it at least once (it was in
+  an earlier request); its tool is in the toolset's clearable map; it is
+  not one of the last `keep_recent` tool results; for a `saved_output`
+  tool, its result names at least one saved file; it is longer than its
+  stub.
   The **head** is every message the conversation starts with: for an agent
   stage, the system message and the first user message (so the resume
   facts are never cleared); for the Assistant, the system message, the
@@ -579,7 +582,7 @@ the stored list:
   text; `<tool>` is the tool's name):
   - `refetch`: `[Old tool result cleared: <N> chars. Call <tool> again with the same arguments if you need it.]`
   - `rerun_agent`: `[Old tool result cleared: <N> chars. Running the script again repeats what it does. To keep output, have the script write it to a file.]`
-  - `saved_output`: `[Old tool result cleared: <N> chars. The full output is in the file named in the call's result; read it with read_file.]`
+  - `saved_output`: `[Old tool result cleared: <N> chars. The full output is in <path>[, <path>…]; read it with read_file.]` The paths are the result's `stdout_path`, `stderr_path` and `log_path` fields, in that order, each only when it is a non-empty string. A result that is not JSON, or that has none of these fields, is not cleared.
 - **After redaction.** The view reads only the stored messages, which the
   loop redacted before it stored them, so no form of a key reaches the
   model through a view.
