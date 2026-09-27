@@ -1,7 +1,13 @@
 import re
 from typing import get_args
 
-from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
+from wocai.runtime.context import (
+    WORKING_AGREEMENT,
+    Deliverable,
+    Manifest,
+    PreviousAttempt,
+    build_stage_context,
+)
 from wocai.store.runstate import EndedBy
 
 SOUL = "# extractor\n\nYou pull requirements out of regulations."
@@ -86,6 +92,38 @@ def test_the_system_message_carries_no_manifest_and_no_resume_facts():
     assert "files/spec.pdf" not in system
     assert "This is attempt" not in system
     assert "What you deliver" not in system
+
+
+def test_two_different_agents_share_the_working_agreement_as_the_same_prefix():
+    """Phase 8D: the working agreement is the same for every agent and stage,
+    so it comes first and all agents share it as one cache prefix."""
+    one = context()[0].content
+    other = context(
+        agent="checker",
+        soul="# checker\n\nYou check the extracted items.",
+        rules="# Stage 20 — check\n\n## Goal\n\nProduce 20-checked.csv.",
+        stage_folder="20-check",
+        position=(2, 2),
+        run_folder="agents/checker/runs/20260927-101500",
+    )[0].content
+    assert one != other
+    prefix = WORKING_AGREEMENT + "\n\n"
+    assert one.startswith(prefix) and other.startswith(prefix)
+    assert one.encode()[: len(prefix.encode())] == other.encode()[: len(prefix.encode())]
+
+
+def test_the_system_message_goes_from_the_most_shared_text_to_the_least():
+    system = context()[0].content
+    order = [
+        "How this works:",
+        "You are extractor, an agent in Wocai.",
+        SOUL,
+        "You are running stage 1 of 3 of your workflow: 10-extract.",
+        RULES,
+    ]
+    places = [system.index(part) for part in order]
+    assert places == sorted(places)
+    assert system.endswith(RULES)
 
 
 def test_the_soul_and_the_stage_rules_are_both_present_verbatim():

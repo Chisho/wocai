@@ -847,9 +847,12 @@ stage-script files (**paths, not inlined content**), the agent's declared
 6, so the agent is told what it must produce, not left to infer it from the
 template alone), a working agreement, and the tool descriptions. It is two
 messages (Phase 8D R1, so the provider's prompt cache can hit on the
-prefix): the system message is fixed text for a given agent and stage — the
-identity line, the soul, the stage position, the rules and the working
-agreement, with no run folder, run id or date; the first user message opens
+prefix): the system message is fixed text for a given agent and stage, with
+no run folder, run id or date, and goes from the most shared text to the
+least — the working agreement first (the same for every agent and stage, so
+all agents share it as one cache prefix), then the identity line and the
+soul (the same for every run of the agent), then the stage position and the
+rules; the first user message opens
 with `Run stage <folder>.` and `Your run folder for this run is <path>.`, then
 the manifest (each path in both forms, BUG-009), the deliverables and, on a
 resumed stage, the resume facts last. The `Manifest`'s run files come from `ProjectStore.walk_dir`: breadth first, at

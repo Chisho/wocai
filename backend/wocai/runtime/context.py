@@ -177,17 +177,22 @@ def build_stage_context(
     first user message (Phase 8D R1): the run folder, the manifest, the
     deliverables and, on a resumed stage, the resume facts. The resume facts
     come last, as the thing to act on first (CR-002 delta E, BUG-033).
+
+    The system message goes from the most shared text to the least shared:
+    the working agreement (the same for every agent and stage), then the
+    identity line and the soul (the same for every run of the agent), then
+    the stage position and the rules. So all agents share one cache prefix.
     """
     index, total = position
 
     system = "\n\n".join(
         [
+            WORKING_AGREEMENT,
             f"You are {agent}, an agent in Wocai. This is who you are:",
             soul,
             f"You are running stage {index} of {total} of your workflow: {stage_folder}.",
             "These are this stage's rules. They are the job:",
             rules,
-            WORKING_AGREEMENT,
         ]
     )
     user = "\n\n".join(
