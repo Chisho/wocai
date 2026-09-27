@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { ModelView } from '../api/runTypes'
+import type { ModelPayload, ModelView } from '../api/runTypes'
 import { ModelForm } from './ModelForm.tsx'
 
 const STORED: ModelView = {
@@ -19,7 +19,7 @@ afterEach(cleanup)
 
 describe('ModelForm, the context window field', () => {
   it('names a value that is not a number and does not save it (not a silent null)', () => {
-    const onSubmit = vi.fn(async () => {})
+    const onSubmit = vi.fn<(payload: ModelPayload) => Promise<void>>(async () => {})
     render(<ModelForm mode="edit" initial={STORED} onSubmit={onSubmit} onCancel={() => {}} />)
     const field = screen.getByLabelText(/^Context window/) as HTMLInputElement
 
@@ -34,7 +34,7 @@ describe('ModelForm, the context window field', () => {
   })
 
   it('sends a whole number that is typed', async () => {
-    const onSubmit = vi.fn(async () => {})
+    const onSubmit = vi.fn<(payload: ModelPayload) => Promise<void>>(async () => {})
     render(<ModelForm mode="edit" initial={STORED} onSubmit={onSubmit} onCancel={() => {}} />)
 
     fireEvent.change(screen.getByLabelText(/^Context window/), { target: { value: '32768' } })
