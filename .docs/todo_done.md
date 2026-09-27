@@ -994,6 +994,26 @@ the production image builds.
 
 ### Phase 8 — Containers, environment, token economy (in progress)
 
+#### TASK-067 — 8C Project environment, script runs, Assistant script tools — *done 2026-09-27*
+
+Plan `.docs/plans/phase-8c-project-environment.md` (rulings R1–R11), design
+`phase-8c-project-environment-design.md`, exit record
+`phase-8c-exit-test.md`. One uv venv per project in the worker-only
+`wocai-envs` volume, made from `environment/requirements.in` by Sync (keeps
+the pins) or Update (moves every pin, rebuilds the venv); uv in copy mode;
+the worker's `/env/state`, `/env/sync` (NDJSON log) and `/env/delete`; the
+`EnvironmentManager` derives the state from the files, runs syncs, joins a
+run start's install, and writes `requirements.txt` (undoable, by the Sync's
+author) and a log (a record); every run start checks the environment; a
+`script` run kind (`RunState.kind` required); the Assistant's `run_script`
+and `sync_environment` (18 tools); the Environment panel, the Run action and
+the `script` badge; a new project syncs at once; the curated packages left
+the image. SPEC deltas C1–C19 applied. Built task by task with reviews,
+security reviews of the worker and the run manager, a final whole-branch
+review and one fix wave. Suites: backend 1238 passed, frontend 533, e2e 3;
+the seven manual checks passed on the production containers, the Assistant
+check against the live model.
+
 #### TASK-066 — 8B Worker container and egress proxy — *done 2026-09-26*
 
 Plan `.docs/plans/phase-8b-worker-container.md`, design

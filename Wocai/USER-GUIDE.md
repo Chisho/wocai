@@ -152,7 +152,7 @@ package that needs a compiler fails, and the log says so.
   `wocai-envs` is **not** in the backup below, and you do not need it:
   Sync builds each environment again from `requirements.txt`.
 - Each project has its own copy of each package. A project with the
-  default list uses about 100 to 200 MB (an estimate, not yet measured). The download cache in `wocai-envs`
+  default list uses about 120 MB (measured on 2026-09-27). The download cache in `wocai-envs`
   also grows with time. To get the space back, delete the volume while
   Wocai is stopped (`docker compose down`, then
   `docker volume rm wocai-envs`, then `docker compose up -d`), and press

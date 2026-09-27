@@ -149,23 +149,11 @@ proved the container link). Four items, each with its own spec → plan →
 build cycle. Build order: 8A and 8D are independent; 8C needs 8B. Spec
 deltas: CR-009.
 
-8A (TASK-065) and 8B (TASK-066) are done and exit-tested — see
-`.docs/todo_done.md`,
-[`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md) and
-[`.docs/plans/phase-8b-exit-test.md`](plans/phase-8b-exit-test.md).
-
-#### TASK-067 — 8C Project environment, script runs, Assistant script tools — **High**
-
-One uv venv per project from `environment/requirements.in` → `.txt`; Sync
-and Update with visible logs; a `script` run kind; `run_script` and
-`sync_environment` for the Assistant; curated packages leave the image.
-Needs TASK-066. Design:
-[`.docs/plans/phase-8c-project-environment-design.md`](plans/phase-8c-project-environment-design.md);
-plan with the rulings R1–R11:
-[`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md).
-**Built (Tasks 1–9) and documented (C1–C19 in `Wocai/SPEC.md`). The exit
-check is pending:** the production upgrade, the manual checks and the exit
-record `.docs/plans/phase-8c-exit-test.md`.
+8A (TASK-065), 8B (TASK-066) and 8C (TASK-067) are done and exit-tested —
+see `.docs/todo_done.md`,
+[`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md),
+[`.docs/plans/phase-8b-exit-test.md`](plans/phase-8b-exit-test.md) and
+[`.docs/plans/phase-8c-exit-test.md`](plans/phase-8c-exit-test.md).
 
 #### TASK-068 — 8D Token economy: caching and masking — **High**
 
@@ -234,7 +222,7 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 73 total (10 open, 63 done)*
+*Tally: 73 total (9 open, 64 done)*
 
 ---
 

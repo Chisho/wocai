@@ -84,7 +84,8 @@ keys, behind the `wocai-egress` proxy) are built and exit-tested
 ([`.docs/plans/phase-8a-exit-test.md`](plans/phase-8a-exit-test.md),
 [`.docs/plans/phase-8b-exit-test.md`](plans/phase-8b-exit-test.md)). **8C
 (the project environment, script runs, the Assistant's script tools) is
-built; its exit check is pending** — plan
+built and exit-tested (2026-09-27,
+[`.docs/plans/phase-8c-exit-test.md`](plans/phase-8c-exit-test.md))** — plan
 [`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md)
 with the rulings R1–R11, spec deltas CR-009 C1–C19 (applied to SPEC.md on
 2026-09-27). Each project has one uv venv in the worker, made from
