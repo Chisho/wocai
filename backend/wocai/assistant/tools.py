@@ -928,7 +928,16 @@ class AssistantToolset:
         if not isinstance(update, bool):
             return _error("sync_environment's 'update' must be true or false.")
         pins_before = self._txt_sha256()
-        outcome = await self._environments.sync(self._project, update=update, author=self._author)
+        try:
+            outcome = await self._environments.sync(self._project, update=update, author=self._author)
+        except asyncio.CancelledError:
+            # The turn stopped; the sync continues and writes as this turn.
+            # The changelog names it.
+            verb = "update" if update else "sync"
+            self._record(
+                "sync_environment", f"started to {verb} the environment (it continues after the stop)", []
+            )
+            raise
         what = "updated the environment" if update else "synced the environment"
         fields = {
             "state": outcome.view.state,

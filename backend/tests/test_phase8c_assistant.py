@@ -263,3 +263,76 @@ async def test_a_script_still_running_after_the_wait_comes_back_with_a_note(worl
     assert run["status"] == "running" and run["exit_code"] is None
     assert run["note"] == "The script is still running. Call get_run_status later."
     assert f"started {script}" in turn["changelog"] and f"ran {script}" not in turn["changelog"]
+
+
+def hold_the_sync(app, monkeypatch) -> asyncio.Event:
+    """Make every sync wait for the returned event before it asks the
+    worker, so a test can act while the sync is live."""
+    gate = asyncio.Event()
+    worker = app.state.environments._worker
+    real = worker.sync
+
+    async def held(*args, **kwargs):
+        await gate.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "sync", held)
+    return gate
+
+
+async def wait_for_live_sync(environments) -> None:
+    for _ in range(1000):
+        if environments.live_mode(PROJECT) is not None:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("no sync started")
+
+
+async def test_undo_turn_waits_for_the_sync_a_cancelled_turn_left(world, monkeypatch):
+    """Fix round 2: while the sync of a stopped turn runs, the undo of that
+    turn is refused; after it, one undo reverts the whole turn."""
+    http, app, adapters, root = world
+    environments = app.state.environments
+    pins_before = on_disk(root, ENV_TXT)
+    logs_before = [log.name for log in (await environments.view(PROJECT)).logs]
+    gate = hold_the_sync(app, monkeypatch)
+    adapters["fake-assistant"] = ScriptedModel(
+        [tool("write_file", path=ENV_IN, text="tinyprint\n"), tool("sync_environment"), say("unreachable")]
+    )
+    started = await http.post(f"/api/projects/{PROJECT}/assistant/turns", json={"text": "use tinyprint"})
+    turn_id = started.json()["turn_id"]
+    await wait_for_live_sync(environments)
+    cancelled = await app.state.assistant.cancel(PROJECT, turn_id, Author())
+    assert cancelled.status == "cancelled"
+    assert "started to sync the environment (it continues after the stop)" in cancelled.changelog
+
+    refused = await http.post(f"/api/projects/{PROJECT}/history/undo-turn", json={"turn_id": turn_id})
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "environment_busy"
+    assert on_disk(root, ENV_IN) == "tinyprint\n"
+
+    gate.set()
+    await environments.wait_idle(PROJECT)
+    assert "tinyprint==2.0" in on_disk(root, ENV_TXT)
+    undone = await http.post(f"/api/projects/{PROJECT}/history/undo-turn", json={"turn_id": turn_id})
+    assert undone.status_code == 200, undone.text
+    assert on_disk(root, ENV_IN) == DEFAULT_REQUIREMENTS
+    assert on_disk(root, ENV_TXT) == pins_before
+    # A sync log is a record (NEVER_UNDOABLE): the undo leaves it.
+    logs_after = [log.name for log in (await environments.view(PROJECT)).logs]
+    assert len(logs_after) == len(logs_before) + 1 and set(logs_before) <= set(logs_after)
+    turn_range = (await http.get(f"/api/projects/{PROJECT}/history/turns/{turn_id}")).json()
+    assert turn_range["undone"] is True
+
+
+async def test_undo_and_redo_are_refused_during_a_users_sync(world, monkeypatch):
+    http, app, _, _ = world
+    gate = hold_the_sync(app, monkeypatch)
+    synced = await http.post(f"/api/projects/{PROJECT}/environment/sync", json={"update": False})
+    assert synced.status_code == 200, synced.text
+    await wait_for_live_sync(app.state.environments)
+    for route in ("undo", "redo"):
+        refused = await http.post(f"/api/projects/{PROJECT}/history/{route}", json={})
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "environment_busy", route
+    gate.set()
+    await app.state.environments.wait_idle(PROJECT)
+    assert (await http.post(f"/api/projects/{PROJECT}/history/undo", json={})).status_code == 200

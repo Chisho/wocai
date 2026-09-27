@@ -3,8 +3,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from wocai.api.deps import current_author, get_assistant, get_runs, get_store
+from wocai.api.deps import current_author, get_assistant, get_environments, get_runs, get_store
 from wocai.assistant.service import AssistantService
+from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.history import EntryView, HistoryEntry, entry_view, undone_ids
@@ -109,14 +110,25 @@ def _agents_touched(entries: list[HistoryEntry]) -> set[str]:
 
 
 def _guard(
-    project_id: str, entries: list[HistoryEntry], runs: RunManager, assistant: AssistantService
+    project_id: str,
+    entries: list[HistoryEntry],
+    runs: RunManager,
+    assistant: AssistantService,
+    environments: EnvironmentManager,
 ) -> None:
-    """A revert must not race a run or a turn that is writing the same folders."""
+    """A revert must not race a run, a turn or a sync that is writing.
+
+    A sync writes requirements.txt and its log with the author of whoever
+    started it, and it can continue after the turn that started it was
+    stopped. An undo before its end would revert requirements.in, and the
+    late pins and log would then split the turn into two undo steps."""
     if assistant.live_turn(project_id) is not None:
         raise PathError(
             "turn_in_progress",
             "The Assistant is still working — wait for it or cancel it before undoing.",
         )
+    if environments.live_mode(project_id) is not None:
+        raise PathError("environment_busy", "A sync is running in this project. Undo when it has ended.")
     for agent in sorted(_agents_touched(entries)):
         runs.assert_no_live_run(project_id, agent)
 
@@ -128,10 +140,11 @@ async def undo(
     store: ProjectStore = Depends(get_store),
     runs: RunManager = Depends(get_runs),
     assistant: AssistantService = Depends(get_assistant),
+    environments: EnvironmentManager = Depends(get_environments),
     author: Author = Depends(current_author),
 ) -> RevertResponse:
     cursor = store.history_status(project_id)
-    _guard(project_id, [cursor.undo] if cursor.undo else [], runs, assistant)
+    _guard(project_id, [cursor.undo] if cursor.undo else [], runs, assistant, environments)
     entry, view = await store.undo(project_id, author, expect=body.expect, force=body.force)
     return _revert_response(store, project_id, entry, view)
 
@@ -143,10 +156,11 @@ async def redo(
     store: ProjectStore = Depends(get_store),
     runs: RunManager = Depends(get_runs),
     assistant: AssistantService = Depends(get_assistant),
+    environments: EnvironmentManager = Depends(get_environments),
     author: Author = Depends(current_author),
 ) -> RevertResponse:
     cursor = store.history_status(project_id)
-    _guard(project_id, [cursor.redo] if cursor.redo else [], runs, assistant)
+    _guard(project_id, [cursor.redo] if cursor.redo else [], runs, assistant, environments)
     entry, view = await store.redo(project_id, author, expect=body.expect, force=body.force)
     return _revert_response(store, project_id, entry, view)
 
@@ -163,10 +177,11 @@ async def undo_turn(
     store: ProjectStore = Depends(get_store),
     runs: RunManager = Depends(get_runs),
     assistant: AssistantService = Depends(get_assistant),
+    environments: EnvironmentManager = Depends(get_environments),
     author: Author = Depends(current_author),
 ) -> RevertResponse:
     # The whole range the revert takes, not the turn's own entries alone: a
     # later entry on another agent is reverted too, and that agent may be running.
-    _guard(project_id, store.turn_range(project_id, body.turn_id), runs, assistant)
+    _guard(project_id, store.turn_range(project_id, body.turn_id), runs, assistant, environments)
     entry, view = await store.undo_turn(project_id, author, turn_id=body.turn_id, force=body.force)
     return _revert_response(store, project_id, entry, view)

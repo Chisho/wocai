@@ -3,11 +3,12 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.env_helpers import created_env
 from tests.phase_harness import drain
 from wocai.main import create_app
 from wocai.store.author import Author
 from wocai.store.canvas import Position
-from wocai.store.commands import CreateAgent, WriteFile
+from wocai.store.commands import CreateAgent, CreateProject, WriteFile
 
 
 @pytest.fixture
@@ -20,6 +21,9 @@ async def client(tmp_path: Path, monkeypatch):
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
+        # The create Sync (R2) holds the project; undo and redo are refused
+        # until it ends.
+        await created_env(app, "demo")
         yield http, app, tmp_path
 
 
@@ -28,23 +32,26 @@ async def test_list_undo_redo_round_trip(client):
     await http.put("/api/projects/demo/file?path=files/a.md", json={"text": "one"})
     await http.put("/api/projects/demo/file?path=files/a.md", json={"text": "two"})
     listed = (await http.get("/api/projects/demo/history")).json()
-    assert [e["summary"] for e in listed["entries"]] == ["wrote files/a.md", "wrote files/a.md"]
-    assert listed["cursor"]["undo"]["seq"] == 2 and listed["cursor"]["redo"] is None
+    # Newest first; older entries are the create Sync's pins and log.
+    assert [e["summary"] for e in listed["entries"][:2]] == ["wrote files/a.md", "wrote files/a.md"]
+    assert listed["cursor"]["undo"]["id"] == listed["entries"][0]["id"] and listed["cursor"]["redo"] is None
     assert listed["entries"][0]["state"] == "live"
     undone = await http.post("/api/projects/demo/history/undo", json={"expect": listed["cursor"]["undo"]["id"]})
     assert undone.status_code == 200, undone.text
     assert undone.json()["entry"]["command"] == "Revert"
     assert (tmp_path / "projects/demo/files/a.md").read_text() == "one"
     listed = (await http.get("/api/projects/demo/history")).json()
-    assert [e["state"] for e in listed["entries"]] == ["live", "undone", "live"]
+    assert [e["state"] for e in listed["entries"][:3]] == ["live", "undone", "live"]
     redone = await http.post("/api/projects/demo/history/redo", json={})
     assert redone.status_code == 200
     assert (tmp_path / "projects/demo/files/a.md").read_text() == "two"
 
 
 async def test_refusals_are_409_envelopes(client):
-    http, _, _ = client
-    r = await http.post("/api/projects/demo/history/undo", json={})
+    http, app, _ = client
+    # A project made through the store: no create Sync, so no entry at all.
+    await app.state.store.apply(CreateProject(name="empty"), Author())
+    r = await http.post("/api/projects/empty/history/undo", json={})
     assert r.status_code == 409 and r.json()["error"]["code"] == "nothing_to_undo"
     await http.put("/api/projects/demo/file?path=files/a.md", json={"text": "one"})
     r = await http.post("/api/projects/demo/history/undo", json={"expect": "h_stale"})
