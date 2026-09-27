@@ -90,7 +90,8 @@ class ScriptRecord(BaseModel):
     ended: ScriptEnd | None = None
     duration_s: float | None = None
     made: list[str] = Field(default_factory=list)
-    """The run-folder files the script made."""
+    """The names of the files the script made directly in the run folder,
+    sorted; stdout.txt, stderr.txt and the runtime's own files left out."""
 
 
 class RunState(BaseModel):

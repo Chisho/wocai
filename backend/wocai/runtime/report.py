@@ -66,6 +66,44 @@ def _figures(iterations: int, usage: Usage, usage_known: bool) -> str:
     return f"{iterations} iterations, {spend}"
 
 
+def script_header(*, run_id: str, agent: str, path: str, created_at: str) -> str:
+    """The first lines of a script run's report (Phase 8C)."""
+    return f"# Script run {run_id} — {agent}\n\n- Script: {path}\n- Started: {created_at}\n"
+
+
+_ENDED = {
+    "exit": "the script exited",
+    "timeout": "the time limit stopped it",
+    "killed": "a process the script started was still running and was killed",
+    "cancelled": "cancelled by the user",
+    "infrastructure": "the script worker gave no usable answer",
+}
+
+
+def script_section(
+    *,
+    when: str,
+    command: str,
+    exit_code: int | None,
+    ended: str | None,
+    duration_s: float | None,
+    made: list[str],
+) -> str:
+    """The one `## Script — <date>` section of a script run: what ran and
+    how it ended, one bullet each. A value the run did not get is said to
+    be missing, never shown as a zero."""
+    exit_text = "no exit code" if exit_code is None else f"exit code {exit_code}"
+    duration = "not measured" if duration_s is None else f"{duration_s:.1f} s"
+    return (
+        f"## Script — {when}\n\n"
+        f"- Command: `{command}`\n"
+        f"- Exit: {exit_text}\n"
+        f"- Ended: {_ENDED.get(ended or '', 'not recorded')}\n"
+        f"- Duration: {duration}\n"
+        f"- Made: {', '.join(made) or 'none'}\n"
+    )
+
+
 def log_line(when: str, kind: str, detail: str) -> str:
     """One event, one line.
 

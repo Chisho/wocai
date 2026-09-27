@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.env_helpers import ready_env, run_manager
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool
 from tests.worker_harness import worker_client
 from wocai.models.types import Usage
@@ -90,6 +91,7 @@ async def world(tmp_path: Path):
         ),
         USER,
     )
+    await ready_env(store, "demo")
     return store, config, tmp_path
 
 
@@ -98,7 +100,7 @@ def manager(store, config, model, events=None) -> RunManager:
         if events is not None:
             events.append((project, state.run_id, state.status))
 
-    return RunManager(
+    return run_manager(
         store=store,
         config=config,
         models=OneModel(model),
@@ -159,7 +161,7 @@ async def test_spend_is_live_per_iteration_and_never_double_counted(world):
     async def emit(project, state):
         frames.append(state.model_copy(deep=True))
 
-    run = RunManager(
+    run = run_manager(
         store=store, config=config, models=OneModel(model),
         executor=worker_client(), emit=emit,
     )

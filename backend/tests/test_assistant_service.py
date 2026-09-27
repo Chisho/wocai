@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.env_helpers import run_manager
 from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
-from wocai.runtime.runs import RunManager
 from wocai.store.commands import Author, CreateProject, WriteFile
 from wocai.store.config import AppSettings, ConfigStore, Defaults, ModelEntry
 from wocai.store.paths import PathError
@@ -42,7 +42,7 @@ async def world(tmp_path: Path):
 
     def make(assistant_model, agent_model=None, events=None):
         models = ManyModels({"fake-assistant": assistant_model, "fake-agent": agent_model or ScriptedModel([])})
-        runs = RunManager(
+        runs = run_manager(
             store=store,
             config=config,
             models=models,

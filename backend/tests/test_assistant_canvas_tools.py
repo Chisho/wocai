@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.env_helpers import ready_env, run_manager
 from tests.fake_llm import ScriptedModel, finish
 from tests.worker_harness import worker_client
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.models.types import ToolCall
-from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position, read_canvas
 from wocai.store.commands import (
     Author,
@@ -46,7 +46,7 @@ async def world(tmp_path: Path):
         ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
     )
     await store.apply(CreateProject(name="demo"), USER)
-    runs = RunManager(
+    runs = run_manager(
         store=store,
         config=config,
         models=OneModel(ScriptedModel([finish([], "done")])),
@@ -276,6 +276,7 @@ async def test_structural_edits_are_refused_while_the_agent_is_running(world):
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent", budgets={}), USER
     )
+    await ready_env(store, "demo")
     # A run that never returns until we let it: hold the manager's task open
     # by making the scripted model wait on an event.
     import asyncio
@@ -334,6 +335,20 @@ async def test_get_canvas_names_the_latest_runs_stage_outputs_and_output_descrip
     assert latest["stages"] == [
         {"folder": "10-work", "status": "finished", "outputs": ["agents/extractor/runs/r1/report.md"]}
     ]
+
+
+async def test_get_canvas_names_the_latest_agent_run_and_the_latest_script_run_apart(world):
+    """Phase 8C: a script run is not the agent's latest run."""
+    store, _, _, toolset = world
+    payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    assert "latest_script_run" not in snap["agents"]["extractor"]
+    await make_run(store, "r1", {"report.md": "one"}, agent="extractor")
+    await make_run(store, "r2", {"out.txt": "two"}, agent="extractor", kind="script", status="failed")
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    agent = snap["agents"]["extractor"]
+    assert agent["latest_run"]["run_id"] == "r1"
+    assert agent["latest_script_run"] == {"run_id": "r2", "status": "failed"}
 
 
 async def test_every_mutation_is_authored_by_the_turn(world, monkeypatch):

@@ -322,7 +322,21 @@ def test_readable_roots_lists_the_folders_then_the_exact_files(scope):
         "files/spec.pdf",
         "files/helper.py",
         UPSTREAM,
+        "environment/requirements.txt",
     )
+
+
+def test_an_agent_may_read_the_pins(scope, project):
+    """What is installed is readable; what is wanted is the user's file."""
+    assert scope.resolve_read("environment/requirements.txt") == (
+        project / "environment" / "requirements.txt"
+    ).resolve()
+    with pytest.raises(PathError) as refused:
+        scope.resolve_read("environment/requirements.in")
+    assert refused.value.code == "out_of_scope"
+    assert "environment/requirements.txt" in refused.value.message
+    with pytest.raises(PathError):
+        scope.resolve_write("environment/requirements.txt")
 
 
 def test_the_scope_roots_match_the_store_layout(project, scope):

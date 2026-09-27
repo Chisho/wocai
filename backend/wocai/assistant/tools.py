@@ -436,7 +436,9 @@ class AssistantToolset:
             except PathError:
                 stages = []
             runs = self._store.list_runs(self._project, name, live=live)
-            latest = runs[0] if runs else None
+            # The workflow's latest run; a script run is not one (Phase 8C).
+            latest = next((run for run in runs if run.kind == "agent"), None)
+            latest_script = next((run for run in runs if run.kind == "script"), None)
             agents[name] = {
                 "node_id": node.id,
                 "model": model,
@@ -457,6 +459,11 @@ class AssistantToolset:
                     ],
                 },
             }
+            if latest_script is not None:
+                agents[name]["latest_script_run"] = {
+                    "run_id": latest_script.run_id,
+                    "status": latest_script.status,
+                }
         return {
             "project": view.id,
             "nodes": [

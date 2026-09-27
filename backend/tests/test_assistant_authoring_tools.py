@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.env_helpers import ready_env, run_manager
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from tests.worker_harness import worker_client
 from wocai.assistant.tools import AssistantToolset
@@ -62,9 +63,10 @@ async def world(tmp_path: Path):
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", outputs=[{"name": "report.md"}]), USER
     )
+    await ready_env(store, "demo")
 
     def make(model) -> tuple[RunManager, AssistantToolset]:
-        runs = RunManager(
+        runs = run_manager(
             store=store,
             config=config,
             models=OneModel(model),

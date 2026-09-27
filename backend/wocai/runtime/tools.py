@@ -491,9 +491,15 @@ def _streams(result: ScriptResult, redact: Callable[[str], str]) -> str:
 
 
 def _stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
-    """One stream, redacted before it is cut. The worker's notes are split
-    off first, so the stream's own text ends where the worker's output cap
-    cut it — the place a cut key is — and the redactor sees that end."""
+    """One stream, redacted before it is cut."""
+    return redact_stream(text, truncated, redact)[:SCRIPT_OUTPUT_IN_RESULT]
+
+
+def redact_stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
+    """One stream of a script, whole and redacted. The worker's notes are
+    split off first, so the stream's own text ends where the worker's
+    output cap cut it — the place a cut key is — and the redactor sees that
+    end. For a tool result and for a script run's stdout.txt and stderr.txt."""
     body, notes = text, ""
     if body.endswith(ORPHAN_NOTE):
         body, notes = body[: -len(ORPHAN_NOTE)], ORPHAN_NOTE
@@ -501,4 +507,4 @@ def _stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
         start = body.rfind(TRUNCATION_NOTE_START)
         if start != -1:
             body, notes = body[:start], body[start:] + notes
-    return (redact(body) + notes)[:SCRIPT_OUTPUT_IN_RESULT]
+    return redact(body) + notes

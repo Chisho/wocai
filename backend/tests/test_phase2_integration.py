@@ -13,13 +13,17 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.env_helpers import ready_env
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore, ModelEntry
 
 BROKEN = "rows = ['a', 'b']\nopen('10-items.csv', 'w').write(rows)\n"
-FIXED = "rows = ['a', 'b']\nopen('10-items.csv', 'w').write('\\n'.join(rows) + '\\n')\n"
+FIXED = (
+    "import sys\nrows = ['a', 'b']\nopen('10-items.csv', 'w').write('\\n'.join(rows) + '\\n')\n"
+    "print(sys.prefix)\n"
+)
 
 
 def with_run_folder(make_reply):
@@ -92,6 +96,7 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
 
     # 1. Build the project the way a user would: through the API.
     await http.post("/api/projects", json={"name": "smoke"})
+    await ready_env(app.state.store, "smoke")
     agent = await http.post(
         "/api/projects/smoke/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
     )
@@ -146,6 +151,8 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
         "the deliberately broken script did not crash, so this test proved nothing "
         "about self-recovery"
     )
+    # The agent's script ran in the project's environment (Phase 8C).
+    assert script.saw_tool_result_containing("/venvs/")
 
     # 4. The failed attempt is still on disk. That trail is the point (SPEC §5).
     run_folder = tmp_path / "projects/smoke/agents/extractor/runs" / run_id
@@ -189,6 +196,7 @@ async def test_the_same_run_resumed_after_a_failure_completes(app_client):
     http, app, tmp_path = app_client
 
     await http.post("/api/projects", json={"name": "smoke"})
+    await ready_env(app.state.store, "smoke")
     await http.post(
         "/api/projects/smoke/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
     )

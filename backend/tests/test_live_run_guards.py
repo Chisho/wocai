@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from tests.fake_llm import finish
+from tests.env_helpers import ready_env
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore, ModelEntry
@@ -48,6 +49,7 @@ async def live(tmp_path: Path, monkeypatch):
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
+        await ready_env(app.state.store, "demo")
         await http.post(
             "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
         )

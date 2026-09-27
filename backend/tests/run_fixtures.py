@@ -50,7 +50,7 @@ async def make_run(
             exit_code=0 if status == "finished" else 1,
             ended="exit",
             duration_s=0.1,
-            made=[f"{folder}/{name}" for name in files],
+            made=sorted(files),
         )
     state = RunState(
         run_id=run_id,

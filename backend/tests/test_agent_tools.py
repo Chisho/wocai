@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.env_helpers import ready_env
 from tests.worker_harness import worker_client
 from wocai.models.types import ToolCall
 from wocai.runtime.scope import AgentScope
@@ -280,6 +281,7 @@ async def test_listing_a_folder_shows_its_files(toolset):
 
 
 async def test_running_a_script_returns_its_output(toolset):
+    await ready_env(toolset._store, "demo")
     await toolset.dispatch(
         call("write_file", {"path": f"{RUN}/ok.py", "text": "print('hello from the script')"})
     )
@@ -293,6 +295,7 @@ async def test_running_a_script_returns_its_output(toolset):
 async def test_a_script_that_leaves_a_helper_behind_is_told_so_not_that_it_was_slow(toolset):
     """Security I-2: the agent must not "fix" the speed of a script that
     finished at once."""
+    await ready_env(toolset._store, "demo")
     toolset._limits = ScriptLimits(timeout_s=2, memory_cap_mb=1024, output_cap_bytes=8192)
     await toolset.dispatch(
         call(
@@ -315,6 +318,7 @@ async def test_a_crashing_script_is_a_tool_result_carrying_the_traceback(toolset
     """SPEC §5, stated as a test: the traceback flows back into the loop and
     the agent is free to fix it. `is_error` is True so the model sees it went
     wrong; `terminal` is None so the run continues."""
+    await ready_env(toolset._store, "demo")
     await toolset.dispatch(
         call(
             "write_file",

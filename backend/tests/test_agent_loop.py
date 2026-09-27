@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool, unmetered
+from tests.env_helpers import ready_env
 from tests.worker_harness import worker_client
 from wocai.models.types import Message, ModelError, ToolSpec
 from wocai.runtime.loop import Budget, run_loop
@@ -297,6 +298,7 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
         CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), Author()
     )
     await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r1"), author)
+    await ready_env(store, "demo")
 
     toolset = AgentToolset(
         store=store,

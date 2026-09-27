@@ -18,6 +18,7 @@ from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub
 from wocai.models.manager import ModelManager
+from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.runtime.worker_client import WorkerClient
 from wocai.settings import load_settings
@@ -154,13 +155,26 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             {"kind": "agent_run", "id": state.run_id},
         )
 
+    # Built before `runs`, which checks the environment at every start; the
+    # lambda reads `runs` when a Sync asks, so the two refer to each other.
+    environments = EnvironmentManager(
+        store=store, worker=executor, config=config, busy=lambda project: runs.busy(project)
+    )
     runs = RunManager(
-        store=store, config=config, models=models, executor=executor, emit=on_run_change
+        store=store,
+        config=config,
+        models=models,
+        executor=executor,
+        environments=environments,
+        emit=on_run_change,
     )
     watcher = ProjectWatcher(
         store=store,
         projects_root=settings.projects_root,
-        live_run_for=runs.active_run_for,
+        # A disk edit during a run of either kind is that run's record.
+        live_run_for=lambda project, agent: (
+            runs.active_run_for(project, agent) or runs.live_script_run_for(project, agent)
+        ),
         live_runs=runs.live_run_ids,
         force_polling=settings.watch_force_polling,
         poll_ms=settings.watch_poll_ms,
