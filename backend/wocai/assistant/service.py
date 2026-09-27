@@ -27,7 +27,7 @@ from wocai.store.transcript import STEP_TEXT_CAP, Step, TurnRecord, TurnView
 
 
 ATTACHMENTS_CAP = 20
-"""Attachments one turn may carry (D11). Named like `PRIOR_TURNS_CAP` and
+"""Attachments one turn may carry (D11). Named like `PRIOR_TURNS_MAX` and
 `MEMORY_CAP`: an unbounded list would bloat every later turn's replayed
 context for no benefit a single message plausibly needs."""
 
@@ -202,7 +202,6 @@ class AssistantService:
             redact=redact,
         )
         messages = build_turn_context(
-            project=project,
             user_text=text,
             snapshot=toolset.snapshot(),
             models=self._config.list_models(),

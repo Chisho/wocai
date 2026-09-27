@@ -14,10 +14,33 @@ from wocai.models.types import Message
 from wocai.store.config import ModelView
 from wocai.store.transcript import TurnRecord
 
-PRIOR_TURNS_CAP = 20
-"""Earlier turns fed back, as text only. Tool trails stay in assistant.log —
-replaying them would fill the context in three turns, and the Assistant can
-get_canvas to see the present (CR-003 delta 12)."""
+PRIOR_TURNS_MAX = 30
+"""Earlier turns fed back, as text only, before a batch drop. Tool trails
+stay in assistant.log — replaying them would fill the context in three
+turns, and the Assistant can get_canvas to see the present (CR-003 delta
+12)."""
+
+PRIOR_TURNS_KEEP = 20
+"""The floor the window drops to once PRIOR_TURNS_MAX is passed — see
+kept_prior_turns."""
+
+
+def kept_prior_turns(count: int) -> int:
+    """How many of the newest `count` earlier turns `build_turn_context`
+    keeps (Phase 8D R2).
+
+    The provider's prompt cache hits only on an identical prefix. A window
+    that slid by one turn every turn would change the kept text — and so
+    the prompt's shared prefix — on every single turn. Instead the window
+    grows one turn at a time from PRIOR_TURNS_KEEP to PRIOR_TURNS_MAX, then
+    drops back to PRIOR_TURNS_KEEP all at once: the kept turns change only
+    at a drop, once every ten turns past PRIOR_TURNS_MAX.
+    """
+    if count <= PRIOR_TURNS_MAX:
+        return count
+    batch = PRIOR_TURNS_MAX - PRIOR_TURNS_KEEP
+    return PRIOR_TURNS_KEEP + (count - PRIOR_TURNS_KEEP) % batch
+
 
 IDENTITY = """\
 You are the Wocai Assistant: a builder that works beside the user on a
@@ -123,8 +146,9 @@ WORKING_AGREEMENT = """\
 How you work:
 
 - Everything happens through tools; paths are project-relative.
-- The project as it stands is below, in the shape get_canvas returns. Call
-  get_canvas again after your own changes if you need ids you did not keep.
+- The project as it stands opens your current message, in the shape
+  get_canvas returns. Call get_canvas again after your own changes if you
+  need ids you did not keep.
 - To build an agent: add_node(agent), write its soul.md, add stages in
   order, write each rules.md, set its model with update_node, wire the
   inputs with connect, and declare what it will produce with update_node's
@@ -198,9 +222,24 @@ def _user_message(text: str, attachments: list[str]) -> str:
     return f"{text}\n\nAttached files:\n{listed}"
 
 
+def _current_user_message(snapshot: dict, text: str, attachments: list[str]) -> str:
+    """The current turn's user message (Phase 8D R2): the canvas snapshot
+    first, since it changes on almost every turn and so must not sit in the
+    system message the cache prefix depends on, then the user's own words
+    and attachments, unchanged from `_user_message`."""
+    body = f"Canvas now:\n{json.dumps(snapshot, indent=1)}\n\n{text}"
+    return _user_message(body, attachments)
+
+
 def _prior_messages(prior: list[TurnRecord]) -> list[Message]:
+    """The kept window of earlier turns, replayed as plain text (tool
+    trails stay in assistant.log; the Assistant calls get_canvas to see the
+    present, CR-003 delta 12). `kept_prior_turns` decides how many of the
+    newest turns are kept, so this window's text — and with it the shared
+    prompt prefix — changes only at a batch drop, not on every turn."""
+    keep = kept_prior_turns(len(prior))
     messages: list[Message] = []
-    for turn in prior[-PRIOR_TURNS_CAP:]:
+    for turn in prior[len(prior) - keep :]:
         messages.append(Message(role="user", content=_user_message(turn.user_text, turn.attachments)))
         if turn.reply_text is not None:
             reply = turn.reply_text
@@ -212,7 +251,6 @@ def _prior_messages(prior: list[TurnRecord]) -> list[Message]:
 
 def build_turn_context(
     *,
-    project: str,
     user_text: str,
     snapshot: dict,
     models: list[ModelView],
@@ -222,7 +260,18 @@ def build_turn_context(
     project_memory: str,
     attachments: list[str] | None = None,
 ) -> list[Message]:
-    """One system message, the last PRIOR_TURNS_CAP turns as text, the user."""
+    """The conversation a turn starts from: a fixed system message, the kept
+    window of earlier turns, and the current user message (Phase 8D R2).
+
+    The provider's prompt cache hits only on an identical prefix, so the
+    system message carries no id, no date and no canvas snapshot — only
+    IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT, the models list
+    and the two memory files, all the same from one turn to the next unless
+    a memory or the model list actually changed. The canvas snapshot opens
+    the current user message instead, since it changes on almost every
+    turn; between two turns where only the canvas changed, every message
+    but the last is byte-identical.
+    """
     system = "\n\n".join(
         [
             IDENTITY,
@@ -232,11 +281,10 @@ def build_turn_context(
             _memory_section("What you remember (app-wide, from every project):", app_memory),
             _memory_section("What you remember about this project:", project_memory),
             _models_section(models, assistant_model),
-            f"The project '{project}' as it stands:\n{json.dumps(snapshot, indent=1)}",
         ]
     )
     return [
         Message(role="system", content=system),
         *_prior_messages(prior),
-        Message(role="user", content=_user_message(user_text, attachments or [])),
+        Message(role="user", content=_current_user_message(snapshot, user_text, attachments or [])),
     ]

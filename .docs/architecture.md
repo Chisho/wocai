@@ -229,7 +229,8 @@ never modified).
 │   │   ├── assistant/
 │   │   │   ├── tools.py       # AssistantToolset: 18 tools (canvas, authoring, remember/forget, runs, run_script,
 │   │   │   │                  #   sync_environment); may not write requirements.txt or environment/logs/
-│   │   │   ├── prompt.py      # build_turn_context: identity, object model, house style, the two memories, snapshot
+│   │   │   ├── prompt.py      # build_turn_context: fixed system message (identity, object model, house style,
+│   │   │   │                  #   the two memories); the canvas snapshot opens the current user message (R2)
 │   │   │   ├── service.py     # AssistantService: one turn = one background task on the shared loop
 │   │   │   ├── changelog.py   # summarize(): a turn's Change list -> one compact line
 │   │   │   └── placement.py   # next_position: where a node the Assistant adds without one goes
@@ -1099,15 +1100,21 @@ does, never through `add_node`. Every mutating tool applies the same
 `Command`s the HTTP routes apply, through `ProjectStore.apply`, authored
 `Author(kind="assistant", id=<turn-id>)` — one turn, one author id, which is
 Phase 4's transaction key. `assistant/prompt.py`'s `build_turn_context`
-builds the system message (identity, five object types as canvas nodes plus
-the Workflow rendered inside its agent, the house style inherited from
+builds a fixed system message (identity, five object types as canvas nodes
+plus the Workflow rendered inside its agent, the house style inherited from
 Req_Extractor, the three edge types, the output template and how to declare
 one — keeping each stage's "Done when" naming exactly the template's file
 names, and leaving an agent's budgets unset unless the user asks — stage
-outputs, the unplaced-files tray, the working agreement, the two
-memory files, configured models, the project snapshot from `get_canvas`,
-attachment names) plus up to the last 20 prior turns as plain text and the
-new user message.
+outputs, the unplaced-files tray, the working agreement, the two memory
+files and configured models — no id, no time, no canvas snapshot), then the
+kept window of earlier turns as plain text, then the current user message,
+which opens with the project snapshot from `get_canvas` and attachment
+names (Phase 8D R2, so the provider's prompt cache can hit on the system
+message and the earlier turns' shared prefix). The earlier-turn window
+slides in batches (`kept_prior_turns`): it holds every earlier turn up to
+`PRIOR_TURNS_MAX` (30), then drops to `PRIOR_TURNS_KEEP` (20) and grows
+again, so the kept turns — and the prompt's shared prefix — change only at
+a drop, not on every turn.
 
 `assistant/service.py`'s `AssistantService` runs one turn as a background
 task, the same shape as `RunManager`: `start` registers the live turn
