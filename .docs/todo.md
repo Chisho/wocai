@@ -161,6 +161,10 @@ Fixed-first context order, `cached_tokens` and the hit rate, masking of old
 tool results as a view with batching; tested thoroughly (the user's
 condition). Design:
 [`.docs/plans/phase-8d-token-economy-design.md`](plans/phase-8d-token-economy-design.md).
+Plan (rulings R1–R16):
+[`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md).
+**Built on branch `phase-8d` (Tasks 1–8; SPEC D1–D21 applied); the exit
+check (the production upgrade and the live checks) is pending.**
 
 ### Post-v1 backlog
 
@@ -253,7 +257,12 @@ containers, keys absent from the worker, VS Code attaches to the worker,
 check, script run kind, the "every runnable object" principle, two
 Assistant tools, curated list leaves the image, local-wheel tests), D1–D5
 (8D: context order, masking, `context_window`, `cached_tokens`, masking
-settings, compaction in §16). Each item is listed in its design file.
+settings, compaction in §16). Each item is listed in its design file. The
+8D rulings changed D1–D5 where they differ: D1's order is the design's
+(the working agreement first, R1 and the build ruling of D6), D2's stub is
+one of three (D9) and the message list is not stored on disk (D14), D3's
+canvas snapshot is in the current user message, not in the system message
+(D7), D5's budget stays prompt + completion (D16).
 
 The 8C rulings of 2026-09-27 (R1–R11, in
 [`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md))
@@ -315,9 +324,82 @@ item says so:
 - **C19** (R11, §9, §10): one image for the app and the worker; uv is in
   both; the curated packages leave both.
 
+The 8D rulings of 2026-09-27 (R1–R16, in
+[`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md))
+add D6–D21, one per ruling. Where the build changed a point, the item says
+so:
+
+- **D6** (R1, §5): the stage system message is fixed text — the working
+  agreement first (shared by every agent as one cache prefix), then the
+  identity line and the soul, then the stage position and the rules; no run
+  folder, run id, date or time. The first user message holds `Run stage
+  X.`, `Your run folder for this run is …`, the manifest (both path forms),
+  the deliverables and the resume facts last. Build ruling: the working
+  agreement goes first, as the design says, not after the soul.
+- **D7** (R2, §6): the Assistant's system message holds the identity, the
+  object model, the house style, the working agreement, the models list,
+  the app memory and the project memory — no id, no time; the canvas
+  snapshot opens the current user message (`Canvas now:`); the earlier-turn
+  window keeps every turn up to 30, then drops the oldest at once down to
+  20.
+- **D8** (R3, §5): the tool order stays fixed, not sorted (corrects the
+  design); a test pins that the serialized tool list is byte-identical on
+  every call.
+- **D9** (R4, §5, §6): each toolset gives a map tool → stub kind. Agent:
+  `read_file`, `list_files` → `refetch`; `run_script` → `rerun_agent`.
+  Assistant: `get_canvas`, `read_file`, `list_files`, `get_run_status`,
+  `wait_for_run` → `refetch`; `run_script`, `sync_environment` →
+  `saved_output`. A tool not in the map is never cleared. The three stub
+  texts are in SPEC §5.
+- **D10** (R5, §5): the size estimate — the last reported `prompt_tokens`
+  plus characters ÷ 4 of the messages added since; without a report,
+  characters ÷ 4 of the whole view plus the JSON of the tool specs; always
+  the view that was sent.
+- **D11** (R6, §5, §8): the trigger is `trigger_ratio × context_window`,
+  else a flat 100,000 tokens. Build ruling: a model entry that no longer
+  exists gives the flat trigger, never a failed stage.
+- **D12** (R7, §5, §6): the head (every seeded message) is never cleared —
+  for an agent the system and first user messages, for the Assistant the
+  system message, the earlier turns and the current user message.
+- **D13** (R8, §5, §11): masking works after redaction; the stub's `<N>` is
+  the length of the redacted text.
+- **D14** (R9, §5): the masking state starts empty at each stage attempt
+  and each Assistant turn; the resume facts are in the head. The clearings
+  of an attempt go into `run.json` (with the attempt number) and into that
+  attempt's report section, also the `(INTERRUPTED)` section written at
+  resume. The message list lives in memory for one attempt only, not on
+  disk (corrects the design); tool-call arguments (for example
+  `write_file`'s `text`) are never cleared — a known limit for compaction.
+  Build rulings: one report line per clearing, "cleared 1 tool result" in
+  the singular; a result not longer than its stub is never cleared.
+- **D15** (R10, §6): the Assistant uses the same engine and settings, read
+  at the start of each turn, with its own state per turn; the trigger uses
+  the Assistant model's `context_window`; a clearing writes a line to
+  `assistant.log`, not a step in the panel.
+- **D16** (R11, §11): the stage token budget stays prompt + completion,
+  cached tokens included; the hit rate is shown beside it.
+- **D17** (R12, §8, §11): `defaults.masking` — `enabled` true,
+  `trigger_ratio` 0.6 (above 0, at most 0.95), `keep_recent` 5 (at least
+  1), `min_clear_tokens` 20000 (at least 0); an `app.json` with no
+  `masking` gets the defaults. `ModelEntry.context_window` (at least
+  1024); an explicit `null` in a PATCH clears it.
+- **D18** (R13, §5): `cache_reported` on the response, the stage, the run
+  and the turn record; the hit rate and "N cached" are shown only when the
+  usage is known and the cache was reported, never 0%. Build: when some
+  calls of a stage reported the cache and others did not, the percent is a
+  lower bound.
+- **D19** (R14): no Coding Plan cost figures in the code or the SPEC; the
+  exit check records the real `cached_tokens` and hit rate only.
+- **D20** (R15, §16): "Context compaction (TASK-071): an LLM summary step
+  in the request-view function, when masking is not enough."
+- **D21** (R16, §13): the prefix test compares message by message (the
+  canonical JSON of each earlier message, and the `tools` bytes); at a
+  clearing, the first changed message is after the head; the mock server
+  keeps the raw body.
+
 **A1–A6 applied to `Wocai/SPEC.md` on 2026-09-26 (8A); B1–B8 applied on
-2026-09-26 (8B); C1–C19 applied on 2026-09-27 (8C).** CR-009 stays open
-until the D items are built.
+2026-09-26 (8B); C1–C19 applied on 2026-09-27 (8C); D1–D21 applied on
+2026-09-27 (8D).** CR-009 stays open until the 8D exit check passes.
 
 *Tally: 9 total (2 open, 7 done)*
 

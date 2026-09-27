@@ -90,7 +90,13 @@ built and exit-tested (2026-09-27,
 with the rulings R1–R11, spec deltas CR-009 C1–C19 (applied to SPEC.md on
 2026-09-27). Each project has one uv venv in the worker, made from
 `environment/requirements.in`; a `script` run kind runs one `.py` with no
-model; the Assistant has 18 tools. 8D (token economy) is designed.
+model; the Assistant has 18 tools. **8D (token economy) is built** to
+[`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
+(9 tasks, rulings R1–R16, spec deltas CR-009 D1–D21, applied to SPEC.md on
+2026-09-27); its exit check is pending. Fixed text goes first in each
+request so the provider's prompt cache can hit, `cached_tokens` and the hit
+rate are recorded and shown, and `runtime/masking.py` clears old read-only
+tool results from the request (a view; the stored list is not changed).
 
 **Open, and said plainly:** no open bug. Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
@@ -105,7 +111,7 @@ of a running agent under a live run.
 
 ## Directory Layout
 
-### Repository (as of Phase 8C)
+### Repository (as of Phase 8D)
 
 `archive/` still holds its own subtree unchanged from before implementation
 (`CLAUDE.md`, `extractor/`, `docs/`, `work/`, `tools/` — read-only reference,
@@ -183,9 +189,11 @@ never modified).
 │   │   │   └── schema.py      # build_schema(): app.openapi() + the WS-only payload shapes; `python -m
 │   │   │                      #   wocai.api.schema > backend/openapi.json` (TASK-051 A3)
 │   │   ├── models/
-│   │   │   ├── types.py       # provider contract: Message, ToolSpec, ToolCall, Usage, ChatResponse,
-│   │   │   │                  #   ModelError, and the one-method ModelAdapter Protocol
-│   │   │   ├── openai_compat.py  # the single v1 adapter, with bounded retry/backoff
+│   │   │   ├── types.py       # provider contract: Message, ToolSpec, ToolCall, Usage (+ cached_tokens,
+│   │   │   │                  #   figures()), ChatResponse (+ cache_reported), ModelError, and the one-method
+│   │   │   │                  #   ModelAdapter Protocol
+│   │   │   ├── openai_compat.py  # the single v1 adapter, with bounded retry/backoff; reads the cached tokens
+│   │   │   │                  #   (prompt_tokens_details.cached_tokens, else prompt_cache_hit_tokens)
 │   │   │   └── manager.py     # label -> adapter, one shared httpx client, test-connection
 │   │   ├── runtime/
 │   │   │   ├── environment.py # EnvironmentManager (Phase 8C): the derived state, Sync/Update, the install a run
@@ -200,11 +208,17 @@ never modified).
 │   │   │   ├── scope.py       # AgentScope: resolve_read / resolve_write / resolve_script; read adds
 │   │   │   │                  #   environment/requirements.txt (Phase 8C)
 │   │   │   ├── tools.py       # the six tools + AgentToolset; the Toolset Protocol; refuse_secret_arguments; read_window (read_file's
-│   │   │   │                  #   20 000-character window, offset/limit, 50 MB refusal — shared with the Assistant)
-│   │   │   ├── loop.py        # run_loop: the shared engine. Knows no store — emits to an observer
+│   │   │   │                  #   20 000-character window, offset/limit, 50 MB refusal — shared with the Assistant);
+│   │   │   │                  #   CLEARABLE, the agent's masking map (Phase 8D)
+│   │   │   ├── loop.py        # run_loop: the shared engine. Knows no store — emits to an observer; sends the
+│   │   │   │                  #   masking view, "mask" events (Phase 8D)
+│   │   │   ├── masking.py     # the masking view (Phase 8D): MaskingSettings, MaskState, Clearing, estimate,
+│   │   │   │                  #   trigger_tokens, stub, describe, build_request_view — pure, no I/O, no clock
 │   │   │   ├── context.py     # Manifest + stage context assembly (paths, never inlined content); PreviousAttempt,
-│   │   │   │                  #   what a resumed stage is told
-│   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total), a script run's
+│   │   │   │                  #   what a resumed stage is told; a fixed system message, the run facts in the
+│   │   │   │                  #   first user message (Phase 8D R1)
+│   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total, "N cached",
+│   │   │   │                  #   one masking line per clearing), a script run's
 │   │   │   │                  #   header and `## Script — <date>` section, and run.log lines — pure text
 │   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first
 │   │   │   └── runs.py        # RunManager: run folders, stage sequencing, the observer as the one spend accumulator,
@@ -228,9 +242,12 @@ never modified).
 │   │   │   └── health.py        # the healthcheck probe: a stdlib GET /health over the socket
 │   │   ├── assistant/
 │   │   │   ├── tools.py       # AssistantToolset: 18 tools (canvas, authoring, remember/forget, runs, run_script,
-│   │   │   │                  #   sync_environment); may not write requirements.txt or environment/logs/
+│   │   │   │                  #   sync_environment); may not write requirements.txt or environment/logs/;
+│   │   │   │                  #   ASSISTANT_CLEARABLE, its masking map (Phase 8D)
 │   │   │   ├── prompt.py      # build_turn_context: fixed system message (identity, object model, house style,
-│   │   │   │                  #   the two memories); the canvas snapshot opens the current user message (R2)
+│   │   │   │                  #   working agreement, the models, the two memories); the earlier turns in a
+│   │   │   │                  #   batch window (kept_prior_turns); the canvas snapshot opens the current user
+│   │   │   │                  #   message (R2)
 │   │   │   ├── service.py     # AssistantService: one turn = one background task on the shared loop
 │   │   │   ├── changelog.py   # summarize(): a turn's Change list -> one compact line
 │   │   │   └── placement.py   # next_position: where a node the Assistant adds without one goes
@@ -246,10 +263,11 @@ never modified).
 │   │       ├── scaffold.py    # project / agent / stage folder creation + stubs (a stage's "Done when" names the
 │   │       │                  #   output template's files); a project's default requirements.in
 │   │       ├── config.py      # ConfigStore: the /data/config model registry (a base_url with no query, fragment
-│   │       │                  #   or user-info), app settings (optional rails), the app-wide memory file,
-│   │       │                  #   contains_secret; files written 0600
+│   │       │                  #   or user-info; an optional context_window), app settings (optional rails,
+│   │       │                  #   Defaults.masking), the app-wide memory file, contains_secret; files written 0600
 │   │       ├── runstate.py    # RunState (kind: agent | script, required) / StageState / ScriptRecord (+ Budget,
-│   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES
+│   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES;
+│   │       │                  #   cache_reported, MaskRecord, masking_settings (Phase 8D)
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
 │   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step, transcript.md section formatting, parse_turn_line
 │   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
@@ -316,6 +334,8 @@ never modified).
 │       │   test_environment_api.py, test_script_runs.py, test_phase8c_assistant.py, test_wheels.py
 │       │                                          # Phase 8C: uv in the worker, the environment files, the
 │       │                                          #   manager, its routes, script runs, the Assistant's two tools
+│       ├── test_masking.py, test_masking_integration.py   # Phase 8D: the view unit by unit; the loop, the
+│       │                                          #   records and the message-wise prefix test (R16)
 │       ├── wheels.py, env_helpers.py              # small local wheels built with zipfile; ready environments
 │       ├── conftest.py                            # WOCAI_ALLOWED_HOSTS for the test clients' Host header; the
 │       │                                          #   session-wide `script_worker` fixture (Phase 8B); the wheels
@@ -371,7 +391,8 @@ never modified).
         ├── store/
         │   ├── canvasStore.ts     # Zustand: server state verbatim + drag positions + a per-path file.changed
         │   │                      #   counter (fileChangeSeq: a reader re-renders only for its own path) (+ .test.ts)
-        │   ├── runStore.ts        # Zustand: runs by agent, newest first; spend/stage labels; a response never
+        │   ├── runStore.ts        # Zustand: runs by agent, newest first; spend/stage labels; hitRateLabel (the
+        │   │                      #   cache hit rate, or nothing when not known, Phase 8D); a response never
         │   │                      #   overwrites a terminal run (+ .test.ts)
         │   ├── appStore.ts        # Zustand: app settings, the model list and the runtime, loaded once, shared
         │   │                      #   (+ .test.ts)
@@ -386,8 +407,10 @@ never modified).
         ├── projects/
         │   └── ProjectPicker.tsx   # list / create / rename / delete projects
         ├── settings/
-        │   ├── Settings.tsx        # model registry screen, app defaults (incl. the history caps), Assistant model choice
-        │   ├── ModelForm.tsx       # add/edit a model entry; the key field is write-only
+        │   ├── Settings.tsx        # model registry screen, app defaults (incl. the history caps and the Masking
+        │   │                       #   block, Phase 8D), Assistant model choice
+        │   ├── masking.ts          # the Masking block's draft and checks (+ masking.test.ts)
+        │   ├── ModelForm.tsx       # add/edit a model entry (+ the context window); the key field is write-only
         │   └── modelForm.ts        # pure draft/validation logic (+ modelForm.test.ts)
         ├── shell/
         │   ├── Layout.tsx          # the dockview shell (D7): palette left, canvas centre (locked, not closable),
@@ -436,8 +459,11 @@ never modified).
         │   │                       #   …/script-runs (Phase 8C) (+ .test.tsx)
         │   ├── splitArgs.ts        # a shell-like split of the argument line (+ .test.ts)
         │   ├── scriptRun.ts, ScriptDetail.tsx  # a script run's command line and its row detail
-        │   ├── StageTimelineView.tsx  # one row per stage: glyph, iterations/limit, spend/budget, duration, hard stop
-        │   ├── stageTimeline.ts    # hardStop (chosen by ended_by), stageGlyph, stageDuration (+ .test.ts)
+        │   ├── StageTimelineView.tsx  # one row per stage: glyph, iterations/limit, spend/budget, the cache hit
+        │   │                       #   rate, "Masking: N clearings", duration, hard stop
+        │   ├── CacheRate.tsx       # "82% cached" beside a spend, or nothing (Phase 8D)
+        │   ├── stageTimeline.ts    # hardStop (chosen by ended_by), stageGlyph, stageDuration, the masking
+        │   │                       #   label (+ .test.ts)
         │   ├── RunLinks.tsx        # report, log, the run folder's files (read-only), Open in VS Code
         │   └── RunReport.tsx       # read run-report.md and run.log for one run
         ├── assistant/
@@ -829,7 +855,14 @@ attempt's own figures, `attempt_iterations` and `attempt_usage`, beside the
 stage totals, reset when an attempt starts; a report section's closing line
 gives both, labelled — `this attempt: …; stage total: …` — so a reader
 adding up a resumed stage's sections never counts an earlier attempt twice
-(BUG-033).
+(BUG-033). Since Phase 8D each `Usage` also carries `cached_tokens`, and
+the stage and the run keep `cache_reported` (true once any call reported
+the cache); the closing line adds "N cached (P%)" only when it is true.
+The stage's `masking` list holds one `MaskRecord` per clearing (attempt,
+iteration, count, estimated tokens), persisted when the clearing happens,
+so a section written at resume lists the clearings of its attempt; the
+run's `masking_settings` is the rail the latest stage ran under, beside
+`budget` and `script_limits`.
 
 **Stopping.** At shutdown `main.py`'s lifespan calls `RunManager.stop`
 (BUG-027): every live run's inner task is cancelled and the manager waits at
@@ -1075,6 +1108,56 @@ what the Assistant's `wait_for_run` tool calls) alongside the live-run guard
 so `AssistantToolset` can share the exact same guard without importing
 `api/`. Neither changes what a Phase 2 agent run does.
 
+### Prompt caching and masking (SPEC.md §5) — built, Phase 8D
+
+**Caching.** The provider's prompt cache hits only on a request that starts
+with the same bytes as an earlier one, so both conversations put the fixed
+text first: the stage context above (R1) and the Assistant's prompt below
+(R2). No system message holds a run id, a date, a time or a counter. The
+tool list keeps its fixed order (R3, not sorted); a test pins that its
+serialized bytes are the same on every call. `openai_compat.py` reads
+`usage.prompt_tokens_details.cached_tokens`, else
+`usage.prompt_cache_hit_tokens`, else 0, and sets
+`ChatResponse.cache_reported` when either field was sent (R13). The
+observer sums the cached tokens with the rest (the one accumulator,
+BUG-012). The stage token budget stays prompt + completion, cached tokens
+included (R11). The UI (`hitRateLabel`, `CacheRate.tsx`) shows the hit
+rate only when the usage is known and the cache was reported; a call with
+no cache field counts as not cached, so with mixed calls the percent is a
+lower bound.
+
+**Masking.** `runtime/masking.py` is pure (no I/O, no clock, no config
+store): `build_request_view(messages, state, settings, *, head, tools,
+last_prompt_tokens, sent_upto, trigger, clearable)` returns the view to
+send, the new `MaskState` and the `Clearing` made now (or none). `run_loop`
+keeps its `messages` list unchanged, calls it before each model call with
+`head = len(messages)` at the start (R7: the seeded messages are never
+cleared), `sent_upto` = the length of the previous view and
+`last_prompt_tokens` = that call's reported `prompt_tokens` (0 when none),
+and emits a `mask` event for a clearing. The state starts empty for each
+`run_loop` call — one stage attempt or one Assistant turn (R9) — and is
+never written to disk. The estimate (R5), the trigger (`trigger_tokens`:
+`trigger_ratio × context_window`, else `FLAT_TRIGGER_TOKENS` = 100,000,
+R6), the batch minimum, `keep_recent`, "not longer than its stub is not
+eligible" and the three stub texts are in SPEC §5. The clearable maps
+are `runtime/tools.py`'s `CLEARABLE` and `assistant/tools.py`'s
+`ASSISTANT_CLEARABLE` (R4). The view reads only `messages`, which the loop
+redacted before it stored them (R8).
+
+The callers read `Defaults.masking` once at the start of each stage and
+each turn and convert it to `MaskingSettings` (the runtime does not import
+the store's `Masking`; the store does not import the runtime); they keep it
+fixed for the life of the state. `ConfigStore.context_window(label)` gives
+the model entry's `context_window`, or `None` when the entry sets none or
+no longer exists — then the flat trigger applies, never a failed stage.
+`RunManager`'s observer writes each `mask` event as a `run.log` line and a
+`MaskRecord` in `run.json`; `report.stage_section` gives one `Context
+masking: cleared N tool results, about T tokens (iteration I).` line per
+clearing of the attempt, also in an `(INTERRUPTED)` section. The
+Assistant's observer writes the same words to `assistant.log` and shows no
+chat step. Tool-call arguments (for example `write_file`'s `text`) are
+never cleared — a known limit that compaction (TASK-071) would address.
+
 ### The Assistant (SPEC.md §6) — built, Phase 3; revised, Phase 6
 
 `wocai/assistant/` uses the same loop engine (`run_loop`) with a different
@@ -1105,8 +1188,8 @@ plus the Workflow rendered inside its agent, the house style inherited from
 Req_Extractor, the three edge types, the output template and how to declare
 one — keeping each stage's "Done when" naming exactly the template's file
 names, and leaving an agent's budgets unset unless the user asks — stage
-outputs, the unplaced-files tray, the working agreement, the two memory
-files and configured models — no id, no time, no canvas snapshot), then the
+outputs, the unplaced-files tray, the working agreement, the configured
+models, then the two memory files — no id, no time, no canvas snapshot), then the
 kept window of earlier turns as plain text, then the current user message,
 which opens with the project snapshot from `get_canvas` and attachment
 names (Phase 8D R2, so the provider's prompt cache can hit on the system
@@ -1114,7 +1197,10 @@ message and the earlier turns' shared prefix). The earlier-turn window
 slides in batches (`kept_prior_turns`): it holds every earlier turn up to
 `PRIOR_TURNS_MAX` (30), then drops to `PRIOR_TURNS_KEEP` (20) and grows
 again, so the kept turns — and the prompt's shared prefix — change only at
-a drop, not on every turn.
+a drop, not on every turn. Each turn runs the masking view (above) with
+its own state, the settings read at the turn's start, and the trigger from
+the Assistant model's `context_window`; a `TurnRecord` keeps
+`cache_reported` beside its usage, and the turn footer shows the hit rate.
 
 `assistant/service.py`'s `AssistantService` runs one turn as a background
 task, the same shape as `RunManager`: `start` registers the live turn
@@ -1318,6 +1404,13 @@ Token usage is metered per stage and per run into `run.json`. `ChatResponse`
 carries `usage_reported`, so a provider that sends no usage block (Ollama, LM
 Studio) makes the run report say the spend is unknown rather than a confident
 zero, and the token budget is not enforced against numbers nobody has.
+Since Phase 8D, `Usage.cached_tokens` and `ChatResponse.cache_reported`
+carry the provider's cached-token count (see "Prompt caching and masking"),
+and a `ModelEntry` has an optional `context_window` (at least 1024; a PATCH
+with an explicit `null` clears it) that sets the masking trigger.
+`Defaults.masking` (`enabled`, `trigger_ratio` 0.6 in (0, 0.95],
+`keep_recent` 5 ≥ 1, `min_clear_tokens` 20000 ≥ 0) is an `app.json`
+field with pydantic defaults, so an `app.json` without it loads them.
 
 ### Errors (SPEC.md §12)
 
@@ -1652,8 +1745,12 @@ code is written.
    2026-09-26. **8C** (the project environment, script runs, `run_script`
    and `sync_environment`) is built to
    [`.docs/plans/phase-8c-project-environment.md`](plans/phase-8c-project-environment.md)
-   (10 tasks, rulings R1–R11, spec deltas CR-009 C1–C19); its exit check
-   is pending. **8D** (token economy) is designed.
+   (10 tasks, rulings R1–R11, spec deltas CR-009 C1–C19) and exit-tested
+   2026-09-27. **8D** (token economy: the fixed-first context order,
+   `cached_tokens` and the hit rate, masking of old tool results) is built
+   to [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
+   (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D21); its exit check
+   is pending.
 
 ## Testing strategy (SPEC.md §13)
 
@@ -1830,4 +1927,7 @@ reference**: never modified, never extended, never a runtime dependency.
 ## Out of scope for v1 (SPEC.md §16)
 
 Database-backed store, team mode, per-script sandbox isolation, additional model
-adapters, richer canvas objects, branching history, scheduled runs.
+adapters (the native Anthropic one with its `cache_control` markers), context
+compaction (TASK-071: an LLM summary step in the request-view function, when
+masking is not enough), a remote Docker host, richer canvas objects, branching
+history, scheduled runs.

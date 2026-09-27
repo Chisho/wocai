@@ -105,6 +105,21 @@ files have a size cap; a script command line that holds a key is refused;
 undo is refused during a sync. The reasoning for each point is recorded as
 CR-009, items C1–C19, in `.docs/todo.md`.
 
+Amended 2026-09-27, with the user's approval (the 8D design and the rulings
+R1–R16 of 2026-09-27), for Phase 8D: the stage context puts the fixed text
+first and the run facts in the first user message, the provider's cached
+tokens are recorded and the cache hit rate is shown, and masking clears old
+read-only tool results from the request, never from the stored list (§3,
+§5, §13); the Assistant's prompt order, its earlier-turn window in batches
+and masking in a long turn (§6); `context_window` on a model entry (§8);
+the masking rails, and a stage token budget that still counts the cached
+tokens (§11); context compaction as future work (§16). Some points came
+from the reviews of the build, and are flagged for the user's review: a
+model entry that no longer exists gives the flat trigger; a result not
+longer than its stub is never cleared; with mixed calls the hit rate is a
+lower bound. The reasoning for each point is recorded as CR-009, items
+D1–D21, in `.docs/todo.md`.
+
 ---
 
 ## 1. Vision
@@ -280,8 +295,9 @@ projects/<project>/
   its resume point — none of which can be derived from which files exist.
   It also records, per stage, the token spend updated on every model
   call, how the stage ended (`finish_stage`, `fail_stage`, a budget or
-  iteration limit, a model or internal error, a cancel), and the budget
-  and script limits its latest stage ran under — numbers only, never a
+  iteration limit, a model or internal error, a cancel), its masking
+  clearings (§5), and the budget, script limits and masking settings its
+  latest stage ran under — numbers only, never a
   key. Everything a human needs to read is in `run-report.md`; `run.json`
   is the machine copy. `run.json` also records the run's `kind`: `agent`
   (a run of the workflow) or `script` (one script, §5). The field is
@@ -425,7 +441,10 @@ Pressing Run on an agent (human button or Assistant tool):
    `(INTERRUPTED)` when it did, and each section ends with a line
    recording the stage's outputs, then that attempt's own iteration count
    and token spend, then the stage's totals across all its attempts, each
-   labelled. `run.json` keeps each stage's iterations and spend cumulative
+   labelled. When the provider reported cached tokens, each spend also
+   gives the cached tokens and their share of the prompt ("N cached (P%)").
+   After that line, one line for each masking clearing of that attempt
+   (below). `run.json` keeps each stage's iterations and spend cumulative
    across attempts, with the latest attempt's own figures beside them.
 5. Runs do not change the canvas. The agent's template Outputs already
    exist and resolve through their pin policy once the run succeeds. Other
@@ -447,13 +466,29 @@ Wocai builds the stage context — `soul.md`, the stage's `rules.md`, the
 manifest of input/upstream files and prior-stage outputs (paths, not
 inlined content), the agent's declared deliverables (the output template's
 names and descriptions), and a standing description of the tools — then loops
-against the agent's configured model. A resumed stage's context also states
-the attempt number, how the previous attempt ended (its `ended_by` and its
-message) and what the run folder holds (at most 50 entries, saying when the
-list is cut), and tells the agent to check what already exists before it
-does work again. Every stage's context tells the agent to call
-`finish_stage` as soon as the rules' "Done when" is met; a check that passed
-is not run again. Tools, deliberately small:
+against the agent's configured model. The stage context is two messages,
+the fixed text first, so that the provider's prompt cache can hit (see
+"Prompt caching and masking" below):
+
+- The **system message** is fixed text for a given agent and stage, in
+  this order: the working agreement (the same for every agent, so all
+  agents share it as one cache prefix), the identity line and the soul
+  (the same for every run of the agent), then the stage position and the
+  stage's rules. It holds no run folder, run id, date, time or counter.
+  The working agreement says that the run folder is named in the first
+  user message.
+- The **first user message** holds, in this order: `Run stage <folder>.`,
+  `Your run folder for this run is <path>.`, the manifest (each path in
+  two forms: as a tool takes it, and as a script sees it from the run
+  folder), the deliverables and, on a resumed stage, the resume facts last.
+
+A resumed stage's first user message also states the attempt number, how
+the previous attempt ended (its `ended_by` and its message) and what the run
+folder holds (at most 50 entries, saying when the list is cut), and tells
+the agent to check what already exists before it does work again. Every
+stage's context tells the agent to call `finish_stage` as soon as the
+rules' "Done when" is met; a check that passed is not run again. Tools,
+deliberately small:
 
 | Tool | Scope |
 |---|---|
@@ -466,6 +501,97 @@ is not run again. Tools, deliberately small:
 
 Every tool result, and every `run.log` line, is redacted before it reaches
 the model or a human: a configured key becomes `[redacted]` (§11).
+
+### Prompt caching and masking
+
+The same rules apply to an agent stage and to an Assistant turn (§6): they
+use the same loop.
+
+**Caching.** The provider's automatic prompt cache (v1 sends no cache
+markers) hits only on a request that starts with the same bytes as an
+earlier request. So:
+
+- Fixed text goes first and text that changes goes last (the stage
+  context above, the Assistant's prompt in §6). No system message holds a
+  run id, a date, a time or a counter.
+- The tool list keeps a fixed order, not a sorted one, and has the same
+  bytes on every call.
+- The loop only appends to its message list.
+
+Each model call's usage has `cached_tokens`: the adapter reads
+`usage.prompt_tokens_details.cached_tokens`, else
+`usage.prompt_cache_hit_tokens` (DeepSeek), else 0. A call *reports the
+cache* when the provider sent one of the two fields. `run.json` keeps
+`cached_tokens` in each spend (a stage's total, its latest attempt, the
+run), and `cache_reported` for each stage and for the run: true when any
+call reported the cache. The Assistant's transcript keeps the same for each
+turn. The **cache hit rate** is cached tokens ÷ prompt tokens. The stage
+timeline, the run monitor and the Assistant's turn footer show it only when
+the usage is known **and** the cache was reported; else they show nothing,
+never 0%. A call that reports no cache counts as not cached, so when some
+calls of a stage reported the cache and others did not, the percent is a
+lower bound.
+
+**Masking.** In a long stage or turn, old tool results fill the context.
+Masking replaces old results with a short stub in the request, never in
+the stored list:
+
+- **A view, never an edit.** The loop keeps its full message list, not
+  changed, in memory for one stage attempt (or one Assistant turn); the
+  list is not stored on disk. Before each model call, a pure function makes
+  the list to send (the *view*) from that list and a masking state. The
+  state holds the cleared results and their stubs. It only grows: a
+  cleared result stays cleared, with the same text, until the attempt or
+  turn ends. So between two clearings, each request starts with the same
+  bytes as the request before it. The state starts empty at each stage
+  attempt and each Assistant turn, and is never on disk.
+- **The size estimate.** When the last response reported
+  `prompt_tokens` above 0: that number, plus characters ÷ 4 of each message
+  added since. Else: characters ÷ 4 of the whole view, plus the JSON of the
+  tool specs. The estimate is always of the view that was sent, never of
+  the full list.
+- **The trigger.** `trigger_ratio × context_window` when the model entry
+  sets `context_window` (§8); a flat **100,000** tokens (no ratio) when it
+  does not, or when the model entry no longer exists. Masking never makes a
+  stage fail.
+- **The batch.** Above the trigger, masking clears only when all the
+  eligible results together remove at least `min_clear_tokens`. Then it
+  clears all of them in one step.
+- **Eligible.** A tool result is eligible when all of these are true: it
+  is after the head; its tool is in the toolset's clearable map; it is not
+  one of the last `keep_recent` tool results; it is longer than its stub.
+  The **head** is every message the conversation starts with: for an agent
+  stage, the system message and the first user message (so the resume
+  facts are never cleared); for the Assistant, the system message, the
+  earlier turns and the current user message.
+- **The clearable maps.** Agent: `read_file` and `list_files` (stub
+  `refetch`), `run_script` (stub `rerun_agent`). Assistant: `get_canvas`,
+  `read_file`, `list_files`, `get_run_status` and `wait_for_run` (stub
+  `refetch`), `run_script` and `sync_environment` (stub `saved_output`). A
+  tool that is not in the map is never cleared: every tool that changes
+  something, and `finish_stage` and `fail_stage`.
+- **Never cleared:** the head, an assistant message, and the arguments of
+  a tool call. A result is replaced in its position, so a call and its
+  result are never separated. Known limit: a long argument (for example
+  the `text` of `write_file`) stays in the request; compaction (§16) is
+  the answer for that.
+- **The stubs**, exactly (`<N>` is the length of the result's redacted
+  text; `<tool>` is the tool's name):
+  - `refetch`: `[Old tool result cleared: <N> chars. Call <tool> again with the same arguments if you need it.]`
+  - `rerun_agent`: `[Old tool result cleared: <N> chars. Running the script again repeats what it does. To keep output, have the script write it to a file.]`
+  - `saved_output`: `[Old tool result cleared: <N> chars. The full output is in the file named in the call's result; read it with read_file.]`
+- **After redaction.** The view reads only the stored messages, which the
+  loop redacted before it stored them, so no form of a key reaches the
+  model through a view.
+- **The record: never silent.** Each clearing writes one `run.log` line,
+  one entry in the stage's `masking` list in `run.json` (the attempt, the
+  iteration, the count and the estimated tokens) and one line in that
+  attempt's report section, also in an `(INTERRUPTED)` section written at
+  resume: `Context masking: cleared N tool results, about T tokens
+  (iteration I).` ("1 tool result" for one). For the Assistant, a clearing
+  writes the same words to `assistant.log`; the chat shows no step for it.
+- **Settings** (§11) are read at the start of each stage and each Assistant
+  turn, and do not change during it.
 
 ### Self-recovery: free reign in the workspace
 
@@ -654,6 +780,33 @@ model, the file conventions of §3, and the working style inherited from
 Req_Extractor: numbered stages with gaps, one `rules.md` per stage,
 run-report discipline, "stop and name what must run first".
 
+**Its prompt: the fixed text first** (for the prompt cache, §5). A turn
+starts from:
+
+1. The **system message**, in this order: the identity, the object model,
+   the house style, the working agreement, the list of configured models,
+   the app-wide memory and the project memory. It holds no id, no date or
+   time, and no canvas snapshot.
+2. The **earlier turns** of the project, as plain text (each user message
+   and each reply, never their tool calls). The window slides in batches:
+   it keeps every earlier turn up to 30; when there are more than 30, it
+   drops the oldest turns at once, down to 20, and grows again. So the
+   kept turns change only at a drop, not on every turn.
+3. The **current user message**, which opens with `Canvas now:` and the
+   canvas snapshot, then the user's words and the names of the
+   attachments.
+
+Between two turns where only the canvas changed, every message but the
+current user message is the same as in the turn before.
+
+**Masking in a long turn.** The Assistant uses the same masking engine as
+an agent (§5), with the same settings, read at the start of each turn, and
+its own clearable map. Each turn has its own masking state. The trigger
+uses the `context_window` of the Assistant's model. A clearing writes a line
+to `assistant.log`, not a step in the chat. Each turn's record keeps its
+cached tokens, and the turn footer shows the cache hit rate by the rule of
+§5.
+
 **Transactions.** All mutations from one Assistant turn are grouped as a
 single history transaction, and the chat shows a compact changelog
 ("added Agent 'extractor' + 3 stages, wired to input.pdf") — undoable as
@@ -771,9 +924,13 @@ mounted `config/` volume — **never inside a project** (sharing a project
 must never leak keys).
 
 **A model entry:** label (what agents reference), base URL, API key,
-model name, default sampling settings (temperature, max tokens). The base
+model name, default sampling settings (temperature, max tokens), and an
+optional `context_window` (tokens, at least 1,024). The base
 URL may not carry a query, a fragment or user-info — it is shown in
 Settings and in the Assistant's prompt, so a key belongs in the key field.
+The masking trigger (§5) is a share of `context_window`; with no value set,
+it is a flat 100,000 tokens. An edit that sends `context_window: null`
+clears the value.
 
 **v1 adapter: OpenAI-compatible only.** One adapter type covers GLM
 (z.AI's OpenAI-compatible endpoint), Copilot-style work endpoints,
@@ -789,7 +946,8 @@ later without touching the runtime.
   calls originate in the backend.
 - A "test connection" button per entry (small completion round-trip).
 - Token usage is metered per run and per stage, displayed in the run
-  monitor, and enforced against budgets (§5).
+  monitor, and enforced against budgets (§5). Usage includes the cached
+  tokens when the provider reports them (§5).
 
 ---
 
@@ -951,7 +1109,17 @@ remote-host work (§16).
   app defaults and per-agent overrides; both are optional and off by
   default (no limit), a visible spend counter and a hard stop when set. The spend counter shows a stage's spend against its budget while
   it runs; a hard stop names the rail (budget or iterations) and both
-  numbers.
+  numbers. The stage token budget counts prompt + completion tokens,
+  cached tokens included; the cache hit rate is shown beside the spend
+  (§5), and is not taken off it.
+- **Masking rails:** app-level, in `app.json` `defaults.masking`, edited in
+  Settings like the other rails: `enabled` (default true), `trigger_ratio`
+  (default 0.6; above 0, at most 0.95), `keep_recent` (default 5; at least
+  1) and `min_clear_tokens` (default 20,000; at least 0). An `app.json`
+  with no `masking` gets the defaults. They are read at the start of each
+  stage and each Assistant turn, so an edit needs no restart, and
+  `run.json` records the values its latest stage ran under. With `enabled` false, the
+  full list is sent. Masking works on redacted text only (§5).
 - **Secrets:** keys only in `config/`, masked in UI, never in projects,
   never sent to the frontend. Every tool result and every run-log line is
   redacted: a configured key becomes `[redacted]`.
@@ -1027,6 +1195,12 @@ remote-host work (§16).
   and it never reads the repository's `config/`.
 - **Environment:** the tests build a folder of small local wheels in the
   test session, and uv runs offline against it. No test uses the network.
+- **Prompt caching and masking:** with the fake LLM and the mock server.
+  The prefix test compares message by message: between two clearings,
+  each earlier message's wire form (canonical JSON) is the same in the
+  next request, and the bytes of the tool list are the same; at a
+  clearing, the first message that changed is after the head. The mock
+  server keeps each request's raw body for this test.
 
 ---
 
@@ -1100,7 +1274,10 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
 - **Sandbox hardening** (the worker container is the first step):
   per-script isolated execution (subcontainers or microVMs), resource
   quotas per project.
-- **More adapters:** native Anthropic, others as needed.
+- **More adapters:** native Anthropic, others as needed. The native
+  Anthropic adapter adds its `cache_control` markers.
+- **Context compaction (TASK-071):** an LLM summary step in the
+  request-view function, when masking is not enough.
 - **Remote Docker host** (a NAS such as TrueNAS): a host-folder volume
   option for projects, the Docker host in the "Open in VS Code" link (Dev
   Containers over SSH — probe first), authentication and HTTPS —

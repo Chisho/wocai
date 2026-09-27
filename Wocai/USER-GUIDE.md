@@ -233,3 +233,79 @@ that file (`api_key_file`).
 
 Note for z.ai: a GLM Coding Plan key works only on
 `https://api.z.ai/api/coding/paas/v4`.
+
+## Token use: the prompt cache and masking
+
+### The context window of a model
+
+In Settings, each model has an optional field **Context window (tokens)**:
+the largest request the model accepts, from the provider's documentation
+(at least 1,024). Masking (below) uses it. Leave it blank if you do not
+know it; masking then starts at a flat 100,000 tokens. To remove a value,
+clear the field and save.
+
+### The cache hit rate
+
+Most providers (z.ai, OpenAI, DeepSeek, OpenRouter and others) keep a
+prompt cache: when a request starts with the same text as an earlier one,
+they read that part from the cache. Cached tokens are usually cheaper,
+and on some plans they use less of your quota. Wocai puts the text that
+does not change first in each request, so the cache can hit.
+
+The run monitor, the stage timeline and the Assistant's turn footer show
+the **cache hit rate**, for example "82% cached": the cached tokens as a
+share of the prompt tokens. The run report adds "N cached (P%)" to each
+spend.
+
+The hit rate is not shown when:
+
+- the provider does not report token usage (for example Ollama or LM
+  Studio), or
+- the provider does not report cached tokens.
+
+Wocai then shows nothing, not 0%. A model call that does not report cached
+tokens counts as not cached. So if you change the model of an agent to one
+that does not report the cache, the percent of that stage is lower than
+the real rate.
+
+The stage token budget counts all prompt and completion tokens, cached
+tokens included. The hit rate does not change the budget.
+
+### Masking
+
+In a long stage or Assistant turn, old tool results (files read, folder
+lists, script output) fill the context, and each model call sends them
+again. **Masking** replaces old results with a short note in the request,
+for example `[Old tool result cleared: 48210 chars. Call read_file again
+with the same arguments if you need it.]`. The agent can read the file
+again if it needs it. The stored messages, the run folder and the run
+report do not change.
+
+Masking clears only the results of tools that read (`read_file`,
+`list_files`, the Assistant's `get_canvas` and run status, and the output
+of `run_script` and `sync_environment`). It never clears the results of
+tools that change something, the start of the conversation (the rules,
+the run folder, the files to deliver, the resume facts), or what the model
+wrote itself, such as the text of a file it wrote.
+
+It clears many results at once, and only when it removes enough tokens.
+Each clearing changes the start of the request, so the provider's cache
+must fill again for one call; many small clearings would cost more than
+they save.
+
+Settings, block **Masking**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Clear old tool results | on | Off: every request sends the full list. |
+| Clear when the context is this full | 0.6 | A share of the model's context window (above 0, at most 0.95). A model with no context window set clears at 100,000 tokens. |
+| Keep the last N results | 5 | The newest tool results always stay in full (at least 1). |
+| Clear only when at least this many tokens can go | 20,000 | The smallest clearing that is worth the cache cost (0 or more). |
+
+A change applies from the next stage or the next Assistant turn; no
+restart is necessary.
+
+Each clearing is recorded: a line in the run report ("Context masking:
+cleared 12 tool results, about 45000 tokens (iteration 31)."), a line in
+`run.log`, an entry in `run.json`, and "Masking: N clearings" on the stage
+timeline. For the Assistant, the line goes to `assistant/assistant.log`.
