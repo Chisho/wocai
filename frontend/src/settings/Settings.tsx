@@ -12,7 +12,7 @@ import { useToastStore } from '../store/toastStore'
 // macOS — `./ModelForm` silently resolves to the logic module. The extension
 // removes the ambiguity; `allowImportingTsExtensions` is already on.
 import { ModelForm } from './ModelForm.tsx'
-import { TRIGGER_MAX, TRIGGER_MIN, maskingDraftFrom, maskingProblem, toMasking, type MaskingDraft } from './masking'
+import { TRIGGER_MAX, maskingDraftFrom, maskingProblem, toMasking, type MaskingDraft } from './masking'
 import { AppMemoryEditor } from '../assistant/MemoryDrawer'
 
 const NEW_MODEL = '\u0000new'
@@ -374,14 +374,14 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 <span>Clear when the context is this full</span>
                 <input
                   type="number"
-                  step={0.05}
-                  min={TRIGGER_MIN}
+                  step="any"
+                  min={0}
                   max={TRIGGER_MAX}
                   value={maskingDraft.triggerRatio}
                   onChange={(event) => setMaskingDraft({ ...maskingDraft, triggerRatio: event.target.value })}
                 />
                 <small className="settings-hint">
-                  A share of the model's context window, from {TRIGGER_MIN} to {TRIGGER_MAX}. A model
+                  A share of the model's context window, above 0 and at most {TRIGGER_MAX}. A model
                   with no context window set clears at 100,000 tokens.
                 </small>
               </label>

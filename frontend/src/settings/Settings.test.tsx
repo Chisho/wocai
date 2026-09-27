@@ -62,6 +62,15 @@ describe('Settings, the Masking block', () => {
     })
   })
 
+  it('saves a small ratio the server accepts (no floor above 0)', async () => {
+    const save = await renderSettings()
+    fireEvent.change(screen.getByLabelText(/^Clear when the context is this full/), { target: { value: '0.01' } })
+    expect(saveButton()).toHaveProperty('disabled', false)
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.masking.trigger_ratio).toBe(0.01)
+  })
+
   it('refuses an out-of-range value: it names it and the save stays off', async () => {
     const save = await renderSettings()
     fireEvent.change(screen.getByLabelText(/^Keep the last N results/), { target: { value: '0' } })

@@ -34,13 +34,14 @@ describe('the masking draft', () => {
     })
   })
 
-  it('accepts both ends of the ratio range', () => {
-    expect(maskingProblem(draft({ triggerRatio: '0.05' }))).toBeNull()
-    expect(maskingProblem(draft({ triggerRatio: '0.95' }))).toBeNull()
+  it('accepts the ratio range the server accepts: above 0, at most 0.95', () => {
+    for (const value of ['0.01', '0.04', '0.05', '0.95']) {
+      expect(maskingProblem(draft({ triggerRatio: value }))).toBeNull()
+    }
   })
 
-  it.each(['0', '0.04', '0.96', '1', '', 'full'])('refuses the ratio %j', (value) => {
-    expect(maskingProblem(draft({ triggerRatio: value }))).toMatch(/0\.05 and 0\.95/)
+  it.each(['0', '-0.1', '0.96', '1', '', 'full'])('refuses the ratio %j', (value) => {
+    expect(maskingProblem(draft({ triggerRatio: value }))).toMatch(/above 0 and at most 0\.95/)
   })
 
   it.each(['0', '-1', '2.5', '', 'few'])('refuses %j results to keep', (value) => {

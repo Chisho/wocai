@@ -149,16 +149,16 @@ export function ModelForm({
 
       <label className="settings-field">
         <span>Context window (tokens)</span>
+        {/* A text field, as Max tokens: a number field gives '' for "32k",
+            and an edit would then clear the window without a word. */}
         <input
-          type="number"
-          min={MIN_CONTEXT_WINDOW}
-          step={1}
           value={draft.contextWindow}
           onChange={(event) => set({ contextWindow: event.target.value })}
           placeholder="none"
         />
         <small className="settings-hint">
-          Set this for a model with a small window, or masking starts too late.
+          A whole number, at least {MIN_CONTEXT_WINDOW}, or blank. Set this for a model with a small
+          window, or masking starts too late.
         </small>
       </label>
 

@@ -12,9 +12,8 @@ export interface MaskingDraft {
   minClearTokens: string
 }
 
-/** The ratio range the form accepts. The server takes (0, 0.95]; below
- *  0.05, masking would clear on almost every call and break the cache. */
-export const TRIGGER_MIN = 0.05
+/** The highest ratio the server accepts. The range is above 0 and at most
+ *  this, the same as the server's (0, 0.95]. */
 export const TRIGGER_MAX = 0.95
 
 export function maskingDraftFrom(masking: Masking): MaskingDraft {
@@ -33,8 +32,8 @@ const number = (text: string): number => (text.trim() === '' ? NaN : Number(text
  *  numbers, and a saved document must stay valid. */
 export function maskingProblem(draft: MaskingDraft): string | null {
   const ratio = number(draft.triggerRatio)
-  if (!(ratio >= TRIGGER_MIN && ratio <= TRIGGER_MAX)) {
-    return `"Clear when the context is this full" must be between ${TRIGGER_MIN} and ${TRIGGER_MAX}.`
+  if (!(ratio > 0 && ratio <= TRIGGER_MAX)) {
+    return `"Clear when the context is this full" must be above 0 and at most ${TRIGGER_MAX}.`
   }
   const keep = number(draft.keepRecent)
   if (!Number.isInteger(keep) || keep < 1) {
