@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from wocai.api.deps import current_author, get_config, get_models, get_store
 from wocai.api.objects import MutationResponse, run as apply_command
@@ -22,7 +22,8 @@ class ModelRequest(BaseModel):
     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
     from an explicit null by `model_fields_set`, because a UI that renders the
     masked view and submits the form back must not blank the key it was never
-    shown.
+    shown. `context_window` follows the same rule (R12): absent keeps the
+    stored value, an explicit null clears it.
     """
 
     label: str | None = None
@@ -32,6 +33,7 @@ class ModelRequest(BaseModel):
     api_key_file: str | None = None
     temperature: float | None = None
     max_tokens: int | None = None
+    context_window: int | None = Field(None, ge=1024)
 
 
 class AgentSettingsBody(BaseModel):
@@ -75,6 +77,7 @@ async def create_model(
         model=body.model,
         api_key=body.api_key,
         api_key_file=body.api_key_file,
+        context_window=body.context_window,
         **optional,
     )
     config.save_model(entry)
@@ -108,6 +111,10 @@ async def update_model(
         updated = updated.model_copy(
             update={"api_key": body.api_key, "api_key_file": body.api_key_file}
         )
+    if "context_window" in sent:
+        # Copied whole, null included (R12): the field is present with an
+        # explicit null clears it, the way the key field already does above.
+        updated = updated.model_copy(update={"context_window": body.context_window})
     config.save_model(updated)
     return config.view(label)
 

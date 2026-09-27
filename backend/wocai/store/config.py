@@ -66,6 +66,10 @@ class ModelEntry(BaseModel):
     api_key_file: str | None = None
     temperature: float = 0.2
     max_tokens: int = 4096
+    context_window: int | None = Field(None, ge=1024)
+    """The model's context size, in tokens (R12). Empty (the default) means
+    unknown; the masking rails then use a flat trigger instead of a share of
+    this number."""
 
 
 class ModelView(BaseModel):
@@ -84,6 +88,21 @@ class ModelView(BaseModel):
     key_file: str | None
     temperature: float
     max_tokens: int
+    context_window: int | None
+
+
+class Masking(BaseModel):
+    """The masking rails (R12). The tool loop reads these to find out when to
+    clear old tool results from a request sent to the model.
+
+    An `app.json` written before this field existed loads these values
+    through the pydantic default below — not through a legacy path.
+    """
+
+    enabled: bool = True
+    trigger_ratio: float = Field(0.6, gt=0, le=0.95)
+    keep_recent: int = Field(5, ge=1)
+    min_clear_tokens: int = Field(20000, ge=0)
 
 
 class Defaults(BaseModel):
@@ -114,6 +133,8 @@ class Defaults(BaseModel):
     history_mirror_cap_bytes: int = Field(default=1_048_576, gt=0)
     """One file's last-known copy kept for the watcher (1 MiB). A bigger
     file's disk edit is recorded with a hash only, not reversible."""
+    masking: Masking = Field(default_factory=Masking)
+    """The rails for clearing old tool results out of a request (R12)."""
 
 
 class AppSettings(BaseModel):
@@ -332,6 +353,7 @@ def _view(entry: ModelEntry) -> ModelView:
         key_file=entry.api_key_file,
         temperature=entry.temperature,
         max_tokens=entry.max_tokens,
+        context_window=entry.context_window,
     )
 
 

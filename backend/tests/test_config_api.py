@@ -277,6 +277,78 @@ async def test_a_zero_or_negative_rail_is_refused_with_the_field_named(app_and_m
         assert any(detail["loc"][-1] == "max_iterations" for detail in response.json()["detail"])
 
 
+async def test_masking_defaults_appear_in_app_settings(app_and_mock):
+    """R12: the rails and their default values, with no app.json written."""
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+    assert current["defaults"]["masking"] == {
+        "enabled": True,
+        "trigger_ratio": 0.6,
+        "keep_recent": 5,
+        "min_clear_tokens": 20000,
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("trigger_ratio", 0),
+        ("trigger_ratio", 0.96),
+        ("keep_recent", 0),
+        ("min_clear_tokens", -1),
+    ],
+)
+async def test_a_masking_field_out_of_range_is_refused_with_the_field_named(app_and_mock, field, value):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["masking"][field] = value
+        refused = await http.put("/api/config/app", json=current)
+    assert refused.status_code == 422
+    assert any(detail["loc"][-1] == field for detail in refused.json()["detail"])
+
+
+async def test_masking_range_edges_that_are_valid_are_accepted(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["masking"]["trigger_ratio"] = 0.95
+        current["defaults"]["masking"]["min_clear_tokens"] = 0
+        saved = await http.put("/api/config/app", json=current)
+    assert saved.status_code == 200
+    assert saved.json()["defaults"]["masking"]["trigger_ratio"] == 0.95
+    assert saved.json()["defaults"]["masking"]["min_clear_tokens"] == 0
+
+
+async def test_a_context_window_below_1024_is_refused(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        response = await http.post("/api/config/models", json=model_body(context_window=1023))
+    assert response.status_code == 422
+    assert any(detail["loc"][-1] == "context_window" for detail in response.json()["detail"])
+
+
+async def test_the_model_view_carries_context_window(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body(context_window=64_000))
+    assert created.status_code == 200, created.text
+    assert created.json()["context_window"] == 64_000
+
+
+async def test_a_patched_context_window_round_trips_and_null_clears_it(app_and_mock):
+    """PATCH with the field absent keeps the stored value; an explicit null
+    clears it — the same rule the key field already follows (R12)."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body(context_window=128_000))
+        kept = await http.patch("/api/config/models/glm", json={"temperature": 0.5})
+        assert kept.json()["context_window"] == 128_000
+        cleared = await http.patch("/api/config/models/glm", json={"context_window": None})
+    assert cleared.json()["context_window"] is None
+
+
 async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mock):
     http, _, _ = app_and_mock
     async with http:

@@ -17,7 +17,7 @@ SNAPSHOT = {
     "unplaced": [],
 }
 MODELS = [
-    ModelView(label="zai", base_url="https://api.z.ai/api/coding/paas/v4", model="glm-5.3-flash", key_set=True, key_file="zai.key", temperature=0.2, max_tokens=4096),
+    ModelView(label="zai", base_url="https://api.z.ai/api/coding/paas/v4", model="glm-5.3-flash", key_set=True, key_file="zai.key", temperature=0.2, max_tokens=4096, context_window=None),
 ]
 
 

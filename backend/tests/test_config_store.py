@@ -1,9 +1,11 @@
+import json
 import os
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry
+from wocai.store.config import AppSettings, ConfigStore, Masking, ModelEntry
 from wocai.store.paths import PathError
 
 SECRET = "sk-super-secret-value-1234"
@@ -170,6 +172,61 @@ def test_app_settings_have_working_defaults_before_any_file_exists(config):
 def test_app_settings_round_trip(config):
     config.save_app_settings(AppSettings(assistant_model="glm"))
     assert config.app_settings().assistant_model == "glm"
+
+
+def test_masking_defaults_before_any_file_exists(config):
+    """R12: the masking rails have working values with no app.json at all."""
+    masking = config.app_settings().defaults.masking
+    assert masking == Masking(enabled=True, trigger_ratio=0.6, keep_recent=5, min_clear_tokens=20000)
+
+
+def test_an_app_json_without_masking_loads_the_defaults(config, tmp_path):
+    """A pydantic default, not a legacy path (R12): an app.json written before
+    masking existed still reads, with the default rail values."""
+    app_file = tmp_path / "config" / "app.json"
+    app_file.write_text(
+        json.dumps({"version": 1, "assistant_model": None, "defaults": {"script_timeout_s": 200}}),
+        encoding="utf-8",
+    )
+    settings = config.app_settings()
+    assert settings.defaults.script_timeout_s == 200
+    assert settings.defaults.masking == Masking()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"trigger_ratio": 0},
+        {"trigger_ratio": 0.96},
+        {"keep_recent": 0},
+        {"min_clear_tokens": -1},
+    ],
+)
+def test_a_masking_field_out_of_range_is_refused(overrides):
+    with pytest.raises(ValidationError):
+        Masking(**overrides)
+
+
+def test_masking_range_edges_that_are_valid_are_accepted():
+    assert Masking(trigger_ratio=0.95).trigger_ratio == 0.95
+    assert Masking(min_clear_tokens=0).min_clear_tokens == 0
+
+
+def test_a_model_entry_carries_context_window(config):
+    config.save_model(entry(context_window=200_000))
+    assert config.entry("glm").context_window == 200_000
+    assert config.view("glm").context_window == 200_000
+
+
+def test_context_window_defaults_to_none(config):
+    config.save_model(entry())
+    assert config.entry("glm").context_window is None
+    assert config.view("glm").context_window is None
+
+
+def test_a_context_window_below_1024_is_refused():
+    with pytest.raises(ValidationError):
+        entry(context_window=1023)
 
 
 def test_config_files_land_in_config_root_only(config, tmp_path):

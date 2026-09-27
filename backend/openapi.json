@@ -304,6 +304,9 @@
             "title": "History Mirror Cap Bytes",
             "type": "integer"
           },
+          "masking": {
+            "$ref": "#/components/schemas/Masking"
+          },
           "max_iterations": {
             "anyOf": [
               {
@@ -862,6 +865,37 @@
         "title": "HistoryPage",
         "type": "object"
       },
+      "Masking": {
+        "description": "The masking rails (R12). The tool loop reads these to find out when to\nclear old tool results from a request sent to the model.\n\nAn `app.json` written before this field existed loads these values\nthrough the pydantic default below \u2014 not through a legacy path.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "keep_recent": {
+            "default": 5,
+            "minimum": 1.0,
+            "title": "Keep Recent",
+            "type": "integer"
+          },
+          "min_clear_tokens": {
+            "default": 20000,
+            "minimum": 0.0,
+            "title": "Min Clear Tokens",
+            "type": "integer"
+          },
+          "trigger_ratio": {
+            "default": 0.6,
+            "exclusiveMinimum": 0.0,
+            "maximum": 0.95,
+            "title": "Trigger Ratio",
+            "type": "number"
+          }
+        },
+        "title": "Masking",
+        "type": "object"
+      },
       "MemoryText": {
         "properties": {
           "text": {
@@ -892,7 +926,7 @@
         "type": "object"
       },
       "ModelRequest": {
-        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown.",
+        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` follows the same rule (R12): absent keeps the\nstored value, an explicit null clears it.",
         "properties": {
           "api_key": {
             "anyOf": [
@@ -926,6 +960,18 @@
               }
             ],
             "title": "Base Url"
+          },
+          "context_window": {
+            "anyOf": [
+              {
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Window"
           },
           "label": {
             "anyOf": [
@@ -982,6 +1028,17 @@
             "title": "Base Url",
             "type": "string"
           },
+          "context_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Window"
+          },
           "key_file": {
             "anyOf": [
               {
@@ -1021,7 +1078,8 @@
           "key_set",
           "key_file",
           "temperature",
-          "max_tokens"
+          "max_tokens",
+          "context_window"
         ],
         "title": "ModelView",
         "type": "object"
