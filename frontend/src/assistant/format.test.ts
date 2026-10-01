@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import {
   attachmentCapMessage,
+  formatTokens,
   newlyImportedPaths,
   stepLabel,
   toolCardSummary,
-  turnStatusLabel,
   uploadCapMessage,
-  visibleAttachEntries,
 } from './format'
-import type { Step, TurnView } from '../api/assistantTypes'
+import type { Step } from '../api/assistantTypes'
 import type { NodeView } from '../api/types'
 
 const step = (overrides: Partial<Step>): Step => ({
@@ -32,23 +31,11 @@ describe('stepLabel', () => {
   })
 })
 
-describe('turnStatusLabel', () => {
-  const base = { reason: null, iterations: 3, usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 }, usage_known: true } as TurnView
-  it('says how a turn stands', () => {
-    expect(turnStatusLabel({ ...base, status: 'running' })).toBe('working · 3 iterations · 1,000 tok')
-    expect(turnStatusLabel({ ...base, status: 'finished' })).toBe('done · 3 iterations · 1,000 tok')
-    expect(turnStatusLabel({ ...base, status: 'failed', reason: 'auth: refused' })).toBe('failed: auth: refused · 3 iterations · 1,000 tok')
-    expect(turnStatusLabel({ ...base, status: 'cancelled' })).toBe('cancelled · 3 iterations · 1,000 tok')
-    expect(turnStatusLabel({ ...base, status: 'finished', usage_known: false })).toBe('done · 3 iterations · unknown')
-  })
-  it('adds the cache hit rate only when the usage is known and a call reported the cache', () => {
-    const cached = { ...base, status: 'finished', usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 450 } } as TurnView
-    expect(turnStatusLabel({ ...cached, cache_reported: true })).toBe('done · 3 iterations · 1,000 tok · 50% cached')
-    expect(turnStatusLabel({ ...cached, cache_reported: false })).toBe('done · 3 iterations · 1,000 tok')
-    expect(turnStatusLabel({ ...cached, cache_reported: true, usage_known: false })).toBe('done · 3 iterations · unknown')
-  })
-  it('says a turn left running when the backend stopped is interrupted', () => {
-    expect(turnStatusLabel({ ...base, status: 'interrupted' })).toBe('interrupted · 3 iterations · 1,000 tok')
+describe('formatTokens', () => {
+  it('gives small counts whole and large ones in thousands', () => {
+    expect(formatTokens(950)).toBe('950')
+    expect(formatTokens(2_100)).toBe('2.1k')
+    expect(formatTokens(18_400)).toBe('18k')
   })
 })
 
@@ -94,20 +81,6 @@ describe('uploadCapMessage', () => {
     expect(uploadCapMessage(20, 1)).toBe(
       'A turn may carry at most 20 attachments (20 already attached); none of these 1 were uploaded.',
     )
-  })
-})
-
-describe('visibleAttachEntries', () => {
-  it('hides store-owned entries at the project root (fix round 1, Minor)', () => {
-    expect(
-      visibleAttachEntries('', ['assistant/', 'canvas.json', '.canvas.json.tmp', 'files/', 'history/', 'agents/']),
-    ).toEqual(['files/', 'agents/'])
-  })
-  it('leaves every entry alone below the root', () => {
-    expect(visibleAttachEntries('agents/a', ['agents/a/soul.md', 'agents/a/history'])).toEqual([
-      'agents/a/soul.md',
-      'agents/a/history',
-    ])
   })
 })
 

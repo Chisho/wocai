@@ -1,6 +1,9 @@
 import type { NodeView } from '../api/types'
 import type { Step, TurnView } from '../api/assistantTypes'
-import { hitRateLabel, spendLabel } from '../store/runStore'
+import type { Prices } from '../api/runTypes'
+import { costLabel } from '../money'
+import { hitRateLabel } from '../store/runStore'
+import { formatDuration } from '../time'
 
 /** One line per step, as the panel lists them while a turn works. */
 export function stepLabel(step: Step): string {
@@ -16,18 +19,39 @@ export function toolCardSummary(step: Step): string {
   return step.kind === 'tool_result' ? `${name} — ${step.is_error ? 'error' : 'ok'}` : name
 }
 
-export function turnStatusLabel(turn: TurnView): string {
-  const head =
-    turn.status === 'running' ? 'working'
-    : turn.status === 'finished' ? 'done'
-    : turn.status === 'failed' ? `failed: ${turn.reason ?? 'no reason recorded'}`
-    : turn.status === 'interrupted' ? 'interrupted'
-    : 'cancelled'
-  const cached = hitRateLabel(turn.usage, turn.usage_known, turn.cache_reported)
-  return (
-    `${head} · ${turn.iterations} iterations · ${spendLabel(turn.usage, turn.usage_known)}` +
-    (cached ? ` · ${cached}` : '')
-  )
+/** "950", "2.1k", "18k". */
+export function formatTokens(count: number): string {
+  if (count < 1_000) return String(count)
+  if (count < 10_000) return `${(count / 1_000).toFixed(1)}k`
+  return `${Math.round(count / 1_000)}k`
+}
+
+export type FooterTone = 'done' | 'failed' | 'stopped'
+
+/**
+ * The one line of a turn that ended (WorkingIndicator.md "Done"): the time,
+ * the tokens, the cache hit rate (only when it is known, R13 of Phase 8D)
+ * and the cost. A failed or stopped turn says so first.
+ */
+export function footerLine(turn: TurnView, prices: Prices | null): { tone: FooterTone; text: string } {
+  const took = turn.finished_at ? formatDuration(Date.parse(turn.finished_at) - Date.parse(turn.created_at)) : null
+  const total = turn.usage.prompt_tokens + turn.usage.completion_tokens
+  const facts = [
+    turn.usage_known ? `${total.toLocaleString('en-US')} tokens` : 'tokens unknown',
+    hitRateLabel(turn.usage, turn.usage_known, turn.cache_reported),
+    costLabel(turn.usage, turn.usage_known, prices),
+  ].filter((fact): fact is string => fact !== null)
+  const after = took ? ` after ${took}` : ''
+  switch (turn.status) {
+    case 'failed':
+      return { tone: 'failed', text: [`Failed${after}: ${turn.reason ?? 'no reason recorded'}`, ...facts].join(' · ') }
+    case 'cancelled':
+      return { tone: 'stopped', text: [`Stopped${after}`, ...facts].join(' · ') }
+    case 'interrupted':
+      return { tone: 'stopped', text: [`Interrupted${after}: the backend stopped`, ...facts].join(' · ') }
+    default:
+      return { tone: 'done', text: [...(took ? [took] : []), ...facts].join(' · ') }
+  }
 }
 
 /** A turn may carry at most this many attachments (D11) — mirrors the
@@ -60,25 +84,6 @@ export function uploadCapMessage(current: number, adding: number): string | null
   if (current + adding <= ATTACHMENTS_CAP) return null
   return `A turn may carry at most ${ATTACHMENTS_CAP} attachments (${current} already attached); ` +
     `none of these ${adding} were uploaded.`
-}
-
-/** Store-owned at the project root (`canvas.json`, its write-temp file,
- *  `history/`, `assistant/`) — never a sane thing to attach to a turn, and
- *  showing them in the attach picker only invites confusion (fix round 1,
- *  Minor). A folder or file by one of these names anywhere else in the tree
- *  is not store-owned and is left alone; this only ever filters the root. */
-const STORE_OWNED_AT_ROOT: ReadonlySet<string> = new Set([
-  'canvas.json',
-  '.canvas.json.tmp',
-  'history',
-  'assistant',
-])
-
-/** The attach picker's listing for `dir`, with the project's own internals
- *  hidden at the root. */
-export function visibleAttachEntries(dir: string, entries: string[]): string[] {
-  if (dir !== '') return entries
-  return entries.filter((entry) => !STORE_OWNED_AT_ROOT.has(entry.endsWith('/') ? entry.slice(0, -1) : entry))
 }
 
 /** The paths of the Input nodes `after` holds that `beforeIds` did not (D11):

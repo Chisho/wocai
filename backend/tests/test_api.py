@@ -131,29 +131,6 @@ async def test_an_unknown_project_is_a_404_envelope(client):
     assert response.json()["error"]["code"] == "not_found"
 
 
-async def test_dir_lists_a_folder_and_stays_inside_the_project(client):
-    http, app = client
-    async with http:
-        await http.post("/api/projects", json={"name": "demo"})
-        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
-        res = await http.get("/api/projects/demo/dir", params={"path": "agents/extractor"})
-        assert res.status_code == 200
-        assert "agents/extractor/workflow/" in res.json()["entries"]
-        # Final review, Minor 6: entries come from the normalized path, so a
-        # trailing slash or the root does not yield `agents/extractor//x`
-        # or `./x`.
-        res = await http.get("/api/projects/demo/dir", params={"path": "agents/extractor/"})
-        assert "agents/extractor/workflow/" in res.json()["entries"]
-        assert not any("//" in entry for entry in res.json()["entries"])
-        res = await http.get("/api/projects/demo/dir", params={"path": "."})
-        assert res.status_code == 200
-        assert "canvas.json" in res.json()["entries"] and "agents/" in res.json()["entries"]
-        res = await http.get("/api/projects/demo/dir", params={"path": "../"})
-        assert res.status_code == 400
-        res = await http.get("/api/projects/demo/dir", params={"path": "agents/extractor/soul.md"})
-        assert res.status_code == 404
-
-
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
 MUTATING_ROUTE_COUNT = 46

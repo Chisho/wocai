@@ -410,22 +410,6 @@
         "title": "Defaults",
         "type": "object"
       },
-      "DirListing": {
-        "properties": {
-          "entries": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entries",
-            "type": "array"
-          }
-        },
-        "required": [
-          "entries"
-        ],
-        "title": "DirListing",
-        "type": "object"
-      },
       "EdgeView": {
         "description": "An edge plus whether both of its ends exist. A chain edge whose\nOutput left the template is `missing` \u2014 shown broken until the user\ndeletes it, never repaired (SPEC \u00a712).",
         "properties": {
@@ -4847,55 +4831,6 @@
           }
         },
         "summary": "Cancel Turn"
-      }
-    },
-    "/api/projects/{project_id}/dir": {
-      "get": {
-        "description": "A folder's direct children, folders with a trailing slash \u2014 the run\nfolder's trail (scratch scripts, dumps, failed attempts) for the run\nlinks. Confined by `list_dir` like every read.",
-        "operationId": "list_dir_api_projects__project_id__dir_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "path",
-            "required": true,
-            "schema": {
-              "title": "Path",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DirListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Dir"
       }
     },
     "/api/projects/{project_id}/edges": {

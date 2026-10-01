@@ -57,23 +57,11 @@ class FileText(BaseModel):
     base_sha: str | None = None
 
 
-class DirListing(BaseModel):
-    entries: list[str]
-
-
 @router.get("/projects/{project_id}/file")
 async def read_file(
     project_id: str, path: str, store: ProjectStore = Depends(get_store)
 ) -> FileContent:
     return store.read_file(project_id, path)
-
-
-@router.get("/projects/{project_id}/dir")
-async def list_dir(project_id: str, path: str, store: ProjectStore = Depends(get_store)) -> DirListing:
-    """A folder's direct children, folders with a trailing slash — the run
-    folder's trail (scratch scripts, dumps, failed attempts) for the run
-    links. Confined by `list_dir` like every read."""
-    return DirListing(entries=store.list_dir(project_id, path))
 
 
 @router.get("/projects/{project_id}/listing")

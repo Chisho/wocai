@@ -467,28 +467,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/{project_id}/dir": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Dir
-         * @description A folder's direct children, folders with a trailing slash — the run
-         *     folder's trail (scratch scripts, dumps, failed attempts) for the run
-         *     links. Confined by `list_dir` like every read.
-         */
-        get: operations["list_dir_api_projects__project_id__dir_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/{project_id}/edges": {
         parameters: {
             query?: never;
@@ -1173,11 +1151,6 @@ export interface components {
             script_timeout_s: number;
             /** Stage Token Budget */
             stage_token_budget?: number | null;
-        };
-        /** DirListing */
-        DirListing: {
-            /** Entries */
-            entries: string[];
         };
         /**
          * EdgeView
@@ -3479,39 +3452,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TurnView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_dir_api_projects__project_id__dir_get: {
-        parameters: {
-            query: {
-                path: string;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirListing"];
                 };
             };
             /** @description Validation Error */

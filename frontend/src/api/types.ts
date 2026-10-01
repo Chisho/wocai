@@ -23,9 +23,6 @@ export type ProjectSummary = Wire<components['schemas']['ProjectSummary']>
 export type ProjectStatus = Wire<components['schemas']['ProjectStatus']>
 export type ProjectIdView = components['schemas']['ProjectIdView']
 
-/** `GET /projects/{p}/dir`: one folder's entries, project-relative. */
-export type DirListing = components['schemas']['DirListing']
-
 /** `GET /projects/{p}/listing` (Phase 9): the visible entries of one folder.
  *  A store-owned path never shows (R13). */
 export type ListingEntry = Wire<components['schemas']['ListingEntry']>

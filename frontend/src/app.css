@@ -694,6 +694,8 @@ input[type='checkbox'] {
 }
 
 .wc-menu-item .wc-check {
+  display: inline-grid;
+  place-items: center;
   flex: none;
   width: var(--size-icon);
   height: var(--size-icon);
@@ -3115,8 +3117,7 @@ input[type='checkbox'] {
 
 .agent-settings-outputs-actions button,
 .agent-settings-run button,
-.run-item-actions button,
-.assistant-composer-actions button {
+.run-item-actions button {
   white-space: nowrap;
 }
 
@@ -3292,19 +3293,6 @@ input[type='checkbox'] {
   background: var(--surface-1);
 }
 
-.assistant-bar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  min-height: 36px;
-  padding: 0 var(--space-4) 0 12px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.assistant-bar button {
-  border-color: transparent;
-}
-
 .memory-drawer {
   border-bottom: 1px solid var(--hairline);
   padding: var(--space-4) 12px 10px;
@@ -3427,29 +3415,6 @@ input[type='checkbox'] {
   padding-left: var(--space-4);
 }
 
-.turn-status {
-  margin-top: 6px;
-  font-size: var(--fs-caption);
-  color: var(--text-tertiary);
-}
-
-.turn-failed .turn-status {
-  color: var(--status-danger);
-}
-
-.turn-undo {
-  align-self: flex-start;
-  margin-top: 6px;
-  font-size: var(--fs-secondary);
-}
-
-.turn-undone {
-  display: block;
-  margin-top: 6px;
-  font-size: var(--fs-caption);
-  color: var(--text-tertiary);
-}
-
 /* A reply uses the one Markdown style set (`.wc-md`, below), without the
    column and the page padding of a file window. */
 .turn-reply .wc-md {
@@ -3505,37 +3470,6 @@ input[type='checkbox'] {
   word-break: break-word;
 }
 
-/* One attachment: the composer's draft (removable) and a sent turn's own
-   record (openable) both render through the same chip (TASK-057, D11). */
-.attachment-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fs-secondary);
-  color: var(--text-primary);
-  background: var(--surface-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  padding: 2px var(--space-2) 2px var(--space-4);
-}
-
-.attachment-chip-name {
-  font: inherit;
-}
-
-.attachment-chip-note {
-  color: var(--status-warning);
-  font-style: italic;
-}
-
-.attachment-chip-remove {
-  min-height: 0;
-  border: none;
-  font-size: var(--fs-body);
-  line-height: 1;
-  padding: 0 var(--space-2);
-}
-
 .assistant-greeting {
   flex: 1;
 }
@@ -3554,74 +3488,403 @@ input[type='checkbox'] {
   font-size: var(--fs-secondary);
 }
 
-.assistant-composer {
-  border-top: 1px solid var(--hairline);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+/* -- The message box, the spark, the turn footer (SPEC §6, Composer.md,
+      WorkingIndicator.md) ---------------------------------------------------- */
+
+.assistant-memory {
+  background: var(--surface-2);
 }
 
-.assistant-composer textarea {
-  width: 100%;
-  resize: none;
-  overflow-y: auto;
-  padding: var(--space-4) 10px;
-}
-
-.assistant-composer-actions {
+.assistant-memory-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  padding: var(--space-3) var(--space-5) 0;
 }
 
-.assistant-composer-attach {
+.wc-composer-wrap {
+  position: relative;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+.wc-composer {
   display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
 }
 
-.assistant-composer-attach button {
+.wc-composer:focus-within {
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: 0;
   border-color: transparent;
 }
 
-.composer-attachments {
+.wc-composer textarea {
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.38;
+  padding: var(--space-2) var(--space-3);
+  min-height: 38px;
+  max-height: calc(1.38em * 10 + 2 * var(--space-2));
+  overflow-y: auto;
+  outline: none;
+}
+
+.wc-composer textarea::placeholder {
+  color: var(--text-tertiary);
+}
+
+.wc-composer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.wc-composer-row .wc-icon-btn {
+  border-radius: var(--radius-capsule);
+}
+
+.wc-composer-row .wc-icon-btn[aria-expanded='true'] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.wc-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  padding: 0 var(--space-1);
 }
 
-.attach-picker {
-  background: var(--surface-2);
+.wc-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 22px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-capsule);
+  background: var(--surface-1);
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-node);
-  padding: var(--space-4) 10px;
-  max-height: 180px;
-  overflow-y: auto;
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
+  max-width: 100%;
+}
+
+.wc-capsule .wc-icon {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  color: var(--text-secondary);
+}
+
+.wc-capsule-name {
+  font: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.wc-capsule-name:hover {
+  color: var(--accent-text);
+}
+
+.wc-capsule-note {
+  color: var(--text-secondary);
+  font-size: var(--fs-caption);
+}
+
+.wc-chip-x {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  display: inline-grid;
+  place-items: center;
+}
+
+.wc-chip-x:hover {
+  background: var(--surface-4);
+  color: var(--text-primary);
+}
+
+.wc-chip-x .wc-icon {
+  width: 12px;
+  height: 12px;
+  color: inherit;
+}
+
+.wc-model-btn {
+  font: inherit;
+  font-size: var(--fs-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  max-width: 160px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.wc-model-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wc-model-btn .wc-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.wc-model-btn:hover,
+.wc-model-btn[aria-expanded='true'] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.wc-menu-item .wc-sub {
+  margin-left: auto;
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+}
+
+.wc-mention {
+  position: absolute;
+  left: var(--space-5);
+  right: var(--space-5);
+  bottom: calc(100% - var(--space-3));
+  max-height: 240px;
+  overflow: auto;
+  z-index: 2;
+  list-style: none;
+  margin: 0;
+}
+
+.wc-mention .wc-menu-item[aria-selected='true'] {
+  background: var(--accent-fill);
+  color: var(--text-on-accent);
+}
+
+.wc-mention .wc-menu-item[aria-selected='true'] .wc-sub {
+  color: var(--text-on-accent);
+}
+
+.wc-mention-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-capsule);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wc-ctx svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+
+.wc-ctx .track {
+  fill: none;
+  stroke: var(--hairline-strong);
+  stroke-width: 2.5;
+}
+
+.wc-ctx .value {
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.wc-ctx.high {
+  color: var(--status-warning);
+}
+
+.wc-ctx.high .value {
+  stroke: var(--status-warning);
+}
+
+.wc-send {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent-fill);
+  color: var(--text-on-accent);
+  flex: none;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.wc-send:hover {
+  background: var(--accent-fill-hover);
+}
+
+.wc-send:disabled {
+  opacity: var(--opacity-disabled);
+  background: var(--accent-fill);
+}
+
+.wc-send.stop {
+  background: var(--text-primary);
+  color: var(--surface-2);
+}
+
+.wc-send.stop .wc-icon {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.wc-thinking {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-control);
+  font-size: var(--fs-body);
+  color: var(--text-primary);
+  margin-top: var(--space-3);
+}
+
+.wc-thinking .wc-verb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-thinking .wc-verb code {
+  font-family: var(--font-mono);
   font-size: var(--fs-secondary);
 }
 
-.attach-picker-path {
+.wc-thinking .wc-elapsed {
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wc-spark {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent-text);
+  overflow: visible;
+  animation: wc-wiggle var(--duration-wiggle) var(--ease-pulse) infinite;
+}
+
+.wc-spark line {
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.wc-spark .odd {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: wc-ray calc(var(--duration-wiggle) / 2) var(--ease-pulse) infinite alternate;
+}
+
+.wc-spark.done {
+  animation: none;
+  color: var(--text-tertiary);
+  width: 12px;
+  height: 12px;
+}
+
+.wc-spark.done .odd {
+  animation: none;
+}
+
+.wc-turn-meta {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
-.attach-picker-path .link {
-  flex: 0 0 auto;
+.wc-turn-meta.failed .wc-turn-summary {
+  color: var(--status-danger);
 }
 
-.attach-picker-current {
+.wc-turn-meta.stopped .wc-turn-summary {
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
 }
 
-.attach-picker-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.wc-turn-meta .wc-icon-btn {
+  width: 20px;
+  height: 20px;
+}
+
+.wc-turn-meta .wc-icon-btn .wc-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.wc-turn-undo {
+  height: 20px;
+  font-size: var(--fs-caption);
+}
+
+.wc-turn-undone {
+  color: var(--text-tertiary);
+}
+
+@keyframes wc-wiggle {
+  0% { transform: rotate(0deg) scale(1); }
+  20% { transform: rotate(-16deg) scale(0.86); }
+  45% { transform: rotate(10deg) scale(1.1); }
+  70% { transform: rotate(-6deg) scale(0.95); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes wc-ray {
+  from { transform: scale(0.62); }
+  to { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wc-spark,
+  .wc-spark .odd {
+    animation: none;
+  }
 }
 
 /* -- History panel and the undo conflict dialog (SPEC §7) ----------------- */

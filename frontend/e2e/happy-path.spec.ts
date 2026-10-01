@@ -227,7 +227,7 @@ test("the Assistant's replies survive a reload", async ({ page }) => {
   await page.getByTestId('project-create').click()
   await expect(page.getByTestId('canvas')).toBeVisible()
 
-  await page.getByPlaceholder('Tell the Assistant what to build…').fill('Say hi')
+  await page.getByPlaceholder('Ask the Assistant').fill('Say hi')
   await page.getByRole('button', { name: 'Send' }).click()
 
   await expect(page.locator('.turn-user')).toContainText('Say hi')

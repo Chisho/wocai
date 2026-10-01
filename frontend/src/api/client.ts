@@ -1,5 +1,4 @@
 import type {
-  DirListing,
   EdgeType,
   EnvironmentView,
   FileContent,
@@ -344,8 +343,6 @@ export const api = {
   disconnect: (p: string, edge: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/edges/${seg(edge)}`, { method: 'DELETE' }),
 
-  listDir: (p: string, path: string) =>
-    request<DirListing>(`/api/projects/${seg(p)}/dir?path=${encodeURIComponent(path)}`),
   // The Output id rides in the body, not the path: it holds its template
   // name, and a nested name (`out/report.md`) has a `/` no path segment can
   // carry (I-1, Phase 6 review).
