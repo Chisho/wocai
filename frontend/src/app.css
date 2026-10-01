@@ -1028,12 +1028,6 @@ input[type='checkbox'] {
   outline: var(--focus-width) solid var(--accent-ring) !important;
 }
 
-.panel-empty {
-  margin: 0;
-  padding: var(--space-6);
-  color: var(--text-tertiary);
-}
-
 /* The View menu (Menu.md): a `.wc-menu.wc-float` under its button. */
 .view-menu {
   position: relative;
@@ -2968,79 +2962,40 @@ input[type='checkbox'] {
   word-break: break-word;
 }
 
-/* -- Run monitor, run list, stage timeline -------------------------------- */
+/* -- Console (SPEC §4, Console.md) ----------------------------------------- */
+.wc-console-panel { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
+.wc-console-bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+.wc-console-bar .wc-select { width: auto; max-width: 260px; font-size: var(--fs-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-console-note { margin: 0; padding: var(--space-3) var(--space-5); font-size: var(--fs-secondary); color: var(--text-secondary); background: var(--surface-2); border-bottom: 1px solid var(--hairline); }
+.wc-console { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: var(--space-3) 0; background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-secondary); line-height: 1.6; }
+.wc-line { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-4); padding: 0 var(--space-5); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wc-line .t { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.wc-line.stage { color: var(--text-primary); font-weight: 600; margin-top: var(--space-2); }
+.wc-line.tool .m { color: var(--accent-text); }
+.wc-line.out .m { color: var(--text-secondary); }
+.wc-line.err { background: var(--surface-3); }
+.wc-line.err .m { color: var(--status-danger); }
+.wc-line.ok .m { color: var(--status-success); }
+.wc-line.note .m { color: var(--text-tertiary); }
+.wc-line.live .m::after { content: ''; display: inline-block; width: 7px; height: 13px; margin-left: 2px; vertical-align: -2px; background: var(--accent-ring); animation: wc-blink 1s steps(1) infinite; }
+@keyframes wc-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .wc-line.live .m::after { animation: none; } }
 
-/* A dockview panel of its own, tabbed with Files and History in the
-   shell's bottom group (D7). */
-.run-monitor {
-  height: 100%;
-  background: var(--surface-1);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
+/* -- Runs panel (SPEC §4) --------------------------------------------------- */
+.wc-runs { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
+.wc-runs-list { flex: 1; min-height: 0; overflow: auto; }
+.wc-runs-list .wc-list-row:focus-visible { outline: var(--focus-width) solid var(--accent-ring); outline-offset: -2px; }
+.wc-run-word { font-size: var(--fs-caption); font-weight: 600; color: var(--text-secondary); }
+.wc-run-word.running,
+.wc-run-word.pending { color: var(--accent-text); }
+.wc-run-word.failed { color: var(--status-danger); }
+.wc-run-word.finished { color: var(--status-success); }
+.wc-run-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wc-run-detail { border-top: 1px solid var(--hairline); padding: var(--space-4) var(--space-5); overflow: auto; max-height: 55%; display: flex; flex-direction: column; gap: var(--space-3); }
+.wc-run-detail-head { display: flex; align-items: center; gap: var(--space-3); font-size: var(--fs-secondary); flex-wrap: wrap; }
+.wc-run-reason { margin: 0; color: var(--status-danger); font-size: var(--fs-secondary); }
 
-.run-monitor-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 32px;
-  padding: 0 12px;
-  background: none;
-  border: none;
-  border-radius: 0;
-  text-align: left;
-}
-
-.run-monitor-summary {
-  flex: 1;
-  font-size: var(--fs-secondary);
-  color: var(--text-secondary);
-}
-
-.run-monitor-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 12px var(--space-4);
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.run-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: 6px 0;
-  font-size: var(--fs-secondary);
-  border-top: 1px solid var(--hairline);
-}
-
-.run-row-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.run-row-agent {
-  font-weight: 600;
-  min-width: 120px;
-  flex: 0 0 auto;
-}
-
-.run-row-stage {
-  flex: 1;
-  color: var(--text-secondary);
-}
-
-.run-row-reason {
-  max-width: 340px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--status-danger);
-}
+/* -- Run list and stage timeline ------------------------------------------- */
 
 /* A run's status: the word, in its state colour, in a hairline frame. */
 .run-status {
@@ -3318,21 +3273,6 @@ input[type='checkbox'] {
 
 .run-links > .link {
   flex: 0 0 auto;
-}
-
-.run-files {
-  flex-basis: 100%;
-  list-style: none;
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--fs-secondary);
-}
-
-.run-file-folder {
-  color: var(--text-secondary);
 }
 
 /* Output pin (SPEC §2, CR-005 delta 8) */

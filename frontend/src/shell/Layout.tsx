@@ -7,11 +7,12 @@ import { Canvas } from '../canvas/Canvas'
 // Explicit extension: `canvas/` holds `Palette.tsx` (the panel) and `palette.ts`
 // (the logic both modes share), names that differ only in casing.
 import { Palette } from '../canvas/Palette.tsx'
+import { Console } from '../console/Console'
 import { EnvironmentPanel } from '../environment/EnvironmentPanel'
 import { FileManager } from '../files/FileManager'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { Inspector } from '../inspector/Inspector'
-import { RunMonitor } from '../runs/RunMonitor'
+import { RunsPanel } from '../runs/RunsPanel'
 import type { SectionId } from '../settings/SettingsSheet'
 import { useShellStore } from '../store/shellStore'
 import { addPlacement, applyConstraints, presentIds } from './dockLayout'
@@ -81,8 +82,8 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout({ pr
       inspector: () => <Inspector projectId={projectId} onOpenSettings={onOpenSettings} />,
       assistant: () => <AssistantPanel projectId={projectId} onOpenSettings={onOpenSettings} />,
       files: () => <FileManager projectId={projectId} />,
-      console: () => <p className="panel-empty">No run log to show.</p>,
-      runs: () => <RunMonitor projectId={projectId} />,
+      console: () => <Console projectId={projectId} />,
+      runs: () => <RunsPanel projectId={projectId} />,
       environment: () => <EnvironmentPanel projectId={projectId} />,
       history: () => <HistoryPanel />,
     }),

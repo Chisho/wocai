@@ -1,0 +1,153 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '../api/client'
+import type { ModelView, RunView } from '../api/runTypes'
+import type { MutationResponse } from '../api/types'
+import { useAppStore } from '../store/appStore'
+import { useRunStore } from '../store/runStore'
+import { RunsPanel } from './RunsPanel'
+
+const base: RunView = {
+  project: 'demo',
+  agent: 'a',
+  agent_path: 'agents/a',
+  kind: 'agent',
+  status: 'finished',
+  created_at: '2026-09-27T10:00:00Z',
+  finished_at: '2026-09-27T10:00:05Z',
+  resumed_at: null,
+  model: { label: 'm', name: 'm' },
+  inputs: [],
+  upstream: [],
+  stages: [],
+  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+  usage_known: true,
+  cache_reported: false,
+  masking_settings: null,
+  masking_trigger_tokens: null,
+  reason: null,
+  budget: null,
+  script_limits: null,
+  script: null,
+  run_id: 'r1',
+}
+
+const scriptRun: RunView = {
+  ...base,
+  run_id: 's1',
+  kind: 'script',
+  status: 'running',
+  created_at: '2026-09-27T11:00:00Z',
+  finished_at: null,
+  script: { path: 'agents/a/workspace/tool.py', args: ['--fast'], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false },
+}
+
+const model = (prices: ModelView['prices']): ModelView =>
+  ({ label: 'm', base_url: 'https://x', model: 'm', key_set: true, key_file: null, temperature: 0, max_tokens: 1, context_window: null, prices }) as ModelView
+
+const row = (name: string) => screen.getAllByRole('option').find((option) => option.textContent?.includes(name)) as HTMLElement
+
+beforeEach(() => {
+  useRunStore.getState().resetRuns()
+  useAppStore.setState({ models: [] })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('RunsPanel', () => {
+  it('lists every run newest first, with a script badge on a script run', () => {
+    useRunStore.getState().replaceRuns([base, scriptRun])
+    render(<RunsPanel projectId="demo" />)
+    const options = screen.getAllByRole('option')
+    expect(options[0].textContent).toContain('script')
+    expect(options[0].textContent).toContain('tool.py')
+    expect(options[1].textContent).not.toContain('script')
+  })
+
+  it('shows the cost from the prices of the model, and a dash without prices', () => {
+    const usage = { prompt_tokens: 1_000_000, completion_tokens: 100_000, cached_tokens: 500_000 }
+    useRunStore.getState().replaceRuns([{ ...base, usage }])
+    useAppStore.setState({ models: [model({ input: 1, cached_input: 0.1, output: 2 })] })
+    const { unmount } = render(<RunsPanel projectId="demo" />)
+    expect(row('a').textContent).toContain('$0.750')
+    unmount()
+    useAppStore.setState({ models: [model(null)] })
+    render(<RunsPanel projectId="demo" />)
+    expect(row('a').textContent).toContain('—')
+  })
+
+  it('shows the script path and the exit code of the selected script run', () => {
+    useRunStore.getState().replaceRuns([
+      { ...scriptRun, status: 'finished', script: { ...scriptRun.script!, exit_code: 3, ended: 'exit', duration_s: 1.5 } },
+    ])
+    render(<RunsPanel projectId="demo" />)
+    const detail = screen.getByTestId('run-script-detail')
+    expect(detail.textContent).toContain('agents/a/workspace/tool.py --fast')
+    expect(detail.textContent).toContain('exit code 3')
+  })
+
+  it('shows the stage timeline of the run the user selects', () => {
+    useRunStore.getState().replaceRuns([
+      { ...base, run_id: 'r1', stages: [] },
+      {
+        ...base,
+        run_id: 'r2',
+        created_at: '2026-09-27T09:00:00Z',
+        stages: [
+          {
+            folder: '10-extract', status: 'finished', attempts: 1, iterations: 2, attempt_iterations: 2,
+            usage: { prompt_tokens: 10, completion_tokens: 1, cached_tokens: 0 },
+            attempt_usage: { prompt_tokens: 10, completion_tokens: 1, cached_tokens: 0 },
+            usage_known: true, cache_reported: false, attempt_cache_reported: false, ended_by: 'finish_stage',
+            reason: null, started_at: null, finished_at: null, outputs: [], masking: [],
+          },
+        ],
+      },
+    ])
+    render(<RunsPanel projectId="demo" />)
+    fireEvent.click(screen.getAllByRole('option')[1])
+    expect(within(screen.getByTestId('stage-timeline')).getByText('10-extract')).toBeTruthy()
+  })
+
+  it('shows the cache hit rate only when the provider reported the cache', () => {
+    const usage = { prompt_tokens: 1_000, completion_tokens: 20, cached_tokens: 820 }
+    useRunStore.getState().replaceRuns([{ ...base, usage, cache_reported: true }])
+    const { unmount } = render(<RunsPanel projectId="demo" />)
+    expect(screen.getByText('82% cached')).toBeTruthy()
+    unmount()
+    useRunStore.getState().replaceRuns([{ ...base, usage, cache_reported: false }])
+    render(<RunsPanel projectId="demo" />)
+    expect(screen.queryByText(/cached/)).toBeNull()
+  })
+
+  it('offers Resume on a failed agent run only', () => {
+    useRunStore.getState().replaceRuns([{ ...base, status: 'failed' }])
+    const { unmount } = render(<RunsPanel projectId="demo" />)
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+    unmount()
+    useRunStore.getState().replaceRuns([{ ...scriptRun, status: 'failed' }])
+    render(<RunsPanel projectId="demo" />)
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+  })
+
+  it('Delete asks, deletes the run and reads the runs again', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const answer: MutationResponse = {
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+      edge_id: null,
+      node_id: null,
+      renamed: {},
+    }
+    const remove = vi.spyOn(api, 'deleteRun').mockResolvedValue(answer)
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ runs: [] })
+    useRunStore.getState().replaceRuns([base])
+    render(<RunsPanel projectId="demo" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(remove).toHaveBeenCalledWith('demo', 'a', 'r1')
+    await waitFor(() => expect(useRunStore.getState().runs).toEqual({}))
+  })
+})

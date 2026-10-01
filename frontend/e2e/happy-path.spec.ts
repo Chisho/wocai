@@ -182,10 +182,14 @@ test('drop input → wire agent → run → output node appears', async ({ page 
 
   // 8. The output row resolves — a real file, no longer a placeholder.
   await expect(output).not.toHaveClass(/wocai-node-placeholder/, { timeout: 30_000 })
-  // The run monitor lists the run and its final status (BUG-023 fixed: an
-  // HTTP response carrying a live snapshot can no longer overwrite a
-  // terminal one a run.changed frame already wrote).
-  await expect(page.locator('.run-monitor')).toContainText('finished', { timeout: 30_000 })
+  // The Runs panel lists the run and its end (BUG-023 fixed: an HTTP
+  // response with a live snapshot cannot overwrite a terminal one that a
+  // run.changed frame already wrote).
+  await page.locator('.dv-tab', { hasText: /^Runs$/ }).click()
+  await expect(page.getByTestId('runs-panel')).toContainText('Finished', { timeout: 30_000 })
+  // The Console shows the log of the same run.
+  await page.locator('.dv-tab', { hasText: /^Console$/ }).click()
+  await expect(page.getByTestId('console')).toContainText('10-extract', { timeout: 30_000 })
 
   // The run's record names the model entry it ran with: `e2e-fake`, the
   // mock-backed entry with the fake key. Where a call went and what key it

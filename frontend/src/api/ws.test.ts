@@ -148,3 +148,21 @@ it('routes environment frames to the environment store', async () => {
   expect(useEnvironmentStore.getState().views.demo.state).toBe('syncing')
   expect(useEnvironmentStore.getState().lines.demo).toEqual(['Resolved 5 packages'])
 })
+
+it('reads the runs again when a run folder itself changes (a run deleted or made)', async () => {
+  const { api } = await import('./client')
+  const listRuns = vi.spyOn(api, 'listRuns').mockResolvedValue({ runs: [] })
+  connectCanvasSocket('demo', vi.fn())
+  const socket = FakeSocket.instances[0]
+  socket.onopen?.()
+  listRuns.mockClear()
+  const frame = (seq: number, path: string) => ({
+    data: JSON.stringify({ type: 'file.changed', seq, payload: { path }, author: { kind: 'user', id: 'local' } }),
+  })
+  socket.onmessage?.(frame(1, 'agents/a/runs/r1'))
+  expect(listRuns).toHaveBeenCalledWith('demo')
+  listRuns.mockClear()
+  socket.onmessage?.(frame(2, 'agents/a/runs/r1/run.log'))
+  expect(listRuns).not.toHaveBeenCalled()
+  listRuns.mockRestore()
+})
