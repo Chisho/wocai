@@ -155,3 +155,43 @@ async def test_a_link_is_not_moved(store, tmp_path):
         with pytest.raises(PathError):
             await store.apply(MoveFile(project="demo", path=f"files/{name}", to=f"files/moved-{name}"), USER)
         assert (root / "files" / name).is_symlink()
+
+
+async def test_a_move_onto_a_path_another_node_owns_is_refused_even_if_its_file_is_missing(store):
+    """A node whose file vanished still owns its path: two nodes on one path
+    would let RemoveNode(delete_backing=True) on the stale one delete the
+    moved file."""
+    root = store.project_root("demo")
+    await store.apply(
+        ImportFiles(
+            project="demo",
+            files=[ImportedFile(path="a.csv", content=b"A"), ImportedFile(path="b.csv", content=b"B")],
+            place=ORIGIN,
+        ),
+        USER,
+    )
+    (root / "files" / "b.csv").unlink()
+    nodes_before = [(node.id, node.path) for node in read_canvas(root).nodes]
+    entries_before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(MoveFile(project="demo", path="files/a.csv", to="files/b.csv"), USER)
+    assert exc.value.code == "name_conflict"
+    assert (root / "files" / "a.csv").read_bytes() == b"A"
+    assert not (root / "files" / "b.csv").exists()
+    assert [(node.id, node.path) for node in read_canvas(root).nodes] == nodes_before
+    assert len(store.history("demo").entries) == entries_before
+
+
+async def test_a_move_of_a_file_with_no_node_onto_a_path_a_node_owns_is_refused(store):
+    root = store.project_root("demo")
+    await store.apply(
+        ImportFiles(project="demo", files=[ImportedFile(path="b.csv", content=b"B")], place=ORIGIN), USER
+    )
+    (root / "files" / "b.csv").unlink()
+    entries_before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(MoveFile(project="demo", path="files/a.txt", to="files/b.csv"), USER)
+    assert exc.value.code == "name_conflict"
+    assert (root / "files" / "a.txt").read_text(encoding="utf-8") == "A"
+    assert not (root / "files" / "b.csv").exists()
+    assert len(store.history("demo").entries) == entries_before

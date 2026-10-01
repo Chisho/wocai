@@ -267,6 +267,12 @@ def _move_file(tx: Tx, canvas: Canvas, cmd: MoveFile) -> CommandResult:
     if not confined.is_dir(tx.root, parent):
         raise PathError("not_found", f"{parent!r} is not a folder in this project")
     followers = [node for node in canvas.nodes if node.path == path]
+    # A node whose file is missing still owns its path: `exists` does not see
+    # it. Two nodes on one path would let RemoveNode(delete_backing=True) on
+    # the stale one delete the file of the moved one.
+    owner = next((node for node in canvas.nodes if node.path == to and node not in followers), None)
+    if owner is not None:
+        raise PathError("name_conflict", f"{to!r} is already the backing path of node {owner.id!r}")
     for node in followers:
         if node.type != _node_type_for(to):
             raise PathError(
