@@ -181,7 +181,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Projects */
+        /**
+         * List Projects
+         * @description Every project with its status and the time it last changed (R14).
+         */
         get: operations["list_projects_api_projects_get"];
         put?: never;
         /**
@@ -1728,10 +1731,56 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * ProjectStatus
+         * @description What a project is doing (R14), for the picker and the switcher:
+         *     the newest run of the project, a live run first; `idle` with no run.
+         */
+        ProjectStatus: {
+            /** Agent */
+            agent?: string | null;
+            /**
+             * Assistant Working
+             * @default false
+             */
+            assistant_working: boolean;
+            /** Ended At */
+            ended_at?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "running" | "failed" | "finished" | "cancelled" | "interrupted" | "idle";
+            /** Run Kind */
+            run_kind?: ("agent" | "script") | null;
+            /** Stage */
+            stage?: string | null;
+            /** Stage Count */
+            stage_count?: number | null;
+            /** Stage Index */
+            stage_index?: number | null;
+            /** Started At */
+            started_at?: string | null;
+        };
+        /**
+         * ProjectStatusPayload
+         * @description The `project.status` event's payload (R14), sent on the user topic
+         *     after each `run.changed` and when an Assistant turn starts or ends.
+         */
+        ProjectStatusPayload: {
+            /** Changed At */
+            changed_at: string | null;
+            /** Project */
+            project: string;
+            status: components["schemas"]["ProjectStatus"];
+        };
         /** ProjectSummary */
         ProjectSummary: {
+            /** Changed At */
+            changed_at: string | null;
             /** Id */
             id: string;
+            status: components["schemas"]["ProjectStatus"];
         };
         /** ProjectView */
         ProjectView: {

@@ -76,6 +76,12 @@ class AssistantService:
     def live_turn(self, project: str) -> TurnView | None:
         return self._live.get(project)
 
+    def live_projects(self) -> set[str]:
+        """The projects whose live turn is `running` (R14). At a turn's end
+        `_finish` sets the terminal status before its last event, so the
+        status sent for that event says the Assistant is not working."""
+        return {project for project, view in self._live.items() if view.status == "running"}
+
     def list_turns(self, project: str) -> list[TurnView]:
         """Every recorded turn, oldest first: `start` writes a `running`
         line before the loop begins, so the store is authoritative even

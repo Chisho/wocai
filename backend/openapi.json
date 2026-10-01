@@ -1859,15 +1859,169 @@
         "title": "ProjectName",
         "type": "object"
       },
-      "ProjectSummary": {
+      "ProjectStatus": {
+        "description": "What a project is doing (R14), for the picker and the switcher:\nthe newest run of the project, a live run first; `idle` with no run.",
         "properties": {
-          "id": {
-            "title": "Id",
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "assistant_working": {
+            "default": false,
+            "title": "Assistant Working",
+            "type": "boolean"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "kind": {
+            "enum": [
+              "running",
+              "failed",
+              "finished",
+              "cancelled",
+              "interrupted",
+              "idle"
+            ],
+            "title": "Kind",
             "type": "string"
+          },
+          "run_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "script"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Kind"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "stage_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Count"
+          },
+          "stage_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Index"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           }
         },
         "required": [
-          "id"
+          "kind"
+        ],
+        "title": "ProjectStatus",
+        "type": "object"
+      },
+      "ProjectStatusPayload": {
+        "description": "The `project.status` event's payload (R14), sent on the user topic\nafter each `run.changed` and when an Assistant turn starts or ends.",
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          }
+        },
+        "required": [
+          "project",
+          "status",
+          "changed_at"
+        ],
+        "title": "ProjectStatusPayload",
+        "type": "object"
+      },
+      "ProjectSummary": {
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          }
+        },
+        "required": [
+          "id",
+          "changed_at",
+          "status"
         ],
         "title": "ProjectSummary",
         "type": "object"
@@ -3486,6 +3640,7 @@
     },
     "/api/projects": {
       "get": {
+        "description": "Every project with its status and the time it last changed (R14).",
         "operationId": "list_projects_api_projects_get",
         "responses": {
           "200": {

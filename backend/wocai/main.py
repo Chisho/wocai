@@ -15,11 +15,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from wocai.api import router
 from wocai.api import ws
+from wocai.api.deps import current_author
 from wocai.api.guard import OriginGuard
+from wocai.api.projects import ProjectStatusPayload
 from wocai.api.runs import run_view
 from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
-from wocai.hub import EventHub
+from wocai.hub import EventHub, user_topic
 from wocai.models.manager import ModelManager
 from wocai.runtime.environment import SYSTEM_AUTHOR, EnvironmentManager, EnvironmentView
 from wocai.runtime.runs import RunManager
@@ -114,6 +116,11 @@ def _envelope(code: str, message: str, detail: str | None = None) -> JSONRespons
     )
 
 
+STATUS_AUTHOR = {"kind": "agent_run", "id": "project-status"}
+"""The author of a `project.status` frame: the system's report of what a
+project does, as a run's progress is — no person wrote it."""
+
+
 def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     """Build the app.
 
@@ -171,6 +178,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             run_view(state).model_dump(),
             {"kind": "agent_run", "id": state.run_id},
         )
+        await notify_project_status(app, project_id)
 
     # The environment events carry no user: a sync's view and its log lines
     # are the system's report, as a run's progress is. The pins a Sync
@@ -214,6 +222,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         poll_ms=settings.watch_poll_ms,
     )
 
+    turn_status: dict[str, str] = {}
+
     async def on_turn_change(project_id: str, view) -> None:
         # Whole TurnView, replace-not-reconcile — the run.changed discipline.
         await hub.broadcast(
@@ -222,6 +232,11 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             view.model_dump(),
             {"kind": "assistant", "id": view.turn_id},
         )
+        # A turn's start and its end change the project's status line (R14);
+        # the events between them do not.
+        if turn_status.get(project_id) != view.status:
+            turn_status[project_id] = view.status
+            await notify_project_status(app, project_id)
 
     assistant = AssistantService(
         store=store, config=config, user_config=user_config, runs=runs, environments=environments,
@@ -274,7 +289,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     # Security I-1. The last middleware added is the outermost, so the Host
     # check runs first: a DNS-rebound name is refused before anything reads
     # the request, and a foreign page's POST or socket is refused next. The
-    # socket side of the Origin rule is in `ws.canvas_socket`, beside
+    # socket side of the Origin rule is in `ws.event_socket`, beside
     # `validate_project_id`, so it can close with 1008 instead of a 403 the
     # browser cannot show.
     app.add_middleware(
@@ -330,6 +345,27 @@ def _json_safe(error: dict) -> dict:
     except ValueError:
         return {key: value for key, value in error.items() if key != "input"}
     return error
+
+
+async def notify_project_status(app: FastAPI, project_id: str) -> None:
+    """Send one project's status (R14) to the user topic: after each
+    `run.changed`, and when an Assistant turn starts or ends. Phase 9 has
+    one user; `current_author()` names them, and Phase 10 changes only what
+    it returns. A project renamed or deleted since the event sends
+    nothing."""
+    state = app.state
+    try:
+        summary = state.store.project_summary(
+            project_id, state.runs.held_run_keys(), state.assistant.live_projects()
+        )
+    except PathError:
+        return
+    payload = ProjectStatusPayload(
+        project=project_id, status=summary.status, changed_at=summary.changed_at
+    )
+    await state.hub.broadcast(
+        user_topic(current_author().id), "project.status", payload.model_dump(), STATUS_AUTHOR
+    )
 
 
 def _report_watcher_end(task: asyncio.Task) -> None:

@@ -88,6 +88,7 @@ from wocai.store.runstate import (
     RUNTIME_OWNED,
     SCRIPT_STREAM_FILES,
     RunState,
+    StageState,
     read_run_state,
     run_dir,
     runs_dir,
@@ -162,8 +163,65 @@ def _canvas_ops_for_disk_edit(root: Path, blobs: BlobStore, ops: list[FileOp]) -
     return canvas_diff(before, after)
 
 
+class ProjectStatus(BaseModel):
+    """What a project is doing (R14), for the picker and the switcher:
+    the newest run of the project, a live run first; `idle` with no run."""
+
+    kind: Literal["running", "failed", "finished", "cancelled", "interrupted", "idle"]
+    run_kind: Literal["agent", "script"] | None = None
+    agent: str | None = None
+    stage: str | None = None
+    """The stage folder the line names, e.g. "20-extract": the running
+    stage, or the one the run failed, was cancelled or was interrupted at."""
+    stage_index: int | None = None
+    """1-based position of `stage` among the run's stages."""
+    stage_count: int | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    assistant_working: bool = False
+    """An Assistant turn is live in the project."""
+
+
 class ProjectSummary(BaseModel):
     id: str
+    changed_at: str | None
+    """The newest of: the last history entry's time, a run's start, resume
+    or end. None for a project with no entry and no run."""
+    status: ProjectStatus
+
+
+def _current_stage(state: RunState) -> tuple[int, StageState] | None:
+    """The stage a status line names: the first one that did not finish —
+    running, failed, cancelled or interrupted — else the first pending one."""
+    for index, stage in enumerate(state.stages):
+        if stage.status in ("running", "failed", "cancelled", "interrupted"):
+            return index, stage
+    for index, stage in enumerate(state.stages):
+        if stage.status == "pending":
+            return index, stage
+    return None
+
+
+def _project_status(runs: list[RunState], assistant_working: bool) -> ProjectStatus:
+    """`runs` are as read (`_as_read`): a run is `running` or `pending` only
+    when it is live, so a live run wins over a newer one that ended."""
+    if not runs:
+        return ProjectStatus(kind="idle", assistant_working=assistant_working)
+    live = [run for run in runs if run.status in ("running", "pending")]
+    run = max(live or runs, key=lambda item: (item.created_at, item.run_id))
+    kind = "running" if run.status == "pending" else run.status
+    current = None if kind == "finished" else _current_stage(run)
+    return ProjectStatus(
+        kind=kind,
+        run_kind=run.kind,
+        agent=run.agent,
+        stage=current[1].folder if current else None,
+        stage_index=current[0] + 1 if current else None,
+        stage_count=len(run.stages) or None,
+        started_at=run.created_at,
+        ended_at=run.finished_at,
+        assistant_working=assistant_working,
+    )
 
 
 class NodeView(Node):
@@ -620,16 +678,51 @@ class ProjectStore:
             raise PathError("not_found", f"No project named {project_id!r}")
         return root
 
-    def list_projects(self) -> list[ProjectSummary]:
-        """Real folders of the projects root that hold a canvas.json. A link
-        in the projects root is not a project."""
+    def project_ids(self) -> list[str]:
+        """The real folders of the projects root that hold a canvas.json,
+        sorted. A link in the projects root is not a project."""
         if not self.projects_root.is_dir():
             return []
         return [
-            ProjectSummary(id=entry.name)
+            entry.name
             for entry in sorted(self.projects_root.iterdir(), key=lambda p: p.name)
             if confined.folder_exists(entry) and confined.is_file(entry, CANVAS_FILE)
         ]
+
+    def list_projects(
+        self, live_runs: set[str], live_turn_projects: set[str]
+    ) -> list[ProjectSummary]:
+        """Every project with its status (R14). The caller gives the live
+        sets — the store does not import the run manager or the Assistant:
+        `live_runs` as `project/agent/run-id` (`RunManager.held_run_keys`),
+        `live_turn_projects` the projects with a live Assistant turn. A
+        project that goes away during the listing is left out."""
+        found: list[ProjectSummary] = []
+        for project_id in self.project_ids():
+            try:
+                found.append(self.project_summary(project_id, live_runs, live_turn_projects))
+            except PathError:
+                continue
+        return found
+
+    def project_summary(
+        self, project_id: str, live_runs: set[str], live_turn_projects: set[str]
+    ) -> ProjectSummary:
+        """One project's status and the time it last changed (R14). Reads
+        the run index and the history index; writes nothing."""
+        self.project_root(project_id)
+        prefix = f"{project_id}/"
+        live = {key[len(prefix):] for key in live_runs if key.startswith(prefix)}
+        runs = self.list_runs(project_id, live=live)
+        entries = self.history(project_id).entries
+        stamps = [entries[-1].at] if entries else []
+        for run in runs:
+            stamps += [at for at in (run.created_at, run.resumed_at, run.finished_at) if at]
+        return ProjectSummary(
+            id=project_id,
+            changed_at=max(stamps) if stamps else None,
+            status=_project_status(runs, project_id in live_turn_projects),
+        )
 
     def get_project(self, project_id: str) -> ProjectView:
         root = self.project_root(project_id)
@@ -1077,12 +1170,12 @@ class ProjectStore:
         the delete — one broken project must not make the registry unusable.
         """
         using: list[str] = []
-        for summary in self.list_projects():
-            root = self.projects_root / summary.id
+        for project_id in self.project_ids():
+            root = self.projects_root / project_id
             for slug in self._agent_slugs(root):
                 try:
-                    if self.agent_settings(summary.id, slug).model == label:
-                        using.append(f"{summary.id}/{slug}")
+                    if self.agent_settings(project_id, slug).model == label:
+                        using.append(f"{project_id}/{slug}")
                 except PathError:
                     continue
         return sorted(using)

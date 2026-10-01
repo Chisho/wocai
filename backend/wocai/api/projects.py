@@ -3,13 +3,21 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from wocai.api.deps import current_author, get_environments, get_runs, get_store, get_user_config
+from wocai.api.deps import (
+    current_author,
+    get_assistant,
+    get_environments,
+    get_runs,
+    get_store,
+    get_user_config,
+)
 from wocai.api.objects import assert_no_live_run
+from wocai.assistant.service import AssistantService
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.store.commands import Author, CreateProject, DeleteProject, RenameProject
 from wocai.store.paths import PathError
-from wocai.store.store import ProjectStore, ProjectSummary, ProjectView
+from wocai.store.store import ProjectStatus, ProjectStore, ProjectSummary, ProjectView
 from wocai.store.user_config import UserConfigStore
 
 router = APIRouter()
@@ -27,6 +35,15 @@ class ProjectIdView(BaseModel):
     id: str
 
 
+class ProjectStatusPayload(BaseModel):
+    """The `project.status` event's payload (R14), sent on the user topic
+    after each `run.changed` and when an Assistant turn starts or ends."""
+
+    project: str
+    status: ProjectStatus
+    changed_at: str | None
+
+
 def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> None:
     """A rename or a delete under a live sync would leave the sync writing
     its pins and its log into a folder that moved or is gone."""
@@ -38,8 +55,15 @@ def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> No
 
 
 @router.get("/projects")
-async def list_projects(store: ProjectStore = Depends(get_store)) -> ProjectListView:
-    return ProjectListView(projects=store.list_projects())
+async def list_projects(
+    store: ProjectStore = Depends(get_store),
+    runs: RunManager = Depends(get_runs),
+    assistant: AssistantService = Depends(get_assistant),
+) -> ProjectListView:
+    """Every project with its status and the time it last changed (R14)."""
+    return ProjectListView(
+        projects=store.list_projects(runs.held_run_keys(), assistant.live_projects())
+    )
 
 
 @router.post("/projects")

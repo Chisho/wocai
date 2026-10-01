@@ -178,6 +178,14 @@ class RunManager:
         prefix = f"{project}/{agent}/" if agent else f"{project}/"
         return {"/".join(key.split("/")[1:]) for key in self._tasks if key.startswith(prefix)}
 
+    def held_run_keys(self) -> set[str]:
+        """Every run this manager holds, in every project, as
+        `project/agent/run-id`: from the moment its id is minted to the end
+        of its task (Phase 9, R14). The project status reads a run in this
+        set as live, so a run is `running` from its first `run.changed` on —
+        `start` writes that frame before the task is in `_tasks`."""
+        return set(self._kinds)
+
     def active_run_for(self, project: str, agent: str) -> str | None:
         """The live agent run of this agent. A script run is not one."""
         return self._live_of_kind(project, agent, "agent")
