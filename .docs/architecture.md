@@ -103,11 +103,17 @@ tool results from the request (a view; the stored list is not changed).
 **Open, and said plainly:** no open bug. Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
-TASK-062 (vision attachments), TASK-063 (a light theme) and TASK-064
-(keyboard shortcuts and a command palette). Three checks stay manual
+TASK-062 (vision attachments) and TASK-064 (keyboard shortcuts and a
+command palette). Three checks stay manual
 for the user: the "Open in VS Code" link into the container (Phase 8A),
 a live smoke test against a real model, and the look
 of a running agent under a live run.
+
+**Specified, not built:** Phase 9 (interface redesign) and Phase 10 (users)
+are in SPEC.md since 2026-10-01 (CR-010), with the visual reference in
+[`.docs/design-system/`](design-system/README.md). Nothing in this document
+describes them yet: it describes the code that exists. Each phase gets its
+plan first (TASK-074, TASK-075).
 
 ---
 
@@ -123,12 +129,14 @@ never modified).
 .
 ├── Wocai/
 │   ├── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
-│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27)
+│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26,
+│                            #   2026-09-27, 2026-09-28, 2026-10-01)
 │   └── USER-GUIDE.md        # the user documentation: prerequisites, the projects, the environment, backup
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/, skills/)
-├── .docs/                   # architecture, todo, todo_done, plans/
-│   └── plans/                 # one implementation plan per build phase + each phase's exit-test record
+├── .docs/                   # architecture, todo, todo_done, conventions, plans/, design-system/
+│   ├── plans/                 # one implementation plan per build phase + each phase's exit-test record
+│   └── design-system/         # the visual reference of Phases 9–10: brand book, tokens, component guidelines
 ├── Dockerfile               # four stages: frontend-build (node), base, dev (bind-mounted source, --reload),
 │                            #   runtime (non-editable install of wocai + uv, the built UI at /app/static,
 │                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3); dev and runtime both install

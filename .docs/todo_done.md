@@ -1120,6 +1120,14 @@ protected drag-data rule). Deferred to the post-v1 backlog in
 
 ---
 
+### Post-v1 backlog
+
+#### TASK-063 — Light theme — *closed 2026-10-01, moved into Phase 9*
+
+The post-v1 backlog item for a light theme. CR-010 E1 puts light, dark and
+automatic themes, six accents and four text sizes into SPEC §4, to be built
+in Phase 9 (TASK-074). Nothing was built under this ID.
+
 ### Cross-phase — test infrastructure
 
 #### TASK-008 — Build the fake-LLM test harness — *done 2026-09-03*
