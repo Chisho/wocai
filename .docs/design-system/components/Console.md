@@ -1,0 +1,18 @@
+# Console
+
+The live log of a run, in the lower right of the default layout: stage headings, tool calls, script output and errors, as they happen. It reads the run's `run.log`, `stdout.txt` and `stderr.txt`; it shows files that exist, and never adds state.
+
+## Anatomy
+- The panel shares its group with Runs, Environment and History; Console is the first tab.
+- Bar: a state dot and the run select (the running run by default, else the last one), the "All / Errors" filter, Follow (keeps the view at the end; on while the user is at the end), and "Open run.log" in a file window.
+- Lines: `code-small`, a 64 px time column in `text-tertiary` with tabular figures, then the message.
+  - Stage heading: `text-primary`, 600, with space above.
+  - Tool call: "›", the tool name and its main argument in `accent-text`.
+  - Script output: `text-secondary`.
+  - Error and traceback: `status-danger` on a `surface-3` band, kept whole.
+  - Success: "✓" and the result in `status-success`.
+  - The live line ends with a block cursor in `accent-ring` (no blink with reduce motion).
+
+## Rules
+- A crashing script is a tool result, not a run failure: the console shows the traceback, and the next line shows what the agent did about it.
+- Do not tint the whole console. Do not use a dark terminal background in the light theme; the console follows the theme.

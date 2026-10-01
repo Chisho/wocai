@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27, 2026-10-01**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -120,6 +120,25 @@ longer than its stub is never cleared; with mixed calls the hit rate is a
 lower bound. The reasoning for each point is recorded as CR-009, items
 D1–D23, in `.docs/todo.md`.
 
+Amended 2026-10-01, with the user's approval, for two phases that are not
+built yet. Phase 9, the interface redesign: light, dark and automatic
+themes, six accent colors and four text sizes, all from design tokens; a
+default layout with the Palette collapsed onto the canvas, a Files panel
+that replaces the unplaced-files tray, imports from the computer and from
+another project, a Console, a Markdown viewer, a chat-style message box
+with a model picker and a context meter, a working indicator, and pinned
+projects with a project switcher (§4, §5, §6, §12, §15). Phase 10, users:
+sign-in with an email allow list and a one-time code (`DEMO` until an
+email sender exists), a separate projects folder for each user, shared
+models and per-user settings, the author of every change, and a container
+set per user as future work (§1, §3, §8–§11, §13, §14, §16). The visual
+reference is `.docs/design-system/`. Some details were added to make the
+spec complete and are flagged for the user's review: the layout kept per
+user and project; the allow list file; the code and session limits; that
+every user can edit the shared models; that scripts can still read every
+user's projects until the per-user containers. The reasoning for each
+point is recorded as CR-010 in `.docs/todo.md`.
+
 ---
 
 ## 1. Vision
@@ -156,8 +175,9 @@ folders between them.
 
 ### Non-goals (v1)
 
-- Not a multi-user collaboration platform (a team-readiness seam exists,
-  §9; activation is a later phase).
+- Not a multi-user collaboration platform. Users sign in, and each user
+  has separate projects (§9, Phase 10); there is no sharing and no
+  concurrent editing of one project.
 - Not a hardened multi-tenant sandbox (scripts run in-container with
   rails, §11; per-script container isolation is deferred hardening).
 - Not a marketplace/plugin system. Six object types, one script language.
@@ -243,13 +263,15 @@ template — and is never a node of its own.
 
 ## 3. A project on disk (the file-first contract)
 
-A project is one folder under the mounted `projects/` volume. In
-production that volume is the named Docker volume `wocai-projects` (§10).
+A project is one folder in its user's folder of the mounted `projects/`
+volume: `projects/<email>/<project>/`, where `<email>` is the signed-in
+user's email in lower case (§9). In production that volume is the named
+Docker volume `wocai-projects` (§10).
 Everything except `canvas.json` and `history/` is plain, human-editable
 content.
 
 ```
-projects/<project>/
+projects/<email>/<project>/
   canvas.json              # node positions, wiring, object registry — no workflow or output nodes
   files/                   # user-dropped input files
   agents/<agent>/
@@ -320,8 +342,8 @@ projects/<project>/
 - The **venv** that holds the installed packages is not state and is not
   in the project. It is in the worker's volume `wocai-envs` (§10), at
   `/data/envs/venvs/<key>/`. The key is the project's path under the
-  projects root, with `%` and `/` escaped, so each venv is one folder; in
-  production the key is the project's name. The uv cache is
+  projects root (`<email>/<project>`), with `%` and `/` escaped, so each
+  venv is one folder. The uv cache is
   `/data/envs/cache/`. uv copies each package into the venv (no hard
   links): an edit in one venv cannot change the cache or the venv of a
   different project, and a new build repairs it. The venv holds a marker
@@ -339,16 +361,113 @@ projects/<project>/
 
 ## 4. Canvas and UI
 
-Single-page web app, opened at `localhost:8700`.
+Single-page web app, opened at `localhost:8700`. A user signs in first
+(§9); the project picker then lists only that user's projects.
 
-**Layout:** a dockable panel shell around a React Flow canvas. The canvas
-stays fixed in the center; every other panel — the **palette** of object
-types (drag onto canvas to create), the **inspector**, the **Assistant
-chat**, the **run monitor** (active runs, stage progress, token spend), the
-**unplaced-files tray**, the **history** and the **Environment** panel —
-can be resized, moved to another dock position, closed and reopened from
-the View menu. The layout
-is remembered per browser. A settings screen holds models and app options.
+**Look:** a compact pro-app style. Panels are rounded cards on the window
+surface, with small gaps between them; only floating parts (file windows,
+menus, dialogs, toasts) have a shadow. The user chooses in Settings →
+Appearance:
+
+- **Appearance:** Light, Dark or Automatic (follows the operating system).
+- **Accent color:** Blue (default), Purple, Pink, Orange, Green or Graphite.
+  The accent marks focus, selection, the running stage and the primary
+  action; nothing else.
+- **Text size:** Small, Default, Large or Larger. All text changes
+  together, also the canvas nodes and the code editors.
+
+These are the user's settings, kept on the server. Every color is a design
+token; no color value is written outside the tokens. Every text meets WCAG
+AA (4.5:1) on every surface it sits on, in both themes and with every
+accent; focus rings and the selected or running border meet 3:1. Every
+control shows a visible keyboard focus. The fonts are the system fonts;
+the icons are Lucide, each with a label or a tooltip. Motion answers a user
+action, except the pulse of the running stage and the Assistant's working
+spark (§6); with the system's reduce motion, neither moves, and with reduce
+transparency the floating parts are solid. The tokens, the components and
+their states are in `.docs/design-system/`.
+
+**Layout:** a dockable panel shell around a React Flow canvas. The default
+layout: the toolbar on top; the **Inspector** on the left; the canvas in
+the center; the **Assistant** on the right at full height; under the
+Inspector and the canvas, the **Files** panel on the left and one group on
+the right with the **Console**, **Runs**, **Environment** and **History**
+panels. Every panel can be resized, moved to another dock position, closed
+and reopened from the View menu, and "Reset layout" returns to the
+default. The layout is kept per user and project. A panel group with one
+panel shows its title; a group with more shows its tabs as a segmented
+control.
+
+**Toolbar:** "Projects" (back to the project picker) and the project name,
+which opens the **project switcher**: the user's pinned projects, each with
+a live status line ("Running · stage 20 of 3", "Failed at stage 30",
+"Finished · Yesterday", "No runs yet"), and "All projects…"
+(Shift+Cmd/Ctrl+O). On the right: the connection state (a dot; a word only
+when it is not normal), Open in VS Code, Undo and Redo (their tooltips name
+the action), History, View and Settings.
+
+**Project picker:** create a project; **Pinned** projects with their status
+and an unpin button; **All projects** with a pin button. Pins are the
+user's settings, never in a project. Settings and the account menu (the
+email and Sign out, §9) are in the top right.
+
+**Palette:** collapsed by default: a small capsule of icons in the
+canvas's top-left corner — "Expand palette", then Input, Agent, Stage and
+Script in their type colors, each with its name and hint as a tooltip —
+dragged onto the canvas as from the panel. Expanded, it is a left panel of
+rows with an icon, a name and a one-line hint. The choice is kept with the
+layout.
+
+**Files panel:** the project's file manager. On the left, a folder tree in
+two scopes, with a separator: **Inputs** (`files/` and its sub-folders: the
+files the user brought in) and **Workflow** (`agents/` with each agent's
+`workflow`, `workspace` and `runs`, and `environment/`). Store-owned files
+(`canvas.json`, `history/`, `assistant/` except `memory.md`) do not show.
+On the right, the current folder as large tiles (a thumbnail, the name, the
+size) or as a list, with search and a filter that stay inside the scope.
+Marks:
+
+- An Input file with no node on the canvas has a small dot, "Not on
+  canvas"; the filter of that name lists them. Drag a tile onto the canvas
+  to make an Input node.
+- A file in an agent's latest run of each kind (agent and script) that
+  neither the output template nor any stage declared has a dot, "Not
+  declared", and "Promote to output template" in its menu.
+
+Double-click opens a file in a file window. The menu also has Open in VS
+Code, Show on canvas, Rename and Delete; a user's delete is undoable. Files
+under `runs/` are records: they open read-only, and a run is deleted as a
+whole from the Runs panel.
+
+**Import:** the Files panel's Import menu, and a drop of files onto the
+panel or the canvas:
+
+- **From this computer:** a file picker or a drop. The files go into the
+  current folder (into `files/` from the canvas).
+- **From another project:** a sheet of the user's other projects and their
+  files, with check marks, and the target folder. Only files under a
+  project's `files/`, an agent's `workspace/` and its run folders can be
+  imported.
+
+An import copies; the source does not change. A name that exists gets a
+number (`notes (2).md`), and a toast names the renamed files. One import is
+one history entry, so Undo removes the copies.
+
+**Console:** the live log of a run — stage headings, tool calls with their
+main argument, script output, tracebacks in full, results — with a run
+picker (the running run, else the last one), an "All / Errors" filter,
+Follow (stay at the end) and "Open run.log". It reads the run's `run.log`,
+`stdout.txt` and `stderr.txt`; it adds no state.
+
+**Runs panel:** the runs of the project, newest first, each with its state,
+cost and time, and the stage timeline of the selected run (spend against
+budget, the cache hit rate, hard-stop messages); Delete on each run, Resume
+on agent runs.
+
+**Settings:** a sheet with a sidebar of sections: Appearance, Models,
+Assistant (the user's Assistant model and app-wide memory), Run defaults,
+Masking and History. The bottom of the sidebar shows the signed-in user and
+Sign out.
 
 **Inspector and file windows:** the inspector is a summary of the selected
 object — its name, path and status, its settings (an agent's model, budgets
@@ -356,7 +475,11 @@ and output template), an Open button and an "Open in VS Code" button.
 Content opens in **file windows**: floating windows over the whole shell,
 movable, resizable, brought to the front on focus, minimizable to a chip
 bar. Text files open in a code editor; files under `runs/` open read-only;
-raster images show as images. A save carries the version the editor loaded;
+raster images show as images. A Markdown file opens **rendered**, with one
+small toggle in the title bar for the raw text (Cmd/Ctrl+E); edits happen in
+the raw view, and the window keeps the last view per file. HTML inside
+Markdown shows as text and never runs; a link to a project file opens it in
+a file window. A save carries the version the editor loaded;
 if the file changed since (the Assistant, a run or VS Code wrote it), the
 save is refused and the window offers to reload, to overwrite, or to show
 the difference.
@@ -374,7 +497,8 @@ link to the failed log when the state is `Failed`; "Open in VS Code" on the
 `agents/<agent>/`, has a **Run** button. It is disabled while the window has
 unsaved changes ("Save the file first"): a run uses the file on disk. A
 modal dialog asks for the arguments (one line, split like a shell command
-line) and says when the run starts. The run shows in the run monitor. A
+line) and says when the run starts. The run shows in the Runs panel and the
+Console. A
 script run has a `script` badge in every run list. The inspector's run list
 of an agent shows both kinds: Delete on each run, Resume on agent runs only.
 
@@ -389,7 +513,7 @@ of an agent shows both kinds: Delete on each run, Resume on agent runs only.
   workspace). Creating a stage scaffolds its numbered folder + `rules.md`
   stub. Dropping OS files onto the canvas copies them into `files/` and
   creates an Input node. A folder copied into `files/` on disk yields one
-  Input per file, placeable from the unplaced tray.
+  Input per file, placeable from the Files panel.
 - Agent nodes render their stages as an ordered list of rows and their
   outputs docked below; stages can be reordered (renumbering the folders),
   inserted, removed. Outputs are added, removed and reordered by editing the
@@ -412,7 +536,8 @@ root); there is no setting. The link is
 followed by the container path, each segment percent-encoded, plus `:1` for
 a file (VS Code opens a path that ends with `:<line>` as a file, any other
 path as a folder). The buttons are in the header, the inspector, the agent
-node, stage rows, file windows and run rows. When the app does not run in
+node, stage rows, file windows, the Files panel and run rows. When the app
+does not run in
 Docker they are disabled, with the reason as their title. The prerequisites
 are in `Wocai/USER-GUIDE.md`.
 
@@ -450,11 +575,11 @@ Pressing Run on an agent (human button or Assistant tool):
    exist and resolve through their pin policy once the run succeeds. Other
    files a stage **declared** through `finish_stage` are stage outputs,
    shown on that stage's row. Files the run produced and nobody declared
-   stay in the run folder and surface in the unplaced-files tray (§12)
-   rather than becoming nodes: a stage that leaves scratch scripts and
+   stay in the run folder and show in the Files panel as "Not declared"
+   (§4, §12) rather than becoming nodes: a stage that leaves scratch scripts and
    intermediate CSVs would otherwise put a box on the canvas for each one,
    and the canvas is the thing being read. Nothing is hidden — the files are
-   on disk, the run report names them, and the tray lists them.
+   on disk, the run report names them, and the Files panel marks them.
 
 Running a chain (A's output → B) is sequential runs with wiring carrying
 files forward. Re-running after a failure resumes from the failed stage:
@@ -529,7 +654,7 @@ stage's latest attempt, and the attempt's figure uses it. Each run also
 keeps `masking_settings` and `masking_trigger_tokens`, what its latest
 stage ran under. The Assistant's transcript keeps the same for each
 turn. The **cache hit rate** is cached tokens ÷ prompt tokens. The stage
-timeline, the run monitor and the Assistant's turn footer show it only when
+timeline, the Runs panel and the Assistant's turn footer show it only when
 the usage is known **and** the cache was reported; else they show nothing,
 never 0%. A call that reports no cache counts as not cached, so when some
 calls of a stage reported the cache and others did not, the percent is a
@@ -734,7 +859,8 @@ of that agent; a link to the script of a different agent is refused.
   runs of one agent can run at the same time.
 - **A script run never changes an Output.** Outputs follow the latest
   successful **agent** run, or their pin; a pin to a script run is refused.
-  The files a script run made show in the unplaced-files tray (§12).
+  The files a script run made show in the Files panel as "Not declared"
+  (§12).
 - A script path or argument that holds a configured key is refused before
   the run starts: the command line goes to the worker, which holds no key.
 - It is deleted like any run. It is not undoable.
@@ -744,8 +870,9 @@ of that agent; a link to the script of a different agent is refused.
 ## 6. The Assistant
 
 A chat panel docked beside the canvas, powered by one of the configured
-models (chosen in settings; configuring at least one model and picking
-the Assistant's is the required first-run setup). It uses the **same
+models. Each user chooses the Assistant's model, in Settings → Assistant or
+in the message box; configuring at least one model and picking the
+Assistant's is the required first-run setup. It uses the **same
 tool-loop engine** as agents, with a builder's toolset:
 
 | Tool group | Tools |
@@ -791,7 +918,8 @@ starts from:
 
 1. The **system message**, in this order: the identity, the object model,
    the house style, the working agreement, the list of configured models,
-   the app-wide memory and the project memory. It holds no id, no date or
+   the user's app-wide memory and the project memory. It holds no id, no
+   date or
    time, and no canvas snapshot.
 2. The **earlier turns** of the project, as plain text (each user message
    and each reply, never their tool calls). The window slides in batches:
@@ -823,8 +951,9 @@ after it, so history stays linear; the chat says how many.
 **It remembers.** Two memory files, both plain Markdown a human edits:
 `assistant/memory.md` inside the project (portable; undoable like any
 Assistant edit; edited by the user in the chat panel or in an editor) and
-`assistant-memory.md` in the app's config folder (app-wide, across
-projects; not undoable; never inside a project). The Assistant reads both
+the user's `assistant-memory.md` in the app's config folder,
+`config/users/<email>/` (app-wide across that user's projects; not
+undoable; never inside a project). The Assistant reads both
 at the start of every turn and keeps them with `remember` and `forget`:
 preferences, corrections, what worked, decisions — never what the files
 already say, and never a key, token or password; a memory write that
@@ -837,6 +966,36 @@ project files, or files uploaded from the chat, which are imported into
 them. The model sees an attached image's name, not the image (the v1
 adapter is text-only). The chat shows the newest turns and loads older ones
 on demand.
+
+**Its chat panel.** The user's messages are bubbles in the accent tint; the
+Assistant's replies are full-width text, rendered as Markdown with the same
+styles as the Markdown viewer (§4); each tool call is a compact row with its
+state that opens to show the arguments and the result. The message box at
+the bottom holds:
+
+- the attachments as small capsules, each with a remove button;
+- the text field (Enter sends, Shift+Enter adds a line); typing `@` lists
+  the project files, and the chosen one becomes an attachment; files
+  dropped on the box are uploaded as attachments;
+- a **+** menu: attach a project file, upload from this computer, open the
+  memory;
+- the **model picker**: the configured models with their provider; it sets
+  the user's Assistant model (the value in Settings → Assistant), and
+  "Manage models…" opens Settings → Models;
+- the **context meter**: the share of the model's `context_window` (§8) that
+  the next request uses, amber from 80 % (with no `context_window`, the
+  token count only); its tooltip gives the tokens, the cache hit rate (§5)
+  and the cost of the last turn;
+- **Send**, which becomes **Stop** while a turn runs (Esc stops too). The
+  user can type the next message during a turn, but not send it.
+
+**It shows that it works.** From Send to the end of a turn, a small
+**working spark** wiggles at the end of the conversation, with one line
+that names the current step ("Thinking…", "Reading `stderr.txt`…",
+"Running `check_totals.py`…") and the elapsed time; while a reply arrives,
+the spark follows its last word. The turn ends with a footer: the time, the
+tokens, the cache hit rate, the cost, Copy, and "Undo this turn". A turn
+that fails or is stopped says so in the footer.
 
 **It can run things.** "Set up an extractor agent on this PDF and run it"
 is one conversation: build the graph, start the run, report what came
@@ -928,7 +1087,8 @@ works even on edits made in VS Code.
 
 App-level registry of configured models, stored in app config on the
 mounted `config/` volume — **never inside a project** (sharing a project
-must never leak keys).
+must never leak keys). The models and their keys are shared by all users;
+there is no admin role, so every signed-in user can edit them in Settings.
 
 **A model entry:** label (what agents reference), base URL, API key,
 model name, default sampling settings (temperature, max tokens), and an
@@ -947,13 +1107,14 @@ later without touching the runtime.
 
 **Behavior:**
 
-- Agents reference models by label; the Assistant's model is a required
-  setting. Deleting a model in use prompts for a replacement.
+- Agents reference models by label; each user's Assistant model is a
+  required setting of that user. Deleting a model in use prompts for a
+  replacement.
 - Keys are masked in the UI and **never sent to the frontend**; all model
   calls originate in the backend.
 - A "test connection" button per entry (small completion round-trip).
-- Token usage is metered per run and per stage, displayed in the run
-  monitor, and enforced against budgets (§5). Usage includes the cached
+- Token usage is metered per run and per stage, displayed in the Runs
+  panel, and enforced against budgets (§5). Usage includes the cached
   tokens when the provider reports them (§5).
 
 ---
@@ -970,7 +1131,7 @@ problem off the shelf.
 
 | Component | Responsibility | Tech |
 |---|---|---|
-| **Frontend** | canvas editor, inspector, Assistant chat, run monitor, settings | React + TypeScript, React Flow (canvas), dockview (panel shell), react-rnd (file windows), CodeMirror 6 (editor), react-markdown + remark-gfm (Assistant replies), Zustand (state), Vite (build); API types generated from the backend's OpenAPI schema |
+| **Frontend** | sign-in, project picker, canvas editor, inspector, Assistant chat, Files, Console, Runs, settings | React + TypeScript, React Flow (canvas), dockview (panel shell), react-rnd (file windows), CodeMirror 6 (editor), react-markdown + remark-gfm (Assistant replies and the Markdown viewer), lucide-react (icons), Zustand (state), Vite (build); design tokens from `.docs/design-system/`; API types generated from the backend's OpenAPI schema |
 | **API layer** | REST endpoints for all mutations/queries + WebSocket hub for live events (canvas changes, run progress, Assistant stream, watcher updates). The Assistant stream is per event — each reply, tool call and result reaches the panel as it happens, over the same WebSocket as canvas and run events; token-level streaming is not in v1. | FastAPI, uvicorn |
 | **Project store** | the file-first layer: project folders, `canvas.json`, path-safety validation, file watcher, history log. *The only component that touches disk.* Serving the built frontend from the image is a read of the image's own files, not of project or config state, and is not covered by this rule. The seam for the future database swap. | Python, watchfiles |
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant (different toolsets, same engine). | Python (async) |
@@ -985,10 +1146,32 @@ imports are installed per project from `requirements.in`. The default list
 of a new project is numpy, pandas, openpyxl, Pillow and pypdf. The image
 has no C compiler, so a package must come as a wheel.
 
-**Team-readiness seam (built, not activated):** every API route carries an
-author identity (defaulting to "local user"), history entries record it,
-and the API layer has an auth middleware slot that v1 leaves open.
-Nothing else about multi-user is built in v1.
+**Users (Phase 10).** The API layer's auth middleware is active: every API
+route and the WebSocket need a session, except the sign-in routes.
+
+- **Sign-in:** the user gives an email. An email on the allow list gets a
+  one-time code by email; an email not on it gets "No access for this
+  email". The allow list is `config/allowed-emails.txt`, one address per
+  line, edited by the person who runs Wocai; addresses are compared in
+  lower case, and a line with a character outside letters, digits and
+  `.`, `_`, `%`, `+`, `-` and `@` is refused when the list is read.
+- **The code:** it works once and for 10 minutes; five wrong codes end it;
+  "Send again" waits 60 s. Until an email sender is configured, the code
+  is always `DEMO`, and the code step says so.
+- **The session** is an HttpOnly, SameSite=Strict cookie. Sign out (the
+  account menu on the project picker, the bottom of the Settings sidebar)
+  ends it.
+- **The author** of every history entry, run and Assistant turn is the
+  signed-in user's email.
+- **Separate folders:** each user's projects are in `projects/<email>/`.
+  The project store confines every path to the signed-in user's folder;
+  no route reads, lists, imports from or pins another user's project.
+  There is no sharing.
+- **Settings:** shared by all users — the models and their keys
+  (`config/models.json`), the run defaults, script limits and masking
+  (`config/app.json`). Each user's own, in `config/users/<email>/` — the
+  Assistant's model, the app-wide Assistant memory, the appearance, the
+  pins and the panel layout. No key is ever in a user's folder.
 
 **Data flow in one line:** UI or Assistant → REST mutation → project
 store writes files + history entry → WebSocket event → canvas updates.
@@ -1037,11 +1220,15 @@ canvas.
 - Browser to `http://localhost:8700`.
 - The backend's Python dependencies are pinned in a lockfile the image
   installs from; it is refreshed on purpose, not on every build.
-- First-run: the app walks through configuring one model and selecting
-  the Assistant's model.
+- Before the first start, put the users' emails in
+  `config/allowed-emails.txt` (§9). First run: a user signs in, and with
+  no model configured the app walks through configuring one model and
+  selecting the Assistant's model (§14).
 - To reach the app from another machine, publish on `0.0.0.0` AND name that
   host in `WOCAI_ALLOWED_HOSTS` — the Host and Origin checks (§11) refuse
-  everything else; there is no authentication in v1.
+  everything else. Sign-in (§9) is the only authentication, there is no
+  HTTPS, and while the code is `DEMO` it does not protect the app (§11):
+  keep the app on `127.0.0.1` until real codes are sent.
 
 ### Development (building Wocai)
 
@@ -1080,8 +1267,9 @@ remote-host work (§16).
   the app and private, loopback, link-local and CGNAT addresses. Known
   limits: a script can read every project in the
   volume and reach public internet addresses; it is not further isolated
-  inside the worker (§16); a process on the host can call the API and
-  change a model's `base_url` until authentication (TASK-072).
+  inside the worker (§16). With separate users (§9) this limit crosses
+  users: a script can read every user's projects, because one worker
+  serves them all, until each user has their own containers (§16).
 - **Environment rails:** scripts and syncs reach the internet only
   through the egress proxy. A sync takes at most 900 s. The requirements
   files are read with a cap of 256 KiB and must be regular files. A script
@@ -1130,6 +1318,18 @@ remote-host work (§16).
 - **Secrets:** keys only in `config/`, masked in UI, never in projects,
   never sent to the frontend. Every tool result and every run-log line is
   redacted: a configured key becomes `[redacted]`.
+- **Sign-in rails (§9):** every route but sign-in needs a session; a code
+  works once, for 10 minutes, and five wrong codes end it; a request for a
+  new code waits 60 s; the session cookie is HttpOnly and SameSite=Strict.
+  Known limits:
+  - The answer "No access for this email" shows which emails are on the
+    allow list. The user chose this for clarity.
+  - While the code is `DEMO`, anyone who knows an allowed email can sign
+    in as that user. Keep the app on `127.0.0.1` until real codes are sent.
+  - There is no HTTPS: on a network, the session cookie travels in clear
+    text (§16).
+  - There is no admin role: every user can edit the shared models and
+    keys (§8).
 - **Network:** the app binds to localhost by default; container exposes
   one port. The backend refuses a request whose `Host` is not loopback or
   in `WOCAI_ALLOWED_HOSTS` (a comma list, added to loopback), and refuses a
@@ -1160,10 +1360,11 @@ remote-host work (§16).
   the user deletes it; a chain edge with neither end left to draw is
   listed in a canvas banner with a delete action. An agent whose
   `agent.json` is missing or not valid shows no Outputs, and its node says
-  what is wrong with the file. The unplaced-files tray lists files under `files/`
-  with no node, and files in an agent's latest run of each kind (agent and
-  script) that neither the output template nor any stage declared; they can
-  be dragged onto the canvas or promoted to the template.
+  what is wrong with the file. The Files panel (§4) marks files under
+  `files/` with no node ("Not on canvas"), and files in an agent's latest
+  run of each kind (agent and script) that neither the output template nor
+  any stage declared ("Not declared"); the first can be dragged onto the
+  canvas, the second promoted to the template.
 - **The environment:** a failed sync makes the state `failed`, and its log
   gives the uv error. A run start that finds the environment not ready
   refuses (`environment_not_ready`) and names the action and the failed
@@ -1200,6 +1401,13 @@ remote-host work (§16).
   temporary root, with a scripted OpenAI-compatible endpoint standing in
   for the model; it is started by `npm run e2e`, not by the unit suites,
   and it never reads the repository's `config/`.
+- **Users (Phase 10):** sign-in with the allow list and the code rules,
+  the session on every route, and isolation: one user's session cannot
+  read, list, import from or pin another user's project.
+- **Design (Phase 9):** the contrast test checks every text and surface
+  pair that `.docs/design-system/brand.md` names, in both themes and with
+  every accent, and the color-literal test keeps every color in the
+  tokens.
 - **Environment:** the tests build a folder of small local wheels in the
   test session, and uv runs offline against it. No test uses the network.
 - **Prompt caching and masking:** with the fake LLM and the mock server.
@@ -1213,9 +1421,13 @@ remote-host work (§16).
 
 ## 14. First-run experience
 
-1. `docker compose up`, open `localhost:8700`.
-2. Setup screen: add one model (label, base URL, key, model name), test
-   connection, set it as the Assistant's model.
+1. Put the users' emails in `config/allowed-emails.txt`, `docker compose
+   up`, open `localhost:8700`, and sign in (§9).
+2. Setup screen, when no model is configured yet: add one model (label,
+   base URL, key, model name), test connection, set it as the Assistant's
+   model. The three steps show on one screen, numbered; a done step shows
+   a check. A user who signs in when a model already exists only chooses
+   their Assistant's model.
 3. Create the first project (the setup screen asks for a name) and land
    on its empty canvas with the Assistant greeting; either drag from the
    palette or tell the Assistant what to build. The new project starts its
@@ -1267,6 +1479,23 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
    named volume with "Open in VS Code" into the container; scripts in a
    worker container with no keys; a uv environment per project with script
    runs; prompt caching and masking of old tool results.
+9. **Interface redesign** — the look of §4 (light, dark and automatic,
+   six accents, four text sizes, design tokens, AA contrast), the default
+   layout with the collapsed Palette, the Files panel with import from the
+   computer and from another project, the Console, the Markdown viewer,
+   the Assistant's message box and working spark (§6), pinned projects and
+   the project switcher. The reference is `.docs/design-system/`. Exit
+   test: in both themes and with a non-default accent and text size, a file
+   imported from another project shows in Files as "Not on canvas", is
+   dragged onto the canvas and run; the Console follows the run; the
+   rendered run report opens from Files; the contrast test passes for
+   every accent.
+10. **Users** — sign-in with the allow list and the one-time code (`DEMO`
+   until an email sender exists), sessions, a projects folder per user,
+   per-user settings, the author of every change (§9). Exit test: two
+   users on the allow list sign in, each sees only their own projects and
+   settings, an email not on the list gets "No access", and a script run
+   by one user cannot be started by the other's session.
 
 ---
 
@@ -1276,8 +1505,14 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
   database with application-only access, once the app matures. The
   project store interface (§9) is the migration seam; file import/export
   becomes the portability path.
-- **Team mode:** activate the auth seam, sessions, concurrent canvas
-  editing.
+- **A container set per user:** a manager container that starts one set
+  of containers (app, worker, egress) for each user — each user's own
+  slice of the app — so a user's scripts cannot reach another user's
+  projects (§11).
+- **Team mode:** shared projects and concurrent canvas editing between
+  users.
+- **Email sender:** send real one-time codes and retire `DEMO` (§9); an
+  admin role for the shared models and the allow list.
 - **Sandbox hardening** (the worker container is the first step):
   per-script isolated execution (subcontainers or microVMs), resource
   quotas per project.
@@ -1287,7 +1522,6 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
   request-view function, when masking is not enough.
 - **Remote Docker host** (a NAS such as TrueNAS): a host-folder volume
   option for projects, the Docker host in the "Open in VS Code" link (Dev
-  Containers over SSH — probe first), authentication and HTTPS —
-  authentication also closes the API to anything but the user's browser.
+  Containers over SSH — probe first) and HTTPS.
 - **Richer canvas objects** (notes, groups/frames), branching history,
   scheduled runs — only if real use demands them.
