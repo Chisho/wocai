@@ -150,4 +150,27 @@ describe('RunsPanel', () => {
     expect(remove).toHaveBeenCalledWith('demo', 'a', 'r1')
     await waitFor(() => expect(useRunStore.getState().runs).toEqual({}))
   })
+
+  it('has Delete on each run: its row asks, deletes that run, and is off while the run is live', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const answer: MutationResponse = {
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+      edge_id: null,
+      node_id: null,
+      renamed: {},
+    }
+    const remove = vi.spyOn(api, 'deleteRun').mockResolvedValue(answer)
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ runs: [scriptRun] })
+    useRunStore.getState().replaceRuns([{ ...base, run_id: 'r1' }, scriptRun])
+    render(<RunsPanel projectId="demo" />)
+    const live = screen.getByRole('button', { name: 'Delete run s1' }) as HTMLButtonElement
+    expect(live.disabled).toBe(true)
+    expect(live.title).toBe('Cancel the run before you delete it.')
+    // Resume stays on agent runs: the script run of the row has none.
+    const finished = screen.getByRole('button', { name: 'Delete run r1' }) as HTMLButtonElement
+    expect(finished.disabled).toBe(false)
+    fireEvent.click(finished)
+    expect(remove).toHaveBeenCalledWith('demo', 'a', 'r1')
+    await waitFor(() => expect(Object.keys(useRunStore.getState().runs)).toEqual(['s1']))
+  })
 })

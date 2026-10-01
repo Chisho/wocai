@@ -49,6 +49,11 @@ function runLabel(run: RunView, now: Date): string {
   return `${run.agent}${kind} · ${formatWhen(run.created_at, now)} · ${runWord(run.status)}`
 }
 
+/** A script run that ended by itself or was stopped by a rail wrote the
+ *  whole streams (`runs.py`); one that was cancelled, or that the worker
+ *  could not run, wrote none. */
+const STREAMS_WRITTEN: ReadonlySet<string> = new Set(['exit', 'timeout', 'killed'])
+
 const isErrorLine = (line: ConsoleLine) =>
   line.kind === 'stage' || line.kind === 'error' || (line.kind === 'stderr' && !isStreamNote(line))
 
@@ -67,9 +72,14 @@ export function Console({ projectId }: { projectId: string }) {
 
   // Which run to show: the running run, else the newest. A run that starts
   // later takes the place of the shown one, unless the user chose a run. A
-  // shown run that is deleted stays, with a note. Adjusted during render,
-  // React's pattern for state that follows a store value.
-  if (auto && (shown === null || (!shown.chosen && shown.runId !== auto.run_id && runs[shown.runId] !== undefined))) {
+  // shown run that is deleted stays, with a note, until a run is live: that
+  // run takes its place. Adjusted during render, React's pattern for state
+  // that follows a store value.
+  if (
+    auto &&
+    (shown === null ||
+      (!shown.chosen && shown.runId !== auto.run_id && (runs[shown.runId] !== undefined || isLiveRun(auto))))
+  ) {
     setShown(showRun(auto, false, now))
   }
 
@@ -81,6 +91,9 @@ export function Console({ projectId }: { projectId: string }) {
   const filtered = useMemo(() => (errorsOnly ? lines.filter(isErrorLine) : lines), [lines, errorsOnly])
   const visible = filtered.length > CONSOLE_LINE_LIMIT ? filtered.slice(-CONSOLE_LINE_LIMIT) : filtered
   const live = run !== undefined && isLiveRun(run)
+  // A run that has not written its log yet answers 404 as well: the note is
+  // for a log that was there (lines shown) or a run that is deleted.
+  const logGone = gone && lines.length > 0
 
   // Follow (Console.md): keep the view at the end while the user is there.
   const [follow, setFollow] = useState(true)
@@ -136,7 +149,7 @@ export function Console({ projectId }: { projectId: string }) {
         <button type="button" className="wc-btn" aria-pressed={follow} title="Keep the view at the end of the log" onClick={() => setFollow(true)}>
           Follow
         </button>
-        {script && script.ended !== null && !deleted && (
+        {script && script.ended !== null && STREAMS_WRITTEN.has(script.ended) && !deleted && (
           <>
             <button type="button" className="wc-btn" onClick={() => openWindow(`${shown.folder}/stdout.txt`)}>
               Open stdout.txt
@@ -150,7 +163,7 @@ export function Console({ projectId }: { projectId: string }) {
           Open run.log
         </button>
       </div>
-      {(deleted || gone) && (
+      {(deleted || logGone) && (
         <p className="wc-console-note" role="status">
           {deleted
             ? 'This run was deleted. The lines below are what the Console showed.'

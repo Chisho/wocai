@@ -1,3 +1,4 @@
+import { Trash2 } from 'lucide-react'
 import { useMemo, useState, type KeyboardEvent } from 'react'
 
 import { api } from '../api/client'
@@ -19,7 +20,8 @@ const newestFirst = (a: RunView, b: RunView) => (a.created_at < b.created_at ? 1
 /**
  * The runs of the project (SPEC §4): newest first, each with its state,
  * cost and time; under the list, the selected run (the newest one at first):
- * its stage timeline or its script, Cancel, Resume (agent runs) and Delete.
+ * its stage timeline or its script, Cancel and Resume (agent runs). Delete
+ * is on each run: in its row and in its detail.
  * It reads `run.changed` state from the store and never tails `run.log`;
  * the Console does that.
  */
@@ -42,6 +44,8 @@ export function RunsPanel({ projectId }: { projectId: string }) {
   }
 
   const onRowKey = (event: KeyboardEvent<HTMLLIElement>, runId: string) => {
+    // A key on the Delete button of the row is the button's own.
+    if (event.target !== event.currentTarget) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
     setSelectedId(runId)
@@ -69,6 +73,21 @@ export function RunsPanel({ projectId }: { projectId: string }) {
               {costLabel(run.usage, run.usage_known, pricesFor(models, run.model.label))}
             </span>
             <span className="wc-meta">{formatWhen(run.created_at, new Date(now))}</span>
+            <span className="wc-row-actions">
+              <button
+                type="button"
+                className="wc-icon-btn"
+                aria-label={`Delete run ${run.run_id}`}
+                disabled={isLiveRun(run)}
+                title={isLiveRun(run) ? 'Cancel the run before you delete it.' : 'Delete the run and its folder'}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  deleteRun(projectId, run)
+                }}
+              >
+                <Trash2 className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+              </button>
+            </span>
           </li>
         ))}
       </ul>

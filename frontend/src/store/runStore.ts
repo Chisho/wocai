@@ -132,9 +132,21 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   // authoritative, so replace, never merge. A run the server stopped
   // reporting (deleted with the run route) disappears here too, instead of
   // lingering in the monitor as a run nothing can act on.
+  //
+  // One exception, the BUG-023 rule of `upsertRun`: a GET that the server
+  // answered before a run's final `run.changed` frame can reach us after the
+  // frame. It carries a live snapshot, and it never revives a run that the
+  // store already holds as terminal. The next frame of a real resume still
+  // does.
   replaceRuns: (runs, seq) =>
     set((state) => ({
-      runs: Object.fromEntries(runs.map((run) => [run.run_id, run])),
+      runs: Object.fromEntries(
+        runs.map((run) => {
+          const stored = state.runs[run.run_id]
+          const keep = stored && TERMINAL.has(stored.status) && LIVE.has(run.status)
+          return [run.run_id, keep ? stored : run]
+        }),
+      ),
       seq: seq ?? state.seq,
     })),
 

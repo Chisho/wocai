@@ -58,11 +58,17 @@ export function parseRunLog(text: string): ConsoleLine[] {
   return lines
 }
 
+// The `[end]` bodies of a run that went well: the loop's own ("stage finished",
+// "turn finished") and a script run's ("finished"; `runs.py` adds ": <reason>"
+// to every other end). Every other `[end]` is a stop that the user must see:
+// a failed stage, an exhausted budget or iteration limit, a cancel.
+const FINISHED_END = /^(?:(?:stage|turn) )?finished$/
+
 function classify(kind: string, body: string): ConsoleKind {
   if (kind === 'tool_call') return 'tool'
-  if (kind === 'fail') return 'error'
+  if (kind === 'stop') return 'error'
   if (kind === 'tool_result') return /^[^\s:]+: error\b/.test(body) ? 'error' : 'event'
-  if (kind === 'end') return /\bfailed\b/.test(body) ? 'error' : 'end'
+  if (kind === 'end') return FINISHED_END.test(body) ? 'end' : 'error'
   return 'event'
 }
 

@@ -97,16 +97,38 @@ describe('parseRunLog', () => {
     ])
   })
 
-  it('reads a failed end, a [fail] line and an end that went well', () => {
-    const lines = parseRunLog(
-      [
-        `${T} [end] 10-x #4 stage failed`,
-        `${T} [fail] 10-x budget used up`,
-        `${T} [end] failed: worker unavailable`,
-        `${T} [end] 20-y #2 stage finished`,
-      ].join('\n'),
-    )
-    expect(lines.filter((l) => l.kind !== 'stage').map((l) => l.kind)).toEqual(['error', 'error', 'error', 'end'])
+  it('reads every end form of the backend: only a finished end is ok', () => {
+    const body: Record<string, string> = {
+      'stage finished': 'end',
+      'turn finished': 'end',
+      'stage failed': 'error',
+      'Stopped after 12 iterations, the limit for this stage. The stage was not finished.': 'error',
+      'Stopped after spending 5200 tokens, reaching the 5000-token budget for this stage.': 'error',
+    }
+    for (const [text, kind] of Object.entries(body)) {
+      const lines = parseRunLog(`${T} [end] 10-x #4 ${text}`)
+      expect(lines.at(-1)).toMatchObject({ kind, text })
+    }
+  })
+
+  it('reads the end of a script run: finished is ok; failed, cancelled and the rest are errors', () => {
+    const body: Record<string, string> = {
+      finished: 'end',
+      'failed: exit code 3': 'error',
+      'failed: timed out after 30 s': 'error',
+      'failed: script worker unavailable (/s): refused': 'error',
+      cancelled: 'error',
+      'cancelled: Cancelled by the user': 'error',
+      interrupted: 'error',
+    }
+    for (const [text, kind] of Object.entries(body)) {
+      expect(parseRunLog(`${T} [end] ${text}`)).toEqual([{ kind, time: T, stage: null, text }])
+    }
+  })
+
+  it('reads a [stop] line (the backend stopped) as an error', () => {
+    const lines = parseRunLog(`${T} [stop] backend stopped during 10-x; run interrupted`)
+    expect(lines).toEqual([{ kind: 'error', time: T, stage: null, text: 'backend stopped during 10-x; run interrupted' }])
   })
 
   it('skips empty lines and keeps a line out of the format as an event', () => {

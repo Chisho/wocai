@@ -128,4 +128,60 @@ describe('Console', () => {
     render(<Console projectId="demo" />)
     expect(screen.getByText('No runs yet. The log of a run shows here when it starts.')).toBeTruthy()
   })
+
+  it('a new live run replaces a shown run that was deleted; with no live run the deleted run stays', async () => {
+    logs['agents/a/runs/r1/run.log'] = `${T} [tool_call] 10-x #1 read_file {"path": "a"}
+`
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })])
+    render(<Console projectId="demo" />)
+    const select = () => screen.getByLabelText('Run') as HTMLSelectElement
+    await screen.findByText('› read_file {"path": "a"}')
+    act(() => useRunStore.getState().replaceRuns([run({ run_id: 'r0', created_at: '2026-10-01T08:00:00Z' })]))
+    expect(select().value).toBe('r1')
+    expect(screen.getByText('This run was deleted. The lines below are what the Console showed.')).toBeTruthy()
+    act(() => useRunStore.getState().upsertRun(run({ run_id: 'r2', status: 'running', finished_at: null, created_at: '2026-10-01T12:00:00Z' })))
+    expect(select().value).toBe('r2')
+    expect(screen.queryByText('This run was deleted. The lines below are what the Console showed.')).toBeNull()
+  })
+
+  it('offers the two streams of a script run only when the run wrote them', () => {
+    logs['agents/a/runs/s1/run.log'] = ''
+    const script = { path: 'agents/a/workspace/tool.py', args: [], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false }
+    const show = (ended: 'exit' | 'timeout' | 'killed' | 'cancelled' | 'infrastructure') =>
+      act(() =>
+        useRunStore.getState().replaceRuns([run({ run_id: 's1', kind: 'script', status: 'failed', script: { ...script, ended } })]),
+      )
+    render(<Console projectId="demo" />)
+    for (const ended of ['exit', 'timeout', 'killed'] as const) {
+      show(ended)
+      expect(screen.getByRole('button', { name: 'Open stdout.txt' })).toBeTruthy()
+    }
+    for (const ended of ['cancelled', 'infrastructure'] as const) {
+      show(ended)
+      expect(screen.queryByRole('button', { name: 'Open stdout.txt' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Open stderr.txt' })).toBeNull()
+    }
+  })
+
+  it('says run.log is gone only when lines were shown; a run with no log yet has no note', async () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'running', finished_at: null })])
+    render(<Console projectId="demo" />)
+    // No log yet: the read answers 404, and there is nothing to say.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    // The log is written, then it disappears.
+    logs['agents/a/runs/r1/run.log'] = `${T} [tool_call] 10-x #1 read_file {"path": "a"}
+`
+    act(() =>
+      useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 1, payload: { path: 'agents/a/runs/r1/run.log' }, author: { kind: 'agent_run', id: 'r1' } }),
+    )
+    await screen.findByText('› read_file {"path": "a"}', {}, { timeout: 2000 })
+    delete logs['agents/a/runs/r1/run.log']
+    act(() =>
+      useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 2, payload: { path: 'agents/a/runs/r1/run.log' }, author: { kind: 'agent_run', id: 'r1' } }),
+    )
+    expect(await screen.findByText('run.log is gone. The lines below are what the Console showed.', {}, { timeout: 2000 })).toBeTruthy()
+  })
 })
