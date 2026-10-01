@@ -13,7 +13,7 @@
  * The repository's config/ and projects/ are never touched.
  *
  * The Palette is collapsed by default (Phase 9, Palette.md): its capsule sits
- * in the canvas card's top-left corner. `dragCapsuleItemToCanvas` below fires
+ * in the canvas card's top-left corner. `dragCapsuleItemToCanvas` (in `helpers.ts`) fires
  * `dragstart` on the capsule's real `[data-testid=palette-*]` button (so
  * `palette.ts`'s own `startPaletteDrag` writes the `DataTransfer`) and
  * `dragenter`/`dragover`/`drop` on the React Flow pane, sharing one
@@ -27,64 +27,12 @@
  * ends an Assistant turn immediately (`text_ends_loop=True`) and is
  * persisted as it happens, so it is still there after a full page reload.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
-const BACKEND = 'http://127.0.0.1:8701'
+import { BACKEND, center, dragCapsuleItemToCanvas, dropFileOnCanvas, settledBox } from './helpers'
 
 // The default 1280 px viewport leaves the canvas narrow between the Inspector and the Assistant: too narrow for three nodes side by side.
 test.use({ viewport: { width: 1920, height: 1080 } })
-
-/** For an OS file drop only (SPEC §4's "drop files from your computer"): there
- *  is no in-page source to drag from, so this is the one drag this file still
- *  synthesizes a whole `DataTransfer` for rather than driving it out of a
- *  real DOM element. */
-async function dropFileOnCanvas(page: Page, at: { x: number; y: number }, files: { name: string; text: string }[]) {
-  const dataTransfer = await page.evaluateHandle(
-    (files) => {
-      const dt = new DataTransfer()
-      for (const f of files) dt.items.add(new File([f.text], f.name, { type: 'text/plain' }))
-      return dt
-    },
-    files,
-  )
-  await page.dispatchEvent('[data-testid=canvas]', 'drop', { dataTransfer, clientX: at.x, clientY: at.y })
-}
-
-/**
- * A drag out of the collapsed Palette's capsule, onto the canvas at `at`:
- * `dragstart` fires on the capsule's own button, so `palette.ts` writes the
- * `DataTransfer`; `dragenter`/`dragover`/`drop` fire on the React Flow pane.
- * `clientX`/`clientY` are what `Canvas.tsx`'s `onDrop` reads.
- */
-async function dragCapsuleItemToCanvas(page: Page, paletteTestId: string, at: { x: number; y: number }) {
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer())
-  const eventInit = { dataTransfer, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y }
-  await page.getByTestId(paletteTestId).dispatchEvent('dragstart', eventInit)
-  const pane = page.locator('[data-testid=canvas] .react-flow__pane')
-  await pane.dispatchEvent('dragenter', eventInit)
-  await pane.dispatchEvent('dragover', eventInit)
-  await pane.dispatchEvent('drop', eventInit)
-}
-
-type Box = { x: number; y: number; width: number; height: number }
-
-/** The element's box once React Flow's viewport has stopped moving: the
- *  Controls' zoom is a d3 transition, so a box read right after a click can
- *  be one frame stale. */
-async function settledBox(page: Page, selector: string): Promise<Box> {
-  let previous = JSON.stringify(await page.locator(selector).boundingBox())
-  for (;;) {
-    await page.evaluate(() => new Promise(requestAnimationFrame))
-    const next = JSON.stringify(await page.locator(selector).boundingBox())
-    if (next === previous && next !== 'null') return JSON.parse(next) as Box
-    previous = next
-  }
-}
-
-async function center(page: Page, selector: string) {
-  const box = await settledBox(page, selector)
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-}
 
 test('the e2e backend names its own container for Open in VS Code', async ({ page }) => {
   // Phase 8A: the runtime the UI builds its links from is the e2e

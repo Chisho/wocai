@@ -490,11 +490,6 @@ input[type='checkbox'] {
   border-color: var(--status-danger);
 }
 
-.wc-field-error {
-  font-size: var(--fs-secondary);
-  color: var(--status-danger);
-}
-
 .wc-select {
   display: inline-flex;
   align-items: center;
@@ -776,13 +771,6 @@ input[type='checkbox'] {
 
 .wc-toast.warning .wc-toast-icon {
   color: var(--status-warning);
-}
-
-.wc-toast .wc-detail {
-  display: block;
-  margin-top: var(--space-1);
-  font-size: var(--fs-secondary);
-  color: var(--text-secondary);
 }
 
 /* Dialog sheet (Dialog.md): with `.wc-float`, above a `.wc-scrim`. */
