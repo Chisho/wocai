@@ -165,9 +165,11 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
     assert "passed a list to write()" in report  # the agent's own account, verbatim
     assert "iterations" in report
 
-    # 6. run.log recorded the loop.
+    # 6. run.log recorded the loop, and the crash's traceback under its
+    #    result line (R4).
     log = (run_folder / "run.log").read_text()
     assert "[tool_call]" in log and "[iteration]" in log
+    assert "    stderr | TypeError: write() argument must be str, not list" in log.splitlines()
 
     # 7. The canvas tells the truth, and the run never wrote it. The docked
     #    Output resolved to this run's file. The other DECLARED output is a

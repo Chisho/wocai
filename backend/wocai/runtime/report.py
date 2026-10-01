@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Literal
 
 from wocai.models.types import Usage
 from wocai.runtime.masking import describe
@@ -134,3 +135,45 @@ def log_line(when: str, kind: str, detail: str) -> str:
     """
     flattened = " ".join(detail.split())
     return f"{when} [{kind}] {flattened}\n"
+
+
+RUN_LOG_STREAM_CAP = 4_000
+"""The characters of each script stream that run.log keeps (Phase 9, R4):
+the end of the stream, where a traceback ends. This cap does not change the
+tool result or a script run's stdout.txt and stderr.txt."""
+
+_CUT_BY_WORKER = (
+    "… (the script worker did not keep all of this stream; the last line tells more)"
+)
+
+
+def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool) -> str:
+    """The continuation lines of one script stream in run.log (Phase 9, R4).
+
+    The format that the Console reads: an event line is
+    `<ISO time> [<kind>] <detail>` (`log_line`); a line that starts with
+    four spaces and `stdout | ` or `stderr | ` continues the event above it.
+
+    `text` must be redacted already. This function cuts, and a key is
+    redacted whole before any cut. Empty text gives "". Else the last
+    RUN_LOG_STREAM_CAP characters, one line for each line of the stream.
+    `str.splitlines` breaks on every line boundary that a reader can use
+    (CR, LF, CRLF, U+2028 and the others), so no line of a script can start
+    a line of run.log that looks like an event.
+
+    When this cap cut the start, the first line gives the number of
+    characters that are not shown. When only the worker's cap cut the
+    stream (`truncated`), the first line says so; the worker's own note is
+    then the last line.
+    """
+    if not text:
+        return ""
+    prefix = f"    {stream} | "
+    shown = text[-RUN_LOG_STREAM_CAP:]
+    hidden = len(text) - len(shown)
+    head: list[str] = []
+    if hidden:
+        head.append(f"… ({hidden} characters before this are not shown)")
+    elif truncated:
+        head.append(_CUT_BY_WORKER)
+    return "".join(f"{prefix}{line}\n" for line in [*head, *shown.splitlines()])

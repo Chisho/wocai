@@ -12,12 +12,19 @@ from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_
 from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.masking import MaskingSettings, trigger_tokens
 from wocai.runtime.environment import EnvironmentManager
-from wocai.runtime.report import log_line, report_header, script_header, script_section, stage_section
+from wocai.runtime.report import (
+    log_line,
+    report_header,
+    script_header,
+    script_section,
+    stage_section,
+    stream_lines,
+)
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.tools import (
     CLEARABLE,
     AgentToolset,
-    redact_stream,
+    ScriptStreams,
     refuse_oversized_arguments,
     refuse_secret_arguments,
 )
@@ -92,6 +99,14 @@ def _clearings(stage: StageState) -> list[MaskRecord]:
     """The clearings of the stage's latest attempt: the ones its section
     lists (Phase 8D)."""
     return [record for record in stage.masking if record.attempt == stage.attempts]
+
+
+def _stream_block(streams: ScriptStreams) -> str:
+    """The continuation lines of one script's streams in run.log (Phase 9,
+    R4): stdout first, then stderr. The streams are redacted already."""
+    return stream_lines("stdout", streams.stdout, streams.stdout_truncated) + stream_lines(
+        "stderr", streams.stderr, streams.stderr_truncated
+    )
 
 
 class RunManager:
@@ -914,17 +929,18 @@ class RunManager:
                 if event.usage is not None
                 else ""
             )
+            text = log_line(
+                _now(),
+                event.kind,
+                f"{stage.folder} #{event.iteration} {event.detail}{spend}",
+            )
+            if event.streams is not None:
+                # The script's own output, under the line of its result (R4).
+                # One append: a reader of run.log never sees the result line
+                # without the lines that continue it.
+                text += _stream_block(event.streams)
             await self._append(
-                state.project,
-                state.agent,
-                state.run_id,
-                RUN_LOG_FILE,
-                log_line(
-                    _now(),
-                    event.kind,
-                    f"{stage.folder} #{event.iteration} {event.detail}{spend}",
-                ),
-                author,
+                state.project, state.agent, state.run_id, RUN_LOG_FILE, text, author
             )
             if event.kind == "iteration" and event.usage is not None:
                 # The one accumulator (BUG-012): run.json and run.changed
@@ -1004,17 +1020,18 @@ class RunManager:
         # Whole streams, not the tool result's excerpt: stdout.txt and
         # stderr.txt are the record. Written, not appended, so each holds
         # the stream only, even if the script made a file of that name.
-        for name, text, truncated in (
-            ("stdout.txt", result.stdout, result.stdout_truncated),
-            ("stderr.txt", result.stderr, result.stderr_truncated),
-        ):
+        streams = ScriptStreams.from_result(result).redacted(redact)
+        for name, text in (("stdout.txt", streams.stdout), ("stderr.txt", streams.stderr)):
             await self._store.apply(
-                WriteFile(
-                    project=state.project,
-                    path=f"{folder}/{name}",
-                    text=redact_stream(text, truncated, redact),
-                ),
+                WriteFile(project=state.project, path=f"{folder}/{name}", text=text),
                 author,
+            )
+        # The end of each stream in run.log too, under the [script] line (R4).
+        # The worker does not stream, so they come one time, at the end.
+        block = _stream_block(streams)
+        if block:
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_LOG_FILE, block, author
             )
         record.exit_code = result.exit_code
         record.duration_s = result.duration_s

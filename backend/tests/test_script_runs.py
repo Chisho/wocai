@@ -136,6 +136,38 @@ async def test_a_crashing_script_is_a_failed_but_complete_record(world):
     assert "exit code 1" in store.read_file(PROJECT, f"{folder}/run-report.md").text
 
 
+async def test_a_script_runs_streams_are_in_its_run_log_once_under_the_script_line(world):
+    """R4: the worker does not stream. So a script run's run.log gets the
+    end of each stream one time, when the script ends: after its [script]
+    line, before its [end] line, redacted."""
+    store, _, runs, _, _ = world
+    path = "agents/a/workspace/crash.py"
+    await write(store, path, f"print('token:', {spelled(KEY)})\nraise ValueError('deliberate crash')\n")
+    state = await run_script(runs, path)
+    assert state.status == "failed"
+    log = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run.log").text
+    assert KEY not in log
+    lines = log.splitlines()
+    start = next(index for index, line in enumerate(lines) if " [script] " in line)
+    end = next(index for index, line in enumerate(lines) if " [end] " in line)
+    between = lines[start + 1 : end]
+    assert between[0] == "    stdout | token: [redacted]"
+    assert between[-1] == "    stderr | ValueError: deliberate crash"
+    assert all(line.startswith(("    stdout | ", "    stderr | ")) for line in between)
+    assert lines.count("    stdout | token: [redacted]") == 1
+
+
+async def test_a_script_with_no_output_adds_no_stream_line(world):
+    store, _, runs, _, _ = world
+    path = "agents/a/workspace/quiet.py"
+    await write(store, path, "pass\n")
+    state = await run_script(runs, path)
+    assert state.status == "finished"
+    lines = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run.log").text.splitlines()
+    start = next(index for index, line in enumerate(lines) if " [script] " in line)
+    assert " [end] " in lines[start + 1]
+
+
 async def test_a_script_that_runs_too_long_is_a_timeout(world):
     store, config, runs, _, _ = world
     settings = config.app_settings()
