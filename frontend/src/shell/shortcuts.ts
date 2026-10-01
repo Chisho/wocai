@@ -1,9 +1,11 @@
 /**
- * Keyboard shortcuts that a browser can keep for itself (R19). The probe of
- * Task 8 (Step 11; the line under R19 in
- * .docs/plans/phase-9-interface-redesign.md) chose each key: the primary form
- * (Cmd on macOS, Ctrl elsewhere) where Chromium and Firefox both leave the
- * key to the page, else the Alt form.
+ * Keyboard shortcuts that a browser can keep for itself (R19). Both keys are
+ * in the primary form (Cmd on macOS, Ctrl elsewhere). The probe of Task 8
+ * (the line under R19 in .docs/plans/phase-9-interface-redesign.md) is not
+ * run yet: Playwright sends key events to the page, so it cannot see a
+ * browser's own accelerators. If Chromium or Firefox keeps a key, change that
+ * constant to its Alt form (`shortcut('alt', 'e', false)` or
+ * `shortcut('alt', 'o', true)`).
  */
 export interface ShortcutKey {
   /** 'primary': Cmd on macOS, Ctrl on Windows and Linux. 'alt': Alt (Option on macOS). */
