@@ -16,6 +16,7 @@ import ReactFlow, {
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { MutationResponse, NodeType, NodeView } from '../api/types'
+import { currentTextSize } from '../design/appearance'
 import { primaryFilePath } from '../inspector/displayPath'
 import { useCanvasStore } from '../store/canvasStore'
 import { liveAgentKey, useRunStore } from '../store/runStore'
@@ -24,7 +25,7 @@ import { MinimizedFilesTray } from '../windows/MinimizedFilesTray'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { resolveEdgeEndpoints, undrawableEdges } from './edgeAnchors'
 import { edgeTypeFor } from './edgeRules'
-import { FIT_VIEW_OPTIONS, openingViewport, shouldFitView } from './fitOnOpen'
+import { FIT_VIEW_OPTIONS, openMinZoom, openingViewport, shouldFitView } from './fitOnOpen'
 import { AgentNode, type AgentNodeData } from './nodes/AgentNode'
 import { ObjectNode, type ObjectNodeData } from './nodes/ObjectNode'
 import { outputsOf } from './outputs'
@@ -175,7 +176,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
     const state = { fitted: fitted.current, ...paneSize, nodeCount: flowNodes.length, nodesMeasured }
     if (!shouldFitView(state)) return
     fitted.current = true
-    rf.setViewport(openingViewport(getNodesBounds(rf.getNodes()), paneSize))
+    rf.setViewport(openingViewport(getNodesBounds(rf.getNodes()), paneSize, openMinZoom(currentTextSize())))
   }, [paneSize, flowNodes.length, nodesMeasured, rf])
 
   const submit = useCallback(

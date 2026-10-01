@@ -1,92 +1,8 @@
-/* Wocai's one stylesheet (D13, TASK-059): dark only, every colour a token.
-
-   The tokens below are the only place a colour value may be written —
-   `src/colorLiterals.test.ts` fails on a hex/rgb/hsl literal anywhere else in
-   `src/`, and `src/theme.test.ts` checks the AA contrast of every text/surface
-   pair this file uses. Surfaces layer upward: surface-0 is the app and canvas
-   background, surface-1 the panels, surface-2 cards, nodes and fields,
-   surface-3 hover and title bars, surface-4 selection and dropdowns. */
-:root {
-  color-scheme: dark;
-
-  --surface-0: #13131f;
-  --surface-1: #1a1a2e;
-  --surface-2: #222236;
-  --surface-3: #2a2a3e;
-  --surface-4: #32324a;
-
-  --line-1: rgba(255, 255, 255, 0.06);
-  --line-2: rgba(255, 255, 255, 0.12);
-  --line-3: rgba(255, 255, 255, 0.2);
-
-  --ink-1: rgba(255, 255, 255, 0.92);
-  --ink-2: rgba(255, 255, 255, 0.74);
-  --ink-3: rgba(255, 255, 255, 0.6);
-
-  --accent: #6c8aec;
-  --accent-hover: #7d9bf0;
-  --accent-muted: rgba(108, 138, 236, 0.15);
-  --accent-text: #8aa4f2;
-  --on-accent: #13131f;
-
-  --accent-agent: #8a9ad6;
-  --accent-stage: #82b3a1;
-  --accent-input: #b8946c;
-  --accent-output: #a597d4;
-  --accent-script: #8aab7c;
-
-  --state-ok: #44aa99;
-  --state-error: #e58585;
-  --state-running: #6c8aec;
-  --state-warning: #cc9966;
-
-  --radius-s: 4px;
-  --radius-m: 8px;
-  --radius-l: 12px;
-
-  --space-xs: 4px;
-  --space-s: 8px;
-  --space-m: 16px;
-  --space-l: 24px;
-  --space-xl: 32px;
-
-  --shadow-s: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-m: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-l: 0 8px 24px rgba(0, 0, 0, 0.5);
-  /* Under a dialog: the rest of the app cannot be used. */
-  --scrim: rgba(0, 0, 0, 0.45);
-
-  /* The type scale (Phase 7, workstream D). 12 px is the floor — badges,
-     timestamps, the smallest meta line; 13 px is secondary text (hints,
-     paths, dense rows); 14 px is body text, buttons and fields; 16 px a
-     title; 22 px a screen heading. Canvas text is in flow units, so the
-     canvas opens at a zoom that keeps it readable (`canvas/fitOnOpen.ts`). */
-  --text-xs: 12px;
-  --text-s: 13px;
-  --text-m: 14px;
-  --text-l: 16px;
-  --text-xl: 22px;
-
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
-
-  /* Micro-interactions (hover, focus, panel open/close): 150–200 ms. */
-  --motion: 160ms ease;
-
-  /* Stacking order for everything that floats above the dockview shell (fix
-     round 1, Important 2). Dockview's own overlays (`node_modules/dockview-
-     react/dist/styles/dockview.css`) top out at 9999 (`.dv-drop-target-
-     container`, shown only mid-drag) with `.dv-dnd-compass`/`.dv-render-
-     overlay-float` a little below that — `.dv-dockview` itself creates no
-     stacking context, so none of that is contained. Every value below clears
-     9999 with headroom; `--z-toasts` stays the highest. */
-  --z-windows: 10000;
-  /* Transient overlays that must sit above a floating window if one happens
-     to be dragged underneath them: the header's View menu, the history
-     undo/redo conflict dialog. */
-  --z-overlay: 10100;
-  --z-toasts: 10200;
-}
+/* Wocai's one stylesheet (Phase 9). Every value comes from a token in
+   src/design/tokens.css, which scripts/gen-tokens.mjs generates from
+   .docs/design-system/tokens.json — this file holds no colour value at all
+   (src/colorLiterals.test.ts). src/theme.test.ts checks the contrast of every
+   pair the design names, in both themes and with all six accents. */
 
 /* -- Base ------------------------------------------------------------------ */
 
@@ -99,9 +15,9 @@ body,
 
 body {
   font-family: var(--font-sans);
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
   line-height: 1.45;
-  color: var(--ink-1);
+  color: var(--text-primary);
   background: var(--surface-0);
   -webkit-font-smoothing: antialiased;
 }
@@ -109,7 +25,7 @@ body {
 h1,
 h2,
 h3 {
-  color: var(--ink-1);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -117,13 +33,13 @@ code,
 pre,
 kbd {
   font-family: var(--font-mono);
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
 }
 
 p code {
   background: var(--surface-3);
-  border-radius: var(--radius-s);
-  padding: 0 var(--space-xs);
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-2);
 }
 
 a {
@@ -131,12 +47,12 @@ a {
 }
 
 ::selection {
-  background: var(--accent-muted);
+  background: var(--accent-tint);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--line-3) transparent;
+  scrollbar-color: var(--hairline-strong) transparent;
 }
 
 /* Chromium ignores `scrollbar-color` on some versions still in the field —
@@ -153,8 +69,8 @@ a {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: var(--line-3);
-  border-radius: var(--radius-s);
+  background: var(--hairline-strong);
+  border-radius: var(--radius-control);
 }
 
 *::-webkit-scrollbar-thumb:hover {
@@ -163,8 +79,8 @@ a {
 
 /* One visible focus ring for every interactive element (keyboard only). */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: var(--focus-offset);
 }
 
 /* -- Controls: one button, one field style -------------------------------- */
@@ -174,52 +90,52 @@ a {
    submit button). Radius-s everywhere — no pill buttons. */
 button {
   font: inherit;
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
   line-height: 1.2;
   min-height: 28px;
   padding: 0 10px;
-  color: var(--ink-2);
+  color: var(--text-secondary);
   background: transparent;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition:
-    background-color var(--motion),
-    color var(--motion),
-    border-color var(--motion),
-    opacity var(--motion);
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
 }
 
 button:hover:not(:disabled) {
   background: var(--surface-3);
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 button:disabled {
   cursor: default;
-  opacity: 0.45;
+  opacity: var(--opacity-disabled);
 }
 
 button.primary,
 button[type='submit'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--accent-fill);
+  border-color: transparent;
+  color: var(--text-on-accent);
   font-weight: 600;
 }
 
 button.primary:hover:not(:disabled),
 button[type='submit']:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: var(--on-accent);
+  background: var(--accent-fill-hover);
+  border-color: transparent;
+  color: var(--text-on-accent);
 }
 
 /* A toggle that is on (Memory, Attach, a drawer tab). */
 button.active,
 button[aria-pressed='true'],
 button[aria-selected='true'] {
-  background: var(--accent-muted);
+  background: var(--accent-tint);
   border-color: transparent;
   color: var(--accent-text);
 }
@@ -236,7 +152,7 @@ button[aria-selected='true'] {
   font-size: inherit;
   flex: 1;
   text-align: left;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-control);
 }
 
 .link:hover:not(:disabled) {
@@ -249,62 +165,597 @@ input,
 select,
 textarea {
   font: inherit;
-  font-size: var(--text-m);
-  color: var(--ink-1);
+  font-size: var(--fs-body);
+  color: var(--text-primary);
   background: var(--surface-2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
   box-sizing: border-box;
   transition:
-    border-color var(--motion),
-    box-shadow var(--motion);
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 input,
 select {
   min-height: 30px;
-  padding: 0 var(--space-s);
+  padding: 0 var(--space-4);
 }
 
 textarea {
-  padding: 6px var(--space-s);
+  padding: 6px var(--space-4);
 }
 
 input::placeholder,
 textarea::placeholder {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 input:hover:not(:disabled),
 select:hover:not(:disabled),
 textarea:hover:not(:disabled) {
-  border-color: var(--line-3);
+  border-color: var(--text-tertiary);
 }
 
-input:focus,
-select:focus,
-textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-muted);
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: 0;
+  border-color: transparent;
 }
 
 input:disabled,
 select:disabled,
 textarea:disabled {
-  opacity: 0.45;
+  opacity: var(--opacity-disabled);
   cursor: default;
 }
 
 option {
   background: var(--surface-4);
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 input[type='radio'],
 input[type='checkbox'] {
   min-height: 0;
-  accent-color: var(--accent);
+  accent-color: var(--accent-fill);
+}
+
+/* Lucide icons (brand.md): a 1.5 stroke everywhere. CSS wins over the
+   stroke-width attribute lucide-react writes. */
+.lucide {
+  flex: none;
+  stroke-width: 1.5;
+}
+
+/* Read by a screen reader, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* -- Shared components (.docs/design-system/components.css) ---------------- */
+
+/* The design system's component classes, on the generated tokens. The
+   preview-only `data-demo` selectors are left out. Later screens use these
+   classes and do not copy them again. */
+
+/* Floating parts (menus, dialogs, toasts): surface-float with a blur; solid
+   with reduce transparency. */
+.wc-float {
+  background: var(--surface-float);
+  -webkit-backdrop-filter: blur(var(--blur-float)) saturate(1.4);
+  backdrop-filter: blur(var(--blur-float)) saturate(1.4);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .wc-float {
+    background: var(--surface-2);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Button (Button.md): secondary by default; primary, plain, danger; lg on sheets. */
+.wc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--size-control);
+  min-height: 0;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.wc-btn.lg {
+  height: var(--size-control-large);
+  padding: 0 var(--space-5);
+}
+
+.wc-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.wc-btn:active:not(:disabled) {
+  background: var(--surface-4);
+}
+
+.wc-btn.primary {
+  background: var(--accent-fill);
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+.wc-btn.primary:hover:not(:disabled),
+.wc-btn.primary:active:not(:disabled) {
+  background: var(--accent-fill-hover);
+  border-color: transparent;
+  color: var(--text-on-accent);
+}
+
+.wc-btn.plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
+.wc-btn.plain:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
+.wc-btn.danger,
+.wc-btn.danger:hover:not(:disabled) {
+  color: var(--status-danger);
+}
+
+.wc-btn:disabled,
+.wc-btn[aria-disabled='true'] {
+  opacity: var(--opacity-disabled);
+  background: var(--surface-2);
+}
+
+.wc-btn.primary:disabled {
+  background: var(--accent-fill);
+}
+
+/* Icon button (IconButton.md): 24 px, no border, one 16 px icon, an
+   aria-label and a title. A toggle that is on: surface-4, accent icon. */
+.wc-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.wc-icon-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.wc-icon-btn:active:not(:disabled) {
+  background: var(--surface-4);
+}
+
+.wc-icon-btn[aria-pressed='true'] {
+  background: var(--surface-4);
+  color: var(--accent-text);
+}
+
+.wc-icon-btn:disabled,
+.wc-icon-btn[aria-disabled='true'] {
+  opacity: var(--opacity-disabled);
+  background: transparent;
+}
+
+.wc-icon-btn > .lucide {
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+/* Text field (TextField.md), and the select button for model choices. */
+.wc-field {
+  box-sizing: border-box;
+  height: var(--size-control);
+  min-height: 0;
+  min-width: 0;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-body);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.wc-field.lg {
+  height: var(--size-control-large);
+}
+
+.wc-field::placeholder {
+  color: var(--text-tertiary);
+}
+
+.wc-field:hover:not(:disabled) {
+  border-color: var(--text-tertiary);
+}
+
+.wc-field:focus-visible {
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: 0;
+  border-color: transparent;
+}
+
+.wc-field:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.wc-field[aria-invalid='true'] {
+  border-color: var(--status-danger);
+}
+
+.wc-field-error {
+  font-size: var(--fs-secondary);
+  color: var(--status-danger);
+}
+
+.wc-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* Segmented control (SegmentedControl.md): a radio group or a tab list. */
+.wc-seg {
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: calc(var(--radius-control) + 2px);
+  background: var(--surface-3);
+}
+
+.wc-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(var(--size-control) - 4px);
+  min-height: 0;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-secondary);
+  transition:
+    background var(--duration-base) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.wc-seg button:hover:not(:disabled) {
+  background: var(--surface-4);
+  color: var(--text-primary);
+}
+
+.wc-seg button[aria-selected='true'],
+.wc-seg button[aria-checked='true'],
+.wc-seg button[aria-selected='true']:hover:not(:disabled),
+.wc-seg button[aria-checked='true']:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 0 0 0.5px var(--hairline-strong);
+}
+
+.wc-seg button:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+/* State dot (StateIndicators.md): rows and the connection state. */
+.wc-dot {
+  flex: none;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.wc-dot.success {
+  background: var(--status-success);
+}
+
+.wc-dot.danger {
+  background: var(--status-danger);
+}
+
+.wc-dot.warning {
+  background: var(--status-warning);
+}
+
+.wc-dot.running {
+  background: var(--accent-ring);
+}
+
+.wc-dot.idle {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-tertiary);
+}
+
+/* List row (ListRow.md): 28 px; hover surface-3; selected surface-4; row
+   actions show on hover or keyboard focus. */
+.wc-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: var(--space-2);
+  list-style: none;
+}
+
+.wc-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--size-row);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.wc-list-row .wc-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-list-row .wc-meta {
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wc-list-row .lucide {
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--text-secondary);
+}
+
+.wc-list-row:hover {
+  background: var(--surface-3);
+}
+
+.wc-list-row[aria-selected='true'],
+.wc-list-row[aria-current='true'] {
+  background: var(--surface-4);
+}
+
+.wc-list-row[aria-disabled='true'] {
+  opacity: var(--opacity-disabled);
+}
+
+.wc-list-row .wc-row-actions {
+  display: none;
+  gap: var(--space-1);
+}
+
+.wc-list-row:hover .wc-row-actions,
+.wc-list-row:focus-within .wc-row-actions {
+  display: inline-flex;
+}
+
+.wc-list-row .wc-icon-btn {
+  width: 20px;
+  height: 20px;
+}
+
+/* Menu (Menu.md): with `.wc-float`. Hover surface-4; the item the keyboard
+   chose is the accent fill, as in macOS. A check column or an icon column,
+   never both. */
+.wc-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  margin: 0;
+  padding: var(--space-2);
+  list-style: none;
+  border-radius: var(--radius-node);
+  box-shadow: var(--shadow-menu);
+}
+
+.wc-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  height: var(--size-row);
+  min-height: 0;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-body);
+  text-align: left;
+}
+
+.wc-menu-item .lucide {
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--text-secondary);
+}
+
+.wc-menu-item .wc-key {
+  margin-left: auto;
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+}
+
+.wc-menu-item .wc-check {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--accent-text);
+}
+
+.wc-menu-item:hover:not(:disabled) {
+  background: var(--surface-4);
+  color: var(--text-primary);
+}
+
+.wc-menu-item:focus-visible {
+  outline: none;
+  background: var(--accent-fill);
+  color: var(--text-on-accent);
+}
+
+.wc-menu-item:focus-visible .lucide,
+.wc-menu-item:focus-visible .wc-key,
+.wc-menu-item:focus-visible .wc-check {
+  color: var(--text-on-accent);
+}
+
+.wc-menu-item[aria-disabled='true'] {
+  opacity: var(--opacity-disabled);
+}
+
+.wc-menu-item.danger {
+  color: var(--status-danger);
+}
+
+.wc-menu-sep {
+  height: 1px;
+  margin: var(--space-2) var(--space-4);
+  background: var(--hairline);
+}
+
+.wc-menu-label {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+}
+
+/* Toast (Toast.md): with `.wc-float`; an icon in the status colour, never a
+   tinted toast. */
+.wc-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  width: 320px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
+  border-radius: var(--radius-node);
+  box-shadow: var(--shadow-toast);
+  font-size: var(--fs-body);
+  color: var(--text-primary);
+}
+
+.wc-toast .wc-toast-body {
+  flex: 1;
+  min-width: 0;
+  padding-top: 3px;
+}
+
+.wc-toast .wc-toast-icon {
+  margin-top: 4px;
+}
+
+.wc-toast.error .wc-toast-icon {
+  color: var(--status-danger);
+}
+
+.wc-toast.success .wc-toast-icon {
+  color: var(--status-success);
+}
+
+.wc-toast.warning .wc-toast-icon {
+  color: var(--status-warning);
+}
+
+.wc-toast .wc-detail {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+/* Dialog sheet (Dialog.md): with `.wc-float`, above a `.wc-scrim`. */
+.wc-scrim {
+  display: grid;
+  place-items: center;
+  padding: var(--space-7);
+  background: var(--scrim);
+}
+
+.wc-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 420px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-7) var(--space-7) var(--space-6);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-dialog);
+}
+
+.wc-dialog h2 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+}
+
+.wc-dialog p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.wc-dialog .wc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
 }
 
 /* -- App shell ------------------------------------------------------------- */
@@ -325,10 +776,10 @@ input[type='checkbox'] {
   height: 42px;
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding: 0 var(--space-s);
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
   background: var(--surface-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .app-shell > header button,
@@ -339,16 +790,16 @@ input[type='checkbox'] {
 
 .app-title {
   flex: 1;
-  margin-left: var(--space-s);
+  margin-left: var(--space-4);
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .app-shell > header .vscode-link {
-  margin-right: var(--space-s);
+  margin-right: var(--space-4);
 }
 
 .shell {
@@ -363,58 +814,58 @@ input[type='checkbox'] {
 
 /* Dockview's own theme variables, mapped onto the tokens. Scoped under
    `.shell` so these win over `dockview.css`, which loads after this file. */
-.shell .dockview-theme-dark {
+.shell .wocai-dock {
   --dv-group-view-background-color: var(--surface-1);
   --dv-tabs-and-actions-container-background-color: var(--surface-1);
   --dv-tabs-and-actions-container-height: 34px;
-  --dv-tabs-and-actions-container-font-size: var(--text-xs);
+  --dv-tabs-and-actions-container-font-size: var(--fs-caption);
   --dv-activegroup-visiblepanel-tab-background-color: var(--surface-1);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-1);
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-1);
   --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-1);
-  --dv-activegroup-visiblepanel-tab-color: var(--ink-1);
-  --dv-activegroup-hiddenpanel-tab-color: var(--ink-3);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--ink-2);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--ink-3);
+  --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-tertiary);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-tertiary);
   --dv-tab-divider-color: transparent;
-  --dv-separator-border: var(--line-1);
-  --dv-paneview-header-border-color: var(--line-1);
-  --dv-paneview-active-outline-color: var(--accent);
-  --dv-drag-over-background-color: var(--accent-muted);
-  --dv-drag-over-border-color: var(--accent);
-  --dv-edge-dock-indicator-color: var(--accent);
+  --dv-separator-border: var(--hairline);
+  --dv-paneview-header-border-color: var(--hairline);
+  --dv-paneview-active-outline-color: var(--accent-ring);
+  --dv-drag-over-background-color: var(--accent-tint);
+  --dv-drag-over-border-color: var(--accent-ring);
+  --dv-edge-dock-indicator-color: var(--accent-ring);
   --dv-icon-hover-background-color: var(--surface-3);
-  --dv-tabs-container-scrollbar-color: var(--line-3);
-  --dv-scrollbar-background-color: var(--line-3);
+  --dv-tabs-container-scrollbar-color: var(--hairline-strong);
+  --dv-scrollbar-background-color: var(--hairline-strong);
   --dv-sash-color: transparent;
-  --dv-active-sash-color: var(--accent);
-  --dv-floating-box-shadow: var(--shadow-m);
-  --dv-floating-border: 1px solid var(--line-2);
-  --dv-transition-duration: 160ms;
+  --dv-active-sash-color: var(--accent-ring);
+  --dv-floating-box-shadow: var(--shadow-window);
+  --dv-floating-border: 1px solid var(--hairline);
+  --dv-transition-duration: var(--duration-fast);
 }
 
 .shell .dv-tabs-and-actions-container {
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .shell .dv-tab {
   display: flex;
   align-items: center;
   font-weight: 600;
-  transition: color var(--motion);
+  transition: color var(--duration-fast) var(--ease-standard);
 }
 
 .shell .dv-tab.dv-active-tab {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent-ring);
 }
 
 .shell .dv-inactive-group .dv-tab.dv-active-tab {
-  box-shadow: inset 0 -2px 0 var(--line-3);
+  box-shadow: inset 0 -2px 0 var(--hairline-strong);
 }
 
 .shell .dv-tab:focus-visible::after,
 .shell .dv-tab:has(:focus-visible)::after {
-  outline: 2px solid var(--accent) !important;
+  outline: 2px solid var(--accent-ring) !important;
 }
 
 /* The header's View menu (D7): lists every closable panel, reopens a
@@ -428,14 +879,14 @@ input[type='checkbox'] {
   top: 100%;
   right: 0;
   z-index: var(--z-overlay);
-  margin: var(--space-xs) 0 0;
-  padding: var(--space-xs);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2);
   min-width: 200px;
   list-style: none;
   background: var(--surface-3);
-  border: 1px solid var(--line-3);
-  border-radius: var(--radius-m);
-  box-shadow: var(--shadow-l);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-node);
+  box-shadow: var(--shadow-dialog);
 }
 
 /* Rows tall enough to hit, and a hover/focus state that reads at a glance:
@@ -448,22 +899,22 @@ input[type='checkbox'] {
   padding: 0 12px;
   text-align: left;
   border: none;
-  border-radius: var(--radius-s);
-  color: var(--ink-1);
-  font-size: var(--text-m);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
 }
 
 .view-menu-list button:hover:not(:disabled),
 .view-menu-list button:focus-visible {
   outline: none;
-  background: var(--accent-muted);
-  color: var(--ink-1);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-tint);
+  color: var(--text-primary);
+  box-shadow: inset 3px 0 0 var(--accent-ring);
 }
 
 .view-menu > button[aria-expanded='true'] {
   background: var(--surface-3);
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 /* The socket state: a coloured dot plus the word, never colour alone. */
@@ -471,10 +922,10 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: var(--space-s);
-  font-size: var(--text-s);
+  margin-right: var(--space-4);
+  font-size: var(--fs-secondary);
   text-transform: capitalize;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .conn::before {
@@ -482,19 +933,19 @@ input[type='checkbox'] {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ink-3);
+  background: var(--text-tertiary);
 }
 
 .conn-open::before {
-  background: var(--state-ok);
+  background: var(--status-success);
 }
 
 .conn-connecting::before {
-  background: var(--state-warning);
+  background: var(--status-warning);
 }
 
 .conn-closed::before {
-  background: var(--state-error);
+  background: var(--status-danger);
 }
 
 /* -- Panels: palette, inspector, tray, runs, history, Assistant ----------- */
@@ -503,30 +954,30 @@ input[type='checkbox'] {
    bar and no small caps (Phase 7: uppercase tracking read as noise). A
    panel whose dockview tab already names it has no heading of its own. */
 .palette h2 {
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 /* A group of fields inside a panel or Settings: a step above the fields'
    own labels, which are secondary size in ink-2. */
 .agent-settings-heading,
 .settings-section h3 {
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 .palette {
   height: 100%;
   overflow-y: auto;
-  padding: var(--space-m) var(--space-s);
+  padding: var(--space-6) var(--space-4);
   box-sizing: border-box;
   background: var(--surface-1);
 }
 
 .palette h2 {
-  margin: 0 var(--space-xs) var(--space-m);
+  margin: 0 var(--space-2) var(--space-6);
 }
 
 .palette-list {
@@ -535,22 +986,22 @@ input[type='checkbox'] {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .palette-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--space-s) 10px;
+  padding: var(--space-4) 10px;
   background: var(--surface-2);
-  border: 1px solid var(--line-1);
-  border-left: 3px solid var(--line-3);
-  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--hairline-strong);
+  border-radius: var(--radius-node);
   cursor: grab;
   transition:
-    background-color var(--motion),
-    border-color var(--motion);
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 }
 
 .palette-item:hover {
@@ -558,19 +1009,19 @@ input[type='checkbox'] {
 }
 
 .palette-item-input {
-  border-left-color: var(--accent-input);
+  border-left-color: var(--type-input);
 }
 
 .palette-item-agent {
-  border-left-color: var(--accent-agent);
+  border-left-color: var(--type-agent);
 }
 
 .palette-item-stage {
-  border-left-color: var(--accent-stage);
+  border-left-color: var(--type-stage);
 }
 
 .palette-item-script {
-  border-left-color: var(--accent-script);
+  border-left-color: var(--type-script);
 }
 
 /* The Input entry is not draggable (files come from the OS) — shown by the
@@ -588,12 +1039,12 @@ input[type='checkbox'] {
 
 .palette-item-label {
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 .palette-item-hint {
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 /* Empty states: centered, ink-3, a subtle mark, at most one action. */
@@ -605,11 +1056,11 @@ input[type='checkbox'] {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-s);
-  padding: var(--space-xl) var(--space-m);
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-6);
   text-align: center;
-  color: var(--ink-3);
-  font-size: var(--text-m);
+  color: var(--text-tertiary);
+  font-size: var(--fs-body);
 }
 
 .inspector-empty::before,
@@ -617,9 +1068,9 @@ input[type='checkbox'] {
 .unplaced-tray-empty::before,
 .assistant-greeting::before {
   content: '◇';
-  font-size: var(--text-xl);
+  font-size: var(--fs-heading);
   line-height: 1;
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 .inspector-empty {
@@ -637,32 +1088,32 @@ input[type='checkbox'] {
 }
 
 .inspector-header {
-  padding: var(--space-m) var(--space-m) 12px;
-  border-bottom: 1px solid var(--line-1);
+  padding: var(--space-6) var(--space-6) 12px;
+  border-bottom: 1px solid var(--hairline);
   flex-shrink: 0;
 }
 
 .inspector-label {
-  font-size: var(--text-l);
+  font-size: var(--fs-title);
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-primary);
   overflow-wrap: anywhere;
 }
 
 .inspector-path {
   display: block;
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
   word-break: break-all;
   margin-top: 2px;
 }
 
 .inspector-meta {
   display: flex;
-  gap: var(--space-s);
-  margin: var(--space-xs) 0;
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  gap: var(--space-4);
+  margin: var(--space-2) 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .inspector-type {
@@ -670,15 +1121,15 @@ input[type='checkbox'] {
 }
 
 .inspector-status-missing {
-  color: var(--state-error);
+  color: var(--status-danger);
   font-weight: 600;
 }
 
 .inspector-header-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs) 12px;
-  margin-top: var(--space-s);
+  gap: var(--space-2) 12px;
+  margin-top: var(--space-4);
 }
 
 .inspector-header-actions .link {
@@ -689,7 +1140,7 @@ input[type='checkbox'] {
    and nothing for the header's VS Code button to open. */
 .inspector-path-empty {
   font-style: italic;
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 .inspector-loading,
@@ -697,16 +1148,16 @@ input[type='checkbox'] {
 .inspector-missing,
 .inspector-placeholder,
 .inspector-binary {
-  padding: 12px var(--space-m);
-  font-size: var(--text-m);
+  padding: 12px var(--space-6);
+  font-size: var(--fs-body);
 }
 
 .inspector-loading {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 .inspector-error {
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 /* The terminal "the initial fetch failed" state (`shell/LoadFailed.tsx`). */
@@ -721,30 +1172,30 @@ input[type='checkbox'] {
    on its left and the problem in words. */
 .inspector-missing {
   margin: 12px;
-  color: var(--ink-1);
+  color: var(--text-primary);
   background: var(--surface-2);
-  border-left: 3px solid var(--state-error);
-  border-radius: var(--radius-s);
+  border-left: 3px solid var(--status-danger);
+  border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .inspector-missing p {
   margin: 0;
-  color: var(--state-error);
+  color: var(--status-danger);
   font-weight: 600;
 }
 
 .inspector-missing-path {
   word-break: break-all;
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .inspector-missing-actions {
   display: flex;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .inspector-repoint {
@@ -754,9 +1205,9 @@ input[type='checkbox'] {
 }
 
 .inspector-repoint label {
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .inspector-repoint button {
@@ -764,14 +1215,14 @@ input[type='checkbox'] {
 }
 
 .inspector-placeholder {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
   font-style: italic;
 }
 
 .inspector-binary {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-2);
 }
 
 .inspector-binary-name {
@@ -779,8 +1230,8 @@ input[type='checkbox'] {
 }
 
 .inspector-binary-hint {
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 /* The CodeMirror pane inside a file window. The editor's own colours come
@@ -796,10 +1247,10 @@ input[type='checkbox'] {
 .editor-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
-  padding: var(--space-xs) 10px;
+  gap: var(--space-4);
+  padding: var(--space-2) 10px;
   background: var(--surface-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--hairline);
   flex-shrink: 0;
 }
 
@@ -810,12 +1261,12 @@ input[type='checkbox'] {
 
 .editor-state {
   flex: 1;
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .dirty {
-  color: var(--state-warning);
+  color: var(--status-warning);
 }
 
 .editor .cm-editor {
@@ -844,7 +1295,7 @@ input[type='checkbox'] {
 }
 
 .canvas:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ring);
   outline-offset: -2px;
 }
 
@@ -860,7 +1311,7 @@ input[type='checkbox'] {
 }
 
 .react-flow__background circle {
-  fill: var(--line-2);
+  fill: var(--canvas-dot);
 }
 
 .react-flow__attribution {
@@ -868,13 +1319,13 @@ input[type='checkbox'] {
 }
 
 .react-flow__attribution a {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 .react-flow__controls {
-  box-shadow: var(--shadow-s);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-menu);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
   overflow: hidden;
 }
 
@@ -883,9 +1334,9 @@ input[type='checkbox'] {
   padding: 6px;
   border: none;
   border-radius: 0;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--hairline);
   background: var(--surface-2);
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .react-flow__controls-button:last-child {
@@ -897,13 +1348,13 @@ input[type='checkbox'] {
 }
 
 .react-flow__controls-button svg {
-  fill: var(--ink-2);
+  fill: var(--text-secondary);
 }
 
 .react-flow__selection,
 .react-flow__nodesselection-rect {
-  background: var(--accent-muted);
-  border: 1px dashed var(--accent);
+  background: var(--accent-tint);
+  border: 1px dashed var(--accent-ring);
 }
 
 /* Handles: a small ringed dot; accent while it is a live target. */
@@ -911,38 +1362,38 @@ input[type='checkbox'] {
   width: 9px;
   height: 9px;
   background: var(--surface-4);
-  border: 1.5px solid var(--ink-3);
+  border: 1.5px solid var(--text-tertiary);
   transition:
-    background-color var(--motion),
-    border-color var(--motion);
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 }
 
 .react-flow__handle:hover,
 .react-flow__handle.connectingto,
 .react-flow__handle.valid {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-ring);
 }
 
 /* Edges: thin and desaturated, coloured by type (D6, D13). */
 .react-flow__edge-path,
 .react-flow__connection-path {
-  stroke: var(--ink-3);
+  stroke: var(--wire);
   stroke-width: 1.5;
 }
 
 .react-flow__edge.wocai-edge-data_in .react-flow__edge-path {
-  stroke: var(--accent-input);
+  stroke: var(--type-input);
   stroke-opacity: 0.6;
 }
 
 .react-flow__edge.wocai-edge-chain .react-flow__edge-path {
-  stroke: var(--accent-output);
+  stroke: var(--type-output);
   stroke-opacity: 0.6;
 }
 
 .react-flow__edge.wocai-edge-attach .react-flow__edge-path {
-  stroke: var(--ink-3);
+  stroke: var(--wire);
   stroke-dasharray: 4 4;
 }
 
@@ -962,7 +1413,7 @@ input[type='checkbox'] {
    visibly broken — error colour, dashed — never silently repaired; the user
    deletes it. */
 .react-flow__edge.wocai-edge-broken .react-flow__edge-path {
-  stroke: var(--state-error);
+  stroke: var(--status-danger);
   stroke-opacity: 1;
   stroke-dasharray: 6 4;
 }
@@ -972,13 +1423,13 @@ input[type='checkbox'] {
 }
 
 .react-flow__edge-text {
-  fill: var(--ink-2);
-  font-size: var(--text-xs);
+  fill: var(--text-secondary);
+  font-size: var(--fs-caption);
   letter-spacing: 0.04em;
 }
 
 .react-flow__edge.wocai-edge-broken .react-flow__edge-text {
-  fill: var(--state-error);
+  fill: var(--status-danger);
 }
 
 /* The agent card's dedicated broken-edge anchor (edgeAnchors.ts): a real
@@ -995,18 +1446,18 @@ input[type='checkbox'] {
    a line of text, never colour alone. */
 .wocai-node {
   min-width: 170px;
-  color: var(--ink-1);
+  color: var(--text-primary);
   background: var(--surface-2);
-  border: 1px solid var(--line-1);
-  border-left: 3px solid var(--line-3);
-  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--hairline-strong);
+  border-radius: var(--radius-node);
   padding: 10px 12px;
-  box-shadow: var(--shadow-s);
-  font-size: var(--text-m);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--fs-body);
   transition:
-    background-color var(--motion),
-    border-color var(--motion),
-    box-shadow var(--motion);
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .react-flow__node:hover > .wocai-node:not(.wf-node) {
@@ -1014,54 +1465,55 @@ input[type='checkbox'] {
 }
 
 .react-flow__node:hover > .wf-node {
-  border-top-color: var(--line-2);
-  border-right-color: var(--line-2);
-  border-bottom-color: var(--line-2);
+  border-top-color: var(--hairline);
+  border-right-color: var(--hairline);
+  border-bottom-color: var(--hairline);
 }
 
 /* Selected: an accent border (≥ 3:1 against the canvas and the card, as
    non-text UI) plus a soft glow. The type rule on the left stays. */
 .react-flow__node.selected > .wocai-node {
-  border-top-color: var(--accent);
-  border-right-color: var(--accent);
-  border-bottom-color: var(--accent);
+  border-top-color: var(--accent-ring);
+  border-right-color: var(--accent-ring);
+  border-bottom-color: var(--accent-ring);
   box-shadow:
-    var(--shadow-s),
-    0 0 0 4px var(--accent-muted);
+    var(--shadow-menu),
+    0 0 0 4px var(--accent-tint);
 }
 
 .wocai-node-input {
-  border-left-color: var(--accent-input);
+  border-left-color: var(--type-input);
 }
 
 .wocai-node-agent {
-  border-left-color: var(--accent-agent);
+  border-radius: var(--radius-agent);
+  border-left-color: var(--type-agent);
 }
 
 .wocai-node-script {
-  border-left-color: var(--accent-script);
+  border-left-color: var(--type-script);
 }
 
 .wocai-node-badge {
   display: inline-block;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--ink-2);
+  color: var(--text-secondary);
   margin-bottom: 2px;
 }
 
 .wocai-node-input .wocai-node-badge {
-  color: var(--accent-input);
+  color: var(--type-input);
 }
 
 .wocai-node-agent .wocai-node-badge {
-  color: var(--accent-agent);
+  color: var(--type-agent);
 }
 
 .wocai-node-script .wocai-node-badge {
-  color: var(--accent-script);
+  color: var(--type-script);
 }
 
 .wocai-node-label {
@@ -1075,15 +1527,15 @@ input[type='checkbox'] {
    "file missing". Also used on a stage row or an Output row. */
 .wocai-node-missing,
 .react-flow__node > .wocai-node.wocai-node-missing {
-  border-color: var(--state-error);
+  border-color: var(--status-danger);
   border-style: dashed;
 }
 
 .wocai-node-flag {
-  margin-top: var(--space-xs);
-  font-size: var(--text-xs);
+  margin-top: var(--space-2);
+  font-size: var(--fs-caption);
   font-weight: 600;
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .wocai-node-flag::before {
@@ -1094,11 +1546,11 @@ input[type='checkbox'] {
    the place they dock says why — a heading with a warning sign and the
    server's reason, clipped to three lines (the full text is the title). */
 .wf-template-error {
-  margin-top: var(--space-xs);
-  padding: var(--space-xs) var(--space-s);
-  border-top: 1px solid var(--line-2);
-  border-left: 3px solid var(--state-error);
-  border-radius: var(--radius-s);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--hairline);
+  border-left: 3px solid var(--status-danger);
+  border-radius: var(--radius-control);
   background: var(--surface-1);
   display: flex;
   flex-direction: column;
@@ -1106,9 +1558,9 @@ input[type='checkbox'] {
 }
 
 .wf-template-error-head {
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 600;
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .wf-template-error-head::before {
@@ -1116,8 +1568,8 @@ input[type='checkbox'] {
 }
 
 .wf-template-error-text {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
   word-break: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -1126,8 +1578,8 @@ input[type='checkbox'] {
 }
 
 .wocai-node-hint {
-  font-size: var(--text-xs);
-  color: var(--ink-3);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
   font-style: italic;
   white-space: nowrap;
 }
@@ -1136,7 +1588,7 @@ input[type='checkbox'] {
    in words (SPEC §4, §5). */
 .wocai-node-running,
 .react-flow__node > .wocai-node.wocai-node-running {
-  border-color: var(--state-running);
+  border-color: var(--accent-ring);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1149,19 +1601,19 @@ input[type='checkbox'] {
   0%,
   100% {
     box-shadow:
-      var(--shadow-s),
-      0 0 0 2px var(--accent-muted);
+      var(--shadow-menu),
+      0 0 0 2px var(--accent-tint);
   }
   50% {
     box-shadow:
-      var(--shadow-s),
-      0 0 0 7px var(--accent-muted);
+      var(--shadow-menu),
+      0 0 0 7px var(--accent-tint);
   }
 }
 
 .wocai-node-run {
-  margin-top: var(--space-xs);
-  font-size: var(--text-xs);
+  margin-top: var(--space-2);
+  font-size: var(--fs-caption);
   color: var(--accent-text);
 }
 
@@ -1172,7 +1624,7 @@ input[type='checkbox'] {
 /* A failed run: an error border and "run failed", the cause on hover. */
 .wocai-node-failed,
 .react-flow__node > .wocai-node.wocai-node-failed {
-  border-color: var(--state-error);
+  border-color: var(--status-danger);
 }
 
 /* The compound agent node (D1): header, stage rows, docked Output rows. */
@@ -1184,7 +1636,7 @@ input[type='checkbox'] {
 .wf-agent-header {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .wf-agent-header .wocai-node-badge {
@@ -1196,29 +1648,29 @@ input[type='checkbox'] {
 }
 
 .wf-agent-model {
-  font-size: var(--text-xs);
-  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .wf-stages {
   list-style: none;
-  margin: var(--space-s) 0 0;
+  margin: var(--space-4) 0 0;
   padding: 0;
 }
 
 /* Docked Outputs sit under the stages, set apart by a rule. */
 .wf-stages + .wf-stages {
-  margin-top: var(--space-xs);
-  padding-top: var(--space-xs);
-  border-top: 1px solid var(--line-2);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
 }
 
 .wf-empty {
-  font-size: var(--text-s);
-  color: var(--ink-3);
+  font-size: var(--fs-secondary);
+  color: var(--text-tertiary);
   font-style: italic;
-  padding: var(--space-xs) 0;
+  padding: var(--space-2) 0;
 }
 
 .wf-stage-row-wrapper {
@@ -1233,10 +1685,10 @@ input[type='checkbox'] {
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  padding: 2px var(--space-xs) 2px var(--space-s);
-  border-radius: var(--radius-s);
+  padding: 2px var(--space-2) 2px var(--space-4);
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
-  transition: background-color var(--motion);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .wf-stage-row:hover {
@@ -1248,8 +1700,8 @@ input[type='checkbox'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-m);
-  color: var(--ink-1);
+  font-size: var(--fs-body);
+  color: var(--text-primary);
 }
 
 /* An Output row: its accent as a small square before the name. */
@@ -1261,12 +1713,12 @@ input[type='checkbox'] {
   margin-right: 6px;
   vertical-align: middle;
   border-radius: 1px;
-  background: var(--accent-output);
+  background: var(--type-output);
 }
 
 /* A stage or Output row whose file is gone: the same dashed error rule. */
 .wf-stage-row.wocai-node-missing {
-  border: 1px dashed var(--state-error);
+  border: 1px dashed var(--status-danger);
 }
 
 .wf-stage-row .wocai-node-flag {
@@ -1277,25 +1729,25 @@ input[type='checkbox'] {
 /* A placeholder Output (SPEC §2): legitimate, just not produced yet —
    dashed and the words "not produced yet". */
 .wf-stage-row.wocai-node-placeholder {
-  border: 1px dashed var(--line-2);
+  border: 1px dashed var(--hairline);
 }
 
 .wf-stage-row.wocai-node-placeholder .wf-stage-name {
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .wf-stage-row button {
   min-height: 22px;
   min-width: 22px;
-  padding: 0 var(--space-xs);
+  padding: 0 var(--space-2);
   border-color: transparent;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   line-height: 1;
 }
 
 .wf-stage-row .vscode-link {
-  font-size: var(--text-xs);
-  margin-right: var(--space-xs);
+  font-size: var(--fs-caption);
+  margin-right: var(--space-2);
 }
 
 /* Secondary actions on a card (the VS Code link, move, delete, insert):
@@ -1307,7 +1759,7 @@ input[type='checkbox'] {
   align-items: center;
   gap: 1px;
   opacity: 0;
-  transition: opacity var(--motion);
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .wf-stage-row:hover .wf-row-actions,
@@ -1319,18 +1771,18 @@ input[type='checkbox'] {
 }
 
 .wf-stage-row-dragover {
-  background: var(--accent-muted);
-  outline: 1px dashed var(--accent);
+  background: var(--accent-tint);
+  outline: 1px dashed var(--accent-ring);
   outline-offset: -1px;
 }
 
 /* SPEC §4: "a running stage glows" — and says "running". */
 .wf-stage-row-running {
-  background: var(--accent-muted);
+  background: var(--accent-tint);
 }
 
 .wf-stage-row-running:hover {
-  background: var(--accent-muted);
+  background: var(--accent-tint);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1342,15 +1794,15 @@ input[type='checkbox'] {
 @keyframes wf-stage-glow {
   0%,
   100% {
-    box-shadow: inset 2px 0 0 var(--state-running);
+    box-shadow: inset 2px 0 0 var(--accent-ring);
   }
   50% {
-    box-shadow: inset 4px 0 0 var(--state-running);
+    box-shadow: inset 4px 0 0 var(--accent-ring);
   }
 }
 
 .wf-stage-state {
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -1361,14 +1813,14 @@ input[type='checkbox'] {
 .wf-stage-outputs {
   list-style: none;
   margin: 0;
-  padding: 0 0 var(--space-xs) 22px;
+  padding: 0 0 var(--space-2) 22px;
 }
 
 .wf-stage-output {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   min-height: 22px;
 }
 
@@ -1382,7 +1834,7 @@ input[type='checkbox'] {
 .wf-stage-output-promote {
   min-height: 20px;
   padding: 0 6px;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -1393,13 +1845,13 @@ input[type='checkbox'] {
   height: 18px;
   padding: 0;
   line-height: 1;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   margin: -3px 0;
   z-index: 1;
-  color: var(--ink-2);
+  color: var(--text-secondary);
   background: var(--surface-3);
-  border: 1px dashed var(--line-3);
-  border-radius: var(--radius-s);
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-control);
   opacity: 0;
 }
 
@@ -1416,12 +1868,12 @@ input[type='checkbox'] {
   overflow-y: auto;
   padding: 10px 12px;
   box-sizing: border-box;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   background: var(--surface-1);
 }
 
 .unplaced-tray-hint {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
   margin: 0 0 10px;
 }
 
@@ -1439,8 +1891,8 @@ input[type='checkbox'] {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 3px 6px;
-  border-radius: var(--radius-s);
-  transition: background-color var(--motion);
+  border-radius: var(--radius-control);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .unplaced-tray-list li:hover {
@@ -1455,7 +1907,7 @@ input[type='checkbox'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-s);
+  gap: var(--space-4);
   white-space: normal;
 }
 
@@ -1469,18 +1921,18 @@ input[type='checkbox'] {
 .picker {
   max-width: 520px;
   margin: 72px auto;
-  padding: 0 var(--space-m);
+  padding: 0 var(--space-6);
 }
 
 .picker h1 {
-  font-size: var(--text-xl);
-  margin: 0 0 var(--space-l);
+  font-size: var(--fs-heading);
+  margin: 0 0 var(--space-7);
 }
 
 .picker-new {
   display: flex;
-  gap: var(--space-s);
-  margin-bottom: var(--space-l);
+  gap: var(--space-4);
+  margin-bottom: var(--space-7);
 }
 
 .picker-new input {
@@ -1490,13 +1942,13 @@ input[type='checkbox'] {
 .picker ul {
   list-style: none;
   margin: 0;
-  padding: var(--space-xs);
+  padding: var(--space-2);
   display: flex;
   flex-direction: column;
   gap: 2px;
   background: var(--surface-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
 }
 
 .picker ul:empty {
@@ -1506,10 +1958,10 @@ input[type='checkbox'] {
 .picker li {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-xs) var(--space-xs) 10px;
-  border-radius: var(--radius-s);
-  transition: background-color var(--motion);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) 10px;
+  border-radius: var(--radius-control);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .picker li:hover {
@@ -1517,7 +1969,7 @@ input[type='checkbox'] {
 }
 
 .picker li .link {
-  color: var(--ink-1);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -1539,15 +1991,15 @@ input[type='checkbox'] {
   justify-content: flex-end;
   gap: 12px;
   height: 42px;
-  padding: 0 var(--space-s) 0 var(--space-m);
+  padding: 0 var(--space-4) 0 var(--space-6);
   box-sizing: border-box;
   background: var(--surface-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .first-run-hint {
-  font-size: var(--text-s);
-  color: var(--state-warning);
+  font-size: var(--fs-secondary);
+  color: var(--status-warning);
 }
 
 /* -- Settings screen (SPEC §8, §14) ---------------------------------------- */
@@ -1572,50 +2024,50 @@ input[type='checkbox'] {
 .settings {
   max-width: 720px;
   margin: 0 auto;
-  padding: 0 var(--space-m) 48px;
+  padding: 0 var(--space-6) 48px;
 }
 
 .settings-header {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: var(--space-m) 0;
+  padding: var(--space-6) 0;
 }
 
 .settings-header h1 {
-  font-size: var(--text-xl);
+  font-size: var(--fs-heading);
   margin: 0;
 }
 
 .settings-section {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--hairline);
   padding: 20px 0;
 }
 
 .settings-section h2 {
-  font-size: var(--text-l);
-  margin: 0 0 var(--space-s);
+  font-size: var(--fs-title);
+  margin: 0 0 var(--space-4);
 }
 
 .settings-section h3 {
-  margin: 20px 0 var(--space-s);
+  margin: 20px 0 var(--space-4);
 }
 
 .settings-hint {
-  font-size: var(--text-s);
-  color: var(--ink-2);
-  margin: var(--space-xs) 0 12px;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  margin: var(--space-2) 0 12px;
 }
 
 .settings-problem {
-  font-size: var(--text-s);
-  color: var(--state-error);
-  margin: var(--space-xs) 0;
+  font-size: var(--fs-secondary);
+  color: var(--status-danger);
+  margin: var(--space-2) 0;
 }
 
 .settings-empty {
-  font-size: var(--text-m);
-  color: var(--ink-3);
+  font-size: var(--fs-body);
+  color: var(--text-tertiary);
   font-style: italic;
 }
 
@@ -1625,7 +2077,7 @@ input[type='checkbox'] {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .settings-field {
@@ -1637,52 +2089,52 @@ input[type='checkbox'] {
 
 .settings-field > span {
   overflow-wrap: break-word;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .settings-field input[readonly] {
   background: var(--surface-1);
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .settings-readonly-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: var(--text-m);
-  padding: var(--space-xs) 0;
+  font-size: var(--fs-body);
+  padding: var(--space-2) 0;
 }
 
 .settings-radio {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-m);
-  margin-bottom: var(--space-xs);
+  font-size: var(--fs-body);
+  margin-bottom: var(--space-2);
 }
 
 .settings-keys,
 .settings-masking {
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
   padding: 10px 12px;
   margin: 0 0 12px;
 }
 
 .settings-keys legend,
 .settings-masking legend {
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   font-weight: 600;
-  color: var(--ink-2);
-  padding: 0 var(--space-xs);
+  color: var(--text-secondary);
+  padding: 0 var(--space-2);
 }
 
 .model-row {
   background: var(--surface-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
   padding: 12px 14px;
 }
 
@@ -1698,8 +2150,8 @@ input[type='checkbox'] {
 
 .model-row-detail,
 .model-row-key {
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .model-row-actions,
@@ -1707,8 +2159,8 @@ input[type='checkbox'] {
 .model-form-row {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
-  margin-top: var(--space-s);
+  gap: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 .model-form-row > .settings-field {
@@ -1716,35 +2168,35 @@ input[type='checkbox'] {
 }
 
 .model-form {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--hairline);
   margin-top: 12px;
   padding-top: 12px;
 }
 
 .test-result {
-  margin-top: var(--space-s);
-  font-size: var(--text-s);
-  color: var(--ink-1);
+  margin-top: var(--space-4);
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
   background: var(--surface-2);
-  border-radius: var(--radius-s);
-  padding: 6px var(--space-s);
+  border-radius: var(--radius-control);
+  padding: 6px var(--space-4);
   word-break: break-word;
 }
 
 .settings-inuse {
   margin-top: 10px;
   background: var(--surface-2);
-  border: 1px solid var(--line-1);
-  border-left: 3px solid var(--state-error);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--status-danger);
+  border-radius: var(--radius-control);
   padding: 10px 12px;
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
 }
 
 /* The list of agents, secondary to the sentence above it. */
 .settings-inuse-who {
-  color: var(--ink-2);
-  font-size: var(--text-s);
+  color: var(--text-secondary);
+  font-size: var(--fs-secondary);
   word-break: break-word;
 }
 
@@ -1775,14 +2227,14 @@ input[type='checkbox'] {
 
 .run-monitor-summary {
   flex: 1;
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .run-monitor-list {
   list-style: none;
   margin: 0;
-  padding: 0 12px var(--space-s);
+  padding: 0 12px var(--space-4);
   overflow-y: auto;
   flex: 1;
   min-height: 0;
@@ -1791,10 +2243,10 @@ input[type='checkbox'] {
 .run-row {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-2);
   padding: 6px 0;
-  font-size: var(--text-s);
-  border-top: 1px solid var(--line-1);
+  font-size: var(--fs-secondary);
+  border-top: 1px solid var(--hairline);
 }
 
 .run-row-line {
@@ -1811,7 +2263,7 @@ input[type='checkbox'] {
 
 .run-row-stage {
   flex: 1;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .run-row-reason {
@@ -1819,47 +2271,47 @@ input[type='checkbox'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 /* A run's status: the word, in its state colour, in a hairline frame. */
 .run-status {
   text-transform: uppercase;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.06em;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-control);
   padding: 1px 6px;
-  border: 1px solid var(--line-2);
-  color: var(--ink-2);
+  border: 1px solid var(--hairline);
+  color: var(--text-secondary);
 }
 
 .run-status-running,
 .run-status-pending {
   color: var(--accent-text);
-  border-color: var(--state-running);
+  border-color: var(--accent-ring);
 }
 
 .run-status-finished {
-  color: var(--state-ok);
-  border-color: var(--state-ok);
+  color: var(--status-success);
+  border-color: var(--status-success);
 }
 
 .run-status-failed,
 .run-status-interrupted {
-  color: var(--state-error);
-  border-color: var(--state-error);
+  color: var(--status-danger);
+  border-color: var(--status-danger);
 }
 
 .run-spend,
 .cache-rate {
   font-variant-numeric: tabular-nums;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 /* Agent settings pane inside the inspector */
 .agent-settings {
-  padding: 12px var(--space-m);
+  padding: 12px var(--space-6);
   overflow-y: auto;
   flex: 1;
   min-height: 0;
@@ -1868,7 +2320,7 @@ input[type='checkbox'] {
 .agent-settings-budgets {
   display: flex;
   flex-wrap: wrap;
-  column-gap: var(--space-s);
+  column-gap: var(--space-4);
 }
 
 .agent-settings-budgets > .settings-field {
@@ -1887,11 +2339,11 @@ input[type='checkbox'] {
 }
 
 .agent-settings-run {
-  margin: var(--space-s) 0 12px;
+  margin: var(--space-4) 0 12px;
 }
 
 .agent-settings-heading {
-  margin: var(--space-m) 0 var(--space-s);
+  margin: var(--space-6) 0 var(--space-4);
 }
 
 /* The output template's list editor (D2, TASK-054): one entry is two
@@ -1900,9 +2352,9 @@ input[type='checkbox'] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-xs);
-  padding-bottom: var(--space-s);
-  border-bottom: 1px solid var(--line-1);
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .settings-list-row:last-child {
@@ -1912,7 +2364,7 @@ input[type='checkbox'] {
 .settings-list-row input {
   /* Two per line: name and description fill the first line, the pin and
      the row's buttons share the second. */
-  flex: 1 1 calc(50% - var(--space-xs));
+  flex: 1 1 calc(50% - var(--space-2));
   min-width: 0;
 }
 
@@ -1934,8 +2386,8 @@ input[type='checkbox'] {
 .agent-settings-outputs-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-s);
-  margin-bottom: var(--space-s);
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .agent-settings-outputs-actions button,
@@ -1955,26 +2407,26 @@ input[type='checkbox'] {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .run-item {
   background: var(--surface-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-m);
-  padding: var(--space-s) 10px;
-  font-size: var(--text-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
+  padding: var(--space-4) 10px;
+  font-size: var(--fs-secondary);
 }
 
 .run-item-failed {
-  border-left: 3px solid var(--state-error);
+  border-left: 3px solid var(--status-danger);
 }
 
 .run-item-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-xs) var(--space-s);
+  gap: var(--space-2) var(--space-4);
 }
 
 .run-item-head code {
@@ -1982,32 +2434,32 @@ input[type='checkbox'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
 }
 
 .run-item-detail {
-  color: var(--ink-2);
+  color: var(--text-secondary);
   margin-top: 2px;
 }
 
 .run-reason {
-  margin-top: var(--space-xs);
-  color: var(--state-error);
+  margin-top: var(--space-2);
+  color: var(--status-danger);
 }
 
 .run-item-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: var(--space-s);
+  margin-top: var(--space-4);
 }
 
 /* Stage timeline: one row per stage (SPEC §4, §8, §11, TASK-045). The
    glyph and the folder name carry the state; colour only repeats it. */
 .stage-timeline {
   list-style: none;
-  margin: var(--space-s) 0;
+  margin: var(--space-4) 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -2018,34 +2470,34 @@ input[type='checkbox'] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-s);
-  padding: 3px var(--space-s);
-  border-radius: var(--radius-s);
-  border-left: 2px solid var(--line-2);
-  font-size: var(--text-s);
+  gap: var(--space-4);
+  padding: 3px var(--space-4);
+  border-radius: var(--radius-control);
+  border-left: 2px solid var(--hairline);
+  font-size: var(--fs-secondary);
 }
 
 .stage-row-finished {
-  border-left-color: var(--state-ok);
+  border-left-color: var(--status-success);
 }
 
 .stage-row-running {
-  background: var(--accent-muted);
-  border-left-color: var(--state-running);
+  background: var(--accent-tint);
+  border-left-color: var(--accent-ring);
 }
 
 .stage-row-failed,
 .stage-row-interrupted {
-  border-left-color: var(--state-error);
+  border-left-color: var(--status-danger);
 }
 
 .stage-glyph {
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .stage-row-finished .stage-glyph {
-  color: var(--state-ok);
+  color: var(--status-success);
 }
 
 .stage-row-running .stage-glyph {
@@ -2054,7 +2506,7 @@ input[type='checkbox'] {
 
 .stage-row-failed .stage-glyph,
 .stage-row-interrupted .stage-glyph {
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .stage-folder {
@@ -2067,24 +2519,24 @@ input[type='checkbox'] {
 .stage-spend,
 .stage-masking,
 .stage-duration {
-  color: var(--ink-2);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .stage-reason {
   flex-basis: 100%;
   margin: 0;
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .stage-hard-stop {
   flex-basis: 100%;
   margin: 2px 0 0;
-  padding: 6px var(--space-s);
-  border-left: 3px solid var(--state-error);
-  border-radius: var(--radius-s);
+  padding: 6px var(--space-4);
+  border-left: 3px solid var(--status-danger);
+  border-radius: var(--radius-control);
   background: var(--surface-1);
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 /* Run links: report/log and the run folder's listing (TASK-045) */
@@ -2092,8 +2544,8 @@ input[type='checkbox'] {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: var(--space-s);
-  margin-top: var(--space-xs);
+  gap: var(--space-4);
+  margin-top: var(--space-2);
 }
 
 .run-links > .link {
@@ -2103,22 +2555,22 @@ input[type='checkbox'] {
 .run-files {
   flex-basis: 100%;
   list-style: none;
-  margin: var(--space-xs) 0 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
 }
 
 .run-file-folder {
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 /* Output pin (SPEC §2, CR-005 delta 8) */
 .output-pin {
-  padding: 12px var(--space-m);
-  border-bottom: 1px solid var(--line-1);
+  padding: 12px var(--space-6);
+  border-bottom: 1px solid var(--hairline);
 }
 
 /* -- Assistant chat panel (D7, D10, D11) ---------------------------------- */
@@ -2137,8 +2589,8 @@ input[type='checkbox'] {
   justify-content: flex-end;
   align-items: center;
   min-height: 36px;
-  padding: 0 var(--space-s) 0 12px;
-  border-bottom: 1px solid var(--line-1);
+  padding: 0 var(--space-4) 0 12px;
+  border-bottom: 1px solid var(--hairline);
 }
 
 .assistant-bar button {
@@ -2146,32 +2598,32 @@ input[type='checkbox'] {
 }
 
 .memory-drawer {
-  border-bottom: 1px solid var(--line-1);
-  padding: var(--space-s) 12px 10px;
-  font-size: var(--text-s);
+  border-bottom: 1px solid var(--hairline);
+  padding: var(--space-4) 12px 10px;
+  font-size: var(--fs-secondary);
   background: var(--surface-2);
 }
 
 .memory-tabs {
   display: flex;
-  gap: var(--space-xs);
-  margin-bottom: var(--space-s);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .memory-tabs button {
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   border-color: transparent;
 }
 
 .memory-hint {
   margin: 0 0 6px;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .memory-text {
   width: 100%;
   min-height: 120px;
-  font: var(--text-s) var(--font-mono);
+  font: var(--fs-secondary) var(--font-mono);
   resize: vertical;
   background: var(--surface-0);
 }
@@ -2179,7 +2631,7 @@ input[type='checkbox'] {
 .memory-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
   margin-top: 6px;
 }
 
@@ -2196,17 +2648,17 @@ input[type='checkbox'] {
   display: flex;
   flex-direction: column;
   margin-bottom: 20px;
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
 }
 
 /* The user's message: an accent-muted bubble on the right. */
 .turn-user {
   align-self: flex-end;
   max-width: 88%;
-  padding: var(--space-s) 12px;
-  background: var(--accent-muted);
-  color: var(--ink-1);
-  border-radius: var(--radius-l) var(--radius-l) var(--radius-s) var(--radius-l);
+  padding: var(--space-4) 12px;
+  background: var(--accent-tint);
+  color: var(--text-primary);
+  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-control) var(--radius-panel);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2215,21 +2667,21 @@ input[type='checkbox'] {
   align-self: flex-end;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
+  gap: var(--space-2);
   margin-top: 6px;
 }
 
 .turn-steps {
-  margin-top: var(--space-s);
+  margin-top: var(--space-4);
 }
 
 .turn-steps > .link {
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .turn-steps > .link:hover:not(:disabled) {
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 .turn-steps ol {
@@ -2238,14 +2690,14 @@ input[type='checkbox'] {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
-  color: var(--ink-2);
+  gap: var(--space-2);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
 }
 
 .turn-step {
-  padding-left: var(--space-s);
+  padding-left: var(--space-4);
 }
 
 /* An assistant reply: a surface-2 card on the left. */
@@ -2253,41 +2705,41 @@ input[type='checkbox'] {
   align-self: flex-start;
   max-width: 100%;
   box-sizing: border-box;
-  margin-top: var(--space-s);
-  padding: var(--space-s) 12px;
+  margin-top: var(--space-4);
+  padding: var(--space-4) 12px;
   background: var(--surface-2);
-  border-radius: var(--radius-l) var(--radius-l) var(--radius-l) var(--radius-s);
+  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) var(--radius-control);
 }
 
 .turn-changelog {
-  margin-top: var(--space-s);
-  font-size: var(--text-s);
-  color: var(--ink-2);
-  border-left: 2px solid var(--line-2);
-  padding-left: var(--space-s);
+  margin-top: var(--space-4);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  border-left: 2px solid var(--hairline);
+  padding-left: var(--space-4);
 }
 
 .turn-status {
   margin-top: 6px;
-  font-size: var(--text-xs);
-  color: var(--ink-3);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
 }
 
 .turn-failed .turn-status {
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .turn-undo {
   align-self: flex-start;
   margin-top: 6px;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
 }
 
 .turn-undone {
   display: block;
   margin-top: 6px;
-  font-size: var(--text-xs);
-  color: var(--ink-3);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
 }
 
 /* An assistant reply, rendered as Markdown (TASK-057). */
@@ -2307,18 +2759,18 @@ input[type='checkbox'] {
 
 .assistant-markdown code {
   font-family: var(--font-mono);
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   background: var(--surface-0);
-  padding: 1px var(--space-xs);
-  border-radius: var(--radius-s);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-control);
 }
 
 .assistant-markdown pre {
   margin: 0 0 6px;
   padding: 10px;
   background: var(--surface-0);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
   overflow-x: auto;
 }
 
@@ -2330,8 +2782,8 @@ input[type='checkbox'] {
 /* Tool-call/tool-result steps, collapsed by default (TASK-057). */
 .tool-card {
   list-style: none;
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
 }
 
 .tool-card-summary {
@@ -2343,32 +2795,32 @@ input[type='checkbox'] {
   text-align: left;
   background: none;
   border: none;
-  padding: var(--space-xs) var(--space-s);
+  padding: var(--space-2) var(--space-4);
   font-family: var(--font-mono);
-  font-size: var(--text-s);
-  color: var(--ink-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 .tool-card-caret {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 .tool-card-error {
-  border-left: 2px solid var(--state-error);
+  border-left: 2px solid var(--status-danger);
 }
 
 .tool-card-error .tool-card-label {
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .tool-card-detail {
   margin: 0;
-  padding: 6px var(--space-s);
+  padding: 6px var(--space-4);
   background: var(--surface-0);
-  border-top: 1px solid var(--line-1);
-  color: var(--ink-2);
+  border-top: 1px solid var(--hairline);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2378,13 +2830,13 @@ input[type='checkbox'] {
 .attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
-  font-size: var(--text-s);
-  color: var(--ink-1);
+  gap: var(--space-2);
+  font-size: var(--fs-secondary);
+  color: var(--text-primary);
   background: var(--surface-3);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-s);
-  padding: 2px var(--space-xs) 2px var(--space-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  padding: 2px var(--space-2) 2px var(--space-4);
 }
 
 .attachment-chip-name {
@@ -2392,16 +2844,16 @@ input[type='checkbox'] {
 }
 
 .attachment-chip-note {
-  color: var(--state-warning);
+  color: var(--status-warning);
   font-style: italic;
 }
 
 .attachment-chip-remove {
   min-height: 0;
   border: none;
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
   line-height: 1;
-  padding: 0 var(--space-xs);
+  padding: 0 var(--space-2);
 }
 
 .assistant-greeting {
@@ -2413,28 +2865,28 @@ input[type='checkbox'] {
 }
 
 .assistant-greeting-hint {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 .assistant-load-older {
   align-self: center;
-  margin: var(--space-s) 0 0;
-  font-size: var(--text-s);
+  margin: var(--space-4) 0 0;
+  font-size: var(--fs-secondary);
 }
 
 .assistant-composer {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--hairline);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .assistant-composer textarea {
   width: 100%;
   resize: none;
   overflow-y: auto;
-  padding: var(--space-s) 10px;
+  padding: var(--space-4) 10px;
 }
 
 .assistant-composer-actions {
@@ -2442,12 +2894,12 @@ input[type='checkbox'] {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-xs);
+  gap: var(--space-2);
 }
 
 .assistant-composer-attach {
   display: flex;
-  gap: var(--space-xs);
+  gap: var(--space-2);
 }
 
 .assistant-composer-attach button {
@@ -2457,23 +2909,23 @@ input[type='checkbox'] {
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
+  gap: var(--space-2);
 }
 
 .attach-picker {
   background: var(--surface-2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-m);
-  padding: var(--space-s) 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
+  padding: var(--space-4) 10px;
   max-height: 180px;
   overflow-y: auto;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
 }
 
 .attach-picker-path {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
   margin-bottom: 6px;
 }
 
@@ -2482,7 +2934,7 @@ input[type='checkbox'] {
 }
 
 .attach-picker-current {
-  color: var(--ink-2);
+  color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 
@@ -2516,9 +2968,9 @@ input[type='checkbox'] {
   flex-direction: column;
   gap: 2px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--line-1);
-  font-size: var(--text-m);
-  transition: background-color var(--motion);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--fs-body);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .history-row:hover {
@@ -2526,31 +2978,31 @@ input[type='checkbox'] {
 }
 
 .history-author {
-  font-size: var(--text-xs);
-  color: var(--ink-3);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
 }
 
 .history-undone .history-summary {
   text-decoration: line-through;
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 /* Not reversible: quieter, and the reason is the row's hover title. */
 .history-locked .history-summary {
-  color: var(--ink-2);
+  color: var(--text-secondary);
   font-style: italic;
 }
 
 /* A partial entry: the command failed after these writes (BUG-014). */
 .history-failed .history-summary {
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .history-footer {
-  padding: var(--space-s) 12px;
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-  border-top: 1px solid var(--line-1);
+  padding: var(--space-4) 12px;
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  border-top: 1px solid var(--hairline);
 }
 
 .conflict-dialog {
@@ -2561,25 +3013,25 @@ input[type='checkbox'] {
   width: min(520px, 90vw);
   box-sizing: border-box;
   padding: 20px;
-  color: var(--ink-1);
+  color: var(--text-primary);
   background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-l);
-  box-shadow: var(--shadow-l);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-dialog);
   z-index: var(--z-overlay);
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
 }
 
 .conflict-dialog ul {
-  margin: var(--space-s) 0 12px;
+  margin: var(--space-4) 0 12px;
   padding-left: 18px;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .conflict-dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 /* -- First-run setup (SPEC §14) ------------------------------------------- */
@@ -2587,49 +3039,49 @@ input[type='checkbox'] {
 .setup {
   max-width: 640px;
   margin: 56px auto;
-  padding: 0 var(--space-m) 48px;
+  padding: 0 var(--space-6) 48px;
 }
 
 .setup h1 {
-  font-size: var(--text-xl);
-  margin: 0 0 var(--space-xs);
+  font-size: var(--fs-heading);
+  margin: 0 0 var(--space-2);
 }
 
 .setup-step {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--hairline);
   border-left: 3px solid transparent;
-  padding: var(--space-m) 0 var(--space-m) var(--space-m);
-  transition: border-color var(--motion);
+  padding: var(--space-6) 0 var(--space-6) var(--space-6);
+  transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 .setup-step h2 {
-  font-size: var(--text-l);
+  font-size: var(--fs-title);
   margin: 0 0 12px;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .setup-step-active {
-  border-left-color: var(--accent);
+  border-left-color: var(--accent-ring);
 }
 
 .setup-step-active h2 {
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 .setup-step .link {
   flex: 0 0 auto;
-  margin-left: var(--space-s);
+  margin-left: var(--space-4);
 }
 
 .setup-skip {
   display: block;
-  margin-top: var(--space-m);
+  margin-top: var(--space-6);
 }
 
 .setup .model-row {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .setup .model-row .model-row-detail {
@@ -2639,11 +3091,11 @@ input[type='checkbox'] {
 /* -- "Open in VS Code" (SPEC §4, §10; CR-005 delta 4; D12) ---------------- */
 
 .vscode-link {
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   color: var(--accent-text);
   text-decoration: none;
   white-space: nowrap;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-control);
 }
 
 .vscode-link:hover {
@@ -2653,7 +3105,7 @@ input[type='checkbox'] {
 /* Nothing to open: a placeholder Output, or the app does not run in Docker
    (Phase 8A). The label, quiet. */
 .vscode-link-disabled {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
   text-decoration: none;
   cursor: default;
 }
@@ -2666,12 +3118,12 @@ input[type='checkbox'] {
 
 .toasts {
   position: fixed;
-  right: var(--space-m);
-  bottom: var(--space-m);
+  right: var(--space-6);
+  bottom: var(--space-6);
   z-index: var(--z-toasts);
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2683,13 +3135,13 @@ input[type='checkbox'] {
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  color: var(--ink-1);
+  color: var(--text-primary);
   background: var(--surface-4);
-  border: 1px solid var(--line-2);
-  border-left: 3px solid var(--line-3);
-  border-radius: var(--radius-m);
-  font-size: var(--text-m);
-  box-shadow: var(--shadow-m);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--hairline-strong);
+  border-radius: var(--radius-node);
+  font-size: var(--fs-body);
+  box-shadow: var(--shadow-window);
 }
 
 .toast span {
@@ -2700,17 +3152,17 @@ input[type='checkbox'] {
 
 .toast button {
   min-height: 0;
-  padding: 0 var(--space-xs);
+  padding: 0 var(--space-2);
   border: none;
   line-height: 1.4;
 }
 
 .toast-error {
-  border-left-color: var(--state-error);
+  border-left-color: var(--status-danger);
 }
 
 .toast-info {
-  border-left-color: var(--accent);
+  border-left-color: var(--accent-ring);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -2745,18 +3197,18 @@ input[type='checkbox'] {
   display: flex;
   flex-direction: column;
   background: var(--surface-2);
-  border: 1px solid var(--line-3);
-  border-radius: var(--radius-l);
-  box-shadow: var(--shadow-m);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-window);
   overflow: hidden;
-  transition: border-color var(--motion);
+  transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 /* The window on top (the one keys go to): an accent border and a deeper
    shadow, so two overlapping windows never look alike. */
 .file-window-focused .file-window {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-l);
+  border-color: var(--accent-ring);
+  box-shadow: var(--shadow-dialog);
 }
 
 /* Fades in, never slides: react-rnd positions the window with its own
@@ -2779,12 +3231,12 @@ input[type='checkbox'] {
 .file-window-titlebar {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-2);
   height: 38px;
-  padding: 0 var(--space-xs) 0 12px;
+  padding: 0 var(--space-2) 0 12px;
   box-sizing: border-box;
   background: var(--surface-3);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--hairline);
   cursor: move;
   flex-shrink: 0;
 }
@@ -2797,27 +3249,27 @@ input[type='checkbox'] {
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: var(--space-s);
+  gap: var(--space-4);
   overflow: hidden;
   white-space: nowrap;
 }
 
 .file-window-name {
   flex-shrink: 0;
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
   font-weight: 600;
-  color: var(--ink-1);
+  color: var(--text-primary);
 }
 
 .file-window-folder {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--text-s);
-  color: var(--ink-3);
+  font-size: var(--fs-secondary);
+  color: var(--text-tertiary);
 }
 
 .file-window-titlebar > .vscode-link {
-  margin-right: var(--space-xs);
+  margin-right: var(--space-2);
 }
 
 .file-window-titlebar button {
@@ -2825,16 +3277,16 @@ input[type='checkbox'] {
   min-width: 28px;
   padding: 0 6px;
   border-color: transparent;
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
   line-height: 1;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 /* The window buttons are always there; a window that is not on top shows
    them dimmer, like its title. */
 .file-window-wrapper:not(.file-window-focused) .file-window-titlebar > button,
 .file-window-wrapper:not(.file-window-focused) .file-window-name {
-  color: var(--ink-3);
+  color: var(--text-tertiary);
 }
 
 /* Maximized: nothing to drag, and square to the shell it fills. */
@@ -2857,12 +3309,12 @@ input[type='checkbox'] {
 .file-window-confirm-close {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
   padding: 6px 12px;
   background: var(--surface-1);
-  border-bottom: 1px solid var(--line-1);
-  border-left: 3px solid var(--state-warning);
-  font-size: var(--text-s);
+  border-bottom: 1px solid var(--hairline);
+  border-left: 3px solid var(--status-warning);
+  font-size: var(--fs-secondary);
   flex-shrink: 0;
 }
 
@@ -2903,12 +3355,12 @@ input[type='checkbox'] {
    in on every actual box and button below. */
 .minimized-tray {
   position: absolute;
-  top: var(--space-m);
-  left: var(--space-m);
+  top: var(--space-6);
+  left: var(--space-6);
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2920,24 +3372,24 @@ input[type='checkbox'] {
    edge (the minimized-file tray keeps the top-left corner). */
 .undrawable-edges {
   position: absolute;
-  top: var(--space-m);
+  top: var(--space-6);
   left: 50%;
   transform: translateX(-50%);
   z-index: 1;
-  max-width: min(560px, calc(100% - 2 * var(--space-m)));
-  padding: var(--space-s) 12px;
+  max-width: min(560px, calc(100% - 2 * var(--space-6)));
+  padding: var(--space-4) 12px;
   background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  border-left: 3px solid var(--state-error);
-  border-radius: var(--radius-m);
-  box-shadow: var(--shadow-m);
-  font-size: var(--text-s);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--status-danger);
+  border-radius: var(--radius-node);
+  box-shadow: var(--shadow-window);
+  font-size: var(--fs-secondary);
 }
 
 .undrawable-edges-head {
-  margin: 0 0 var(--space-xs);
+  margin: 0 0 var(--space-2);
   font-weight: 600;
-  color: var(--state-error);
+  color: var(--status-danger);
 }
 
 .undrawable-edges-head::before {
@@ -2950,7 +3402,7 @@ input[type='checkbox'] {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-2);
   max-height: 160px;
   overflow-y: auto;
 }
@@ -2958,12 +3410,12 @@ input[type='checkbox'] {
 .undrawable-edges li {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .undrawable-edges-type {
-  font-size: var(--text-xs);
-  color: var(--ink-3);
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
 }
 
 .undrawable-edges code {
@@ -2972,7 +3424,7 @@ input[type='checkbox'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .minimized-file {
@@ -2986,13 +3438,13 @@ input[type='checkbox'] {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-2);
   background: var(--surface-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-m);
-  box-shadow: var(--shadow-s);
-  padding: 6px var(--space-s);
-  color: var(--ink-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
+  box-shadow: var(--shadow-menu);
+  padding: 6px var(--space-4);
+  color: var(--text-primary);
   text-align: left;
 }
 
@@ -3002,12 +3454,12 @@ input[type='checkbox'] {
 
 .minimized-file-ext {
   flex-shrink: 0;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: var(--ink-3);
+  color: var(--text-tertiary);
   background: var(--surface-4);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-control);
   padding: 1px 4px;
 }
 
@@ -3017,7 +3469,7 @@ input[type='checkbox'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
 }
 
 .minimized-file-dirty {
@@ -3025,7 +3477,7 @@ input[type='checkbox'] {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--state-warning);
+  background: var(--status-warning);
 }
 
 /* The close (×) box: shown on hover and on keyboard focus, the same
@@ -3036,21 +3488,21 @@ input[type='checkbox'] {
 .minimized-file-close {
   pointer-events: auto;
   position: absolute;
-  top: calc(-1 * var(--space-xs));
+  top: calc(-1 * var(--space-2));
   right: -6px;
   min-width: 18px;
   min-height: 18px;
   padding: 0;
   line-height: 1;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   border-radius: 50%;
   background: var(--surface-4);
-  border: 1px solid var(--line-2);
-  color: var(--ink-2);
+  border: 1px solid var(--hairline);
+  color: var(--text-secondary);
   /* Always there, dimmed until the box is hovered or focused: a control
      that shows only on hover cannot be found by looking. */
   opacity: 0.6;
-  transition: opacity var(--motion);
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .minimized-file:hover .minimized-file-close,
@@ -3062,12 +3514,12 @@ input[type='checkbox'] {
   pointer-events: auto;
   align-self: flex-start;
   background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-m);
-  padding: 4px var(--space-s);
-  font-size: var(--text-s);
-  color: var(--ink-2);
-  box-shadow: var(--shadow-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
+  padding: 4px var(--space-4);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-menu);
 }
 
 .minimized-file-more:hover {
@@ -3083,10 +3535,10 @@ input[type='checkbox'] {
    (the same family of bug as the editor's — see `.diff-view`). */
 .conflict-bar {
   background: var(--surface-1);
-  border-bottom: 1px solid var(--line-1);
-  border-left: 3px solid var(--state-error);
-  padding: var(--space-s) 12px;
-  font-size: var(--text-s);
+  border-bottom: 1px solid var(--hairline);
+  border-left: 3px solid var(--status-danger);
+  padding: var(--space-4) 12px;
+  font-size: var(--fs-secondary);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -3098,14 +3550,14 @@ input[type='checkbox'] {
 .conflict-bar p {
   flex-shrink: 0;
   margin: 0 0 6px;
-  color: var(--state-error);
+  color: var(--status-danger);
   font-weight: 600;
 }
 
 .conflict-bar-actions {
   flex-shrink: 0;
   display: flex;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 /* `@codemirror/merge`'s `MergeView` is not scrollable on its own — its own
@@ -3118,10 +3570,10 @@ input[type='checkbox'] {
 .diff-view {
   flex: 1;
   min-height: 0;
-  margin-top: var(--space-s);
+  margin-top: var(--space-4);
   overflow: hidden;
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
   display: flex;
 }
 
@@ -3148,8 +3600,8 @@ input[type='checkbox'] {
 
   .wocai-node-running {
     box-shadow:
-      var(--shadow-s),
-      0 0 0 3px var(--accent-muted);
+      var(--shadow-menu),
+      0 0 0 3px var(--accent-tint);
   }
 }
 
@@ -3170,7 +3622,7 @@ input[type='checkbox'] {
   overflow-y: auto;
   padding: 10px 12px;
   box-sizing: border-box;
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   background: var(--surface-1);
 }
 
@@ -3184,72 +3636,72 @@ input[type='checkbox'] {
    status style). */
 .env-badge {
   text-transform: uppercase;
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.06em;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-control);
   padding: 1px 6px;
-  border: 1px solid var(--line-2);
-  color: var(--ink-2);
+  border: 1px solid var(--hairline);
+  color: var(--text-secondary);
 }
 
 .env-badge-ready {
-  color: var(--state-ok);
-  border-color: var(--state-ok);
+  color: var(--status-success);
+  border-color: var(--status-success);
 }
 
 .env-badge-syncing {
   color: var(--accent-text);
-  border-color: var(--state-running);
+  border-color: var(--accent-ring);
 }
 
 .env-badge-failed {
-  color: var(--state-error);
-  border-color: var(--state-error);
+  color: var(--status-danger);
+  border-color: var(--status-danger);
 }
 
 .env-badge-stale,
 .env-badge-not_built,
 .env-badge-missing {
-  color: var(--state-warning);
-  border-color: var(--state-warning);
+  color: var(--status-warning);
+  border-color: var(--status-warning);
 }
 
 .env-hint {
-  margin: var(--space-s) 0;
+  margin: var(--space-4) 0;
 }
 
 .env-failed {
-  margin: 0 0 var(--space-s);
+  margin: 0 0 var(--space-4);
 }
 
 .env-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-s);
+  gap: var(--space-4);
 }
 
 .env-heading {
-  font-size: var(--text-s);
+  font-size: var(--fs-secondary);
   font-weight: 600;
-  color: var(--ink-2);
-  margin: 12px 0 var(--space-xs);
+  color: var(--text-secondary);
+  margin: 12px 0 var(--space-2);
 }
 
 .env-live-log {
   max-height: 220px;
   overflow: auto;
   margin: 0;
-  padding: var(--space-s);
+  padding: var(--space-4);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
-  color: var(--ink-2);
+  color: var(--text-secondary);
   background: var(--surface-0);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
 }
 
 .env-logs {
@@ -3264,9 +3716,9 @@ input[type='checkbox'] {
 .env-log {
   display: flex;
   align-items: center;
-  gap: var(--space-s);
+  gap: var(--space-4);
   padding: 3px 6px;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-control);
 }
 
 .env-log:hover {
@@ -3285,11 +3737,11 @@ input[type='checkbox'] {
 /* -- Script runs (Phase 8C) ------------------------------------------------ */
 
 .run-kind-badge {
-  font-size: var(--text-xs);
+  font-size: var(--fs-caption);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--accent-script);
+  color: var(--type-script);
 }
 
 .run-script-detail {
@@ -3297,20 +3749,20 @@ input[type='checkbox'] {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .run-script-detail code {
   font-family: var(--font-mono);
-  color: var(--ink-1);
+  color: var(--text-primary);
   word-break: break-all;
 }
 
 .wocai-node-run-script {
   min-height: 22px;
-  margin-top: var(--space-xs);
-  padding: 0 var(--space-s);
-  font-size: var(--text-xs);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-4);
+  font-size: var(--fs-caption);
 }
 
 .run-script-backdrop {
@@ -3328,22 +3780,22 @@ input[type='checkbox'] {
   width: min(520px, 90vw);
   box-sizing: border-box;
   padding: 20px;
-  color: var(--ink-1);
+  color: var(--text-primary);
   background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-l);
-  box-shadow: var(--shadow-l);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-dialog);
   z-index: var(--z-overlay);
-  font-size: var(--text-m);
+  font-size: var(--fs-body);
 }
 
 .run-script-dialog h2 {
-  font-size: var(--text-l);
-  margin: 0 0 var(--space-s);
+  font-size: var(--fs-title);
+  margin: 0 0 var(--space-4);
 }
 
 .run-script-path {
-  margin: 0 0 var(--space-xs);
+  margin: 0 0 var(--space-2);
   font-family: var(--font-mono);
   word-break: break-all;
 }
@@ -3351,6 +3803,6 @@ input[type='checkbox'] {
 .run-script-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-s);
+  gap: var(--space-4);
   margin-top: 12px;
 }

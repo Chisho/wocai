@@ -2,10 +2,10 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import {
   DockviewDefaultTab,
   DockviewReact,
-  themeDark,
   type DockviewApi,
   type DockviewIDisposable,
   type DockviewReadyEvent,
+  type DockviewTheme,
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from 'dockview-react'
@@ -46,6 +46,12 @@ interface LayoutProps {
 }
 
 const SAVE_DEBOUNCE_MS = 500
+
+/** The shell's dockview theme (Phase 9): dockview's light theme supplies the
+ *  values that are not colours; `.shell .wocai-dock` in app.css sets every
+ *  colour from a token, so the shell follows the user's appearance. `gap`
+ *  is `--space-2` (4 px), the space between panel cards (Workspace.md). */
+const DOCK_THEME: DockviewTheme = { name: 'wocai', className: 'dockview-theme-light wocai-dock', gap: 4 }
 
 /** The canvas's own tab: no close affordance (SPEC §4 — the canvas is fixed
  *  at the centre of the shell, unlike every other panel). */
@@ -297,7 +303,7 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout(
 
   return (
     <div className="shell" ref={shellRef}>
-      <DockviewReact className="shell-dockview" components={components} tabComponents={TAB_COMPONENTS} theme={themeDark} onReady={onReady} />
+      <DockviewReact className="shell-dockview" components={components} tabComponents={TAB_COMPONENTS} theme={DOCK_THEME} onReady={onReady} />
     </div>
   )
 })

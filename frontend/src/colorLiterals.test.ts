@@ -4,15 +4,16 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 
 /**
- * Every colour goes through a token (D13, TASK-059): no hex, rgb or hsl
- * literal and no named colour (`red`, `white`, …) anywhere in `src/` except
- * inside `app.css`'s `:root` block, where the tokens are defined. Covers
- * inline styles, React Flow props, CodeMirror theme objects — anything a
- * `.ts`, `.tsx` or `.css` file can hold. `api/generated.ts` is generated
- * from the backend schema and is skipped.
+ * Every colour goes through a token (Phase 9): no hex, rgb or hsl literal and
+ * no named colour (`red`, `white`, …) anywhere in `src/` except in
+ * `design/tokens.css`, which `npm run gen:tokens` generates from
+ * `.docs/design-system/tokens.json`. Covers inline styles, React Flow props,
+ * CodeMirror theme objects — anything a `.ts`, `.tsx` or `.css` file can
+ * hold. `api/generated.ts` is generated from the backend schema and is
+ * skipped too.
  */
 const SRC = path.resolve(process.cwd(), 'src')
-const SKIP = new Set([path.join(SRC, 'api', 'generated.ts')])
+const SKIP = new Set([path.join(SRC, 'api', 'generated.ts'), path.join(SRC, 'design', 'tokens.css')])
 const LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/g
 
 /** The CSS named colours (CSS Color 4). `transparent` and `currentColor`
@@ -82,18 +83,11 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-/** `app.css` minus its `:root { … }` block, with the line count kept so a
- *  finding still points at the right line. */
-function withoutRoot(source: string): string {
-  return source.replace(/:root\s*\{[^}]*\}/, (block) => block.replace(/[^\n]/g, ' '))
-}
-
 function readSource(file: string): string {
-  const text = readFileSync(file, 'utf8')
-  return path.basename(file) === 'app.css' ? withoutRoot(text) : text
+  return readFileSync(file, 'utf8')
 }
 
-it('finds no colour literal outside the :root tokens', () => {
+it('finds no colour literal outside the generated tokens', () => {
   const findings: string[] = []
   for (const file of sourceFiles(SRC)) {
     const text = readSource(file)
@@ -106,7 +100,7 @@ it('finds no colour literal outside the :root tokens', () => {
   expect(findings).toEqual([])
 })
 
-it('finds no named colour outside the :root tokens', () => {
+it('finds no named colour outside the generated tokens', () => {
   const findings: string[] = []
   for (const file of sourceFiles(SRC)) {
     // This file names every colour on purpose.
@@ -129,16 +123,16 @@ it('does find a literal when one is present (the pattern is live)', () => {
 it('does find a named colour in a value, and only there (the pattern is live)', () => {
   expect(namedColours('.x {\n  color: red;\n}', 'css')).toEqual(['2: red'])
   expect(namedColours('.x { border: 1px solid White; }', 'css')).toEqual(['1: White'])
-  expect(namedColours('.x { box-shadow: 0 0 0 2px black, var(--shadow-s); }', 'css')).toEqual(['1: black'])
+  expect(namedColours('.x { box-shadow: 0 0 0 2px black, var(--shadow-menu); }', 'css')).toEqual(['1: black'])
   expect(namedColours("const theme = { '.cm-cursor': { borderLeftColor: 'white' } }", 'ts')).toEqual(['1: white'])
   expect(namedColours('<circle fill="navy" />', 'ts')).toEqual(['1: navy'])
   expect(namedColours("style={{ backgroundColor: 'gold' }}", 'ts')).toEqual(['1: gold'])
 
   // Keywords, token names, class names, selectors and prose are not colours.
   expect(namedColours('.x { color: transparent; fill: currentColor; background: inherit; }', 'css')).toEqual([])
-  expect(namedColours('.x { color: var(--red-text); border-color: var(--line-2); }', 'css')).toEqual([])
+  expect(namedColours('.x { color: var(--red-text); border-color: var(--hairline); }', 'css')).toEqual([])
   expect(namedColours('.white-row:hover, .tan { font-family: system-ui, sans-serif; }', 'css')).toEqual([])
-  expect(namedColours('/* the node turns red */ .x { color: var(--state-error); }', 'css')).toEqual([])
+  expect(namedColours('/* the node turns red */ .x { color: var(--status-danger); }', 'css')).toEqual([])
   expect(namedColours('<div className="red wf-row" title="the node turns red">', 'ts')).toEqual([])
   expect(namedColours("const label = 'orange'", 'ts')).toEqual([])
 })
