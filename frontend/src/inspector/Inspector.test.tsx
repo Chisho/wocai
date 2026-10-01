@@ -25,7 +25,12 @@ const agent: NodeView = {
   template_error: null,
 }
 
-const settings = { model: null, budgets: { stage_token_budget: null, max_iterations: null }, outputs: [] }
+const settings = {
+  model: null,
+  budgets: { stage_token_budget: null, max_iterations: null },
+  outputs: [],
+  append_output: null,
+}
 
 function select(node: NodeView) {
   useCanvasStore.setState({ projectId: 'demo', nodes: [node], edges: [], selectedNodeId: node.id })

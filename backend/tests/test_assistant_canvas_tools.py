@@ -246,8 +246,8 @@ async def test_connect_disconnect_and_move(world):
     await store.apply(
         ImportFiles(
             project="demo",
-            files=[ImportedFile(name="source.pdf", content=b"%PDF")],
-            position=Position(x=0, y=200),
+            files=[ImportedFile(path="source.pdf", content=b"%PDF")],
+            place=Position(x=0, y=200),
         ),
         USER,
     )

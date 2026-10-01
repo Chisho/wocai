@@ -39,11 +39,14 @@ class ModelRequest(BaseModel):
 
 class AgentSettingsBody(BaseModel):
     """`agent.json` as the settings route reads and patches it. A PATCH sets
-    only the fields it carries; the rest of the file is left as it is."""
+    only the fields it carries; the rest of the file is left as it is.
+    `append_output` (R11) adds one entry at the end of the output template;
+    it is never sent with `outputs`, and a read gives it as null."""
 
     model: str | None = None
     budgets: Budgets = Budgets()
     outputs: list[OutputEntry] = []
+    append_output: OutputEntry | None = None
 
 
 class ModelListView(BaseModel):

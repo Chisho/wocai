@@ -164,6 +164,49 @@ def assert_writable(project_root: Path, relpath: str) -> None:
             )
 
 
+def assert_import_target(relpath: str) -> None:
+    """Refuse a folder that is not an import target (R9): files/ and its
+    folders, and an agent's workspace/ and workflow/ and their folders.
+    Every other folder — the project root, agents/<a>/ itself, runs/,
+    environment/, the store-owned folders — refuses an import. Exact names:
+    a case variant is refused, fail closed."""
+    parts = normalize_relpath(relpath).parts
+    allowed = (len(parts) >= 1 and parts[0] == "files") or (
+        len(parts) >= 3 and parts[0] == "agents" and parts[2] in ("workspace", "workflow")
+    )
+    if not allowed:
+        raise PathError(
+            "import_target",
+            f"{relpath!r} is not a folder files can be imported into. Import into files/, "
+            "an agent's workspace/ or its workflow/.",
+        )
+
+
+def assert_import_source(relpath: str) -> None:
+    """Refuse a file of another project that may not be imported (R9). A
+    source is a file under files/, under an agent's workspace/, or in one
+    of its run folders — never a run's run.json (the run's state, not a
+    deliverable), never a store-owned path. A check by name: the read goes
+    through `confined`, which follows no link."""
+    parts = normalize_relpath(relpath).parts
+    allowed = (
+        (len(parts) >= 2 and parts[0] == "files")
+        or (len(parts) >= 4 and parts[0] == "agents" and parts[2] == "workspace")
+        or (
+            len(parts) >= 5
+            and parts[0] == "agents"
+            and parts[2] == "runs"
+            and parts[-1].casefold() != "run.json"
+        )
+    )
+    if not allowed:
+        raise PathError(
+            "import_source",
+            f"{relpath!r} cannot be imported. Import files under files/, an agent's "
+            "workspace/ or a run folder (not run.json).",
+        )
+
+
 def is_store_owned(relpath: str) -> bool:
     """True for a path the store owns: canvas.json and its temp file,
     history/**, assistant/** except the memory file. A check by name,

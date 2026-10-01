@@ -124,7 +124,12 @@ function renderNode(data: AgentNodeData) {
   )
 }
 
-const noModel = { model: null, budgets: { stage_token_budget: null, max_iterations: null }, outputs: [] }
+const noModel = {
+  model: null,
+  budgets: { stage_token_budget: null, max_iterations: null },
+  outputs: [],
+  append_output: null,
+}
 
 beforeEach(() => {
   useCanvasStore.getState().reset()
@@ -170,7 +175,7 @@ describe('AgentNode', () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
       project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
-      edge_id: null,
+      edge_id: null, renamed: {},
       node_id: null,
     })
     useRunStore.getState().upsertRun(run)
@@ -228,7 +233,7 @@ describe('AgentNode', () => {
     expect(promote.disabled).toBe(true)
 
     await act(async () =>
-      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] }, edge_id: null, node_id: null }),
+      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] }, edge_id: null, node_id: null, renamed: {} }),
     )
     expect(promote.disabled).toBe(false)
   })

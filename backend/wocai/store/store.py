@@ -40,6 +40,8 @@ from wocai.store.commands import (
     DeleteEnvironmentLog,
     DeleteProject,
     DeleteRun,
+    ImportedFile,
+    ImportFiles,
     OutputEntry,
     PinEdit,
     RecordAssistantTurn,
@@ -52,6 +54,7 @@ from wocai.store.commands import (
     read_agent_settings,
 )
 from wocai.store.commands.environment import LOG_NAME
+from wocai.store.commands.files import ImportCaps
 from wocai.store.config import Defaults
 from wocai.store.history import (
     UNDOABLE_KINDS,
@@ -72,6 +75,8 @@ from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.paths import (
     CANVAS_FILE,
     PathError,
+    assert_import_source,
+    assert_import_target,
     is_store_owned,
     normalize_relpath,
     resolve_in_project,
@@ -391,6 +396,18 @@ def _first_line(root: Path, relpath: str) -> str:
     with confined.open_file(root, relpath) as handle:
         head = handle.readline(_FIRST_LINE_CAP)
     return head.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def _read_capped(root: Path, relpath: str, caps: ImportCaps) -> bytes:
+    """A regular file of another project, read in blocks against the
+    import's caps (R9). `confined` refuses a link at any component and
+    anything that is not a regular file."""
+    chunks: list[bytes] = []
+    with confined.open_file(root, relpath) as handle:
+        while block := handle.read(_HASH_BLOCK):
+            caps.add(relpath, len(block))
+            chunks.append(block)
+    return b"".join(chunks)
 
 
 def _env_log_info(root: Path, name: str) -> EnvLogInfo | None:
@@ -1248,6 +1265,43 @@ class ProjectStore:
         root = self.project_root(project_id)
         resolve_in_project(root, relpath)
         return confined.is_file(root, relpath)
+
+    async def import_from_project(
+        self, target: str, source: str, paths: list[str], into: str, author: Author
+    ) -> CommandResult:
+        """Copy files of another project into `into` of `target` (SPEC §4
+        Import, R9): one `ImportFiles`, one entry. The files land flat: each
+        keeps its name only. Every source path is checked by name
+        (`assert_import_source`, `resolve_in_project`) and read through
+        `confined`, which follows no link at any component: a link in the
+        source project — out of it, into the target or inside it — is
+        refused (RF2). All sources are read, against the caps, before the
+        one write, so a refusal writes nothing."""
+        validate_project_id(target)
+        validate_project_id(source)
+        if source == target:
+            raise PathError(
+                "import_source",
+                "A project cannot import from itself. Rename the file to move it in the project.",
+            )
+        assert_import_target(normalize_relpath(into).as_posix())
+        self.project_root(target)
+        source_root = self.project_root(source)
+        if not paths:
+            raise PathError("invalid_name", "An import names at least one file")
+        caps = ImportCaps()
+        files: list[ImportedFile] = []
+        for relpath in paths:
+            path = normalize_relpath(relpath).as_posix()
+            assert_import_source(path)
+            resolve_in_project(source_root, path)
+            caps.next_file(path)
+            files.append(
+                ImportedFile(path=PurePosixPath(path).name, content=_read_capped(source_root, path, caps))
+            )
+        return await self.apply(
+            ImportFiles(project=target, into=into, files=files, source=source), author
+        )
 
     # -- the environment (Phase 8C) -------------------------------------
 

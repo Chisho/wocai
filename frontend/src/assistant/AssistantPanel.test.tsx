@@ -268,7 +268,7 @@ describe('AssistantPanel', () => {
         not_on_canvas: [], not_declared: [],
       },
       node_id: null,
-      edge_id: null,
+      edge_id: null, renamed: {},
     }
     vi.spyOn(api, 'importFiles').mockResolvedValue(mutation)
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))

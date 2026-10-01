@@ -42,6 +42,7 @@ from wocai.store.commands.agents import (
 from wocai.store.commands.canvas import (
     Connect,
     Disconnect,
+    MoveFile,
     MoveNode,
     PlaceFile,
     RemoveNode,
@@ -91,6 +92,7 @@ __all__ = [
     "read_agent_settings",
     "Connect",
     "Disconnect",
+    "MoveFile",
     "MoveNode",
     "PlaceFile",
     "RemoveNode",

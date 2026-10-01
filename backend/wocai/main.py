@@ -85,6 +85,10 @@ _STATUS_FOR_CODE = {
     # Phase 9.
     "invalid_config": 409,
     "layout_too_large": 413,
+    "import_target": 400,
+    "import_source": 400,
+    "import_too_large": 413,
+    "import_too_many": 413,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto

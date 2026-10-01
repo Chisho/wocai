@@ -22,13 +22,15 @@ from wocai.store.commands.base import (
     shapes_the_canvas,
 )
 from wocai.store.history import sha256
+from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
     PathError,
+    assert_import_target,
     assert_writable,
+    normalize_relpath,
     resolve_in_project,
     slugify,
     validate_project_id,
-    validate_segment,
 )
 from wocai.store.scaffold import scaffold_project
 from wocai.store.transcript import (
@@ -101,15 +103,69 @@ PROJECT_HANDLERS[RenameProject] = _rename_project
 PROJECT_HANDLERS[DeleteProject] = _delete_project
 
 
+IMPORT_FILE_MAX_BYTES = 104_857_600
+"""One imported file: 100 MiB (R9)."""
+IMPORT_TOTAL_MAX_BYTES = 268_435_456
+"""All files of one import together: 256 MiB (R9)."""
+IMPORT_MAX_FILES = 1_000
+"""Files in one import (R9)."""
+
+
+class ImportCaps:
+    """Counts one import against the three caps while its bytes are read,
+    so a file over a cap is refused before the rest of it is held in
+    memory. The caps are read when they are checked, not when this class
+    is made."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.total = 0
+        self._current = 0
+
+    def next_file(self, name: str) -> None:
+        self.count += 1
+        self._current = 0
+        if self.count > IMPORT_MAX_FILES:
+            raise PathError(
+                "import_too_many",
+                f"An import holds at most {IMPORT_MAX_FILES} files; {name!r} is file {self.count}",
+            )
+
+    def add(self, name: str, size: int) -> None:
+        self._current += size
+        self.total += size
+        if self._current > IMPORT_FILE_MAX_BYTES:
+            raise PathError(
+                "import_too_large",
+                f"{name!r} is larger than {IMPORT_FILE_MAX_BYTES} bytes, the limit for one imported file",
+            )
+        if self.total > IMPORT_TOTAL_MAX_BYTES:
+            raise PathError(
+                "import_too_large",
+                f"The import is larger than {IMPORT_TOTAL_MAX_BYTES} bytes, the limit for one import",
+            )
+
+
 class ImportedFile(BaseModel):
-    name: str
+    path: str
+    """Relative to the import's `into`: a name, or `folder/sub/name` for a
+    file of a dropped folder. Each segment must pass `validate_segment`."""
     content: bytes
 
 
 class ImportFiles(Command):
+    """Files copied into one folder of the project (SPEC §4 Import, R9):
+    from this computer, or from another project (`import_from_project`).
+    One import is one entry, so one Undo removes the copies."""
+
     project: str
+    into: str = "files"
     files: list[ImportedFile]
-    position: Position
+    place: Position | None = None
+    """A drop on the canvas: one Input node per file, fanned out from this
+    point. Only into files/."""
+    source: str | None = None
+    """The project the files came from, for the entry's summary."""
 
 
 class WriteFile(Command):
@@ -143,39 +199,93 @@ class RecordAssistantTurn(Command):
     record: TurnRecord
 
 
-def _unique_name(root: Path, folder: str, name: str) -> str:
-    """files/report.md, then report-1.md, report-2.md … on collision."""
+def unique_name(root: Path, folder: str, name: str) -> str:
+    """`name`, or else `stem (2).ext`, `stem (3).ext` … — the first name
+    that nothing in `folder` holds (R9). A link at a name counts as taken."""
     candidate = PurePosixPath(name)
     stem, suffix = candidate.stem, candidate.suffix
-    attempt, result = 0, name
+    result, number = name, 1
     while confined.exists(root, f"{folder}/{result}"):
-        attempt += 1
-        result = f"{stem}-{attempt}{suffix}"
+        number += 1
+        result = f"{stem} ({number}){suffix}"
     return result
 
 
+def _unique_folder_name(root: Path, folder: str, name: str) -> str:
+    """A dropped folder's name: `name`, or `name (2)`, `name (3)` … — the
+    number goes after the whole name, as a folder has no extension."""
+    result, number = name, 1
+    while confined.exists(root, f"{folder}/{result}"):
+        number += 1
+        result = f"{name} ({number})"
+    return result
+
+
+def _is_workflow_folder(parts: tuple[str, ...]) -> bool:
+    return len(parts) == 3 and parts[0] == "agents" and parts[2] == WORKFLOW_DIR
+
+
 def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
-    changed: list[str] = []
-    for offset, item in enumerate(cmd.files):
-        validate_segment(item.name)
-        name = _unique_name(tx.root, "files", item.name)
-        relpath = f"files/{name}"
-        if not confined.is_dir(tx.root, "files"):
-            # Tx would recreate files/ on the way to the write. A scaffold
-            # folder that vanished mid-request is reported, not repaired.
-            raise PathError("not_found", f"{relpath!r}: the files/ folder is missing")
-        tx.write_bytes(relpath, item.content)
-        canvas.nodes.append(
-            Node(
-                id=new_id("n"),
-                type="input",
-                path=relpath,
-                # Fan out so a multi-file drop does not stack nodes on one point.
-                position=Position(x=cmd.position.x, y=cmd.position.y + offset * 90),
-            )
+    into = normalize_relpath(cmd.into).as_posix()
+    assert_import_target(into)
+    if not cmd.files:
+        raise PathError("invalid_name", "An import names at least one file")
+    asked = [normalize_relpath(item.path).parts for item in cmd.files]
+    if any(not parts for parts in asked):
+        raise PathError("invalid_name", "An imported file needs a name")
+    into_parts = PurePosixPath(into).parts
+    if cmd.place is not None and into_parts[0] != "files":
+        raise PathError("import_target", f"A drop on the canvas imports into files/, not into {into!r}")
+    if _is_workflow_folder(into_parts) and any(len(parts) > 1 for parts in asked):
+        raise PathError(
+            "import_target",
+            f"A folder in {into}/ must be a numbered stage. Add a stage, then import into its folder.",
         )
+    # A dropped folder's top name is new or gets a number, so a path in it
+    # can be taken only by this same import: refused before any write.
+    nested = [parts for parts in asked if len(parts) > 1]
+    if len(set(nested)) != len(nested):
+        twice = next(parts for parts in nested if nested.count(parts) > 1)
+        raise PathError("name_conflict", f"{'/'.join((into, *twice))!r} is named twice in this import")
+    caps = ImportCaps()
+    for item in cmd.files:
+        caps.next_file(item.path)
+        caps.add(item.path, len(item.content))
+    resolve_in_project(tx.root, into)
+    if not confined.is_dir(tx.root, into):
+        # Tx would make the folder on the way to the write. A folder that
+        # vanished mid-request is reported, not repaired.
+        raise PathError("not_found", f"{into}/{asked[0][0]}: the folder {into}/ is missing")
+    folders: dict[str, str] = {}
+    changed: list[str] = []
+    renamed: dict[str, str] = {}
+    for offset, (item, parts) in enumerate(zip(cmd.files, asked)):
+        if len(parts) == 1:
+            top = unique_name(tx.root, into, parts[0])
+        else:
+            # A dropped folder: only its top name gets a number, once for
+            # all of its files.
+            if parts[0] not in folders:
+                folders[parts[0]] = _unique_folder_name(tx.root, into, parts[0])
+            top = folders[parts[0]]
+        relpath = "/".join((into, top, *parts[1:]))
+        wanted = "/".join((into, *parts))
+        assert_writable(tx.root, relpath)
+        tx.write_bytes(relpath, item.content)
         changed.append(relpath)
-    return CommandResult(changed_paths=changed)
+        if relpath != wanted:
+            renamed[relpath] = wanted
+        if cmd.place is not None:
+            canvas.nodes.append(
+                Node(
+                    id=new_id("n"),
+                    type="input",
+                    path=relpath,
+                    # Fan out so a drop of many files does not stack nodes on one point.
+                    position=Position(x=cmd.place.x, y=cmd.place.y + offset * 90),
+                )
+            )
+    return CommandResult(changed_paths=changed, renamed=renamed)
 
 
 def _write_file(tx: Tx, cmd: WriteFile) -> CommandResult:

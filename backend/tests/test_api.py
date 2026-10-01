@@ -156,7 +156,7 @@ async def test_dir_lists_a_folder_and_stays_inside_the_project(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 44
+MUTATING_ROUTE_COUNT = 46
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -319,6 +319,23 @@ async def test_every_route_is_reachable_through_http(client):
         input_node_id = next(
             n["id"] for n in imported.json()["project"]["canvas"]["nodes"] if n["type"] == "input"
         )
+        moved = await http.post(
+            "/api/projects/walk/move", json={"path": "files/dropped.txt", "to": "files/moved.txt"}
+        )
+        assert moved.status_code == 200, moved.text
+        assert (
+            await http.post("/api/projects/walk/move", json={"path": "files/moved.txt", "to": "files/dropped.txt"})
+        ).status_code == 200
+        assert (await http.post("/api/projects", json={"name": "source"})).status_code == 200
+        await app.state.environments.wait_idle("source")
+        assert (
+            await http.put("/api/projects/source/file", params={"path": "files/s.txt"}, json={"text": "s"})
+        ).status_code == 200
+        imported_from = await http.post(
+            "/api/projects/walk/import",
+            json={"source": "source", "paths": ["files/s.txt"], "into": "files"},
+        )
+        assert imported_from.status_code == 200, imported_from.text
 
         read = await http.get("/api/projects/walk/file", params={"path": "files/dropped.txt"})
         assert read.status_code == 200 and read.json()["text"] == "hello"

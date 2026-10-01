@@ -208,6 +208,7 @@ async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_temp
         "model": "backup",
         "budgets": {"stage_token_budget": 700, "max_iterations": 9},
         "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+        "append_output": None,
     }
 
 
@@ -369,6 +370,7 @@ async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mo
         "model": None,
         "budgets": {"stage_token_budget": None, "max_iterations": None},
         "outputs": [],
+        "append_output": None,
     }
 
 
@@ -398,6 +400,7 @@ async def test_a_settings_patch_sets_only_the_fields_it_carries(app_and_mock):
         "model": "glm",
         "budgets": {"stage_token_budget": 900, "max_iterations": None},
         "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+        "append_output": None,
     }
 
 
@@ -479,3 +482,26 @@ async def test_an_old_host_projects_path_key_is_read_without_error_and_dropped_o
         saved = await http.put("/api/config/app", json=read.json())
     assert saved.status_code == 200
     assert "host_projects_path" not in json.loads(app_file.read_text(encoding="utf-8"))
+
+
+async def test_append_output_through_the_settings_route(app_and_mock):
+    """R11: the Files panel's Promote is one PATCH with `append_output`."""
+    http, _, _ = app_and_mock
+    settings = "/api/projects/demo/agents/extractor/settings"
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
+        await http.patch(settings, json={"outputs": [{"name": "report.md"}]})
+        appended = await http.patch(
+            settings, json={"append_output": {"name": "notes.md", "description": "Promoted."}}
+        )
+        assert appended.status_code == 200, appended.text
+        current = (await http.get(settings)).json()
+        again = await http.patch(settings, json={"append_output": {"name": "notes.md"}})
+        both = await http.patch(settings, json={"outputs": [], "append_output": {"name": "x.md"}})
+        history = (await http.get("/api/projects/demo/history")).json()
+    assert [item["name"] for item in current["outputs"]] == ["report.md", "notes.md"]
+    assert current["append_output"] is None
+    assert again.status_code == 409 and again.json()["error"]["code"] == "name_conflict"
+    assert both.status_code == 400 and both.json()["error"]["code"] == "invalid_name"
+    assert history["entries"][0]["summary"] == "changed extractor's output template"  # newest first

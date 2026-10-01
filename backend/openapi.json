@@ -2,8 +2,18 @@
   "components": {
     "schemas": {
       "AgentSettingsBody": {
-        "description": "`agent.json` as the settings route reads and patches it. A PATCH sets\nonly the fields it carries; the rest of the file is left as it is.",
+        "description": "`agent.json` as the settings route reads and patches it. A PATCH sets\nonly the fields it carries; the rest of the file is left as it is.\n`append_output` (R11) adds one entry at the end of the output template;\nit is never sent with `outputs`, and a read gives it as null.",
         "properties": {
+          "append_output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutputEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "budgets": {
             "$ref": "#/components/schemas/Budgets",
             "default": {}
@@ -111,6 +121,11 @@
       },
       "Body_import_files_api_projects__project_id__files_post": {
         "properties": {
+          "into": {
+            "default": "files",
+            "title": "Into",
+            "type": "string"
+          },
           "uploads": {
             "items": {
               "contentMediaType": "application/octet-stream",
@@ -120,17 +135,29 @@
             "type": "array"
           },
           "x": {
-            "title": "X",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
           },
           "y": {
-            "title": "Y",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
           }
         },
         "required": [
-          "x",
-          "y",
           "uploads"
         ],
         "title": "Body_import_files_api_projects__project_id__files_post",
@@ -975,6 +1002,32 @@
         "title": "HistoryPage",
         "type": "object"
       },
+      "ImportFromProjectBody": {
+        "properties": {
+          "into": {
+            "title": "Into",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "paths",
+          "into"
+        ],
+        "title": "ImportFromProjectBody",
+        "type": "object"
+      },
       "LayoutView": {
         "properties": {
           "layout": {
@@ -1298,6 +1351,24 @@
         "title": "ModelView",
         "type": "object"
       },
+      "MoveBody": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "to"
+        ],
+        "title": "MoveBody",
+        "type": "object"
+      },
       "MutationResponse": {
         "properties": {
           "edge_id": {
@@ -1324,6 +1395,13 @@
           },
           "project": {
             "$ref": "#/components/schemas/ProjectView"
+          },
+          "renamed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Renamed",
+            "type": "object"
           }
         },
         "required": [
@@ -5046,6 +5124,7 @@
     },
     "/api/projects/{project_id}/files": {
       "post": {
+        "description": "Files from this computer (SPEC \u00a74 Import, R9). A file name may be a\nrelative path, `folder/sub/name`, for a dropped folder. `x` and `y`\ntogether are a drop on the canvas: one Input node per file. The target\nfolder is checked before a byte is read; the caps are counted while\neach upload is read.",
         "operationId": "import_files_api_projects__project_id__files_post",
         "parameters": [
           {
@@ -5328,6 +5407,56 @@
         "summary": "Undo Turn"
       }
     },
+    "/api/projects/{project_id}/import": {
+      "post": {
+        "description": "Files of another project, copied flat into one folder (SPEC \u00a74\nImport, R9). The source does not change.",
+        "operationId": "import_from_project_api_projects__project_id__import_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFromProjectBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import From Project"
+      }
+    },
     "/api/projects/{project_id}/index": {
       "get": {
         "description": "Every file below `root` (files, agents or environment), sorted and\ncapped \u2014 the `@` list and the Files panel's search.",
@@ -5424,6 +5553,56 @@
           }
         },
         "summary": "List Folder"
+      }
+    },
+    "/api/projects/{project_id}/move": {
+      "post": {
+        "description": "Rename or move one file (R12). Refused while a run of the agent whose\nfolder holds either path is live: the run may use the file.",
+        "operationId": "move_file_api_projects__project_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move File"
       }
     },
     "/api/projects/{project_id}/nodes": {

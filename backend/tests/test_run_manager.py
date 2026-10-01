@@ -86,8 +86,8 @@ async def world(tmp_path: Path):
     await store.apply(
         ImportFiles(
             project="demo",
-            files=[ImportedFile(name="input.csv", content=b"a,b\n1,2\n")],
-            position=Position(x=0, y=0),
+            files=[ImportedFile(path="input.csv", content=b"a,b\n1,2\n")],
+            place=Position(x=0, y=0),
         ),
         USER,
     )

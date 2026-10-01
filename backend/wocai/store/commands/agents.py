@@ -481,7 +481,8 @@ class UpdateAgentSettings(Command):
     entry has which pin, whether the run holds the file) happens here,
     under the lock, from the CURRENT document on disk rather than from a
     settings snapshot the caller read before acquiring it. `pin` and
-    `outputs` are never sent together.
+    `outputs` are never sent together. `append_output` is as narrow as `pin`:
+    one new entry, appended under the lock.
 
     A canvas command for one reason (SPEC §7 item 7): an Output removed from
     the template takes its chain edges with it, in the same entry. A disk
@@ -493,6 +494,11 @@ class UpdateAgentSettings(Command):
     budgets: Budgets = Field(default_factory=Budgets)
     outputs: list[OutputEntry] = Field(default_factory=list)
     pin: PinEdit | None = None
+    append_output: OutputEntry | None = None
+    """One entry added at the end of the output template (R11, the Files
+    panel's Promote), merged here under the lock like `pin`, so the rest of
+    the template comes from the document on disk. Never sent with `outputs`
+    or `pin`."""
 
 
 _SETTINGS_FIELDS = frozenset({"model", "budgets", "outputs"})
@@ -505,6 +511,18 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
         raise PathError("not_found", f"No agent named {cmd.agent!r}")
     current = read_agent_settings(tx.root, cmd.agent)
     changes = cmd.model_dump(include=set(cmd.model_fields_set & _SETTINGS_FIELDS))
+    if cmd.append_output is not None:
+        if "outputs" in cmd.model_fields_set or cmd.pin is not None:
+            raise PathError(
+                "invalid_name",
+                "append_output cannot be combined with an outputs edit or a pin in the same command",
+            )
+        name = cmd.append_output.name
+        if name.casefold() in {entry.name.casefold() for entry in current.outputs}:
+            raise PathError(
+                "name_conflict", f"{name!r} is already in the output template of agent {cmd.agent!r}"
+            )
+        changes["outputs"] = [*current.outputs, cmd.append_output]
     if cmd.pin is not None:
         if "outputs" in cmd.model_fields_set:
             raise PathError(

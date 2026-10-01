@@ -626,7 +626,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import Files */
+        /**
+         * Import Files
+         * @description Files from this computer (SPEC §4 Import, R9). A file name may be a
+         *     relative path, `folder/sub/name`, for a dropped folder. `x` and `y`
+         *     together are a drop on the canvas: one Input node per file. The target
+         *     folder is checked before a byte is read; the caps are counted while
+         *     each upload is read.
+         */
         post: operations["import_files_api_projects__project_id__files_post"];
         delete?: never;
         options?: never;
@@ -723,6 +730,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import From Project
+         * @description Files of another project, copied flat into one folder (SPEC §4
+         *     Import, R9). The source does not change.
+         */
+        post: operations["import_from_project_api_projects__project_id__import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/index": {
         parameters: {
             query?: never;
@@ -760,6 +788,27 @@ export interface paths {
         get: operations["list_folder_api_projects__project_id__listing_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move File
+         * @description Rename or move one file (R12). Refused while a run of the agent whose
+         *     folder holds either path is live: the run may use the file.
+         */
+        post: operations["move_file_api_projects__project_id__move_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -921,8 +970,11 @@ export interface components {
          * AgentSettingsBody
          * @description `agent.json` as the settings route reads and patches it. A PATCH sets
          *     only the fields it carries; the rest of the file is left as it is.
+         *     `append_output` (R11) adds one entry at the end of the output template;
+         *     it is never sent with `outputs`, and a read gives it as null.
          */
         AgentSettingsBody: {
+            append_output?: components["schemas"]["OutputEntry"] | null;
             /** @default {} */
             budgets: components["schemas"]["Budgets"];
             /** Model */
@@ -990,12 +1042,17 @@ export interface components {
         };
         /** Body_import_files_api_projects__project_id__files_post */
         Body_import_files_api_projects__project_id__files_post: {
+            /**
+             * Into
+             * @default files
+             */
+            into: string;
             /** Uploads */
             uploads: string[];
             /** X */
-            x: number;
+            x?: number | null;
             /** Y */
-            y: number;
+            y?: number | null;
         };
         /**
          * Budget
@@ -1337,6 +1394,15 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["EntryView"][];
         };
+        /** ImportFromProjectBody */
+        ImportFromProjectBody: {
+            /** Into */
+            into: string;
+            /** Paths */
+            paths: string[];
+            /** Source */
+            source: string;
+        };
         /** LayoutView */
         LayoutView: {
             layout: components["schemas"]["ProjectLayout"] | null;
@@ -1471,6 +1537,13 @@ export interface components {
             /** Temperature */
             temperature: number;
         };
+        /** MoveBody */
+        MoveBody: {
+            /** Path */
+            path: string;
+            /** To */
+            to: string;
+        };
         /** MutationResponse */
         MutationResponse: {
             /** Edge Id */
@@ -1478,6 +1551,10 @@ export interface components {
             /** Node Id */
             node_id?: string | null;
             project: components["schemas"]["ProjectView"];
+            /** Renamed */
+            renamed?: {
+                [key: string]: string;
+            };
         };
         /** NewAgent */
         NewAgent: {
@@ -3884,6 +3961,41 @@ export interface operations {
             };
         };
     };
+    import_from_project_api_projects__project_id__import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportFromProjectBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     file_index_api_projects__project_id__index_get: {
         parameters: {
             query: {
@@ -3937,6 +4049,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FolderListing"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_file_api_projects__project_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationResponse"];
                 };
             };
             /** @description Validation Error */

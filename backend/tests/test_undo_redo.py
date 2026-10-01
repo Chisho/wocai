@@ -224,7 +224,7 @@ async def test_import_and_move_and_connect_round_trip(store):
     root = store.project_root("demo")
     agent = await make_agent(store)
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="in.pdf", content=b"%PDF\x00\x01")], position=Position(x=0, y=0)),
+        ImportFiles(project="demo", files=[ImportedFile(path="in.pdf", content=b"%PDF\x00\x01")], place=Position(x=0, y=0)),
         USER,
     )
     input_id = next(n.id for n in read_canvas(root).nodes if n.type == "input")

@@ -15,6 +15,7 @@ from wocai.store.commands import (
     CreateAgent,
     CreateProject,
     DeleteRun,
+    OutputEntry,
     PinEdit,
     UpdateAgentSettings,
 )
@@ -230,3 +231,47 @@ async def test_a_pin_is_undoable(store):
     assert node.pin is None and node.resolved_path == "agents/extractor/runs/r2/report.md"
     await store.redo("demo", USER)
     assert the_output(store).pin == "r1"
+
+
+async def test_append_output_adds_one_entry_and_keeps_the_pins(store):
+    """R11: Promote sends one entry; the store appends it under the lock,
+    so a pin set since the panel loaded the template is not lost."""
+    await pin(store, "r1")
+    await store.apply(
+        UpdateAgentSettings(
+            project="demo", agent="extractor",
+            append_output=OutputEntry(name="notes.md", description="Promoted."),
+        ),
+        USER,
+    )
+    assert template(store) == [
+        {"name": "report.md", "description": "The report.", "pin": "r1"},
+        {"name": "notes.md", "description": "Promoted.", "pin": None},
+    ]
+    entry = store.history("demo").entries[-1]
+    assert entry.command == "UpdateAgentSettings"
+    assert entry.summary == "changed extractor's output template"
+    await store.undo("demo", USER)
+    assert [item["name"] for item in template(store)] == ["report.md"]
+
+
+async def test_append_output_refuses_a_name_the_template_holds(store):
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            UpdateAgentSettings(project="demo", agent="extractor", append_output=OutputEntry(name="REPORT.md")),
+            USER,
+        )
+    assert exc.value.code == "name_conflict"
+
+
+async def test_append_output_never_comes_with_outputs_or_a_pin(store):
+    for extra in ({"outputs": []}, {"pin": PinEdit(name="report.md", run_id="r1")}):
+        with pytest.raises(PathError) as exc:
+            await store.apply(
+                UpdateAgentSettings(
+                    project="demo", agent="extractor", append_output=OutputEntry(name="x.md"), **extra
+                ),
+                USER,
+            )
+        assert exc.value.code == "invalid_name"
+    assert [item["name"] for item in template(store)] == ["report.md"]
