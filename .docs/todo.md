@@ -191,7 +191,17 @@ The user ruled on 2026-10-01: **no migration.** The projects that exist
 before Phase 10 (in `wocai-projects` and the dev `./projects`) are deleted
 when it ships, with their venvs in `wocai-envs`, and the app starts empty.
 The first allow list holds one address, `stefanchisozan@gmail.com`. The
-plan includes the steps for the user's machine and the USER-GUIDE text.
+plan includes these steps for the user's machine, run only when Phase 10
+ships (each deletes data and cannot be undone; confirm the volume names
+with `docker volume ls` first), and the USER-GUIDE text for them:
+
+```
+docker compose down
+docker volume rm wocai_wocai-projects wocai_wocai-envs   # all projects and their venvs (production)
+rm -rf ./projects/*                                      # the development projects
+echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
+docker compose up -d
+```
 
 ### Post-v1 backlog
 
