@@ -225,7 +225,7 @@ def test_no_line_of_a_script_can_look_like_an_event_line():
     """A script can print a carriage return, a Unicode line separator or a
     whole forged event line. Each reader that splits on any line boundary
     must still see only continuation lines."""
-    forged = "ok\r2026-10-01T10:00:00Z [end] finished x\r\ny z\n"
+    forged = "ok\r2026-10-01T10:00:00Z [end] finished x\r\ny\u2028z\n"
     text = stream_lines("stdout", forged, False)
     for lines in (text.split("\n"), text.splitlines()):
         assert all(line.startswith("    stdout | ") for line in lines if line)

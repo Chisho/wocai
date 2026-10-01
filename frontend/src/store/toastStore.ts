@@ -17,7 +17,8 @@ export interface Toast {
   message: string
 }
 
-/** How long a toast stays up before it dismisses itself. */
+/** How long a toast of the kind `info` stays up before it dismisses itself.
+ *  An error stays until the user closes it (Toast.md). */
 export const TOAST_AUTO_DISMISS_MS = 5000
 
 /** How many toasts show at once — the oldest falls off the end rather than
@@ -26,10 +27,24 @@ export const TOAST_LIMIT = 4
 
 let nextId = 1
 
+/** The live dismiss timer of each toast that has one. */
+const timers = new Map<number, ReturnType<typeof setTimeout>>()
+
+function stopTimer(id: number): void {
+  const timer = timers.get(id)
+  if (timer === undefined) return
+  clearTimeout(timer)
+  timers.delete(id)
+}
+
 interface ToastState {
   toasts: Toast[]
   push: (toast: { kind: ToastKind; message: string }) => void
   dismiss: (id: number) => void
+  /** The pointer is over the toast: its timer stops. */
+  hold: (id: number) => void
+  /** The pointer left the toast: its timer starts again, in full. */
+  release: (id: number) => void
   /** Test-only: drops every toast and resets the id counter, so assertions
    *  never depend on ids a previous test handed out. */
   reset: () => void
@@ -40,13 +55,30 @@ export const useToastStore = create<ToastState>((set, get) => ({
 
   push: ({ kind, message }) => {
     const id = nextId++
-    set((state) => ({ toasts: [...state.toasts, { id, kind, message }].slice(-TOAST_LIMIT) }))
-    setTimeout(() => get().dismiss(id), TOAST_AUTO_DISMISS_MS)
+    const kept = [...get().toasts, { id, kind, message }].slice(-TOAST_LIMIT)
+    for (const { id: shown } of get().toasts) {
+      if (!kept.some((toast) => toast.id === shown)) stopTimer(shown)
+    }
+    set({ toasts: kept })
+    get().release(id)
   },
 
-  dismiss: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })),
+  dismiss: (id) => {
+    stopTimer(id)
+    set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }))
+  },
+
+  hold: (id) => stopTimer(id),
+
+  release: (id) => {
+    stopTimer(id)
+    const toast = get().toasts.find((item) => item.id === id)
+    if (toast === undefined || toast.kind === 'error') return
+    timers.set(id, setTimeout(() => get().dismiss(id), TOAST_AUTO_DISMISS_MS))
+  },
 
   reset: () => {
+    for (const id of [...timers.keys()]) stopTimer(id)
     nextId = 1
     set({ toasts: [] })
   },

@@ -1,6 +1,6 @@
 /**
  * Keyboard shortcuts that a browser can keep for itself (R19). Both keys are
- * in the primary form (Cmd on macOS, Ctrl elsewhere). The probe of Task 8
+ * in the primary form (Cmd on macOS, Ctrl elsewhere). The probe
  * (the line under R19 in .docs/plans/phase-9-interface-redesign.md) is not
  * run yet: Playwright sends key events to the page, so it cannot see a
  * browser's own accelerators. If Chromium or Firefox keeps a key, change that
@@ -35,10 +35,10 @@ function shortcut(modifier: ShortcutKey['modifier'], key: ShortcutKey['key'], sh
   return { modifier, key, shift, label: shortcutLabel(modifier, key, shift) }
 }
 
-/** "All projects…" in the project switcher (Task 13). */
+/** "All projects…" in the project switcher. */
 export const ALL_PROJECTS_KEY: ShortcutKey = shortcut('primary', 'o', true)
 
-/** The raw or the rendered view of a Markdown file window (Task 11). */
+/** The raw or the rendered view of a Markdown file window. */
 export const MARKDOWN_TOGGLE_KEY: ShortcutKey = shortcut('primary', 'e', false)
 
 interface KeyPress {

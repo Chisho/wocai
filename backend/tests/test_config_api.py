@@ -441,6 +441,29 @@ async def test_an_infinite_price_is_refused_and_no_model_is_made(app_and_mock):
     assert listed.json()["models"] == []
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity"])
+async def test_a_non_finite_temperature_is_refused_and_models_json_is_unchanged(app_and_mock, token):
+    """`models.json` would hold `null` for a NaN, and no entry would read."""
+    http, _, root = app_and_mock
+    models_file = root / "config" / "models.json"
+    async with http:
+        created = await http.post("/api/config/models", json=model_body())
+        assert created.status_code == 200, created.text
+        before = models_file.read_bytes()
+        body = json.dumps(model_body(temperature=0.5)).replace("0.5", token)
+        headers = {"content-type": "application/json"}
+        refused_post = await http.post("/api/config/models", content=body, headers=headers)
+        refused_patch = await http.patch(
+            "/api/config/models/glm", content='{"temperature": %s}' % token, headers=headers
+        )
+        listed = await http.get("/api/config/models")
+    assert refused_post.status_code == 422
+    assert refused_patch.status_code == 422
+    assert any(d["loc"][-1] == "temperature" for d in refused_patch.json()["detail"])
+    assert models_file.read_bytes() == before
+    assert listed.json()["models"][0]["temperature"] == 0.2
+
+
 async def test_an_error_whose_input_holds_a_non_finite_number_is_still_a_422(app_and_mock):
     """The error for the missing `output` carries the whole prices object as
     its input, and that object holds `NaN`."""

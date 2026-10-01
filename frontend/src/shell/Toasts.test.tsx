@@ -1,11 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useToastStore } from '../store/toastStore'
+import { TOAST_AUTO_DISMISS_MS, useToastStore } from '../store/toastStore'
 import { Toasts } from './Toasts'
 
 beforeEach(() => useToastStore.getState().reset())
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 describe('Toasts (Toast.md)', () => {
   it('renders an error as a floating .wc-toast with role alert, and an info as role status', () => {
@@ -26,6 +29,23 @@ describe('Toasts (Toast.md)', () => {
     render(<Toasts />)
     act(() => useToastStore.getState().push({ kind: 'info', message: 'Done.' }))
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Done.')).toBeNull()
+  })
+
+  it('stops the timer of a toast while the pointer is over it', () => {
+    vi.useFakeTimers()
+    render(<Toasts />)
+    act(() => useToastStore.getState().push({ kind: 'info', message: 'Done.' }))
+    const toast = screen.getByRole('status')
+    fireEvent.pointerEnter(toast)
+    act(() => {
+      vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS * 2)
+    })
+    expect(screen.getByText('Done.')).toBeTruthy()
+    fireEvent.pointerLeave(toast)
+    act(() => {
+      vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS)
+    })
     expect(screen.queryByText('Done.')).toBeNull()
   })
 })

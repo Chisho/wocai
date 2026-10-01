@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
@@ -92,6 +92,17 @@ describe('FileManager', () => {
     expect(screen.getByText('data.csv')).toBeTruthy()
     expect(screen.getByText('deep.md')).toBeTruthy()
     expect(screen.queryByText('placed.txt')).toBeNull()
+  })
+
+  it('sets the filter back to "All" when the scope changes', async () => {
+    render(<FileManager projectId="demo" />)
+    await screen.findByText('data.csv')
+    fireEvent.click(screen.getByRole('radio', { name: 'Not on canvas' }))
+    expect(screen.getByRole('radio', { name: 'Not on canvas' }).getAttribute('aria-checked')).toBe('true')
+    act(() => useFilesStore.getState().openFolder('agents'))
+    expect(await screen.findByText('a')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'All' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Not declared' }).getAttribute('aria-checked')).toBe('false')
   })
 
   it('search stays inside the scope', async () => {

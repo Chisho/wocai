@@ -135,7 +135,7 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
 
 /**
  * The user's own socket (Phase 9): `/ws` with no project, so the server
- * subscribes it to the topic of the user (Task 6). It carries
+ * subscribes it to the topic of the user. It carries
  * `project.status` for each project of the user, for the picker and the
  * switcher. It is open while the app is open, the picker included.
  *

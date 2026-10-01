@@ -32,7 +32,7 @@ class ModelRequest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     api_key_file: str | None = None
-    temperature: float | None = None
+    temperature: float | None = Field(None, allow_inf_nan=False)
     max_tokens: int | None = None
     context_window: int | None = Field(None, ge=1024)
     prices: Prices | None = None

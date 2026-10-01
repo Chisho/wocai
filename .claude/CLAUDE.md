@@ -244,7 +244,7 @@ Available in `.claude/agents/`:
 - **architect** *(read-only)* — system design, component boundaries, phase planning, technical trade-offs
 - **agent-runtime-specialist** — the LLM tool loop, model adapters, budgets, tool dispatch, fake-LLM test harness
 - **backend-developer** — FastAPI routes, project store, the script worker, WebSocket hub, Python
-- **frontend-developer** — React Flow canvas, inspector, Assistant panel, run monitor, TypeScript
+- **frontend-developer** — React Flow canvas, inspector, Assistant panel, Runs panel and Console, Files panel, TypeScript
 - **code-reviewer** *(read-only)* — quality, correctness, invariant adherence
 - **security-expert** *(read-only)* — path confinement, script rails, secret handling (SPEC.md §11); its Phase 5 audit is `.docs/plans/phase-5-audit.md`
 

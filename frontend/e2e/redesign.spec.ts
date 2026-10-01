@@ -103,8 +103,8 @@ test.describe('Phase 9 redesign', () => {
     // The run report: a Markdown file under the agent's run folder, read in a file window.
     await dockTab(page, 'Files').click()
     await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: 'agents', exact: true }).click()
-    // The filter stays on "marked" when the scope changes: show all files.
-    await page.getByRole('radio', { name: 'All', exact: true }).click()
+    // The filter goes back to "All" when the scope changes.
+    await expect(page.getByRole('radio', { name: 'All', exact: true })).toBeChecked()
     await page.getByRole('searchbox', { name: /^Search/ }).fill('run-report.md')
     const report = page.locator('[data-testid^="file-tile-agents/extractor/runs/"][data-testid$="/run-report.md"]')
     await expect(report).toHaveCount(1)

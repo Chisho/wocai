@@ -51,7 +51,7 @@ Use specialized agents (`.claude/agents/`) for domain-specific tasks. Agents can
 - **architect** *(read-only)* — component boundaries, data flow, phase sequencing, trade-off calls. Use before starting any phase, or any change that crosses component seams.
 - **agent-runtime-specialist** — the tool loop, stage context assembly, tool dispatch, model adapters, budget and iteration enforcement, the fake-LLM harness. Use for anything under SPEC.md §5, §6 (engine side), §8.
 - **backend-developer** — FastAPI routes, WebSocket hub, project store, file watcher, history log, the script worker.
-- **frontend-developer** — React Flow canvas, palette, inspector editor, Assistant chat panel, run monitor, settings screen.
+- **frontend-developer** — React Flow canvas, palette, inspector editor, Assistant chat panel, Runs panel and Console, Files panel, Settings sheet.
 - **code-reviewer** *(read-only)* — invoke after any non-trivial change; it checks the invariants below as well as ordinary quality.
 - **security-expert** *(read-only)* — invoke on anything touching path resolution, the script worker, or API keys.
 
@@ -86,7 +86,7 @@ Every path in every API call and every agent tool call is resolved and validated
 
 ## The canvas never lies
 
-If `canvas.json` references a file that vanished, the node renders in a "missing backing file" state. The app never silently self-repairs, never invents content, never crashes. Files on disk with no node surface in an unplaced-files tray. The server is always authoritative; a dropped WebSocket resyncs from it.
+If `canvas.json` references a file that vanished, the node renders in a "missing backing file" state. The app never silently self-repairs, never invents content, never crashes. Files on disk with no node show in the Files panel, marked "Not on canvas" (a file under `files/`) or "Not declared" (a workflow file that no agent declares). The server is always authoritative; a dropped WebSocket resyncs from it.
 
 ## Fail loudly — and only when the loop truly cannot continue
 

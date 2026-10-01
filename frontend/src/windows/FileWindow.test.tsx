@@ -659,7 +659,7 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     return render(<FileWindow projectId="demo" path={RULES} />)
   }
 
-  // The key of the R19 probe (Task 8). With the Alt fallback, the titles below
+  // The key of the R19 probe. With the Alt fallback, the titles below
   // read "(Alt+E)" and the key press is `{ key: 'e', code: 'KeyE', altKey: true }`.
   it('opens rendered, with a meta line, and the raw editor hidden', async () => {
     openRules()

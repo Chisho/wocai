@@ -218,7 +218,7 @@ def _project_status(runs: list[RunState], assistant_working: bool) -> ProjectSta
         stage=current[1].folder if current else None,
         stage_index=current[0] + 1 if current else None,
         stage_count=len(run.stages) or None,
-        started_at=run.created_at,
+        started_at=(run.resumed_at or run.created_at) if kind == "running" else run.created_at,
         ended_at=run.finished_at,
         assistant_working=assistant_working,
     )
@@ -699,13 +699,17 @@ class ProjectStore:
         sets — the store does not import the run manager or the Assistant:
         `live_runs` as `project/agent/run-id` (`RunManager.held_run_keys`),
         `live_turn_projects` the projects with a live Assistant turn. A
-        project that goes away during the listing is left out."""
+        project that goes away during the listing is left out, and so is a
+        project whose history or run index cannot be read: one broken
+        project must not make the list unusable."""
         found: list[ProjectSummary] = []
         for project_id in self.project_ids():
             try:
                 found.append(self.project_summary(project_id, live_runs, live_turn_projects))
             except PathError:
                 continue
+            except OSError:
+                log.warning("project %s left out of the list: its files cannot be read", project_id, exc_info=True)
         return found
 
     def project_summary(

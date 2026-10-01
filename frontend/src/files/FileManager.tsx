@@ -46,6 +46,13 @@ export function FileManager({ projectId }: { projectId: string }) {
   const openWindow = useOpenWindow()
   const scope = scopeOf(folder) ?? 'inputs'
   const [filter, setFilter] = useState<Filter>('all')
+  // The filter "marked" means one thing in Inputs and another in Workflow:
+  // a change of scope sets it back to "All".
+  const [filterScope, setFilterScope] = useState(scope)
+  if (filterScope !== scope) {
+    setFilterScope(scope)
+    setFilter('all')
+  }
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   const [menu, setMenu] = useState<MenuTarget | null>(null)

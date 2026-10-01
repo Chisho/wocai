@@ -185,7 +185,7 @@ class BlobStore:
 
 
 class LogFile:
-    """history/log.jsonl: one entry per line, append-only. Pruning (Task 5)
+    """history/log.jsonl: one entry per line, append-only. Pruning
     is the one rewrite, tmp + replace like canvas.json."""
 
     RELPATH = f"{HISTORY_DIR}/{LOG_FILE}"

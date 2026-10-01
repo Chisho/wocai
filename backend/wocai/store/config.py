@@ -76,7 +76,7 @@ class ModelEntry(BaseModel):
     model: str
     api_key: str | None = None
     api_key_file: str | None = None
-    temperature: float = 0.2
+    temperature: float = Field(0.2, allow_inf_nan=False)
     max_tokens: int = 4096
     context_window: int | None = Field(None, ge=1024)
     """The model's context size, in tokens (R12). Empty (the default) means

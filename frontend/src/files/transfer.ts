@@ -83,7 +83,7 @@ export function checkImportCaps(uploads: ImportUpload[]): string | null {
 
 /**
  * The files that the server gave a new name, or null when there are none.
- * `renamed` maps each WRITTEN path to the path that was asked for (Task 4):
+ * `renamed` maps each WRITTEN path to the path that was asked for:
  * two files of one import can ask for the same path.
  */
 export function renamedMessage(renamed: Record<string, string>): string | null {

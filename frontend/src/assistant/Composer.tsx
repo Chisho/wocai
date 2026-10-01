@@ -180,6 +180,7 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
       .then(() => {
         setText('')
         setAttachments([])
+        setMention(null)
       })
       .catch(() => {
         // The caller shows the failure; the draft stays as it was.

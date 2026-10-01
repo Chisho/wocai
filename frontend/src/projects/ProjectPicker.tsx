@@ -56,7 +56,7 @@ export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string)
   }
 
   // The server moves or drops the pins and the layouts of a renamed or
-  // deleted project (Task 2): the user's settings are read again after.
+  // deleted project: the user's settings are read again after.
   const remove = async (id: string) => {
     if (!window.confirm(`Delete project "${id}" and its entire folder? This cannot be undone.`)) return
     try {

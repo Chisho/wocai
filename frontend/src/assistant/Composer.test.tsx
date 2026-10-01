@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
@@ -86,6 +86,16 @@ describe('Composer', () => {
     fireEvent.keyDown(textarea, { key: 'Escape' })
     expect(screen.queryByRole('listbox', { name: 'Project files' })).toBeNull()
     expect(onCancel).not.toHaveBeenCalled()
+  })
+
+  it('closes the @ list after a message is sent', async () => {
+    const { textarea, onSend } = renderComposer()
+    fireEvent.change(textarea, { target: { value: 'use @pl', selectionStart: 7 } })
+    await screen.findByRole('listbox', { name: 'Project files' })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(onSend).toHaveBeenCalled())
+    await waitFor(() => expect(textarea.value).toBe(''))
+    expect(screen.queryByRole('listbox', { name: 'Project files' })).toBeNull()
   })
 
   it('Send becomes Stop during a turn', () => {

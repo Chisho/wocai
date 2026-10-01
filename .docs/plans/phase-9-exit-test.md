@@ -15,13 +15,13 @@ exit-tested.
 
 ## Automated suites
 
-Run on 2026-10-01 on the final tree of the branch (before this record was
-committed).
+Run on 2026-10-01 on the final tree of the branch, after the fixes of the
+final review (the counts before them: 1544 and 1115).
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend | `docker compose -f docker-compose.dev.yml run --rm --no-deps backend pytest -q` | 1544 passed, 1 skipped (213 s) |
-| Frontend unit | `cd frontend && npm test` | 1115 passed (86 files) |
+| Backend | `docker compose -f docker-compose.dev.yml run --rm --no-deps backend pytest -q` | 1548 passed, 1 skipped (232 s) |
+| Frontend unit | `cd frontend && npm test` | 1120 passed (86 files) |
 | Frontend lint | `npm run lint` | clean (no output) |
 | Frontend build | `npm run build` | built (only the usual chunk-size notice) |
 | Browser | `npm run e2e` | 6 passed (3 in `happy-path.spec.ts`, 3 in `redesign.spec.ts`) |
@@ -34,7 +34,7 @@ OpenAI-compatible server and, for the browser, the scripted mock model of
 **One transient failure, not explained.** The first `npm test` after the
 last CSS edit ended with `1 failed | 1114 passed`. The output did not
 survive, so the test is not known. The next ten runs of the same command all
-passed (1115 of 1115). Treat it as a possible timing flake in one jsdom test,
+passed (1115 of 1115); the run after the final review passed (1120 of 1120). Treat it as a possible timing flake in one jsdom test,
 and look at it if it comes back.
 
 ## The browser exit test
@@ -57,11 +57,14 @@ light and dark, a real OS file or folder drop, the contrast in a real
 browser (the contrast itself is `theme.test.ts`, for both themes and all six
 accents), and the shortcut keys.
 
-**Finding (not changed):** the Files filter ("All" or "Not on canvas") keeps
-its choice when the folder tree moves from the Inputs scope to the Workflow
-scope, so the filter reads "Not declared" there and hides the run files. The
-test presses "All" first. Decide with the user whether the filter must reset
-when the scope changes.
+**Finding, ruled and fixed:** the Files filter ("All" or "Not on canvas")
+kept its choice when the folder tree moved from the Inputs scope to the
+Workflow scope, so the filter read "Not declared" there and hid the run
+files. The user ruled that a filter that changes its meaning in silence
+misleads, so it goes back to "All" when the scope changes (CR-011 X12, SPEC
+§4). `FileManager.tsx` does it, a unit test checks it, and the browser test
+now asserts that "All" is checked after the move to `agents/` (it no longer
+presses "All").
 
 ## Security review (the whole branch)
 
@@ -92,11 +95,11 @@ addressed. Low findings left open by the re-check: the 250-character limit is
 checked at each call site, not at the root (`WriteFile` and `MoveFile` still
 allow 251 to 255 characters); the numbering of an import does not case-fold
 `taken` names or folder names (a case-insensitive mount only); the listing
-cap bounds the response, not the scan; the truncation note says "of each
-folder" where it means each root, and has no VS Code hint; `ModelEntry` and
-`ModelRequest` accept `temperature: NaN`, which makes `models.json`
-unreadable (outside Phase 9); `openapi.json` still lists `input` and `ctx` in
-the 422 schema.
+cap bounds the response, not the scan; `openapi.json` still lists `input`
+and `ctx` in the 422 schema. The final review fixed two more: the truncation
+note said "of each folder" where it means each root and had no VS Code hint,
+and `ModelEntry` and `ModelRequest` accepted `temperature: NaN`, which made
+`models.json` unreadable (see "The final review").
 
 The code reviews of the single tasks found, and the build fixed, among
 others: a `MoveFile` that could put a node on a path that another node owns
@@ -111,7 +114,7 @@ Console stuck on a deleted run, and a budget stop that was shown as success
 
 ## Rulings made while the phase was built
 
-They are CR-011 X1–X11 in `.docs/todo.md`, in SPEC where they change
+They are CR-011 X1–X12 in `.docs/todo.md`, in SPEC where they change
 behavior: `MoveFile` refuses a path another node owns; Delete is off for
 `agent.json`, `soul.md`, a stage's `rules.md` and every `environment/` file;
 Delete on each run row; every end that is not "finished" is an error line in
@@ -121,10 +124,39 @@ that a node shows removes the node; the R19 probe was not run (below); two
 unused CSS classes were deleted at the exit (`.wc-field-error`,
 `.wc-toast .wc-detail`; every other `.wc-*` class in `app.css` has a user).
 
+## The final review
+
+One reviewer (opus) read the whole branch. It found no Critical defect and
+four Important ones. The fixes are in the commit "9: final review fixes":
+
+- `GET /projects` failed for all projects when one project had an `OSError`
+  (for example no read right on `history/log.jsonl`). `list_projects` now
+  logs the project and leaves it out of the list.
+- The wording of the always-loaded docs (`.claude/rules/rules.md`,
+  `.claude/CLAUDE.md`, two agent files) still named the unplaced-files tray
+  and the run monitor. It now names the Files panel, the Runs panel and the
+  Console. Also corrected: the count of manual checks in `architecture.md`,
+  the sources of the Console and the empty account slot in SPEC §4.
+- The Files filter goes back to "All" on a change of scope (above).
+- An error toast closed after 5 s, but `Toast.md` (bound by SPEC §4) says it
+  stays until closed. An error has no timer now; the pointer over any toast
+  stops its timer; the cap of four toasts still drops the oldest.
+
+Cheap minors fixed in the same pass: the truncation notes say what they cap
+(each root folder for the index, one folder for the listing) and tell the
+user to open the folder in VS Code; the `@` list closes after a send; the
+status `started_at` of a live resumed run is `resumed_at`; `temperature` is
+finite; the raw U+2028 in `test_run_report.py` is an escape; no comment
+names a plan task. The open minors are one backlog task (TASK-076) and one
+bug (BUG-038: a blank number field in Settings saves 0). One more ruling:
+a folder dropped on the canvas makes one Input node for each file, at every
+depth (SPEC §4 as written); one Undo removes them.
+
 ## Minor findings deferred
 
 The task reviews logged small findings that were not fixed in the phase.
-None changes a ruling or breaks an invariant. The ones a reader may want:
+None changes a ruling or breaks an invariant. All are in TASK-076 in
+`.docs/todo.md`. The ones a reader may want:
 
 - **Files:** a tree "Close" on an ancestor of the current folder does nothing;
   the Canvas `reveal` is not cleared, so a remount fits the view again; the
@@ -135,22 +167,22 @@ None changes a ruling or breaks an invariant. The ones a reader may want:
   250 ms; run rows are all Tab stops; the Delete button sits inside a list
   option; `.wc-meta` has no style in the run detail; a run resumed in another
   client during an outage stays terminal until its next frame.
-- **Composer:** the `@` list stays open after Send, a caret move or a blur;
-  its index errors and truncation are silent; the meter disappears while the
+- **Composer:** the `@` list stays open after a caret move or a blur; its
+  index errors and truncation are silent; the meter disappears while the
   next turn has no usage; the elapsed time is not clamped at 0.
-- **Settings:** blank history and run-default number fields become 0; the price
-  message names no field; a blank page while the user load hangs; the memory
-  discard dialog loses focus to the body after Cancel.
+- **Settings:** the price message names no field; a blank page while the user
+  load hangs; the memory discard dialog loses focus to the body after Cancel.
+  (Blank history and run-default number fields become 0: BUG-038.)
 - **Projects and status:** a project that is created, renamed or deleted sends
-  no `project.status`, so another tab's list is old until it reconnects;
-  `turn_status` is not pruned on a project delete; `started_at` of a resumed
-  run is its first start; the status list reads all history on its first call.
+  no `project.status`, so another tab's list is old until it reconnects
+  (TASK-075); `turn_status` is not pruned on a project delete; the status
+  list reads all history on its first call.
 - **Markdown:** `#anchor` links do nothing (no heading ids); a link to a folder
   opens a window that shows an error.
 - **Shell:** any error when the layout is read opens the default layout, and the
   next change then saves over a good layout (plan-mandated).
 - **Code:** `canvas/palette.ts` beside `canvas/Palette.tsx` is a confusing name
-  pair; a raw U+2028 in `test_run_report.py` (use the ` ` escape).
+  pair.
 
 ## Commits
 

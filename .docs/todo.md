@@ -182,7 +182,10 @@ the auth middleware on every route and the WebSocket, the user folder under
 them under `config/users/local/`; `current_author()` is the one place that
 changes, and an email must be checked before it is a path segment), the
 author of history entries and runs, the venv key, the account menu and
-Sign out. The security-expert agent reviews the plan.
+Sign out. Also: the server sends `project.status` when a run, a turn or a
+history entry changes, but not when a project is created, renamed or
+deleted, so the list of another tab is old until it reconnects; send it on
+those three changes. The security-expert agent reviews the plan.
 
 The user ruled on 2026-10-01: **no migration.** The projects that exist
 before Phase 10 (in `wocai-projects` and the dev `./projects`) are deleted
@@ -260,15 +263,100 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 75 total (8 open, 67 done)*
+#### TASK-076 — Phase 9 deferred minors — **Low**
+
+Small findings of the Phase 9 task reviews and of the security review. None
+changes a ruling or breaks an invariant. Take them in one pass, or when the
+code is open for another reason. The fixed ones are not here (see the exit
+record `.docs/plans/phase-9-exit-test.md`); the known limits are in SPEC §11.
+
+- **Files panel:** a tree "Close" on an ancestor of the current folder does
+  nothing; the Canvas `reveal` is not cleared, so a remount fits the view
+  again; the listing is read more than once and a repeated error gives
+  repeated toasts; the tiles are all Tab stops (up to 1,000; use a roving
+  tabindex); focus does not return after the import sheet closes or after a
+  tile is deleted; `useScopeIndex` keeps its failed state until the retry
+  resolves; a missing project reads as an empty root (one `not_found` code
+  for both); the `.wc-toast-body` rule is split.
+- **Console and Runs:** the tail text has no cap and is parsed again every
+  250 ms; all run rows are Tab stops (use a roving tabindex); the Delete
+  button is inside a list option; `.wc-meta` has no style in the run detail;
+  the `fail` kind in `classify` has no user; no test shows that a script run
+  has no Resume; a run that another client resumed during an outage stays
+  terminal until its next frame.
+- **Composer:** the `@` list stays open after a caret move or a blur; the
+  index errors and the truncation do not show in the list; a pick moves the
+  caret to the end; the index is old when the list opens again; the context
+  meter goes away while the next turn has no usage; the elapsed time is not
+  clamped at 0; rows that are not options sit inside `role="listbox"`.
+- **Settings:** the price message names no field; a blank page shows while
+  the user load hangs; `userStore.patch` answers can arrive out of order;
+  the focus goes to the body after Cancel in the memory discard dialog; an
+  orphan BUG-032 comment is above `.settings-hint`; `strokeWidth` is
+  redundant in `Setup.tsx`; `SettingsSheet.md` still says that History is
+  read-only; `Settings.tsx` `remove()` does not read `userStore` again after
+  a delete with a replacement. (Blank number fields are BUG-038.)
+- **Projects and status:** `turn_status` is not pruned when a project is
+  deleted or renamed; the first `GET /projects` reads the full history of
+  each project; `hub.broadcast` is outside the try block of
+  `notify_project_status`; no test shows that a failed resume leaves no
+  stale `_kinds` key; frames for an unknown project id start overlapping
+  `load()` calls; `.wc-project-row` and `.wc-project-open:hover` have rules
+  that do not work; the pinned-projects list is derived in two places; the
+  `readClock` lint workaround has no comment that says why.
+- **Markdown:** `#anchor` links do nothing (no heading ids) and change
+  `location.hash`; a link to a folder opens a window that shows an error;
+  `setUnsavedDraft` runs on each key; the view toggle shows for a binary or
+  an unloaded `.md` file; no tests for `%2e%2e`, entities, a backslash, the
+  raw-edit then toggle then save `base_sha` path, and `classifyLink` alone.
+- **Shell:** any error when the layout is read opens the default layout, and
+  the next change saves over a good layout (the plan requires it; use a
+  retry on a network error); `canvas/palette.ts` beside `canvas/Palette.tsx`
+  is a confusing name pair; unused classes `conn-open`, `conn-connecting`,
+  `conn-closed` and `panel-tab`; no test for the layout flush on a project
+  switch and for no PUT while a load is pending; the first two tests of
+  `App.test` call the real `getLayout`; the React Flow `nodeTypes` warning
+  in the e2e log; the global `input`, `select`, `textarea` and `button`
+  rules repeat `.wc-field` and `.wc-btn`; `Canvas.tsx` reads
+  `currentTextSize()` once for its first fit.
+- **Backend:** `_scoped` has a guard on `is_store_owned` that cannot be
+  reached; `read_range` returns at least 4 bytes when the length is 1 to 3;
+  `_iso` goes through a float; `/raw?v=` with an empty value counts as
+  given; no tests for `./canvas.json`, `History/x` and a link to a
+  store-owned file through a range read; `_json_safe` drops `input` but not
+  a non-finite `ctx`, and `openapi.json` still lists `input` and `ctx` in
+  the 422 schema; the user-config rename and forget run after the store
+  commit, so an OS error there gives a 5xx and a stale pin; no test with a
+  user other than "local" for remember and forget; the append_output null
+  summary names the output template twice.
+- **Security Lows:** the 250-character name limit is checked at each call
+  site, not at the root (`WriteFile` and `MoveFile` allow 251 to 255 with
+  a temp file name; a fixed-length temp name would fix it); the numbering
+  of an import does not case-fold `taken` names or folder names (a
+  case-insensitive mount only); the listing cap bounds the response and not
+  the scan; the plan-then-write window of an import is longer (information).
+
+*Tally: 76 total (9 open, 67 done)*
 
 ---
 
 ## BUG — Defects
 
-All bugs are fixed or closed — see `.docs/todo_done.md`.
+### BUG-038 — A blank number field in Settings saves 0 — **Medium**
 
-*Tally: 37 total (0 open, 37 done)*
+In Settings → History and Run defaults, `Number('')` is 0, so a blank
+field is sent as 0 instead of being refused. The server accepts 0 for the
+script memory cap (0 means "no cap"), so a blank script memory cap turns
+the memory rail off. The server refuses 0 for the other fields with a 422,
+so the user sees an error that names no reason. Fix: treat a blank field as
+"not set" in `SharedSections.tsx` (`RunDefaultsSection` and
+`HistorySection`), keep Save off until every field holds a number, and add a
+test for each section.
+
+Found by the Task 7 review of Phase 9. Other bugs are fixed or closed — see
+`.docs/todo_done.md`.
+
+*Tally: 38 total (1 open, 37 done)*
 
 ---
 
@@ -397,10 +485,10 @@ Found while the plan and the build of Phase 9 showed that CR-010 left a
 point open or described one wrongly. R1–R5 are the user's rulings of
 2026-10-01. R6–R25 are the architect's recommendations; the user approved
 the plan on 2026-10-01 and said they apply as written, and that D1–D11 of
-the plan apply too. X1–X11 are rulings made while the phase was built.
+the plan apply too. X1–X12 are rulings made while the phase was built.
 Applied to `Wocai/SPEC.md` on 2026-10-01 (the amendment paragraph names the
 sections; the design-system text changed the same day). **Open until the
-user reviews R6–R25 and X1–X11.** The plan, `.docs/plans/phase-9-interface-redesign.md`,
+user reviews R6–R25 and X1–X12.** The plan, `.docs/plans/phase-9-interface-redesign.md`,
 has the full text of R1–R25.
 
 - **R1 Per-user config.** A user's settings are in `config/users/<author id>/`
@@ -487,6 +575,9 @@ has the full text of R1–R25.
   between collapsed and expanded (plan D6; SPEC §4).
 - **X11 Two classes** with no user (`.wc-field-error`, `.wc-toast .wc-detail`)
   were deleted from `app.css` at the exit (plan D8).
+- **X12 The Files filter** goes back to "All" when the scope changes between
+  Inputs and Workflow, because "Not on canvas" and "Not declared" are two
+  different filters (final review; SPEC §4).
 
 *Tally: 11 total (3 open, 8 done)*
 

@@ -485,7 +485,8 @@ and neither do files outside the two scopes (the project root, a folder
 that is not listed here): the user sees them in VS Code. A folder shows at
 most 5,000 entries, and a note says when it shows fewer than it holds. On
 the right, the current folder as large tiles (a thumbnail, the name, the
-size) or as a list, with search and a filter that stay inside the scope.
+size) or as a list, with search and a filter that stay inside the scope; the filter goes back
+to "All" when the scope changes.
 A thumbnail of an image comes from the file itself (only for a file up to
 5 MiB; a larger one shows a glyph); a `.py`, `.md`, `.csv`, `.txt` or
 `.json` file shows its first 2 KiB; any other file shows a glyph and its
@@ -537,8 +538,9 @@ path before it writes the first file.
 **Console:** the live log of a run — stage headings, tool calls with their
 main argument, script output, tracebacks in full, results — with a run
 picker (the running run, else the last one), an "All / Errors" filter,
-Follow (stay at the end) and "Open run.log". It reads the run's `run.log`,
-`stdout.txt` and `stderr.txt`; it adds no state. It shows the last 256 KiB
+Follow (stay at the end) and "Open run.log". It reads the run's `run.log`
+and offers buttons that open `stdout.txt` and `stderr.txt` in file windows;
+it adds no state. It shows the last 256 KiB
 of a log first, and follows the `file.changed` events of the run's files
 (each event starts a read from the last offset, at most one in 250 ms).
 Every end of a run other than "finished" (a failure, a budget or iteration
@@ -554,8 +556,8 @@ on agent runs.
 
 **Settings:** a sheet with a sidebar of sections: Appearance, Models,
 Assistant (the user's Assistant model and app-wide memory), Run defaults,
-Masking and History. The bottom of the sidebar shows the signed-in user and
-Sign out.
+Masking and History. The bottom of the sidebar has a place for the signed-in
+user and Sign out; it is empty until Phase 10.
 
 **Inspector and file windows:** the inspector is a summary of the selected
 object — its name, path and status, its settings (an agent's model, budgets

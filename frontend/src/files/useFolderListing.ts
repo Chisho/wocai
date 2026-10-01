@@ -10,7 +10,7 @@ import { useToastStore } from '../store/toastStore'
 export const LISTING_DEBOUNCE_MS = 250
 
 /** The server cuts a folder listing at 5,000 entries (`INDEX_MAX_ENTRIES`). */
-export const LISTING_TRUNCATED_NOTE = 'This folder holds more than 5,000 items. The list shows the first 5,000.'
+export const LISTING_TRUNCATED_NOTE = 'This folder holds more than 5,000 items. The list shows the first 5,000. Open the folder in VS Code to see all files.'
 
 interface Result {
   key: string

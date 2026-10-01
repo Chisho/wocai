@@ -128,7 +128,7 @@ unplaced-files tray; the Console follows a run's `run.log`; the Runs panel
 replaces the run monitor; a Markdown file opens rendered; the Assistant has
 a message box with a model picker, a context meter and a working spark; the
 project picker and the project switcher show a live status line for each
-project (`project.status` on the user's WebSocket topic). Three checks
+project (`project.status` on the user's WebSocket topic). Eight checks
 stay manual for the user (the exit record lists them).
 
 **Specified, not built:** Phase 10 (users: sign-in, a projects folder for
@@ -1793,7 +1793,7 @@ code is written.
    to [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
    (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23); exit-tested
    2026-09-28.
-9. **Interface redesign** — *built 2026-10-01; its three manual checks are
+9. **Interface redesign** — *built 2026-10-01; its eight manual checks are
    open*, to
    [`.docs/plans/phase-9-interface-redesign.md`](plans/phase-9-interface-redesign.md)
    (14 tasks, rulings R1–R25, merge decisions D1–D11; the spec deltas are

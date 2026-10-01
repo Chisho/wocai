@@ -1,7 +1,6 @@
 /**
- * `run.log` as Console lines (SPEC §4, Console.md). The format (Task 5,
- * `runtime/report.py`): each event is one line,
- * `<ISO time> [<kind>] <detail>`, and the detail of a stage event starts
+ * `run.log` as Console lines (SPEC §4, Console.md). The format (`runtime/report.py`):
+ * each event is one line, `<ISO time> [<kind>] <detail>`, and the detail of a stage event starts
  * with the stage folder (`10-extract #3 …`). A line of exactly four spaces
  * and `stdout | ` or `stderr | ` continues the event above it: the redacted
  * streams of a `run_script` call, or of a script run.
