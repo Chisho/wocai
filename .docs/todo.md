@@ -183,11 +183,15 @@ Needs Phase 9's project picker and Settings sheet.
 Turn SPEC §9's users section (CR-010 U1–U9) into an implementation plan
 before any code: the allow list and its reader, the code and session rules,
 the auth middleware on every route and the WebSocket, the user folder under
-`/data/projects/` and the migration of the projects that exist now into
-one user's folder, the per-user settings in `config/users/<email>/`, the
+`/data/projects/`, the per-user settings in `config/users/<email>/`, the
 author of history entries and runs, the venv key, the account menu and
-Sign out. The security-expert agent reviews the plan. Ask the user first
-which user receives the existing projects.
+Sign out. The security-expert agent reviews the plan.
+
+The user ruled on 2026-10-01: **no migration.** The projects that exist
+before Phase 10 (in `wocai-projects` and the dev `./projects`) are deleted
+when it ships, with their venvs in `wocai-envs`, and the app starts empty.
+The first allow list holds one address, `stefanchisozan@gmail.com`. The
+plan includes the steps for the user's machine and the USER-GUIDE text.
 
 ### Post-v1 backlog
 
@@ -351,6 +355,9 @@ Phase 10 — users (SPEC §1, §3, §8–§11, §14, §16):
   shared (flagged); no HTTPS.
 - **U9 Future.** A manager container that starts one set of containers for
   each user, a slice of the app per user (§16).
+- **U10 No migration** (ruled 2026-10-01): Phase 10 starts with no
+  projects; the projects made before it are deleted, not moved. The first
+  allow list holds the user's own address (TASK-075).
 
 Staleness check (the user asked that the spec not be stale): on 2026-10-01
 the architect agent compared the rest of the spec with the code and the

@@ -1188,7 +1188,8 @@ route and the WebSocket need a session, except the sign-in routes.
 - **Separate folders:** each user's projects are in `projects/<email>/`.
   The project store confines every path to the signed-in user's folder;
   no route reads, lists, imports from or pins another user's project.
-  There is no sharing.
+  There is no sharing. Phase 10 starts with no projects: the projects made
+  before it are deleted, not moved into a user's folder.
 - **Settings:** shared by all users — the models and their keys
   (`config/models.json`), the run defaults, script limits and masking
   (`config/app.json`). Each user's own, in `config/users/<email>/` — the
@@ -1526,7 +1527,8 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
    every accent.
 10. **Users** — sign-in with the allow list and the one-time code (`DEMO`
    until an email sender exists), sessions, a projects folder per user,
-   per-user settings, the author of every change (§9). Exit test: two
+   per-user settings, the author of every change (§9). The projects made
+   before this phase are deleted, not migrated. Exit test: two
    users on the allow list sign in, each sees only their own projects and
    settings, an email not on the list gets "No access", and a script run
    by one user cannot be started by the other's session.
