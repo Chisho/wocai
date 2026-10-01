@@ -10,6 +10,7 @@ import {
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
+import { FILE_DRAG_TYPE, filesToUploads } from '../files/transfer'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { AttachmentChip } from './AttachmentChip'
@@ -18,8 +19,6 @@ import { ATTACHMENTS_CAP, attachmentCapMessage, newlyImportedPaths, uploadCapMes
 /** How tall the textarea is allowed to grow before it scrolls internally
  *  instead of pushing the rest of the panel around. */
 const MAX_TEXTAREA_PX = 200
-
-const UNPLACED_DRAG_TYPE = 'application/wocai-unplaced'
 
 /**
  * One folder's own listing, keyed by `dir` at the call site so switching
@@ -169,7 +168,7 @@ export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
     setUploading(true)
     const beforeIds = new Set(useCanvasStore.getState().nodes.map((n) => n.id))
     try {
-      const res = await api.importFiles(projectId, files, { x: 80, y: 80 })
+      const res = await api.importFiles(projectId, filesToUploads(files), { place: { x: 80, y: 80 } })
       replaceFromServer(res.project)
       addAttachments(newlyImportedPaths(beforeIds, res.project.canvas.nodes))
     } catch (failure) {
@@ -225,8 +224,8 @@ export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
       void uploadOsFiles(Array.from(event.dataTransfer.files))
       return
     }
-    const unplaced = event.dataTransfer.getData(UNPLACED_DRAG_TYPE)
-    if (unplaced) addAttachments([unplaced])
+    const path = event.dataTransfer.getData(FILE_DRAG_TYPE)
+    if (path) addAttachments([path])
   }
 
   return (

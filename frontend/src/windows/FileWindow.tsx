@@ -4,6 +4,7 @@ import { Rnd } from 'react-rnd'
 
 import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
+import { isRecord } from '../files/fileScopes'
 import { MarkdownView } from '../markdown/MarkdownView'
 import { LoadFailed } from '../shell/LoadFailed'
 import { MARKDOWN_TOGGLE_KEY, matchesKey } from '../shell/shortcuts'
@@ -15,7 +16,7 @@ import { topWindowPath, useWindowStore, type MarkdownMode } from '../store/windo
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
 import { FileEditor } from './FileEditor'
-import { isEnvironmentLog, isImagePath, isMarkdownPath, isRunFile, scriptAgent, splitPath } from './paths'
+import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
 import { shellArea } from './placement'
 
 /**
@@ -259,7 +260,7 @@ function FileWindowBody({
     )
   }
 
-  const readOnly = isRunFile(path) || isEnvironmentLog(path)
+  const readOnly = isRecord(path) || isEnvironmentLog(path)
   return (
     <>
       {conflict && (

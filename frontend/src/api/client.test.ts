@@ -158,3 +158,37 @@ it('reads and writes the user app-wide memory under /api/me/memory', async () =>
     expect.objectContaining({ method: 'PUT', body: '{"text":"- a fact"}' }),
   )
 })
+
+it('sends an import with its target folder, the drop point and each relative path', async () => {
+  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }))
+  vi.stubGlobal('fetch', fetchSpy)
+  const file = new File(['x'], 'a.md')
+  await api.importFiles('demo', [{ file, path: 'notes/a.md' }], { into: 'files/in', place: { x: 1, y: 2 } })
+  const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
+  expect(url).toBe('/api/projects/demo/files')
+  const form = init.body as FormData
+  expect(form.get('into')).toBe('files/in')
+  expect(form.get('x')).toBe('1')
+  expect(form.get('y')).toBe('2')
+  expect((form.get('uploads') as File).name).toBe('notes/a.md')
+})
+
+it('sends no drop point for an import from the Files panel', async () => {
+  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }))
+  vi.stubGlobal('fetch', fetchSpy)
+  await api.importFiles('demo', [{ file: new File(['x'], 'a.md'), path: 'a.md' }], { into: 'files' })
+  const form = (fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData
+  expect(form.has('x')).toBe(false)
+})
+
+it('builds the range read and the cached raw URL', async () => {
+  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ path: 'a', offset: 0, end: 1, size: 1, text: 'a' }), { status: 200 }))
+  vi.stubGlobal('fetch', fetchSpy)
+  await api.readRange('demo', 'agents/a/runs/r 1/run.log', -262144)
+  expect((fetchSpy.mock.calls[0] as unknown as [string])[0]).toBe(
+    '/api/projects/demo/file/range?path=agents%2Fa%2Fruns%2Fr%201%2Frun.log&offset=-262144&length=262144',
+  )
+  expect(api.rawUrl('demo', 'files/a b.png', '2026-10-01T10:00:00Z')).toBe(
+    '/api/projects/demo/raw?path=files%2Fa%20b.png&v=2026-10-01T10%3A00%3A00Z',
+  )
+})

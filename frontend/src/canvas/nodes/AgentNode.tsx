@@ -9,7 +9,7 @@ import { latestRun, stageSummary, useRunStore } from '../../store/runStore'
 import { useToastStore } from '../../store/toastStore'
 import { OpenInVsCode } from '../../vscode/OpenInVsCode'
 import { BROKEN_EDGE_HANDLE } from '../edgeAnchors'
-import { nameInRun, templateFromOutputNodes } from '../outputs'
+import { nameInRun } from '../outputs'
 import { stageFolder, stageNumber, stageOutputsOf } from '../stages'
 import { useOpenWindow } from '../../windows/useOpenWindow'
 import { MissingBadge } from './MissingBadge'
@@ -166,9 +166,9 @@ function AgentStages({
   const pushToast = useToastStore((s) => s.push)
   const run = useRunStore((s) => latestRun(s.runs, agent.path))
   const [dragOverStageId, setDragOverStageId] = useState<string | null>(null)
-  // One promote at a time: each sends the whole template, so a second one
-  // sent before the first's answer would drop the first's entry. The ref
-  // refuses a double click before the disabled state has rendered.
+  // One promote at a time: a second click before the answer would add the
+  // same name again, and the server refuses a name that is in the template.
+  // The ref refuses a double click before the disabled state has rendered.
   const [promoting, setPromoting] = useState(false)
   const promotingRef = useRef(false)
 
@@ -189,9 +189,7 @@ function AgentStages({
     promotingRef.current = true
     setPromoting(true)
     api
-      .updateAgentSettings(projectId, slug, {
-        outputs: [...templateFromOutputNodes(outputs), { name, description: '', pin: null }],
-      })
+      .updateAgentSettings(projectId, slug, { append_output: { name, description: '', pin: null } })
       .then((res) => replaceFromServer(res.project))
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
       .finally(() => {

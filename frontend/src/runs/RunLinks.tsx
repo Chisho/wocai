@@ -11,7 +11,7 @@ import { useOpenWindow } from '../windows/useOpenWindow'
  * folder's listing — the failed-attempt trail: scratch scripts, dumps, the
  * files the agent wrote before it gave up — and the "Open in VS Code" link
  * straight to the run folder. Every file opens in a file window (D8,
- * TASK-056b), read-only (`isRunFile`, D8) — there is no inline viewer here
+ * TASK-056b), read-only (`isRecord`, D8) — there is no inline viewer here
  * any more.
  */
 export function RunLinks({ projectId, run }: { projectId: string; run: RunView }) {

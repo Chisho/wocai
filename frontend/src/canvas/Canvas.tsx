@@ -17,6 +17,8 @@ import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { MutationResponse, NodeType, NodeView } from '../api/types'
 import { currentTextSize } from '../design/appearance'
+import { scopeOf } from '../files/fileScopes'
+import { checkImportCaps, collectDroppedFiles, FILE_DRAG_TYPE, renamedMessage } from '../files/transfer'
 import { primaryFilePath } from '../inspector/displayPath'
 import { useCanvasStore } from '../store/canvasStore'
 import { liveAgentKey, useRunStore } from '../store/runStore'
@@ -75,6 +77,15 @@ function CanvasInner({ projectId }: { projectId: string }) {
   // into them animate (D13). A string keeps every other run.changed frame
   // from re-rendering the canvas.
   const liveAgents = useRunStore((s) => liveAgentKey(s.runs))
+
+  // "Show on canvas" from the Files panel: select the node and bring its
+  // top-level node into view. The tick makes a second request for the same
+  // node move the view again.
+  const reveal = useCanvasStore((s) => s.reveal)
+  useEffect(() => {
+    if (!reveal) return
+    rf.fitView({ nodes: [{ id: reveal.centerId }], duration: 200, maxZoom: 1.2, padding: 0.4 })
+  }, [reveal, rf])
 
   const flowNodes = useMemo<RFNode<CanvasNodeData>[]>(
     () =>
@@ -336,21 +347,35 @@ function CanvasInner({ projectId }: { projectId: string }) {
       event.preventDefault()
       const position = rf.screenToFlowPosition({ x: event.clientX, y: event.clientY })
 
-      // OS files (dragged from Explorer/Finder, not the palette) each create
-      // an Input node and land in files/ (SPEC §4). This takes priority over
-      // the palette branch below: a real file drop never carries the
-      // palette's own `application/wocai-object` data, but checking file
-      // count first keeps the two paths obviously exclusive rather than
-      // relying on that absence.
+      // Files or folders from the desktop: they go into files/, and each
+      // file gets an Input node (SPEC §4, R9). `collectDroppedFiles` reads
+      // the drop before it waits, as the browser empties it after this event.
       if (event.dataTransfer.files.length > 0) {
-        submit(api.importFiles(projectId, Array.from(event.dataTransfer.files), position))
+        collectDroppedFiles(event.dataTransfer)
+          .then((uploads) => {
+            const refusal = checkImportCaps(uploads)
+            if (refusal) {
+              pushToast({ kind: 'error', message: refusal })
+              return
+            }
+            return api.importFiles(projectId, uploads, { place: position }).then((res) => {
+              replaceFromServer(res.project)
+              const renamed = renamedMessage(res.renamed)
+              if (renamed) pushToast({ kind: 'info', message: renamed })
+            })
+          })
+          .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
         return
       }
 
-      // An entry from the unplaced tray: a file already on disk gets its node.
-      const unplaced = event.dataTransfer.getData('application/wocai-unplaced')
-      if (unplaced) {
-        submit(api.placeFile(projectId, unplaced, position))
+      // A file from the Files panel: a file under files/ gets an Input node.
+      const filePath = event.dataTransfer.getData(FILE_DRAG_TYPE)
+      if (filePath) {
+        if (scopeOf(filePath) !== 'inputs') {
+          pushToast({ kind: 'error', message: 'Only a file under files/ can become an Input node.' })
+          return
+        }
+        submit(api.placeFile(projectId, filePath, position))
         return
       }
 
@@ -401,7 +426,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
       // created from the canvas at all (D2): its only source is the output
       // template, edited through the agent's settings.
     },
-    [rf, projectId, submit, pushToast],
+    [rf, projectId, submit, pushToast, replaceFromServer],
   )
 
   return (

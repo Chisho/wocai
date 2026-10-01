@@ -187,7 +187,7 @@ describe('AgentNode', () => {
 
     fireEvent.click(screen.getByText('+ template'))
     expect(updateSpy).toHaveBeenCalledWith('demo', 'a', {
-      outputs: [{ name: 'report.md', description: '', pin: null }],
+      append_output: { name: 'report.md', description: '', pin: null },
     })
   })
 

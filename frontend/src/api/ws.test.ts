@@ -70,7 +70,7 @@ it('feeds incoming frames to the store', () => {
       author: { kind: 'user', id: 'local' },
     }),
   })
-  expect(useCanvasStore.getState().unplaced).toEqual(['files/x.txt'])
+  expect(useCanvasStore.getState().notOnCanvas).toEqual(['files/x.txt'])
 })
 
 it('routes assistant frames to the assistant store, not the canvas store', async () => {

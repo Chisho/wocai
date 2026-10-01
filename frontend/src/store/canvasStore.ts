@@ -8,7 +8,11 @@ interface CanvasState {
   projectId: string | null
   nodes: NodeView[]
   edges: EdgeView[]
-  unplaced: string[]
+  /** Files under `files/` that no node shows: the "Not on canvas" mark. */
+  notOnCanvas: string[]
+  /** Files of the latest run of each kind that nothing declared: the
+   *  "Not declared" mark. */
+  notDeclared: string[]
   seq: number
   connection: Connection
   dragPositions: Record<string, XY>
@@ -24,7 +28,18 @@ interface CanvasState {
    * again, and a repeated number would read as "no change".
    */
   fileChanges: Record<string, number>
+  /**
+   * A counter for each folder, moved by each `file.changed` frame for a
+   * path under it (at any depth). The Files panel reads one folder's
+   * counter (`folderChangeSeq`), so a write in another folder does not
+   * read that folder again. A folder that appears deep in a tree moves the
+   * counters of the folders above it too.
+   */
+  dirChanges: Record<string, number>
   fileTick: number
+  /** The last "Show on canvas": the node to select, and the top-level node
+   *  to bring into view (an agent for a stage or an Output row). */
+  reveal: { nodeId: string; centerId: string; tick: number } | null
   reset: () => void
   replaceFromServer: (view: ProjectView, seq?: number) => void
   resync: (view: ProjectView) => void
@@ -32,19 +47,33 @@ interface CanvasState {
   setDragPosition: (id: string, position: XY) => void
   setConnection: (connection: Connection) => void
   select: (id: string | null) => void
+  revealNode: (id: string) => void
 }
 
 const EMPTY = {
   projectId: null,
   nodes: [] as NodeView[],
   edges: [] as EdgeView[],
-  unplaced: [] as string[],
+  notOnCanvas: [] as string[],
+  notDeclared: [] as string[],
   seq: 0,
   connection: 'closed' as Connection,
   dragPositions: {} as Record<string, XY>,
   selectedNodeId: null as string | null,
   fileChanges: {} as Record<string, number>,
+  dirChanges: {} as Record<string, number>,
   fileTick: 0,
+  reveal: null as CanvasState['reveal'],
+}
+
+/** The folders above `path`, nearest first, the project root ('') last. */
+function foldersAbove(path: string): string[] {
+  const folders: string[] = []
+  for (let slash = path.lastIndexOf('/'); slash > 0; slash = path.lastIndexOf('/', slash - 1)) {
+    folders.push(path.slice(0, slash))
+  }
+  folders.push('')
+  return folders
 }
 
 /** A drag position lives only until the server reports that same position. */
@@ -66,7 +95,7 @@ function pruneDragPositions(
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   ...EMPTY,
 
-  reset: () => set({ ...EMPTY, dragPositions: {}, fileChanges: {} }),
+  reset: () => set({ ...EMPTY, dragPositions: {}, fileChanges: {}, dirChanges: {} }),
 
   // SPEC §12: the server is always authoritative. Replace, never merge — this
   // is what makes reconnect correct with no reconciliation logic.
@@ -75,7 +104,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       projectId: view.id,
       nodes: view.canvas.nodes,
       edges: view.canvas.edges,
-      unplaced: [...view.not_on_canvas, ...view.not_declared],
+      notOnCanvas: view.not_on_canvas,
+      notDeclared: view.not_declared,
       seq: seq ?? state.seq,
       dragPositions: pruneDragPositions(state.dragPositions, view.canvas.nodes),
       selectedNodeId: view.canvas.nodes.some((n) => n.id === state.selectedNodeId)
@@ -101,7 +131,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       const { path } = event.payload as FileChangedPayload
       set((state) => {
         const tick = state.fileTick + 1
-        return { seq: event.seq, fileTick: tick, fileChanges: { ...state.fileChanges, [path]: tick } }
+        const dirChanges = { ...state.dirChanges }
+        for (const folder of foldersAbove(path)) dirChanges[folder] = tick
+        return { seq: event.seq, fileTick: tick, fileChanges: { ...state.fileChanges, [path]: tick }, dirChanges }
       })
     } else {
       set({ seq: event.seq })
@@ -114,6 +146,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setConnection: (connection) => set({ connection }),
 
   select: (id) => set({ selectedNodeId: id }),
+
+  revealNode: (id) =>
+    set((state) => {
+      const node = state.nodes.find((candidate) => candidate.id === id)
+      if (!node) return state
+      const row = (node.type === 'stage' || node.type === 'output') && node.parent
+      return {
+        selectedNodeId: id,
+        reveal: { nodeId: id, centerId: row ? (node.parent as string) : id, tick: (state.reveal?.tick ?? 0) + 1 },
+      }
+    }),
 }))
 
 /** The selector a file reader uses: `path`'s change counter, 0 if no
@@ -123,3 +166,18 @@ export const fileChangeSeq =
   (path: string | null) =>
   (state: CanvasState): number =>
     path === null ? 0 : (state.fileChanges[path] ?? 0)
+
+/**
+ * The selector of the Files panel: a number that moves when something in
+ * `folder` (at any depth) changed, or when `folder` or a folder above it
+ * was written or deleted. A primitive, so a change elsewhere does not
+ * render the panel again.
+ */
+export const folderChangeSeq =
+  (folder: string) =>
+  (state: CanvasState): number => {
+    let sum = state.dirChanges[folder] ?? 0
+    const parts = folder.split('/').filter(Boolean)
+    for (let depth = 1; depth <= parts.length; depth += 1) sum += state.fileChanges[parts.slice(0, depth).join('/')] ?? 0
+    return sum
+  }

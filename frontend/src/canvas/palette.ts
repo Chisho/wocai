@@ -4,6 +4,7 @@ import { Bot, FileCode, FileInput, Layers, type LucideIcon } from 'lucide-react'
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { MutationResponse, NodeView, XY } from '../api/types'
+import { filesToUploads } from '../files/transfer'
 import { useCanvasStore } from '../store/canvasStore'
 import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
@@ -101,7 +102,7 @@ export function usePaletteActions(projectId: string) {
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? [])
     event.target.value = ''
-    if (files.length > 0) submit(api.importFiles(projectId, files, center()))
+    if (files.length > 0) submit(api.importFiles(projectId, filesToUploads(files), { place: center() }))
   }
 
   return { activate, reasonFor: (kind: PaletteKind) => reasonFor(kind, agent), inputRef, onFiles }

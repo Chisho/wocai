@@ -1121,7 +1121,6 @@ input[type='checkbox'] {
 /* Empty states: centered, ink-3, a subtle mark, at most one action. */
 .inspector-empty,
 .history-empty,
-.unplaced-tray-empty,
 .assistant-greeting {
   display: flex;
   flex-direction: column;
@@ -1136,7 +1135,6 @@ input[type='checkbox'] {
 
 .inspector-empty::before,
 .history-empty::before,
-.unplaced-tray-empty::before,
 .assistant-greeting::before {
   content: '◇';
   font-size: var(--fs-heading);
@@ -1932,56 +1930,6 @@ input[type='checkbox'] {
   opacity: 1;
 }
 
-/* -- Unplaced-files tray (SPEC §12) --------------------------------------- */
-
-.unplaced-tray {
-  height: 100%;
-  overflow-y: auto;
-  padding: 10px 12px;
-  box-sizing: border-box;
-  font-size: var(--fs-secondary);
-  background: var(--surface-1);
-}
-
-.unplaced-tray-hint {
-  color: var(--text-tertiary);
-  margin: 0 0 10px;
-}
-
-.unplaced-tray-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.unplaced-tray-list li {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 3px 6px;
-  border-radius: var(--radius-control);
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-
-.unplaced-tray-list li:hover {
-  background: var(--surface-3);
-}
-
-.unplaced-tray-list li[draggable='true'] {
-  cursor: grab;
-}
-
-.unplaced-tray-run-file {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  white-space: normal;
-}
-
 /* -- Project picker -------------------------------------------------------- */
 
 .picker-shell {
@@ -2493,7 +2441,7 @@ input[type='checkbox'] {
 
 /* -- Run monitor, run list, stage timeline -------------------------------- */
 
-/* A dockview panel of its own, tabbed with Unplaced files and History in the
+/* A dockview panel of its own, tabbed with Files and History in the
    shell's bottom group (D7). */
 .run-monitor {
   height: 100%;

@@ -3,6 +3,11 @@ import type {
   EdgeType,
   EnvironmentView,
   FileContent,
+  FileIndex,
+  FileRange,
+  FolderListing,
+  ImportFromProjectBody,
+  ImportUpload,
   MutationResponse,
   ProjectIdView,
   ProjectListView,
@@ -120,6 +125,9 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
  */
 const seg = encodeURIComponent
 
+/** The most bytes one range read gives (the server's `RANGE_MAX_BYTES`). */
+export const RANGE_MAX_BYTES = 262_144
+
 /**
  * A raster image's bytes (D8's raw-file route): the one call in this module
  * whose success response is not JSON, so it cannot reuse `request<T>`. The
@@ -211,13 +219,41 @@ export const api = {
   // file over its size cap (413) — both surface as an `ApiError` the window
   // shows inline rather than through the toast (D13a).
   readRaw: (p: string, path: string) => requestBlob(`/api/projects/${seg(p)}/raw?path=${encodeURIComponent(path)}`),
-  importFiles: (p: string, files: File[], position: XY) => {
+  /** The URL of a raster image for an `<img>` (R10). `version` is the
+   *  file's `modified_at`: a new version is a new URL, so the browser keeps
+   *  a thumbnail for 5 minutes and never shows an old one. */
+  rawUrl: (p: string, path: string, version: string) =>
+    `/api/projects/${seg(p)}/raw?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`,
+  listFolder: (p: string, path: string) =>
+    request<FolderListing>(`/api/projects/${seg(p)}/listing?path=${encodeURIComponent(path)}`),
+  /** `root` is `files`, `agents` or `environment`. */
+  fileIndex: (p: string, root: string) => request<FileIndex>(`/api/projects/${seg(p)}/index?root=${encodeURIComponent(root)}`),
+  /** A negative `offset` reads the last `-offset` bytes. */
+  readRange: (p: string, path: string, offset: number, length: number = RANGE_MAX_BYTES) =>
+    request<FileRange>(`/api/projects/${seg(p)}/file/range?path=${encodeURIComponent(path)}&offset=${offset}&length=${length}`),
+  /**
+   * Files from this computer (R9). `into` is the target folder (`files` by
+   * default). `place` is a canvas drop: the server makes one Input node for
+   * each file, from that point. An import from the Files panel sends no
+   * `place` and makes no node. Each upload's file name carries its path in
+   * the target folder, so a dropped folder keeps its structure.
+   */
+  importFiles: (p: string, uploads: ImportUpload[], options: { into?: string; place?: XY } = {}) => {
     const form = new FormData()
-    form.append('x', String(position.x))
-    form.append('y', String(position.y))
-    files.forEach((file) => form.append('uploads', file))
+    form.append('into', options.into ?? 'files')
+    if (options.place) {
+      form.append('x', String(options.place.x))
+      form.append('y', String(options.place.y))
+    }
+    uploads.forEach(({ file, path }) => form.append('uploads', file, path))
     return request<MutationResponse>(`/api/projects/${seg(p)}/files`, { method: 'POST', body: form })
   },
+  importFromProject: (p: string, body: ImportFromProjectBody) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/import`, json(body)),
+  moveFile: (p: string, path: string, to: string) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/move`, json({ path, to })),
+  deleteFile: (p: string, path: string) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/file?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
 
   placeFile: (p: string, path: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/nodes`, json({ path, position })),

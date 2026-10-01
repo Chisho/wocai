@@ -109,7 +109,7 @@ describe('PaletteCapsule (Palette.md, collapsed)', () => {
     expect(click).toHaveBeenCalledTimes(1)
     const file = new File(['a,b\n'], 'data.csv', { type: 'text/csv' })
     fireEvent.change(screen.getByTestId('palette-files'), { target: { files: [file] } })
-    expect(importFiles).toHaveBeenCalledWith('demo', [file], { x: 10, y: 20 })
+    expect(importFiles).toHaveBeenCalledWith('demo', [{ file, path: 'data.csv' }], { place: { x: 10, y: 20 } })
   })
 
   it('Expand palette expands it', () => {

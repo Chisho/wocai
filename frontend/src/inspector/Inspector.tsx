@@ -151,7 +151,7 @@ function ObjectHeader({ projectId, node }: { projectId: string; node: NodeView }
  * Content itself — `soul.md`, `rules.md`, a script, an Output's resolved
  * file — no longer renders here; it opens in a file window (D8) through the
  * header's Open button, a stage/output row's double-click, or any of the
- * other open paths (stage outputs, the unplaced tray, run links).
+ * other open paths (stage outputs, the Files panel, run links).
  */
 export function Inspector({
   projectId,

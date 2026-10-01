@@ -1,5 +1,5 @@
 import type { HistoryEntryView } from '../api/historyTypes'
-import { isRunFile } from '../windows/paths'
+import { isRecord } from '../files/fileScopes'
 
 export interface Writer {
   who: string | null
@@ -19,7 +19,7 @@ const WHO: Readonly<Record<HistoryEntryView['author']['kind'], string>> = {
  * path (written, or moved to it). With no such entry, nobody is named.
  */
 export function writerOf(path: string, entries: readonly HistoryEntryView[]): Writer {
-  if (isRunFile(path)) return { who: 'A run', at: null }
+  if (isRecord(path)) return { who: 'A run', at: null }
   const entry = entries.find(
     (candidate) =>
       candidate.paths.includes(path) || candidate.files.some((op) => op.path === path || op.to === path),
