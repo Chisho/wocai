@@ -9,6 +9,7 @@ import { useToastStore } from '../store/toastStore'
 import { FileManager } from './FileManager'
 import { useFilesStore } from './filesStore'
 import { FILE_DRAG_TYPE } from './transfer'
+import { INDEX_TRUNCATED_NOTE } from './useScopeIndex'
 
 const entry = (path: string, kind: 'file' | 'dir' = 'file'): ListingEntry => ({
   name: path.slice(path.lastIndexOf('/') + 1),
@@ -105,6 +106,24 @@ describe('FileManager', () => {
     expect(screen.getAllByText('report.md')).toHaveLength(1)
     expect(indexSpy).toHaveBeenCalledWith('demo', 'files')
     expect(indexSpy).not.toHaveBeenCalledWith('demo', 'agents')
+  })
+
+  it('shows the error, not "No file matches.", when the index read fails', async () => {
+    vi.spyOn(api, 'fileIndex').mockRejectedValue(new ApiError(500, 'internal', 'The server failed.'))
+    render(<FileManager projectId="demo" />)
+    await screen.findByText('data.csv')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Inputs' }), { target: { value: 'report' } })
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByText('No file matches.')).toBeNull()
+    expect(useToastStore.getState().toasts[0]?.message).toBe('The server failed.')
+  })
+
+  it('says so when the search index is cut at 5,000 paths', async () => {
+    vi.spyOn(api, 'fileIndex').mockResolvedValue({ root: 'files', truncated: true, paths: ['files/notes/report.md'] })
+    render(<FileManager projectId="demo" />)
+    await screen.findByText('data.csv')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Inputs' }), { target: { value: 'report' } })
+    expect(await screen.findByText(INDEX_TRUNCATED_NOTE)).toBeTruthy()
   })
 
   it('a run folder is a record: Import, Rename and Delete are disabled; a file nothing declared is marked', async () => {

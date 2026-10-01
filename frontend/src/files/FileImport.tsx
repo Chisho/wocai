@@ -6,9 +6,11 @@ import { errorMessage } from '../api/errorMessage'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { onDialogKeyDown } from '../ui/dialog'
+import { LoadFailed } from '../shell/LoadFailed'
 import { splitPath } from '../windows/paths'
 import { canImportInto, isImportSource } from './fileScopes'
 import { importedMessage } from './transfer'
+import { INDEX_TRUNCATED_NOTE, readRootIndexes } from './useScopeIndex'
 
 const SHOWN_LIMIT = 500
 
@@ -146,31 +148,46 @@ function SourceFiles({
   checked: ReadonlySet<string>
   onToggle: (path: string) => void
 }) {
-  const [paths, setPaths] = useState<string[] | null>(null)
+  const pushToast = useToastStore((s) => s.push)
+  const [listing, setListing] = useState<{ paths: string[]; truncated: boolean } | 'failed' | null>(null)
+  const [retry, setRetry] = useState(0)
   const [filter, setFilter] = useState('')
 
   useEffect(() => {
     let cancelled = false
-    Promise.all(
-      ['files', 'agents'].map((root) =>
-        api.fileIndex(source, root).then(
-          (index) => index.paths,
-          () => [] as string[],
-        ),
-      ),
-    ).then((lists) => {
-      if (!cancelled) setPaths(lists.flat().filter(isImportSource))
-    })
+    readRootIndexes(source, ['files', 'agents']).then(
+      (index) => {
+        if (!cancelled) setListing({ paths: index.paths.filter(isImportSource), truncated: index.truncated })
+      },
+      (failure: unknown) => {
+        if (cancelled) return
+        pushToast({ kind: 'error', message: errorMessage(failure) })
+        setListing('failed')
+      },
+    )
     return () => {
       cancelled = true
     }
-  }, [source])
+  }, [source, retry, pushToast])
+
+  const paths = listing === null || listing === 'failed' ? null : listing.paths
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     return (paths ?? []).filter((path) => path.toLowerCase().includes(needle))
   }, [paths, filter])
 
+  if (listing === 'failed') {
+    return (
+      <LoadFailed
+        what={`the files of ${source}`}
+        onRetry={() => {
+          setListing(null)
+          setRetry((value) => value + 1)
+        }}
+      />
+    )
+  }
   if (paths === null) return <p className="wc-files-empty">Loading…</p>
   return (
     <div className="wc-import-files">
@@ -200,6 +217,7 @@ function SourceFiles({
           )
         })}
       </div>
+      {listing !== null && listing.truncated && <p className="wc-menu-label">{INDEX_TRUNCATED_NOTE}</p>}
       {shown.length > SHOWN_LIMIT && (
         <p className="wc-menu-label">{`The list shows ${SHOWN_LIMIT} of ${shown.length} files. Filter it to see the others.`}</p>
       )}

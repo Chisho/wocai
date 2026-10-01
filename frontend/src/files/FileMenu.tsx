@@ -28,6 +28,9 @@ const RECORD = 'The files of a run are records. Delete the run in the Runs panel
 const FOLDER = 'You cannot rename or delete a folder here.'
 const RENAME_SCOPE = 'A file can be renamed only in files/, or in the workspace or workflow folder of an agent.'
 const RENAME_RULES = 'The rules.md of a stage has a fixed name.'
+const DELETE_AGENT_FILE = 'The agent.json and the soul.md of an agent cannot be deleted here. Delete the agent instead.'
+const DELETE_RULES = 'The rules.md of a stage cannot be deleted here. Delete the stage instead.'
+const DELETE_ENVIRONMENT = 'The Environment panel manages the files of the environment.'
 const MENU_WIDTH = 240
 const MENU_HEIGHT = 260
 
@@ -35,6 +38,20 @@ const MENU_HEIGHT = 260
 function isStageRules(path: string): boolean {
   const parts = path.split('/')
   return parts.length === 5 && parts[0] === 'agents' && parts[2] === 'workflow' && parts[4] === 'rules.md'
+}
+
+/** `agents/<a>/agent.json` and `agents/<a>/soul.md`: the agent's own files. */
+function isAgentFile(path: string): boolean {
+  const parts = path.split('/')
+  return parts.length === 3 && parts[0] === 'agents' && (parts[2] === 'agent.json' || parts[2] === 'soul.md')
+}
+
+/** Why Delete is off for a file with a fixed name, or null. */
+function deleteBlockReason(path: string): string | null {
+  if (isAgentFile(path)) return DELETE_AGENT_FILE
+  if (isStageRules(path)) return DELETE_RULES
+  if (path.startsWith('environment/')) return DELETE_ENVIRONMENT
+  return null
 }
 
 /**
@@ -74,6 +91,7 @@ export function FileMenu({
   const run = parseRunPath(path)
   const promotable = kind === 'file' && run !== null && run.rest.length > 0 && notDeclared.includes(path)
   const editBlocked = kind === 'dir' ? FOLDER : record ? RECORD : null
+  const deleteBlocked = editBlocked ?? deleteBlockReason(path)
   const renameBlocked = editBlocked ?? (isStageRules(path) ? RENAME_RULES : canImportInto(folder) ? null : RENAME_SCOPE)
   const vscode = runtime?.container_name
     ? vscodeUrl({ containerName: runtime.container_name, projectsRoot: runtime.projects_root }, projectId, path, kind === 'dir' ? 'folder' : 'file')
@@ -174,7 +192,7 @@ export function FileMenu({
         icon={<Trash2 className="wc-icon" aria-hidden="true" strokeWidth={1.5} />}
         label="Delete"
         danger
-        disabled={editBlocked}
+        disabled={deleteBlocked}
         onSelect={remove}
       />
       {record && kind === 'file' && (

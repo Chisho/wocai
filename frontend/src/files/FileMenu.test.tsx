@@ -127,6 +127,34 @@ describe('FileMenu', () => {
     expect(rules.reason).toBe('The rules.md of a stage has a fixed name.')
   })
 
+  it('turns Delete off, with its reason, for the fixed names and the environment files', () => {
+    const remove = (path: string) => {
+      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} />)
+      const item = screen.getByRole('menuitem', { name: 'Delete' })
+      const state = { disabled: item.getAttribute('aria-disabled'), reason: item.getAttribute('title') }
+      view.unmount()
+      return state
+    }
+    const agent = 'The agent.json and the soul.md of an agent cannot be deleted here. Delete the agent instead.'
+    expect(remove('agents/a/agent.json')).toEqual({ disabled: 'true', reason: agent })
+    expect(remove('agents/a/soul.md')).toEqual({ disabled: 'true', reason: agent })
+    expect(remove('agents/a/workflow/10-x/rules.md')).toEqual({
+      disabled: 'true',
+      reason: 'The rules.md of a stage cannot be deleted here. Delete the stage instead.',
+    })
+    const environment = 'The Environment panel manages the files of the environment.'
+    expect(remove('environment/requirements.in')).toEqual({ disabled: 'true', reason: environment })
+    expect(remove('environment/logs/sync-1.log')).toEqual({ disabled: 'true', reason: environment })
+  })
+
+  it('keeps Delete for an ordinary file under files/ and under workspace/', () => {
+    for (const path of ['files/other.txt', 'agents/a/workspace/scratch.py']) {
+      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} />)
+      expect(screen.getByRole('menuitem', { name: 'Delete' }).getAttribute('aria-disabled')).toBeNull()
+      view.unmount()
+    }
+  })
+
   it('shows the node of a file on the canvas, and is disabled when no node shows it', () => {
     const { unmount } = render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show on canvas' }))

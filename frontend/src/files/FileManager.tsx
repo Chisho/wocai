@@ -20,7 +20,7 @@ import { FileTiles, type Marks } from './FileTiles'
 import { FileTree } from './FileTree'
 import { checkImportCaps, collectDroppedFiles, filesToUploads, importedMessage } from './transfer'
 import { useFolderListing } from './useFolderListing'
-import { useScopeIndex } from './useScopeIndex'
+import { INDEX_TRUNCATED_NOTE, useScopeIndex } from './useScopeIndex'
 
 const IMPORT_REFUSED = 'An import goes into files/, or into the workspace or workflow folder of an agent.'
 
@@ -226,7 +226,9 @@ export function FileManager({ projectId }: { projectId: string }) {
           <input ref={fileInputRef} type="file" multiple hidden aria-label="Import files from this computer" onChange={onPicked} />
         </div>
         {entries === null ? (
-          listing.failed ? (
+          searching && index.failed ? (
+            <LoadFailed what="the search" onRetry={index.reload} />
+          ) : !searching && listing.failed ? (
             <LoadFailed what="this folder" onRetry={listing.reload} />
           ) : (
             <p className="wc-files-empty">Loading…</p>
@@ -245,7 +247,7 @@ export function FileManager({ projectId }: { projectId: string }) {
           />
         )}
         {searching && index.truncated && (
-          <p className="wc-menu-label">The search reads the first 5,000 files of each folder only.</p>
+          <p className="wc-menu-label">{INDEX_TRUNCATED_NOTE}</p>
         )}
         {dropCount !== null && (
           <div className="wc-dropzone" role="status">

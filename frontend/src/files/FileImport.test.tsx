@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import type { MutationResponse, ProjectSummary } from '../api/types'
 import { useCanvasStore } from '../store/canvasStore'
+import { useToastStore } from '../store/toastStore'
 import { FileImport } from './FileImport'
+import { INDEX_TRUNCATED_NOTE } from './useScopeIndex'
 
 const summary = (id: string): ProjectSummary => ({
   id,
@@ -31,6 +33,7 @@ const mutation: MutationResponse = {
 
 beforeEach(() => {
   useCanvasStore.getState().reset()
+  useToastStore.getState().reset()
   vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [summary('demo'), summary('other')] })
   vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => ({
     root,
@@ -80,5 +83,40 @@ describe('FileImport', () => {
     expect((screen.getByLabelText('Into') as HTMLSelectElement).value).toBe('agents/a/workspace')
     render(<FileImport projectId="demo" folder="agents/a/runs/r1" onClose={() => {}} />)
     expect((screen.getAllByLabelText('Into')[1] as HTMLSelectElement).value).toBe('files')
+  })
+
+  it('says so when the index is cut at 5,000 paths', async () => {
+    vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => ({
+      root,
+      truncated: root === 'agents',
+      paths: root === 'files' ? ['files/a.csv'] : ['agents/x/workspace/t.py'],
+    }))
+    render(<FileImport projectId="demo" folder="files" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'other' }))
+    expect(await screen.findByText(INDEX_TRUNCATED_NOTE)).toBeTruthy()
+  })
+
+  it('shows the error, not an empty list, when an index read fails', async () => {
+    vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => {
+      if (root === 'agents') throw new ApiError(500, 'internal', 'The server failed.')
+      return { root, truncated: false, paths: ['files/a.csv'] }
+    })
+    render(<FileImport projectId="demo" folder="files" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'other' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByText('No file to import.')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /a\.csv/ })).toBeNull()
+    expect(useToastStore.getState().toasts[0]?.message).toBe('The server failed.')
+  })
+
+  it('takes a root that does not exist (404) as a root with no file', async () => {
+    vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => {
+      if (root === 'agents') throw new ApiError(404, 'not_found', 'agents/ is not a folder in this project')
+      return { root, truncated: false, paths: ['files/a.csv'] }
+    })
+    render(<FileImport projectId="demo" folder="files" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'other' }))
+    expect(await screen.findByRole('checkbox', { name: /a\.csv/ })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

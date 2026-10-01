@@ -1,23 +1,62 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
 import { useCanvasStore } from '../store/canvasStore'
+import { useToastStore } from '../store/toastStore'
 import { scopeRoots, type Scope } from './fileScopes'
 import { LISTING_DEBOUNCE_MS } from './useFolderListing'
+
+/** The server cuts an index at 5,000 paths (`INDEX_MAX_ENTRIES`). */
+export const INDEX_TRUNCATED_NOTE = 'The list holds the first 5,000 files of each folder only.'
+
+export interface RootsIndex {
+  paths: string[]
+  truncated: boolean
+}
+
+/**
+ * The file index of each root, joined. A root that is not in the project
+ * (404) has no file. Any other failure is thrown: an empty result must never
+ * stand for a read that failed.
+ */
+export async function readRootIndexes(projectId: string, roots: readonly string[]): Promise<RootsIndex> {
+  const indexes = await Promise.all(
+    roots.map((root) =>
+      api.fileIndex(projectId, root).catch((failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 404) return { root, paths: [] as string[], truncated: false }
+        throw failure
+      }),
+    ),
+  )
+  return { paths: indexes.flatMap((index) => index.paths), truncated: indexes.some((index) => index.truncated) }
+}
+
+interface Result {
+  key: string
+  paths: string[] | null
+  truncated: boolean
+  failed: boolean
+}
+
+export interface ScopeIndex {
+  paths: string[] | null
+  truncated: boolean
+  failed: boolean
+  reload: () => void
+}
 
 /**
  * Every file of a scope, for the search of the Files panel: the server's
  * file index of each root of the scope (at most 5,000 paths each). Read only
  * while `enabled` (a search is typed), and read again after a change in the
- * project while the search stays.
+ * project while the search stays. A failed read is a toast and `failed`.
  */
-export function useScopeIndex(
-  projectId: string,
-  scope: Scope,
-  enabled: boolean,
-): { paths: string[] | null; truncated: boolean } {
+export function useScopeIndex(projectId: string, scope: Scope, enabled: boolean): ScopeIndex {
   const tick = useCanvasStore((s) => (enabled ? s.fileTick : 0))
-  const [result, setResult] = useState<{ key: string; paths: string[]; truncated: boolean } | null>(null)
+  const pushToast = useToastStore((s) => s.push)
+  const [retry, setRetry] = useState(0)
+  const [result, setResult] = useState<Result | null>(null)
   const lastKey = useRef<string | null>(null)
   const key = `${projectId}\n${scope}`
 
@@ -27,20 +66,28 @@ export function useScopeIndex(
     const delay = lastKey.current === key ? LISTING_DEBOUNCE_MS : 0
     lastKey.current = key
     const timer = setTimeout(() => {
-      Promise.all(
-        scopeRoots[scope].map((root) =>
-          api.fileIndex(projectId, root).catch(() => ({ root, paths: [] as string[], truncated: false })),
-        ),
-      ).then((indexes) => {
-        if (cancelled) return
-        setResult({ key, paths: indexes.flatMap((index) => index.paths), truncated: indexes.some((index) => index.truncated) })
-      })
+      readRootIndexes(projectId, scopeRoots[scope]).then(
+        (index) => {
+          if (!cancelled) setResult({ key, ...index, failed: false })
+        },
+        (failure: unknown) => {
+          if (cancelled) return
+          pushToast({ kind: 'error', message: errorMessage(failure) })
+          setResult({ key, paths: null, truncated: false, failed: true })
+        },
+      )
     }, delay)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [enabled, projectId, scope, key, tick])
+  }, [enabled, projectId, scope, key, tick, retry, pushToast])
 
-  return result?.key === key ? { paths: result.paths, truncated: result.truncated } : { paths: null, truncated: false }
+  const current = result?.key === key ? result : null
+  return {
+    paths: current?.paths ?? null,
+    truncated: current?.truncated ?? false,
+    failed: current?.failed ?? false,
+    reload: () => setRetry((value) => value + 1),
+  }
 }
