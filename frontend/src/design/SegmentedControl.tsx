@@ -5,7 +5,8 @@ import { nextIndex } from './roving'
 export interface SegmentOption<T extends string> {
   value: T
   label: ReactNode
-  /** The tooltip, for a segment whose label is an icon or a short word. */
+  /** The tooltip, for a segment whose label is an icon or a short word. A
+   *  segment whose label is not text takes it as its accessible name. */
   title?: string
 }
 
@@ -49,6 +50,7 @@ export function SegmentedControl<T extends string>({
           aria-checked={option.value === value}
           tabIndex={index === current ? 0 : -1}
           title={option.title}
+          aria-label={typeof option.label === 'string' ? undefined : option.title}
           onClick={() => onChange(option.value)}
         >
           {option.label}

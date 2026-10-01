@@ -4,6 +4,7 @@ import { ChevronDown, ChevronLeft, Settings as SettingsIcon } from 'lucide-react
 import { api } from './api/client'
 import { connectCanvasSocket } from './api/ws'
 import { useEnvironmentStore } from './environment/environmentStore'
+import { useFilesStore } from './files/filesStore'
 import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
 import { RunScriptHost } from './runs/RunScriptDialog'
@@ -62,6 +63,7 @@ export function App() {
   const resetTurns = useAssistantStore((s) => s.resetTurns)
   const resetHistory = useHistoryStore((s) => s.resetHistory)
   const resetWindows = useWindowStore((s) => s.reset)
+  const resetFiles = useFilesStore((s) => s.reset)
   const closeRunScript = useShellStore((s) => s.closeRunScript)
   const forgetEnvironment = useEnvironmentStore((s) => s.forget)
   const scriptDialogOpen = useShellStore((s) => s.runScript !== null)
@@ -138,6 +140,8 @@ export function App() {
     // window from the last project would show a path that project has never
     // heard of.
     resetWindows()
+    // The Files panel starts on files/ in each project.
+    resetFiles()
     // A Run dialog is for a script of the project it was opened in.
     closeRunScript()
     // The environment view and lines of an earlier visit are old: the
@@ -145,7 +149,7 @@ export function App() {
     forgetEnvironment(projectId)
     const dispose = connectCanvasSocket(projectId, () => { void resync() })
     return dispose
-  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, closeRunScript, forgetEnvironment, resync])
+  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resetFiles, closeRunScript, forgetEnvironment, resync])
 
   // D8: unsaved edits ask before close — and closing the browser tab (or
   // reloading it) closes every window at once. The browser shows its own

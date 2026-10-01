@@ -265,6 +265,67 @@ input[type='checkbox'] {
   }
 }
 
+/* Icons (brand.md): one size, the 1.5 stroke from the current color. */
+.wc-icon {
+  width: var(--size-icon);
+  height: var(--size-icon);
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wc-icon.sm {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+}
+
+/* A count or a short state next to a name. */
+.wc-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-capsule);
+  background: var(--surface-3);
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The second line of a menu item or a row. */
+.wc-sub {
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+}
+
+.wc-spacer {
+  flex: 1;
+}
+
+/* A menu that opens from a button: the anchor holds both. */
+.wc-menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.wc-menu-anchor > .wc-menu {
+  position: absolute;
+  z-index: 20;
+}
+
+.wc-menu-below {
+  top: calc(100% + var(--space-2));
+  right: 0;
+}
+
+.wc-menu-above {
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+}
+
 /* Button (Button.md): secondary by default; primary, plain, danger; lg on sheets. */
 .wc-btn {
   display: inline-flex;
@@ -617,6 +678,7 @@ input[type='checkbox'] {
   font: inherit;
   font-size: var(--fs-body);
   text-align: left;
+  text-decoration: none;
 }
 
 .wc-menu-item .lucide {
@@ -651,6 +713,7 @@ input[type='checkbox'] {
 
 .wc-menu-item:focus-visible .lucide,
 .wc-menu-item:focus-visible .wc-key,
+.wc-menu-item:focus-visible .wc-sub,
 .wc-menu-item:focus-visible .wc-check {
   color: var(--text-on-accent);
 }
@@ -1928,6 +1991,472 @@ input[type='checkbox'] {
 .wf-insert:focus-visible,
 .react-flow__node.selected .wf-insert {
   opacity: 1;
+}
+
+/* -- Files panel (SPEC §4, FileManager.md, FileImport.md) ------------------ */
+
+.wc-files {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-1);
+}
+
+.wc-files-tree {
+  border-right: 1px solid var(--hairline);
+  padding: var(--space-2);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.wc-files-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wc-files-tree .wc-list-row {
+  height: 24px;
+  gap: var(--space-2);
+  padding-right: var(--space-2);
+}
+
+.wc-files-tree .wc-list-row[aria-current='true'] {
+  background: var(--surface-4);
+}
+
+.wc-tree-toggle,
+.wc-tree-name {
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  min-width: 0;
+}
+
+.wc-tree-toggle {
+  width: var(--size-icon-small);
+  justify-content: center;
+  color: var(--text-tertiary);
+  flex: none;
+}
+
+.wc-tree-toggle .wc-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.wc-tree-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.wc-tree-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wc-tree-name .wc-icon {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  color: var(--text-secondary);
+}
+
+.wc-tree-label {
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+}
+
+.wc-tree-label:first-child {
+  padding-top: var(--space-1);
+}
+
+.wc-tree-sep {
+  height: 1px;
+  background: var(--hairline);
+  margin: var(--space-3) var(--space-4) var(--space-1);
+  flex: none;
+}
+
+.wc-files-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.wc-files-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+
+.wc-crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.wc-crumbs b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.wc-crumbs .wc-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--text-tertiary);
+}
+
+.wc-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.wc-crumb-link {
+  font: inherit;
+  border: 0;
+  padding: 0 var(--space-1);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-control);
+}
+
+.wc-crumb-link:hover {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.wc-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.wc-search .wc-icon {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  color: var(--text-tertiary);
+}
+
+.wc-search .wc-field {
+  width: 160px;
+}
+
+.wc-files-bar .wc-seg button {
+  padding: 0 var(--space-3);
+}
+
+.wc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow: auto;
+  align-content: start;
+  flex: 1;
+  min-height: 0;
+}
+
+.wc-asset {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-node);
+  cursor: default;
+  min-width: 0;
+}
+
+.wc-asset:hover {
+  background: var(--surface-3);
+}
+
+.wc-asset[aria-selected='true'] {
+  background: var(--surface-4);
+}
+
+.wc-asset[aria-selected='true'] .wc-asset-name {
+  background: var(--accent-fill);
+  color: var(--text-on-accent);
+}
+
+.wc-asset:focus-visible {
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: 0;
+}
+
+.wc-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-control);
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.wc-thumb.folder {
+  background: transparent;
+  border-color: transparent;
+}
+
+.wc-thumb.folder > .wc-icon {
+  width: 48px;
+  height: 48px;
+  color: var(--accent-text);
+}
+
+.wc-thumb > .wc-icon {
+  width: 32px;
+  height: 32px;
+  color: var(--text-secondary);
+}
+
+.wc-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.wc-thumb-text pre {
+  margin: 0;
+  align-self: start;
+  justify-self: stretch;
+  padding: 6px 7px;
+  font: 8px/1.35 var(--font-mono);
+  color: var(--text-secondary);
+  white-space: pre;
+  overflow: hidden;
+}
+
+.wc-thumb-text .syn-comment {
+  color: var(--syntax-comment);
+}
+
+.wc-thumb-text .syn-keyword {
+  color: var(--syntax-keyword);
+}
+
+.wc-ext {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--text-secondary);
+}
+
+.wc-mark {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border-radius: 50%;
+}
+
+.wc-mark.input {
+  background: var(--type-input);
+}
+
+.wc-mark.output {
+  background: var(--type-output);
+}
+
+.wc-files-list .wc-mark {
+  position: static;
+  flex: none;
+}
+
+.wc-files-list {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.wc-asset-name {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: var(--fs-secondary);
+  text-align: center;
+  line-height: 1.33;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.wc-asset-meta {
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-check-badge {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--hairline-strong);
+  background: var(--surface-2);
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  color: var(--text-on-accent);
+}
+
+.wc-check-badge.on {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+}
+
+.wc-check-badge .wc-icon {
+  width: 10px;
+  height: 10px;
+}
+
+.wc-dropzone {
+  position: absolute;
+  inset: var(--space-3);
+  border: 2px dashed var(--accent-ring);
+  border-radius: var(--radius-node);
+  background: var(--accent-tint);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  text-align: center;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.wc-dropzone .wc-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--accent-text);
+}
+
+.wc-dropzone span {
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.wc-files-empty {
+  margin: var(--space-7) auto;
+  color: var(--text-tertiary);
+  font-size: var(--fs-secondary);
+  text-align: center;
+}
+
+.wc-file-menu {
+  position: fixed;
+  z-index: 30;
+}
+
+.wc-import-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.wc-import {
+  width: 760px;
+  max-height: 80vh;
+}
+
+.wc-import-body {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--space-5);
+  min-height: 320px;
+  overflow: hidden;
+}
+
+.wc-import-projects {
+  overflow: auto;
+  border-right: 1px solid var(--hairline);
+  padding-right: var(--space-3);
+}
+
+.wc-import-project {
+  font: inherit;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.wc-import-project[aria-current='true'] {
+  background: var(--surface-4);
+  font-weight: 600;
+}
+
+.wc-import-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wc-import-files .wc-tiles {
+  padding: 0;
+}
+
+.wc-import-into {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
 }
 
 /* -- Project picker -------------------------------------------------------- */
@@ -3422,7 +3951,8 @@ input[type='checkbox'] {
 
 /* -- Toasts: the one error/confirmation channel (D13a/B3) ----------------- */
 
-.toasts {
+/* The stack in the lower right (Toast.md). Each toast is a `.wc-toast`. */
+.wc-toast-stack {
   position: fixed;
   right: var(--space-6);
   bottom: var(--space-6);
@@ -3430,49 +3960,16 @@ input[type='checkbox'] {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
   max-width: 380px;
 }
 
-.toast {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  color: var(--text-primary);
-  background: var(--surface-4);
-  border: 1px solid var(--hairline);
-  border-left: 3px solid var(--hairline-strong);
-  border-radius: var(--radius-node);
-  font-size: var(--fs-body);
-  box-shadow: var(--shadow-window);
-}
-
-.toast span {
-  flex: 1;
+.wc-toast-stack .wc-toast-body {
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.toast button {
-  min-height: 0;
-  padding: 0 var(--space-2);
-  border: none;
-  line-height: 1.4;
-}
-
-.toast-error {
-  border-left-color: var(--status-danger);
-}
-
-.toast-info {
-  border-left-color: var(--accent-ring);
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  .toast {
+  .wc-toast-stack .wc-toast {
     animation: wocai-rise 180ms ease-out;
   }
 }

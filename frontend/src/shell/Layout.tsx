@@ -8,6 +8,7 @@ import { Canvas } from '../canvas/Canvas'
 // (the logic both modes share), names that differ only in casing.
 import { Palette } from '../canvas/Palette.tsx'
 import { EnvironmentPanel } from '../environment/EnvironmentPanel'
+import { FileManager } from '../files/FileManager'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { Inspector } from '../inspector/Inspector'
 import { RunMonitor } from '../runs/RunMonitor'
@@ -79,7 +80,7 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout({ pr
       palette: () => <Palette projectId={projectId} />,
       inspector: () => <Inspector projectId={projectId} onOpenSettings={onOpenSettings} />,
       assistant: () => <AssistantPanel projectId={projectId} onOpenSettings={onOpenSettings} />,
-      files: () => <p className="panel-empty">The Files panel comes next.</p>,
+      files: () => <FileManager projectId={projectId} />,
       console: () => <p className="panel-empty">No run log to show.</p>,
       runs: () => <RunMonitor projectId={projectId} />,
       environment: () => <EnvironmentPanel projectId={projectId} />,

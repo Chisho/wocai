@@ -16,8 +16,11 @@ export type ProjectView = Wire<components['schemas']['ProjectView']>
 export type MutationResponse = Wire<components['schemas']['MutationResponse']>
 export type FileContent = components['schemas']['FileContent']
 
-/** `GET /projects`, and the `{id}` a create or rename answers with. */
-export type ProjectListView = components['schemas']['ProjectListView']
+/** `GET /projects`: each project with its status and its last change
+ *  (Phase 9, R14), and the `{id}` a create or rename answers with. */
+export type ProjectListView = Wire<components['schemas']['ProjectListView']>
+export type ProjectSummary = Wire<components['schemas']['ProjectSummary']>
+export type ProjectStatus = Wire<components['schemas']['ProjectStatus']>
 export type ProjectIdView = components['schemas']['ProjectIdView']
 
 /** `GET /projects/{p}/dir`: one folder's entries, project-relative. */

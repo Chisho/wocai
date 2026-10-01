@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { ChevronRight, LayoutGrid, List, Search, Upload } from 'lucide-react'
+
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
+import type { ImportUpload, ListingEntry } from '../api/types'
+import { SegmentedControl } from '../design/SegmentedControl'
+import { LoadFailed } from '../shell/LoadFailed'
+import { useCanvasStore } from '../store/canvasStore'
+import { useToastStore } from '../store/toastStore'
+import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
+import { OpenInVsCode } from '../vscode/OpenInVsCode'
+import { splitPath } from '../windows/paths'
+import { useOpenWindow } from '../windows/useOpenWindow'
+import { FileImport } from './FileImport'
+import { FileMenu, type MenuTarget } from './FileMenu'
+import { canImportInto, crumbs, isScopeRoot, MARK_LABELS, SCOPE_LABELS, scopeOf } from './fileScopes'
+import { useFilesStore } from './filesStore'
+import { FileTiles, type Marks } from './FileTiles'
+import { FileTree } from './FileTree'
+import { checkImportCaps, collectDroppedFiles, filesToUploads, importedMessage } from './transfer'
+import { useFolderListing } from './useFolderListing'
+import { useScopeIndex } from './useScopeIndex'
+
+const IMPORT_REFUSED = 'An import goes into files/, or into the workspace or workflow folder of an agent.'
+
+type Filter = 'all' | 'marked'
+
+const asEntries = (paths: string[]): ListingEntry[] =>
+  paths.map((path) => ({ name: splitPath(path).name, path, kind: 'file', size: null, modified_at: '', items: null }))
+
+/**
+ * The Files panel (SPEC §4, FileManager.md): the folder tree in two
+ * scopes, and the current folder as tiles or as a list. It shows the
+ * server's listing and marks; it keeps no file state of its own.
+ */
+export function FileManager({ projectId }: { projectId: string }) {
+  const folder = useFilesStore((s) => s.folder)
+  const view = useFilesStore((s) => s.view)
+  const setView = useFilesStore((s) => s.setView)
+  const openFolder = useFilesStore((s) => s.openFolder)
+  const notOnCanvas = useCanvasStore((s) => s.notOnCanvas)
+  const notDeclared = useCanvasStore((s) => s.notDeclared)
+  const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
+  const pushToast = useToastStore((s) => s.push)
+  const openWindow = useOpenWindow()
+  const scope = scopeOf(folder) ?? 'inputs'
+  const [filter, setFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const [menu, setMenu] = useState<MenuTarget | null>(null)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [dropCount, setDropCount] = useState<number | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const menuOpener = useRef<HTMLElement | null>(null)
+
+  const listing = useFolderListing(projectId, folder)
+  const searching = query.trim() !== ''
+  const index = useScopeIndex(projectId, scope, searching)
+  const importable = canImportInto(folder)
+
+  const marks = useMemo<Marks>(() => ({ notOnCanvas: new Set(notOnCanvas), notDeclared: new Set(notDeclared) }), [notOnCanvas, notDeclared])
+  const marked = useMemo(
+    () => (scope === 'inputs' ? notOnCanvas : notDeclared.filter((path) => scopeOf(path) === 'workflow')),
+    [scope, notOnCanvas, notDeclared],
+  )
+
+  // The folder went away (a deleted run, a moved file): go up to the
+  // nearest folder that exists. The listing of the parent answers next.
+  useEffect(() => {
+    if (listing.missing && !isScopeRoot(folder)) openFolder(splitPath(folder).folder)
+  }, [listing.missing, folder, openFolder])
+
+  const entries = useMemo<ListingEntry[] | null>(() => {
+    if (searching) {
+      if (index.paths === null) return null
+      const needle = query.trim().toLowerCase()
+      const markedSet = new Set(marked)
+      const hits = index.paths.filter((path) => path.toLowerCase().includes(needle))
+      return asEntries(filter === 'marked' ? hits.filter((path) => markedSet.has(path)) : hits)
+    }
+    if (filter === 'marked') return asEntries(marked)
+    if (listing.missing) return []
+    return listing.listing?.entries ?? null
+  }, [searching, index.paths, query, filter, marked, listing.missing, listing.listing])
+
+  const importUploads = (uploads: ImportUpload[]) => {
+    const refusal = checkImportCaps(uploads)
+    if (refusal) {
+      pushToast({ kind: 'error', message: refusal })
+      return
+    }
+    api
+      .importFiles(projectId, uploads, { into: folder })
+      .then((res) => {
+        replaceFromServer(res.project)
+        pushToast({ kind: 'info', message: importedMessage(uploads.length, folder, res.renamed) })
+        listing.reload()
+      })
+      .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
+  }
+
+  const onPicked = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files
+    if (files && files.length > 0) importUploads(filesToUploads(Array.from(files)))
+    event.target.value = ''
+  }
+
+  const carriesFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes('Files')
+
+  const onDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!carriesFiles(event)) return
+    event.preventDefault()
+    if (!importable) {
+      event.dataTransfer.dropEffect = 'none'
+      return
+    }
+    event.dataTransfer.dropEffect = 'copy'
+    setDropCount(event.dataTransfer.items.length)
+  }
+
+  const onDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    setDropCount(null)
+  }
+
+  const onDrop = (event: DragEvent<HTMLElement>) => {
+    if (!carriesFiles(event)) return
+    event.preventDefault()
+    setDropCount(null)
+    if (!importable) {
+      pushToast({ kind: 'error', message: IMPORT_REFUSED })
+      return
+    }
+    collectDroppedFiles(event.dataTransfer)
+      .then(importUploads)
+      .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
+  }
+
+  const handlers = {
+    onSelect: (path: string, additive: boolean) =>
+      setSelected((current) => {
+        if (!additive) return new Set([path])
+        const next = new Set(current)
+        if (next.has(path)) next.delete(path)
+        else next.add(path)
+        return next
+      }),
+    onOpen: (entry: ListingEntry) => {
+      if (entry.kind === 'dir') {
+        setQuery('')
+        openFolder(entry.path)
+      } else {
+        openWindow(entry.path)
+      }
+    },
+    onMenu: (entry: ListingEntry, x: number, y: number, opener: HTMLElement) => {
+      menuOpener.current = opener
+      setMenu({ path: entry.path, kind: entry.kind, x, y })
+    },
+  }
+
+  const closeMenu = useCallback((restoreFocus: boolean) => {
+    setMenu(null)
+    if (restoreFocus) menuOpener.current?.focus()
+  }, [])
+
+  const emptyText = searching
+    ? 'No file matches.'
+    : filter === 'marked'
+      ? scope === 'inputs'
+        ? 'Each file is on the canvas.'
+        : 'Each file is declared.'
+      : 'This folder is empty.'
+
+  return (
+    <section className="wc-files" aria-label="Files" data-testid="files-panel">
+      <FileTree projectId={projectId} folder={folder} onOpenFolder={openFolder} />
+      <div className="wc-files-main" onDragEnter={onDragOver} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+        <div className="wc-files-bar">
+          <nav className="wc-crumbs" aria-label="Folder">
+            {crumbs(folder).map((crumb, position, all) => (
+              <span key={crumb.path} className="wc-crumb">
+                {position > 0 && <ChevronRight className="wc-icon" aria-hidden="true" strokeWidth={1.5} />}
+                {position === all.length - 1 ? (
+                  <b aria-current="page">{crumb.name}</b>
+                ) : (
+                  <button type="button" className="wc-crumb-link" onClick={() => openFolder(crumb.path)}>
+                    {crumb.name}
+                  </button>
+                )}
+              </span>
+            ))}
+          </nav>
+          <label className="wc-search">
+            <Search className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+            <input
+              type="search"
+              className="wc-field"
+              placeholder={`Search ${SCOPE_LABELS[scope]}`}
+              aria-label={`Search ${SCOPE_LABELS[scope]}`}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <SegmentedControl<Filter>
+            label="Filter"
+            value={filter}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'marked', label: MARK_LABELS[scope] },
+            ]}
+            onChange={setFilter}
+          />
+          <SegmentedControl
+            label="View"
+            value={view}
+            options={[
+              { value: 'grid', label: <LayoutGrid className="wc-icon sm" aria-hidden="true" strokeWidth={1.5} />, title: 'Grid' },
+              { value: 'list', label: <List className="wc-icon sm" aria-hidden="true" strokeWidth={1.5} />, title: 'List' },
+            ]}
+            onChange={setView}
+          />
+          <ImportButton disabled={!importable} onComputer={() => fileInputRef.current?.click()} onProject={() => setSheetOpen(true)} />
+          <OpenInVsCode projectId={projectId} relpath={folder} kind="folder" label="Open in VS Code" />
+          <input ref={fileInputRef} type="file" multiple hidden aria-label="Import files from this computer" onChange={onPicked} />
+        </div>
+        {entries === null ? (
+          listing.failed ? (
+            <LoadFailed what="this folder" onRetry={listing.reload} />
+          ) : (
+            <p className="wc-files-empty">Loading…</p>
+          )
+        ) : entries.length === 0 ? (
+          <p className="wc-files-empty">{emptyText}</p>
+        ) : (
+          <FileTiles
+            projectId={projectId}
+            entries={entries}
+            view={view}
+            marks={marks}
+            selected={selected}
+            showFolder={searching || filter === 'marked'}
+            handlers={handlers}
+          />
+        )}
+        {searching && index.truncated && (
+          <p className="wc-menu-label">The search reads the first 5,000 files of each folder only.</p>
+        )}
+        {dropCount !== null && (
+          <div className="wc-dropzone" role="status">
+            <Upload className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+            {`Drop to import into ${folder}/`}
+            <span>{`${dropCount} item${dropCount === 1 ? '' : 's'}`}</span>
+          </div>
+        )}
+      </div>
+      {menu && <FileMenu projectId={projectId} target={menu} onClose={closeMenu} />}
+      {sheetOpen && <FileImport projectId={projectId} folder={folder} onClose={() => setSheetOpen(false)} />}
+    </section>
+  )
+}
+
+function ImportButton({ disabled, onComputer, onProject }: { disabled: boolean; onComputer: () => void; onProject: () => void }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const close = useCallback(() => setOpen(false), [])
+  useDismiss(rootRef, open, close)
+  useEffect(() => {
+    if (open) focusFirstItem(menuRef.current)
+  }, [open])
+
+  const choose = (action: () => void) => {
+    setOpen(false)
+    action()
+  }
+
+  return (
+    <div className="wc-menu-anchor" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="wc-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-disabled={disabled ? 'true' : undefined}
+        title={disabled ? IMPORT_REFUSED : 'Import files into this folder'}
+        onClick={() => {
+          if (!disabled) setOpen((value) => !value)
+        }}
+      >
+        <Upload className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+        Import
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          className="wc-menu wc-float wc-menu-below"
+          role="menu"
+          aria-label="Import"
+          onKeyDown={(event) =>
+            onMenuKeyDown(event, menuRef.current, (restore) => {
+              setOpen(false)
+              if (restore) buttonRef.current?.focus()
+            })
+          }
+        >
+          <button type="button" role="menuitem" className="wc-menu-item" onClick={() => choose(onComputer)}>
+            From this computer…
+          </button>
+          <button type="button" role="menuitem" className="wc-menu-item" onClick={() => choose(onProject)}>
+            From another project…
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
