@@ -25,6 +25,7 @@ from wocai.settings import load_settings
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 from wocai.store.watcher import ProjectWatcher
 
 log = logging.getLogger(__name__)
@@ -81,6 +82,9 @@ _STATUS_FOR_CODE = {
     "environment_not_ready": 409,
     "worker_unavailable": 503,
     "arguments_too_large": 400,
+    # Phase 9.
+    "invalid_config": 409,
+    "layout_too_large": 413,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -114,6 +118,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     settings = load_settings()
     hub = EventHub()
     config = ConfigStore(config_root=settings.config_root)
+    user_config = UserConfigStore(config)
     defaults = config.app_settings().defaults
     store = ProjectStore(projects_root=settings.projects_root, defaults=defaults)
     models = model_manager or ModelManager(config=config)
@@ -212,8 +217,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         )
 
     assistant = AssistantService(
-        store=store, config=config, runs=runs, environments=environments, models=models,
-        emit=on_turn_change,
+        store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+        models=models, emit=on_turn_change,
     )
 
     @asynccontextmanager
@@ -250,6 +255,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.store = store
     app.state.hub = hub
     app.state.config = config
+    app.state.user_config = user_config
     app.state.models = models
     app.state.runs = runs
     app.state.environments = environments

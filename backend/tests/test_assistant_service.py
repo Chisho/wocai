@@ -6,6 +6,7 @@ import pytest
 
 from tests.env_helpers import run_managers
 from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool, unmetered
+from tests.user_helpers import set_assistant_model
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
 from wocai.store.commands import Author, CreateProject, WriteFile
@@ -37,7 +38,7 @@ async def world(tmp_path: Path):
     config = ConfigStore(config_root=tmp_path / "config")
     for label in ("fake-assistant", "fake-agent"):
         config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
+    user_config = set_assistant_model(config, "fake-assistant")
     await store.apply(CreateProject(name="demo"), USER)
 
     def make(assistant_model, agent_model=None, events=None):
@@ -54,7 +55,8 @@ async def world(tmp_path: Path):
                 events.append(view.model_copy(deep=True))
 
         return AssistantService(
-            store=store, config=config, runs=runs, environments=environments, models=models, emit=emit
+            store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+            models=models, emit=emit,
         )
 
     return store, config, make
@@ -249,7 +251,7 @@ async def test_a_record_failure_still_ends_the_turn_visibly(world, monkeypatch):
 
 async def test_no_assistant_model_is_a_clear_refusal(world):
     store, config, make = world
-    config.save_app_settings(AppSettings(assistant_model=None))
+    set_assistant_model(config, None)
     service = make(ScriptedModel([say("x")]))
     with pytest.raises(PathError) as exc:
         await service.start("demo", "x", USER)
@@ -271,7 +273,7 @@ async def test_a_model_error_fails_the_turn_and_names_the_cause(world):
 async def test_the_iteration_rail_applies_per_turn(world):
     store, config, make = world
     config.save_app_settings(
-        AppSettings(assistant_model="fake-assistant", defaults=Defaults(max_iterations=1))
+        AppSettings(defaults=Defaults(max_iterations=1))
     )
     service = make(ScriptedModel([tool("get_canvas"), tool("get_canvas"), say("never")]))
     await service.start("demo", "x", USER)
@@ -319,7 +321,7 @@ async def test_a_failed_turn_keeps_the_replies_it_gave(world):
     trips right after its one reply — must not lose that reply."""
     store, config, make = world
     config.save_app_settings(
-        AppSettings(assistant_model="fake-assistant", defaults=Defaults(max_iterations=1))
+        AppSettings(defaults=Defaults(max_iterations=1))
     )
     service = make(
         ScriptedModel([commentary("get_canvas", text="Here is what I found so far.")])

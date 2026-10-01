@@ -84,28 +84,26 @@ function MemoryEditor({ initial, placeholder, onSave }: {
 }
 
 /**
- * The app-wide half: `config/assistant-memory.md`. Lives in the app's
- * config folder, never in a project, and no history entry records it — so
- * it is not undoable. Reused by the Settings screen.
+ * The app-wide half: the signed-in user's own memory file, in their config
+ * folder on the server (R1), never in a project. No history entry records it,
+ * so it is not undoable. Reused by Settings → Assistant.
  */
 export function AppMemoryEditor() {
   const pushToast = useToastStore((s) => s.push)
-  const load = useCallback(() => api.getMemory().then((res) => res.text), [])
+  const load = useCallback(() => api.getMyMemory().then((res) => res.text), [])
   const onError = useCallback(
     (failure: unknown) => pushToast({ kind: 'error', message: errorMessage(failure) }),
     [pushToast],
   )
   const { state, retry, set } = useLoad(load, { onError })
 
-  const save = (draft: string) => api.saveMemory(draft).then((res) => set(res.text))
+  const save = (draft: string) => api.putMyMemory(draft).then((res) => set(res.text))
 
-  if (state.status === 'failed') return <LoadFailed what="the app-wide memory" onRetry={retry} />
+  if (state.status === 'failed') return <LoadFailed what="your app-wide memory" onRetry={retry} />
 
   return (
     <div className="memory-scope">
-      <p className="memory-hint">
-        App-wide — not undoable. Lives in the app's config folder, never in a project.
-      </p>
+      <p className="memory-hint">All your projects. Not undoable. Kept in your user settings, never in a project.</p>
       <MemoryEditor initial={state.status === 'ready' ? state.value : null} placeholder={NOTHING_YET} onSave={save} />
     </div>
   )

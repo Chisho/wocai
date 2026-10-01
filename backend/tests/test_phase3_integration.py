@@ -239,7 +239,7 @@ async def test_the_assistant_remembers_across_turns_and_projects(world):
     assert "remembered" in done["changelog"]
     memory = tmp_path / "projects/phase3/assistant/memory.md"
     assert project_fact in memory.read_text(encoding="utf-8")
-    app_memory = tmp_path / "config/assistant-memory.md"
+    app_memory = tmp_path / "config/users/local/assistant-memory.md"
     assert app_fact in app_memory.read_text(encoding="utf-8")
     assert app_fact not in memory.read_text(encoding="utf-8")
 

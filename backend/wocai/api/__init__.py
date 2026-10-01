@@ -8,6 +8,7 @@ from wocai.api import (
     files,
     graph,
     history,
+    me,
     objects,
     projects,
     runs,
@@ -20,6 +21,7 @@ router.include_router(objects.router)
 router.include_router(files.router)
 router.include_router(graph.router)
 router.include_router(config.router)
+router.include_router(me.router)
 router.include_router(runs.router)
 router.include_router(assistant.router)
 router.include_router(history.router)

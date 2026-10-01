@@ -7,7 +7,6 @@ import { Settings } from './Settings'
 
 const settings: AppSettings = {
   version: 1,
-  assistant_model: 'm',
   defaults: {
     stage_token_budget: null,
     max_iterations: 40,
@@ -30,7 +29,7 @@ afterEach(() => {
 async function renderSettings() {
   vi.spyOn(api, 'listModels').mockResolvedValue({ models: [] })
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
-  vi.spyOn(api, 'getMemory').mockResolvedValue({ text: '' })
+  vi.spyOn(api, 'getMyMemory').mockResolvedValue({ text: '' })
   const save = vi.spyOn(api, 'saveAppSettings').mockImplementation(async (sent) => sent)
   render(<Settings onClose={() => {}} />)
   await screen.findByText('Masking')

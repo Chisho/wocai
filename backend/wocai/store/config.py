@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,7 +11,6 @@ from wocai.store.paths import PathError, resolve_in_project, validate_segment
 
 MODELS_FILE = "models.json"
 APP_FILE = "app.json"
-MEMORY_FILE = "assistant-memory.md"
 MEMORY_HEADING_APP = "# Assistant memory (app-wide)"
 MEMORY_FACT_CAP = 500
 MIN_API_KEY_LENGTH = 16
@@ -138,8 +136,10 @@ class Defaults(BaseModel):
 
 
 class AppSettings(BaseModel):
+    """Settings shared by all users (SPEC §9). The Assistant's model is a
+    setting of each user (`UserSettings.assistant_model`, R2)."""
+
     version: int = 1
-    assistant_model: str | None = None
     defaults: Defaults = Field(default_factory=Defaults)
 
 
@@ -284,30 +284,6 @@ class ConfigStore:
     def save_app_settings(self, settings: AppSettings) -> None:
         _write_atomic(self.config_root / APP_FILE, settings.model_dump_json(indent=2) + "\n")
 
-    # -- the Assistant's app-wide memory (TASK-048) -----------------------
-
-    def read_memory(self) -> str:
-        path = self.config_root / MEMORY_FILE
-        return path.read_text(encoding="utf-8") if path.is_file() else ""
-
-    def write_memory(self, text: str) -> None:
-        self._refuse_secret(text)
-        _write_atomic(self.config_root / MEMORY_FILE, text if text.endswith("\n") or not text else text + "\n")
-
-    def append_memory(self, fact: str) -> None:
-        self._refuse_secret(fact)
-        current = self.read_memory() or f"{MEMORY_HEADING_APP}\n\n"
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        line, _ = memory_line(fact, today)
-        self.write_memory(current.rstrip("\n") + "\n" + line + "\n")
-
-    def remove_memory(self, fact: str) -> str | None:
-        """The removed bullet's text, or None when nothing matched."""
-        text, removed = remove_fact(self.read_memory(), fact)
-        if removed is not None:
-            self.write_memory(text)
-        return removed
-
     def _keys(self) -> list[str]:
         keys = []
         for model in self._read_models().models:
@@ -348,10 +324,6 @@ class ConfigStore:
             return text
 
         return redact
-
-    def _refuse_secret(self, text: str) -> None:
-        if self.contains_secret(text):
-            raise PathError("invalid_name", "Memory may not hold an API key")
 
 
 def _view(entry: ModelEntry) -> ModelView:

@@ -22,6 +22,7 @@ import type {
 } from './runTypes'
 import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
 import type { HistoryPage, RevertResponse } from './historyTypes'
+import type { UserSettings, UserSettingsPatch } from './userTypes'
 
 /**
  * The one shape every failed call surfaces (D13a/B3, TASK-051b): a non-2xx
@@ -177,12 +178,6 @@ export const api = {
   getRuntime: () => request<RuntimeView>('/api/runtime'),
   saveAppSettings: (settings: AppSettings) =>
     request<AppSettings>('/api/config/app', { method: 'PUT', body: JSON.stringify(settings) }),
-  // The Assistant's app-wide memory (TASK-048): one Markdown file in the
-  // config folder, never in a project, not undoable. The project-scoped
-  // file is an ordinary project file, read and written with readFile/writeFile.
-  getMemory: () => request<MemoryText>('/api/config/memory'),
-  saveMemory: (text: string) =>
-    request<MemoryText>('/api/config/memory', { method: 'PUT', body: JSON.stringify({ text }) }),
 
   createAgent: (p: string, name: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents`, json({ name, position })),
@@ -320,4 +315,19 @@ export const api = {
   // carry (I-1, Phase 6 review).
   pinOutput: (p: string, node: string, runId: string | null) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/outputs/pin`, json({ node_id: node, run_id: runId })),
+
+  // The signed-in user's own settings (Phase 9, R1): kept in
+  // `config/users/<author id>/` on the server, never in a project and never
+  // in history. The author id is `local` until Phase 10.
+  getMySettings: () => request<UserSettings>('/api/me/settings'),
+  patchMySettings: (patch: UserSettingsPatch) =>
+    request<UserSettings>('/api/me/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+  pinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'PUT' }),
+  unpinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'DELETE' }),
+  // The user's app-wide Assistant memory: one Markdown file in the user's
+  // config folder, not undoable. A project's own memory is an ordinary
+  // project file (`assistant/memory.md`), read and written with readFile/writeFile.
+  getMyMemory: () => request<MemoryText>('/api/me/memory'),
+  putMyMemory: (text: string) =>
+    request<MemoryText>('/api/me/memory', { method: 'PUT', body: JSON.stringify({ text }) }),
 }

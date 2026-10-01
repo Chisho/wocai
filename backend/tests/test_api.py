@@ -156,7 +156,7 @@ async def test_dir_lists_a_folder_and_stays_inside_the_project(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 39
+MUTATING_ROUTE_COUNT = 44
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -181,6 +181,7 @@ def test_every_mutating_route_carries_the_author_dependency():
         files,
         graph,
         history,
+        me,
         objects,
         projects,
         runs,
@@ -188,7 +189,7 @@ def test_every_mutating_route_carries_the_author_dependency():
 
     mutating = [
         route
-        for module in (projects, objects, files, graph, config, runs, assistant, history, environment)
+        for module in (projects, objects, files, graph, config, me, runs, assistant, history, environment)
         for route in module.router.routes
         if isinstance(route, APIRoute)
         and route.methods & {"POST", "PUT", "PATCH", "DELETE"}
@@ -294,6 +295,20 @@ async def test_every_route_is_reachable_through_http(client):
             json={"node_id": output_node_id, "run_id": None},
         )
         assert pinned.status_code == 200, pinned.text
+
+        assert (await http.get("/api/me/settings")).status_code == 200
+        assert (
+            await http.patch("/api/me/settings", json={"appearance": {"theme": "dark"}})
+        ).status_code == 200
+        assert (await http.put("/api/me/pins/walk")).json()["pins"] == ["walk"]
+        assert (await http.delete("/api/me/pins/walk")).json()["pins"] == []
+        assert (await http.put("/api/me/layouts/walk", json={"dockview": {}})).status_code == 204
+        assert (await http.get("/api/me/layouts/walk")).json() == {
+            "layout": {"dockview": {}, "palette": "collapsed"}
+        }
+        assert (await http.delete("/api/me/layouts/walk")).status_code == 204
+        assert (await http.put("/api/me/memory", json={"text": "# m\n"})).status_code == 200
+        assert (await http.get("/api/me/memory")).json() == {"text": "# m\n"}
 
         imported = await http.post(
             "/api/projects/walk/files",
@@ -565,23 +580,6 @@ async def test_a_bug_inside_a_handler_is_a_500_not_a_404_about_the_users_file(
         )
     assert response.status_code == 500
     assert "canvas.json" not in response.text
-
-
-async def test_the_app_memory_routes_round_trip_and_refuse_a_key(client):
-    http, app = client
-    async with http:
-        assert (await http.get("/api/config/memory")).json() == {"text": ""}
-        res = await http.put("/api/config/memory", json={"text": "# Assistant memory (app-wide)\n\n- 2026-09-18: hi\n"})
-        assert res.status_code == 200 and "hi" in res.json()["text"]
-        secret = "sk-api-memory-must-not-land"
-        await http.post(
-            "/api/config/models",
-            json={"label": "m", "base_url": "http://mock", "model": "fake-1", "api_key": secret},
-        )
-        refused = await http.put("/api/config/memory", json={"text": f"- 2026-09-18: the key is {secret}\n"})
-        assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_name"
-        assert secret not in refused.text
-        assert secret not in (await http.get("/api/config/memory")).json()["text"]
 
 
 # -- D8a: the stale-save guard and the raw-file route -----------------------

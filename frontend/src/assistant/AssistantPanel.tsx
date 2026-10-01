@@ -2,8 +2,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { api } from '../api/client'
 import { liveTurn, orderedTurns, useAssistantStore } from '../store/assistantStore'
-import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
+import { useUserStore } from '../store/userStore'
 import { Composer } from './Composer'
 import { Greeting } from './Greeting'
 import { MemoryDrawer } from './MemoryDrawer'
@@ -27,14 +27,13 @@ export function AssistantPanel({ projectId, onOpenSettings }: {
   const hasMore = useAssistantStore((s) => s.hasMore)
   const loadOlder = useAssistantStore((s) => s.loadOlder)
   const upsertTurn = useAssistantStore((s) => s.upsertTurn)
-  const settings = useAppStore((s) => s.settings)
+  const modelConfigured = useUserStore((s) => s.settings?.assistant_model != null)
   const pushToast = useToastStore((s) => s.push)
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
 
   const ordered = useMemo(() => orderedTurns(turns), [turns])
   const live = liveTurn(turns)
-  const modelConfigured = settings?.assistant_model != null
 
   // Pin-to-bottom (D10): a ref, not state — every incoming frame while a
   // turn runs would otherwise re-render the panel just to track this. Starts

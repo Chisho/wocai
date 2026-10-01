@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { api } from './api/client'
 import type { AppSettings, ModelView } from './api/runTypes'
+import type { UserSettings } from './api/userTypes'
 import { useShellStore } from './store/shellStore'
 import { useWindowStore } from './store/windowStore'
 import { openArea } from './windows/placement'
@@ -55,7 +56,6 @@ const model: ModelView = {
 
 const settings: AppSettings = {
   version: 1,
-  assistant_model: 'zai',
   defaults: {
     stage_token_budget: 1,
     max_iterations: 1,
@@ -70,8 +70,16 @@ const settings: AppSettings = {
   },
 }
 
+const user: UserSettings = {
+  version: 1,
+  appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
+  assistant_model: 'zai',
+  pins: [],
+}
+
 function mockAppLoad() {
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+  vi.spyOn(api, 'getMySettings').mockResolvedValue(user)
   vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
 }
 

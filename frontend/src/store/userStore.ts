@@ -1,0 +1,72 @@
+import { create } from 'zustand'
+
+import { api } from '../api/client'
+import { errorMessage } from '../api/errorMessage'
+import type { UserSettings, UserSettingsPatch } from '../api/userTypes'
+import { applyAppearance } from '../design/appearance'
+import { useToastStore } from './toastStore'
+
+/**
+ * The signed-in user's settings (Phase 9, R1): appearance, the Assistant's
+ * model, pins. The server is authoritative; this holds its last answer. One
+ * exception, for the eyes: a new appearance applies at once, before the
+ * server answers, and goes back with a toast when the server refuses it.
+ */
+interface UserState {
+  settings: UserSettings | null
+  load: () => Promise<void>
+  patch: (p: UserSettingsPatch) => Promise<void>
+  pin: (project: string) => Promise<void>
+  unpin: (project: string) => Promise<void>
+}
+
+const fail = (failure: unknown) => useToastStore.getState().push({ kind: 'error', message: errorMessage(failure) })
+
+export const useUserStore = create<UserState>((set, get) => ({
+  settings: null,
+
+  load: async () => {
+    try {
+      const settings = await api.getMySettings()
+      set({ settings })
+      applyAppearance(settings.appearance)
+    } catch (failure) {
+      fail(failure)
+    }
+  },
+
+  patch: async (p) => {
+    const before = get().settings
+    if (p.appearance && before) {
+      applyAppearance(p.appearance)
+      set({ settings: { ...before, appearance: p.appearance } })
+    }
+    try {
+      const settings = await api.patchMySettings(p)
+      set({ settings })
+      applyAppearance(settings.appearance)
+    } catch (failure) {
+      if (before) {
+        set({ settings: before })
+        applyAppearance(before.appearance)
+      }
+      fail(failure)
+    }
+  },
+
+  pin: async (project) => {
+    try {
+      set({ settings: await api.pinProject(project) })
+    } catch (failure) {
+      fail(failure)
+    }
+  },
+
+  unpin: async (project) => {
+    try {
+      set({ settings: await api.unpinProject(project) })
+    } catch (failure) {
+      fail(failure)
+    }
+  },
+}))

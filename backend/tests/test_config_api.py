@@ -211,18 +211,25 @@ async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_temp
     }
 
 
-async def test_the_assistant_model_counts_as_a_use(app_and_mock):
-    """Phase 3 reads app.json's assistant_model; deleting it out from under
-    that setting now would leave Phase 3 pointing at nothing."""
+async def test_deleting_a_users_assistant_model_asks_for_a_replacement_and_moves_the_user(app_and_mock):
+    """RF5 (R2): the Assistant's model is a setting of each user. A delete
+    names every user who uses it; with a replacement, their setting changes."""
     http, _, _ = app_and_mock
     async with http:
         await http.post("/api/config/models", json=model_body())
-        settings = (await http.get("/api/config/app")).json()
-        settings["assistant_model"] = "glm"
-        await http.put("/api/config/app", json=settings)
+        await http.post("/api/config/models", json=model_body(label="backup"))
+        chosen = await http.patch("/api/me/settings", json={"assistant_model": "glm"})
+        assert chosen.status_code == 200, chosen.text
         refused = await http.delete("/api/config/models/glm")
-    assert refused.status_code == 409
-    assert "the Assistant" in refused.json()["error"]["detail"]
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "model_in_use"
+        assert "the Assistant's model of local" in refused.json()["error"]["detail"]
+        deleted = await http.delete("/api/config/models/glm", params={"replacement": "backup"})
+        assert deleted.status_code == 204
+        settings = (await http.get("/api/me/settings")).json()
+        labels = [m["label"] for m in (await http.get("/api/config/models")).json()["models"]]
+    assert settings["assistant_model"] == "backup"
+    assert labels == ["backup"]
 
 
 async def test_a_replacement_must_itself_exist(app_and_mock):

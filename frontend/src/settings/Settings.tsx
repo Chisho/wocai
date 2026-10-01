@@ -5,6 +5,7 @@ import { errorMessage } from '../api/errorMessage'
 import type { AppSettings, ModelPayload, ModelView } from '../api/runTypes'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
+import { useUserStore } from '../store/userStore'
 // Explicit extension, unlike every other import in this codebase: this
 // folder holds both `ModelForm.tsx` (the component) and `modelForm.ts` (the
 // pure logic), whose names differ only in casing. Extensionless resolution
@@ -80,6 +81,8 @@ interface InUse {
 }
 
 export function Settings({ onClose }: { onClose: () => void }) {
+  const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
+  const patchUser = useUserStore((s) => s.patch)
   const [models, setModels] = useState<ModelView[]>([])
   const [app, setApp] = useState<AppSettings | null>(null)
   const [appDraft, setAppDraft] = useState<AppSettings | null>(null)
@@ -311,10 +314,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
           <label className="settings-field">
             <span>Assistant model</span>
             <select
-              value={appDraft.assistant_model ?? ''}
-              onChange={(event) =>
-                setAppDraft({ ...appDraft, assistant_model: event.target.value || null })
-              }
+              value={assistantModel ?? ''}
+              onChange={(event) => void patchUser({ assistant_model: event.target.value || null })}
             >
               <option value="">Not set</option>
               {models.map((model) => (
@@ -324,7 +325,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
               ))}
             </select>
           </label>
-          {appDraft.assistant_model === null && (
+          {assistantModel === null && (
             <p className="settings-hint">
               Choosing the Assistant's model is the one required setup step (SPEC §14).
             </p>

@@ -6,6 +6,7 @@ import type { ModelPayload } from '../api/runTypes'
 import { ModelForm } from '../settings/ModelForm.tsx'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
+import { useUserStore } from '../store/userStore'
 import { setupStep } from './setup'
 
 /**
@@ -13,15 +14,16 @@ import { setupStep } from './setup'
  * model, then land on an empty
  * canvas with the Assistant greeting. The app has a project picker the spec
  * does not mention, so the last step creates the first project (CR-005
- * delta 3). "Setup done" is derived from two GETs the app store already
- * holds; nothing is written except through the existing routes.
+ * delta 3). "Setup done" is derived from the models and the user's settings
+ * the stores already hold; nothing is written except through the existing
+ * routes.
  */
 export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void; onSkip: () => void }) {
-  const settings = useAppStore((s) => s.settings)
+  const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
+  const patchUser = useUserStore((s) => s.patch)
   const models = useAppStore((s) => s.models)
-  const setSettings = useAppStore((s) => s.setSettings)
   const reloadModels = useAppStore((s) => s.reloadModels)
-  const step = setupStep(models, settings)
+  const step = setupStep(models, assistantModel)
   const pushToast = useToastStore((s) => s.push)
   const [test, setTest] = useState<string | null>(null)
   const [assistant, setAssistant] = useState<string>(models[0]?.label ?? '')
@@ -53,17 +55,11 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
     }
   }
 
+  // The Assistant's model is a setting of this user (R2); `patch` shows the
+  // failure itself.
   const saveAssistant = async () => {
-    if (!settings || !assistant) return
-    try {
-      const saved = await api.saveAppSettings({
-        ...settings,
-        assistant_model: assistant,
-      })
-      setSettings(saved)
-    } catch (failure) {
-      pushToast({ kind: 'error', message: errorMessage(failure) })
-    }
+    if (!assistant) return
+    await patchUser({ assistant_model: assistant })
   }
 
   const createProject = async () => {

@@ -23,6 +23,7 @@ import { useCanvasStore } from './store/canvasStore'
 import { useHistoryStore } from './store/historyStore'
 import { useRunStore } from './store/runStore'
 import { useShellStore } from './store/shellStore'
+import { useUserStore } from './store/userStore'
 import { hasDirtyWindow, useWindowStore } from './store/windowStore'
 import { OpenInVsCode } from './vscode/OpenInVsCode'
 import { WindowLayer } from './windows/WindowLayer'
@@ -30,21 +31,20 @@ import { WindowLayer } from './windows/WindowLayer'
 /**
  * The pre-project door into Settings (SPEC §14: configure a model and pick the
  * Assistant's before doing anything else). Also states the one thing a
- * first-run user cannot guess — that nothing is configured yet. Reads the
- * app store rather than fetching for itself: `App` already loads it on mount.
+ * first-run user cannot guess — that this user has no Assistant model yet.
+ * Reads the user store rather than fetching for itself: `App` already loads
+ * it on mount.
  */
 function FirstRunBar({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const settings = useAppStore((s) => s.settings)
+  const settings = useUserStore((s) => s.settings)
 
   return (
     <div className="first-run">
       <button type="button" onClick={onOpenSettings}>
         Settings
       </button>
-      {settings?.assistant_model === null && (
-        <span className="first-run-hint">
-          No Assistant model is configured yet — add one in Settings.
-        </span>
+      {settings !== null && settings.assistant_model === null && (
+        <span className="first-run-hint">You have no Assistant model yet. Choose one in Settings.</span>
       )}
     </div>
   )
@@ -66,8 +66,9 @@ export function App() {
   const scriptDialogOpen = useShellStore((s) => s.runScript !== null)
   const loadApp = useAppStore((s) => s.load)
   const models = useAppStore((s) => s.models)
-  const appSettings = useAppStore((s) => s.settings)
   const appLoaded = useAppStore((s) => s.loaded)
+  const loadUser = useUserStore((s) => s.load)
+  const userSettings = useUserStore((s) => s.settings)
   const layoutRef = useRef<LayoutHandle>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   // Where focus was when Settings opened, so closing it can put focus back.
@@ -96,7 +97,8 @@ export function App() {
 
   useEffect(() => {
     void loadApp()
-  }, [loadApp])
+    void loadUser()
+  }, [loadApp, loadUser])
 
   // BUG-029: a latch, not a derivation. Derived from `needsSetup` alone,
   // the screen vanished the moment step 2 saved the Assistant's model and
@@ -105,7 +107,12 @@ export function App() {
   // loaded and never moves `active` on its own; `onOpen` and `onSkip` do.
   // Adjusted during render (React's pattern for state that follows a
   // store value), not in an effect: no extra commit, no lint warning.
-  const decided = decideSetup(setupPhase, appLoaded, models, appSettings)
+  const decided = decideSetup(
+    setupPhase,
+    appLoaded && userSettings !== null,
+    models,
+    userSettings?.assistant_model ?? null,
+  )
   if (decided !== setupPhase) setSetupPhase(decided)
 
   // `resync`, not `replaceFromServer`: this runs on every fresh socket, and a

@@ -15,6 +15,7 @@ from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, CreateProject, WriteFile
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 from tests.env_helpers import run_managers
 from tests.test_config_store import SECRET, entry
 from tests.worker_harness import worker_client
@@ -29,6 +30,7 @@ async def world(tmp_path: Path):
     store = ProjectStore(projects_root=tmp_path / "projects")
     config = ConfigStore(config_root=tmp_path / "config")
     config.save_model(entry())
+    user_config = UserConfigStore(config)
     await store.apply(CreateProject(name="demo"), Author())
     # What AssistantService.start does before any tool runs: the turn's
     # first log line creates assistant/. Without it the memory file's write
@@ -37,10 +39,11 @@ async def world(tmp_path: Path):
     await store.apply(AppendAssistantLog(project="demo", text="start t1\n"), TURN)
     runs, environments = run_managers(store=store, config=config, models=None, executor=worker_client())
     toolset = AssistantToolset(
-        store=store, config=config, runs=runs, environments=environments,
+        store=store, config=config, user_config=user_config, user="local",
+        runs=runs, environments=environments,
         project="demo", author=TURN, redact=lambda text: text,
     )
-    return store, config, toolset, tmp_path
+    return store, user_config, toolset, tmp_path
 
 
 async def call(toolset, name, **arguments):
@@ -51,7 +54,7 @@ async def test_remember_project_is_a_captured_entry_by_the_turn_on_the_assistant
     """The fixture models the Assistant's own path: assistant/ already
     exists from the turn's first log line, so the entry holds the write op
     alone."""
-    store, config, toolset, _ = world
+    store, user_config, toolset, _ = world
     result = await call(toolset, "remember", scope="project", fact="Outputs are CSV with a header row.")
     assert not result.is_error
     text = (store.project_root("demo") / "assistant" / "memory.md").read_text(encoding="utf-8")
@@ -64,17 +67,18 @@ async def test_remember_project_is_a_captured_entry_by_the_turn_on_the_assistant
 
 
 async def test_remember_app_never_touches_the_project(world):
-    store, config, toolset, tmp_path = world
+    store, user_config, toolset, tmp_path = world
     before = sorted(p.as_posix() for p in store.project_root("demo").rglob("*"))
     result = await call(toolset, "remember", scope="app", fact="The user prefers short replies.")
     assert not result.is_error
-    assert "short replies" in config.read_memory()
+    assert "short replies" in user_config.read_memory("local")
     assert sorted(p.as_posix() for p in store.project_root("demo").rglob("*")) == before
+    assert (tmp_path / "config" / "users" / "local" / "assistant-memory.md").is_file()
     assert "not undoable" in toolset.changes[-1].summary
 
 
 async def test_forget_removes_the_matching_bullet_in_either_scope(world):
-    store, config, toolset, _ = world
+    store, user_config, toolset, _ = world
     await call(toolset, "remember", scope="project", fact="keep this")
     await call(toolset, "remember", scope="project", fact="drop this")
     result = await call(toolset, "forget", scope="project", fact="DROP this")
@@ -83,23 +87,23 @@ async def test_forget_removes_the_matching_bullet_in_either_scope(world):
     assert "keep this" in text and "drop this" not in text
     await call(toolset, "remember", scope="app", fact="app fact")
     assert not (await call(toolset, "forget", scope="app", fact="app fact")).is_error
-    assert "app fact" not in config.read_memory()
+    assert "app fact" not in user_config.read_memory("local")
     assert (await call(toolset, "forget", scope="app", fact="never")).is_error
 
 
 async def test_a_fact_holding_a_configured_key_is_refused_in_both_scopes(world):
-    store, config, toolset, _ = world
+    store, user_config, toolset, _ = world
     for scope in ("project", "app"):
         result = await call(toolset, "remember", scope=scope, fact=f"the key is {SECRET}")
         assert result.is_error and SECRET not in result.content
     assert not (store.project_root("demo") / "assistant" / "memory.md").exists()
-    assert config.read_memory() == ""
+    assert user_config.read_memory("local") == ""
 
 
 async def test_write_file_onto_the_memory_file_refuses_a_configured_key(world):
     """Security M-3: the memory file is read into every prompt, so the tool
     that can rewrite it whole gets the guard `remember` has."""
-    store, config, toolset, _ = world
+    store, user_config, toolset, _ = world
     await call(toolset, "remember", scope="project", fact="keep this")
     memory = store.project_root("demo") / "assistant" / "memory.md"
     before = memory.read_bytes()
@@ -123,7 +127,7 @@ async def test_write_file_onto_the_memory_file_refuses_a_configured_key(world):
 
 
 async def test_a_fact_is_one_line_and_capped(world):
-    store, config, toolset, _ = world
+    store, user_config, toolset, _ = world
     await call(toolset, "remember", scope="project", fact="two\nlines " + "x" * 600)
     text = (store.project_root("demo") / "assistant" / "memory.md").read_text(encoding="utf-8")
     bullets = [line for line in text.splitlines() if line.startswith("- ")]
@@ -141,7 +145,8 @@ async def test_remember_in_a_project_no_turn_has_touched_is_still_undoable(tmp_p
     await store.apply(CreateProject(name="fresh"), Author())
     runs, environments = run_managers(store=store, config=config, models=None, executor=worker_client())
     toolset = AssistantToolset(
-        store=store, config=config, runs=runs, environments=environments,
+        store=store, config=config, user_config=UserConfigStore(config), user="local",
+        runs=runs, environments=environments,
         project="fresh", author=TURN, redact=lambda text: text,
     )
     assert not (store.project_root("fresh") / "assistant").exists()
@@ -179,14 +184,14 @@ async def test_undo_of_the_first_memory_write_after_a_turn_wrote_its_log_leaves_
 async def test_forget_normalizes_its_needle_refuses_a_short_one_and_names_what_it_removed(world):
     """Security M3: a one-character or whitespace needle would match the
     first bullet whatever it says; the result names the line that went."""
-    store, config, toolset, _ = world
+    store, user_config, toolset, _ = world
     await call(toolset, "remember", scope="project", fact="stage 20 must not invent categories")
     await call(toolset, "remember", scope="app", fact="the user prefers short replies")
     for short in ("", " ", "a", "  20  ", "\t\n"):
         result = await call(toolset, "forget", scope="project", fact=short)
         assert result.is_error, short
     text = (store.project_root("demo") / "assistant" / "memory.md").read_text(encoding="utf-8")
-    assert "invent categories" in text and "prefers short replies" in config.read_memory()
+    assert "invent categories" in text and "prefers short replies" in user_config.read_memory("local")
     result = await call(toolset, "forget", scope="project", fact="  invent   CATEGORIES ")
     assert not result.is_error
     out = json.loads(result.content)
@@ -195,4 +200,4 @@ async def test_forget_normalizes_its_needle_refuses_a_short_one_and_names_what_i
     result = await call(toolset, "forget", scope="app", fact="short  replies")
     out = json.loads(result.content)
     assert out["removed"].endswith(": the user prefers short replies")
-    assert config.read_memory().count("- ") == 0
+    assert user_config.read_memory("local").count("- ") == 0

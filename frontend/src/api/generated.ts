@@ -22,24 +22,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/config/memory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read Memory */
-        get: operations["read_memory_api_config_memory_get"];
-        /** Write Memory */
-        put: operations["write_memory_api_config_memory_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/config/models": {
         parameters: {
             query?: never;
@@ -110,6 +92,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/layouts/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read My Layout */
+        get: operations["read_my_layout_api_me_layouts__project_id__get"];
+        /** Write My Layout */
+        put: operations["write_my_layout_api_me_layouts__project_id__put"];
+        post?: never;
+        /**
+         * Delete My Layout
+         * @description Reset layout (R1): the next GET gives `layout: null`.
+         */
+        delete: operations["delete_my_layout_api_me_layouts__project_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read My Memory */
+        get: operations["read_my_memory_api_me_memory_get"];
+        /** Write My Memory */
+        put: operations["write_my_memory_api_me_memory_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/pins/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pin Project
+         * @description Pinning twice changes nothing; a new pin goes last.
+         */
+        put: operations["pin_project_api_me_pins__project_id__put"];
+        post?: never;
+        /**
+         * Unpin Project
+         * @description No 404 for a project that is gone: its pin can still be removed.
+         */
+        delete: operations["unpin_project_api_me_pins__project_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read My Settings */
+        get: operations["read_my_settings_api_me_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch My Settings */
+        patch: operations["patch_my_settings_api_me_settings_patch"];
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -147,7 +211,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Project
-         * @description The project's venv is removed too (R9), best effort.
+         * @description The project's venv is removed too (R9), best effort. The users' pins
+         *     and layouts of the project follow it (R1).
          */
         delete: operations["delete_project_api_projects__project_id__delete"];
         options?: never;
@@ -155,7 +220,8 @@ export interface paths {
         /**
          * Rename Project
          * @description The venv of the old name is removed (R9): the venv is not state, and
-         *     the renamed project builds its own at its next Sync or run start.
+         *     the renamed project builds its own at its next Sync or run start. The
+         *     users' pins and layouts of the project follow it (R1).
          */
         patch: operations["rename_project_api_projects__project_id__patch"];
         trace?: never;
@@ -798,16 +864,39 @@ export interface components {
              */
             outputs: components["schemas"]["OutputEntry"][];
         };
-        /** AppSettings */
+        /**
+         * AppSettings
+         * @description Settings shared by all users (SPEC §9). The Assistant's model is a
+         *     setting of each user (`UserSettings.assistant_model`, R2).
+         */
         AppSettings: {
-            /** Assistant Model */
-            assistant_model?: string | null;
             defaults?: components["schemas"]["Defaults"];
             /**
              * Version
              * @default 1
              */
             version: number;
+        };
+        /** Appearance */
+        Appearance: {
+            /**
+             * Accent
+             * @default blue
+             * @enum {string}
+             */
+            accent: "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+            /**
+             * Text Size
+             * @default default
+             * @enum {string}
+             */
+            text_size: "small" | "default" | "large" | "larger";
+            /**
+             * Theme
+             * @default auto
+             * @enum {string}
+             */
+            theme: "light" | "dark" | "auto";
         };
         /**
          * Author
@@ -1150,6 +1239,10 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["EntryView"][];
         };
+        /** LayoutView */
+        LayoutView: {
+            layout: components["schemas"]["ProjectLayout"] | null;
+        };
         /**
          * MaskRecord
          * @description One clearing of old tool results in a stage (Phase 8D): the attempt
@@ -1401,6 +1494,19 @@ export interface components {
         ProjectIdView: {
             /** Id */
             id: string;
+        };
+        /** ProjectLayout */
+        ProjectLayout: {
+            /** Dockview */
+            dockview: {
+                [key: string]: unknown;
+            };
+            /**
+             * Palette
+             * @default collapsed
+             * @enum {string}
+             */
+            palette: "collapsed" | "expanded";
         };
         /** ProjectListView */
         ProjectListView: {
@@ -1779,6 +1885,30 @@ export interface components {
              */
             prompt_tokens: number;
         };
+        /** UserSettings */
+        UserSettings: {
+            appearance?: components["schemas"]["Appearance"];
+            /** Assistant Model */
+            assistant_model?: string | null;
+            /** Pins */
+            pins?: string[];
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+        };
+        /**
+         * UserSettingsPatch
+         * @description An absent field keeps the stored value. `appearance` is replaced
+         *     whole. `assistant_model` sent as null clears it (`model_fields_set`,
+         *     the `context_window` rule).
+         */
+        UserSettingsPatch: {
+            appearance?: components["schemas"]["Appearance"] | null;
+            /** Assistant Model */
+            assistant_model?: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1859,59 +1989,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSettings"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_memory_api_config_memory_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryText"];
-                };
-            };
-        };
-    };
-    write_memory_api_config_memory_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemoryText"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryText"];
                 };
             };
             /** @description Validation Error */
@@ -2091,6 +2168,267 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthView"];
+                };
+            };
+        };
+    };
+    read_my_layout_api_me_layouts__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayoutView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_my_layout_api_me_layouts__project_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectLayout"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_my_layout_api_me_layouts__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_my_memory_api_me_memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryText"];
+                };
+            };
+        };
+    };
+    write_my_memory_api_me_memory_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryText"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pin_project_api_me_pins__project_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unpin_project_api_me_pins__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_my_settings_api_me_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+        };
+    };
+    patch_my_settings_api_me_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

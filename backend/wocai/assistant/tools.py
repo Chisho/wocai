@@ -70,6 +70,7 @@ from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
 from wocai.store.runstate import RUNTIME_OWNED, RunState
 from wocai.store.store import NodeView, ProjectStore
+from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import Change
 
 EDGE_TYPES: tuple[str, ...] = ("data_in", "chain", "attach")
@@ -426,6 +427,8 @@ class AssistantToolset:
         *,
         store: ProjectStore,
         config: ConfigStore,
+        user_config: UserConfigStore,
+        user: str,
         runs: RunManager,
         environments: EnvironmentManager,
         project: str,
@@ -433,9 +436,13 @@ class AssistantToolset:
         redact: Callable[[str], str],
     ) -> None:
         """`redact` is the turn's redactor: a text is redacted whole before
-        any cut, so a cut never leaves part of a key in view."""
+        any cut, so a cut never leaves part of a key in view. `user` is the
+        id of the person who sent the turn: `remember` and `forget` with
+        scope 'app' change that user's memory."""
         self._store = store
         self._config = config
+        self._user_config = user_config
+        self._user = user
         self._runs = runs
         self._environments = environments
         self._project = project
@@ -807,7 +814,7 @@ class AssistantToolset:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         line, flat = memory_line(fact, today)
         if scope == "app":
-            self._config.append_memory(fact)
+            self._user_config.append_memory(self._user, fact)
             self._record("Remember", f"remembered (app-wide, not undoable): {flat}", [])
             return _ok(scope=scope, fact=flat)
         current = self._store.read_file(self._project, ASSISTANT_MEMORY).text if self._store.file_exists(self._project, ASSISTANT_MEMORY) else ""
@@ -830,7 +837,7 @@ class AssistantToolset:
                 "remembered text, so it names one fact and not the first bullet."
             )
         if scope == "app":
-            removed = self._config.remove_memory(needle)
+            removed = self._user_config.remove_memory(self._user, needle)
             if removed is None:
                 return _error(f"No app-wide memory contains {needle!r}.")
             self._record("Forget", f"forgot (app-wide, not undoable): {removed}", [])

@@ -32,18 +32,8 @@
         "type": "object"
       },
       "AppSettings": {
+        "description": "Settings shared by all users (SPEC \u00a79). The Assistant's model is a\nsetting of each user (`UserSettings.assistant_model`, R2).",
         "properties": {
-          "assistant_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Model"
-          },
           "defaults": {
             "$ref": "#/components/schemas/Defaults"
           },
@@ -54,6 +44,46 @@
           }
         },
         "title": "AppSettings",
+        "type": "object"
+      },
+      "Appearance": {
+        "properties": {
+          "accent": {
+            "default": "blue",
+            "enum": [
+              "blue",
+              "purple",
+              "pink",
+              "orange",
+              "green",
+              "graphite"
+            ],
+            "title": "Accent",
+            "type": "string"
+          },
+          "text_size": {
+            "default": "default",
+            "enum": [
+              "small",
+              "default",
+              "large",
+              "larger"
+            ],
+            "title": "Text Size",
+            "type": "string"
+          },
+          "theme": {
+            "default": "auto",
+            "enum": [
+              "light",
+              "dark",
+              "auto"
+            ],
+            "title": "Theme",
+            "type": "string"
+          }
+        },
+        "title": "Appearance",
         "type": "object"
       },
       "Author": {
@@ -865,6 +895,25 @@
         "title": "HistoryPage",
         "type": "object"
       },
+      "LayoutView": {
+        "properties": {
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectLayout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "layout"
+        ],
+        "title": "LayoutView",
+        "type": "object"
+      },
       "MaskRecord": {
         "description": "One clearing of old tool results in a stage (Phase 8D): the attempt\nand the iteration of that attempt whose model call it came before, how\nmany results it cleared, and the estimate of the tokens it removed.",
         "properties": {
@@ -1488,6 +1537,29 @@
           "id"
         ],
         "title": "ProjectIdView",
+        "type": "object"
+      },
+      "ProjectLayout": {
+        "properties": {
+          "dockview": {
+            "additionalProperties": true,
+            "title": "Dockview",
+            "type": "object"
+          },
+          "palette": {
+            "default": "collapsed",
+            "enum": [
+              "collapsed",
+              "expanded"
+            ],
+            "title": "Palette",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dockview"
+        ],
+        "title": "ProjectLayout",
         "type": "object"
       },
       "ProjectListView": {
@@ -2421,6 +2493,66 @@
         "title": "Usage",
         "type": "object"
       },
+      "UserSettings": {
+        "properties": {
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "assistant_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Model"
+          },
+          "pins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "title": "UserSettings",
+        "type": "object"
+      },
+      "UserSettingsPatch": {
+        "description": "An absent field keeps the stored value. `appearance` is replaced\nwhole. `assistant_model` sent as null clears it (`model_fields_set`,\nthe `context_window` rule).",
+        "properties": {
+          "appearance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Appearance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assistant_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Model"
+          }
+        },
+        "title": "UserSettingsPatch",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -2550,60 +2682,6 @@
           }
         },
         "summary": "Write App Settings"
-      }
-    },
-    "/api/config/memory": {
-      "get": {
-        "operationId": "read_memory_api_config_memory_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryText"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Read Memory"
-      },
-      "put": {
-        "operationId": "write_memory_api_config_memory_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemoryText"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryText"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Write Memory"
       }
     },
     "/api/config/models": {
@@ -2812,6 +2890,302 @@
         "summary": "Health"
       }
     },
+    "/api/me/layouts/{project_id}": {
+      "delete": {
+        "description": "Reset layout (R1): the next GET gives `layout: null`.",
+        "operationId": "delete_my_layout_api_me_layouts__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete My Layout"
+      },
+      "get": {
+        "operationId": "read_my_layout_api_me_layouts__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read My Layout"
+      },
+      "put": {
+        "operationId": "write_my_layout_api_me_layouts__project_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectLayout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write My Layout"
+      }
+    },
+    "/api/me/memory": {
+      "get": {
+        "operationId": "read_my_memory_api_me_memory_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryText"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read My Memory"
+      },
+      "put": {
+        "operationId": "write_my_memory_api_me_memory_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryText"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write My Memory"
+      }
+    },
+    "/api/me/pins/{project_id}": {
+      "delete": {
+        "description": "No 404 for a project that is gone: its pin can still be removed.",
+        "operationId": "unpin_project_api_me_pins__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unpin Project"
+      },
+      "put": {
+        "description": "Pinning twice changes nothing; a new pin goes last.",
+        "operationId": "pin_project_api_me_pins__project_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Project"
+      }
+    },
+    "/api/me/settings": {
+      "get": {
+        "operationId": "read_my_settings_api_me_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read My Settings"
+      },
+      "patch": {
+        "operationId": "patch_my_settings_api_me_settings_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch My Settings"
+      }
+    },
     "/api/projects": {
       "get": {
         "operationId": "list_projects_api_projects_get",
@@ -2869,7 +3243,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
-        "description": "The project's venv is removed too (R9), best effort.",
+        "description": "The project's venv is removed too (R9), best effort. The users' pins\nand layouts of the project follow it (R1).",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {
@@ -2937,7 +3311,7 @@
         "summary": "Get Project"
       },
       "patch": {
-        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start.",
+        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start. The\nusers' pins and layouts of the project follow it (R1).",
         "operationId": "rename_project_api_projects__project_id__patch",
         "parameters": [
           {

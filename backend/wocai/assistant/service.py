@@ -24,6 +24,7 @@ from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn
 from wocai.store.config import ConfigStore
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import STEP_TEXT_CAP, Step, TurnRecord, TurnView
 
 
@@ -52,6 +53,7 @@ class AssistantService:
         *,
         store: ProjectStore,
         config: ConfigStore,
+        user_config: UserConfigStore,
         runs: RunManager,
         environments: EnvironmentManager,
         models,
@@ -59,6 +61,7 @@ class AssistantService:
     ) -> None:
         self._store = store
         self._config = config
+        self._user_config = user_config
         self._runs = runs
         self._environments = environments
         self._models = models
@@ -120,7 +123,7 @@ class AssistantService:
                 "The Assistant is still working on the previous message. Wait for it "
                 "to finish, or cancel it.",
             )
-        label = self._config.app_settings().assistant_model
+        label = self._user_config.settings(requested_by.id).assistant_model
         if not label:
             raise PathError(
                 "model_not_configured",
@@ -149,7 +152,7 @@ class AssistantService:
             if self._store.file_exists(project, ASSISTANT_MEMORY)
             else ""
         )
-        app_memory = self._config.read_memory()
+        app_memory = self._user_config.read_memory(requested_by.id)
         if self._config.contains_secret(project_memory) or self._config.contains_secret(app_memory):
             raise PathError(
                 "invalid_name",
@@ -196,6 +199,8 @@ class AssistantService:
         toolset = AssistantToolset(
             store=self._store,
             config=self._config,
+            user_config=self._user_config,
+            user=requested_by.id,
             runs=self._runs,
             environments=self._environments,
             project=project,

@@ -20,6 +20,7 @@ from wocai.store.commands import (
 )
 from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 
 from tests.run_fixtures import make_run
 
@@ -53,7 +54,8 @@ async def world(tmp_path: Path):
         executor=worker_client(),
     )
     toolset = AssistantToolset(
-        store=store, config=config, runs=runs, environments=environments,
+        store=store, config=config, user_config=UserConfigStore(config), user="local",
+        runs=runs, environments=environments,
         project="demo", author=TURN, redact=lambda text: text,
     )
     return store, config, runs, toolset

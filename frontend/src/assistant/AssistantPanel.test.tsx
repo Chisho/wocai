@@ -3,30 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
-import type { AppSettings } from '../api/runTypes'
+import type { UserSettings } from '../api/userTypes'
 import type { MutationResponse } from '../api/types'
-import { useAppStore } from '../store/appStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
+import { useUserStore } from '../store/userStore'
 import { useWindowStore } from '../store/windowStore'
 import { AssistantPanel } from './AssistantPanel'
 
-const settings: AppSettings = {
+const user: UserSettings = {
   version: 1,
+  appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
   assistant_model: 'zai',
-  defaults: {
-    stage_token_budget: 1,
-    max_iterations: 1,
-    script_timeout_s: 1,
-    script_memory_cap_mb: 1,
-    script_output_cap_bytes: 1,
-    history_max_entries: 1,
-    history_max_bytes: 1,
-    history_blob_cap_bytes: 1,
-    history_mirror_cap_bytes: 1,
-    masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
-  },
+  pins: [],
 }
 
 const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => ({
@@ -61,7 +51,7 @@ beforeEach(() => {
   useCanvasStore.getState().reset()
   useWindowStore.getState().reset()
   useToastStore.getState().reset()
-  useAppStore.setState({ settings, models: [], loaded: true })
+  useUserStore.setState({ settings: user })
 })
 
 afterEach(() => {
