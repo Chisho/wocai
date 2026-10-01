@@ -53,3 +53,8 @@ export function splitPath(path: string): { folder: string; name: string } {
   const slash = path.lastIndexOf('/')
   return slash < 0 ? { folder: '', name: path } : { folder: path.slice(0, slash), name: path.slice(slash + 1) }
 }
+
+/** A Markdown file: its window opens rendered (MarkdownViewer.md). */
+export function isMarkdownPath(path: string): boolean {
+  return /\.md$/i.test(path)
+}

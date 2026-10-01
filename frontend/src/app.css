@@ -3033,41 +3033,13 @@ input[type='checkbox'] {
   color: var(--text-tertiary);
 }
 
-/* An assistant reply, rendered as Markdown (TASK-057). */
-.assistant-markdown p {
-  margin: 0 0 6px;
-}
-
-.assistant-markdown p:last-child {
-  margin-bottom: 0;
-}
-
-.assistant-markdown ul,
-.assistant-markdown ol {
-  margin: 0 0 6px;
-  padding-left: 20px;
-}
-
-.assistant-markdown code {
-  font-family: var(--font-mono);
-  font-size: var(--fs-secondary);
-  background: var(--surface-0);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-control);
-}
-
-.assistant-markdown pre {
-  margin: 0 0 6px;
-  padding: 10px;
-  background: var(--surface-0);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  overflow-x: auto;
-}
-
-.assistant-markdown pre code {
-  background: none;
+/* A reply uses the one Markdown style set (`.wc-md`, below), without the
+   column and the page padding of a file window. */
+.turn-reply .wc-md {
+  max-width: none;
+  margin: 0;
   padding: 0;
+  line-height: 1.5;
 }
 
 /* Tool-call/tool-result steps, collapsed by default (TASK-057). */
@@ -3967,6 +3939,191 @@ input[type='checkbox'] {
 .diff-view .cm-mergeView {
   flex: 1;
   min-height: 0;
+}
+
+/* The raw editor of a Markdown file stays mounted, hidden, while the
+   rendered view shows. */
+.file-window-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-window-editor[hidden] {
+  display: none;
+}
+
+/* -- Markdown viewer (MarkdownViewer.md): file windows and Assistant replies */
+
+.wc-md-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface-2);
+}
+
+.wc-md-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-7) 0;
+  font-size: var(--fs-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wc-md {
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-7) var(--space-8);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.wc-md > :first-child {
+  margin-top: 0;
+}
+
+.wc-md > :last-child {
+  margin-bottom: 0;
+}
+
+.wc-md h1 {
+  margin: 0 0 var(--space-5);
+  font-family: var(--font-display);
+  font-size: var(--fs-heading);
+  line-height: 1.27;
+}
+
+.wc-md h2 {
+  margin: var(--space-7) 0 var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--fs-title);
+  line-height: 1.33;
+}
+
+.wc-md h3 {
+  margin: var(--space-6) 0 var(--space-2);
+  font-size: var(--fs-body);
+}
+
+.wc-md p,
+.wc-md ul,
+.wc-md ol,
+.wc-md table,
+.wc-md pre,
+.wc-md blockquote {
+  margin: 0 0 var(--space-5);
+}
+
+.wc-md ul,
+.wc-md ol {
+  padding-left: 20px;
+}
+
+.wc-md li {
+  margin: var(--space-1) 0;
+}
+
+.wc-md li::marker {
+  color: var(--text-tertiary);
+}
+
+.wc-md a,
+.wc-md .wc-md-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* A link to a project file is a button (it has no URL); it looks like a link. */
+.wc-md .wc-md-link,
+.wc-md .wc-md-link:hover:not(:disabled) {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.wc-md code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+/* Code blocks scroll sideways and never wrap. */
+.wc-md pre {
+  overflow-x: auto;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-1);
+  font-size: var(--fs-secondary);
+  line-height: 1.55;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.wc-md pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.wc-md blockquote {
+  padding: var(--space-2) var(--space-5);
+  border-left: 3px solid var(--hairline-strong);
+  color: var(--text-secondary);
+}
+
+.wc-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wc-md th {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline-strong);
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-align: left;
+}
+
+.wc-md td {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.wc-md hr {
+  margin: var(--space-7) 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+/* Task lists: read-only check boxes in the accent. */
+.wc-md input[type='checkbox'] {
+  margin: 0 var(--space-3) 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent-fill);
+}
+
+.wc-md li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -20px;
 }
 
 /* -- Reduced motion and touch --------------------------------------------- */

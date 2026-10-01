@@ -10,7 +10,7 @@ import { useToastStore } from '../store/toastStore'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AttachmentChip } from './AttachmentChip'
 import { stepLabel, turnStatusLabel } from './format'
-import { Markdown } from './Markdown'
+import { Markdown } from '../markdown/Markdown'
 import { ToolCard } from './ToolCard'
 
 type TurnRange = { undoable: boolean; count: number; later: number; undone: boolean }
@@ -115,7 +115,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
         .filter((text) => text.trim() !== '')
         .map((text, index) => (
           <div key={index} className="turn-reply">
-            <Markdown text={text} />
+            <Markdown text={text} onOpenProjectFile={openWindow} />
           </div>
         ))}
 

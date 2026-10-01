@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isEnvironmentLog, isImagePath, isRunFile, scriptAgent, splitPath } from './paths'
+import { isEnvironmentLog, isImagePath, isMarkdownPath, isRunFile, scriptAgent, splitPath } from './paths'
 
 describe('isRunFile', () => {
   it('is true for a file anywhere inside a run folder', () => {
@@ -62,5 +62,14 @@ describe('scriptAgent', () => {
     expect(scriptAgent('files/tool.py')).toBeNull()
     expect(scriptAgent('agents/a/soul.md')).toBeNull()
     expect(scriptAgent('agents/tool.py')).toBeNull()
+  })
+})
+
+describe('isMarkdownPath', () => {
+  it('is true for .md in any case, false for other files', () => {
+    expect(isMarkdownPath('agents/a/soul.md')).toBe(true)
+    expect(isMarkdownPath('files/README.MD')).toBe(true)
+    expect(isMarkdownPath('files/notes.mdx')).toBe(false)
+    expect(isMarkdownPath('files/md')).toBe(false)
   })
 })

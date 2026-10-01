@@ -265,3 +265,14 @@ describe('windowStore', () => {
     expect(topWindowPath(useWindowStore.getState())).toBe('a.md')
   })
 })
+
+describe('markdownView (R22)', () => {
+  it('keeps the view of each path after its window closes, until a project switch', () => {
+    useWindowStore.getState().open('a.md', openArea())
+    useWindowStore.getState().setMarkdownView('a.md', 'raw')
+    useWindowStore.getState().close('a.md')
+    expect(useWindowStore.getState().markdownView).toEqual({ 'a.md': 'raw' })
+    useWindowStore.getState().reset()
+    expect(useWindowStore.getState().markdownView).toEqual({})
+  })
+})

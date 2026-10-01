@@ -6,8 +6,10 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
+import type { HistoryEntryView } from '../api/historyTypes'
 import type { FileContent, MutationResponse } from '../api/types'
 import { useCanvasStore } from '../store/canvasStore'
+import { useHistoryStore } from '../store/historyStore'
 import { useShellStore } from '../store/shellStore'
 import { useWindowStore } from '../store/windowStore'
 import { FileEditor } from './FileEditor'
@@ -62,9 +64,15 @@ function fileContent(overrides: Partial<FileContent> = {}): FileContent {
   return { path: 'agents/a/soul.md', text: 'hello', binary: false, sha: 'sha-1', ...overrides }
 }
 
+// The tests above the Markdown block read and edit the raw text, so their
+// `.md` files start in the raw view; a `.md` file opens rendered by default.
+const RAW_PATHS = ['agents/a/soul.md', 'a.md', 'b.md', 'agents/a/runs/r1/report.md']
+
 beforeEach(() => {
   useWindowStore.getState().reset()
   useCanvasStore.getState().reset()
+  useHistoryStore.getState().resetHistory()
+  for (const path of RAW_PATHS) useWindowStore.getState().setMarkdownView(path, 'raw')
 })
 
 afterEach(() => {
@@ -638,5 +646,107 @@ describe('FileWindow', () => {
 
     resolveWrite(emptyMutation)
     await vi.waitFor(() => expect(writeSpy).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
+  const RULES = 'agents/a/workflow/10-extract/rules.md'
+  const TOGGLE = { name: 'Show raw Markdown' }
+
+  function openRules(text = '# Extract\n\nRead the **input**.') {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: RULES, text }))
+    useWindowStore.getState().open(RULES, openArea())
+    return render(<FileWindow projectId="demo" path={RULES} />)
+  }
+
+  // The key of the R19 probe (Task 8). With the Alt fallback, the titles below
+  // read "(Alt+E)" and the key press is `{ key: 'e', code: 'KeyE', altKey: true }`.
+  it('opens rendered, with a meta line, and the raw editor hidden', async () => {
+    openRules()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Extract' })).toBeTruthy()
+    expect(screen.getByTestId('markdown-view').textContent).toContain('30 bytes')
+    expect(screen.getByTestId('editor-textarea').closest('[hidden]')).not.toBeNull()
+    expect(screen.getByRole('button', TOGGLE).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', TOGGLE).getAttribute('title')).toBe('Show raw Markdown (Ctrl+E)')
+  })
+
+  it('the toggle shows the raw editor and keeps the choice for this file; Ctrl+E switches back', async () => {
+    openRules()
+    await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    expect(screen.getByRole('button', TOGGLE).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', TOGGLE).getAttribute('title')).toBe('Show rendered (Ctrl+E)')
+    expect(screen.getByTestId('editor-textarea').closest('[hidden]')).toBeNull()
+    expect(useWindowStore.getState().markdownView[RULES]).toBe('raw')
+
+    fireEvent.keyDown(screen.getByTestId('editor-textarea'), { key: 'e', code: 'KeyE', ctrlKey: true })
+    expect(useWindowStore.getState().markdownView[RULES]).toBe('rendered')
+    expect(screen.getByRole('heading', { level: 1, name: 'Extract' })).toBeTruthy()
+  })
+
+  it('the rendered view shows the raw edits that are not saved yet', async () => {
+    openRules()
+    await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: '# Changed' } })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    expect(screen.getByRole('heading', { level: 1, name: 'Changed' })).toBeTruthy()
+    expect(useWindowStore.getState().windows[RULES].dirty).toBe(true)
+  })
+
+  it('a run file is a record: read-only in both views', async () => {
+    const report = 'agents/a/runs/r1/summary.md'
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: report, text: '# Done' }))
+    useWindowStore.getState().open(report, openArea())
+    render(<FileWindow projectId="demo" path={report} />)
+    await screen.findByRole('heading', { level: 1, name: 'Done' })
+    expect(screen.getByTestId('markdown-view').textContent).toContain('A run')
+    expect(screen.getByTestId('markdown-view').textContent).toContain('Read-only')
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    expect((screen.getByTestId('editor-textarea') as HTMLTextAreaElement).readOnly).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  })
+
+  it('a link to another project file opens it in a window', async () => {
+    openRules('Then [the check](../20-check/rules.md).')
+    fireEvent.click(await screen.findByRole('button', { name: 'the check' }))
+    expect(useWindowStore.getState().windows['agents/a/workflow/20-check/rules.md']).toBeDefined()
+  })
+
+  it('names who wrote the file, from the history', async () => {
+    const written: HistoryEntryView = {
+      at: '2026-10-01T09:00:00Z',
+      author: { id: 't1', kind: 'assistant' },
+      canvas: [],
+      command: 'WriteFile',
+      during_runs: [],
+      failed: null,
+      files: [],
+      id: 'e1',
+      paths: [RULES],
+      reason: null,
+      reversible: true,
+      seq: 1,
+      skipped: [],
+      state: 'live',
+      summary: 'wrote rules.md',
+      undo_of: [],
+    }
+    useHistoryStore.setState({ entries: [written] })
+    openRules()
+    await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    expect(screen.getByTestId('markdown-view').textContent).toContain('The Assistant')
+  })
+
+  it('Escape in a maximized window restores it first, then closes it (R19)', async () => {
+    vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+    useWindowStore.getState().open('agents/a/soul.md', openArea())
+    render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+    await screen.findByDisplayValue('hello')
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }))
+    fireEvent.keyDown(screen.getByTestId('editor-textarea'), { key: 'Escape' })
+    expect(useWindowStore.getState().windows['agents/a/soul.md'].restoreTo).toBeNull()
+    fireEvent.keyDown(screen.getByTestId('editor-textarea'), { key: 'Escape' })
+    expect(useWindowStore.getState().windows['agents/a/soul.md']).toBeUndefined()
   })
 })

@@ -1,18 +1,21 @@
+import { Code } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
 import { Rnd } from 'react-rnd'
 
 import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
+import { MarkdownView } from '../markdown/MarkdownView'
 import { LoadFailed } from '../shell/LoadFailed'
+import { MARKDOWN_TOGGLE_KEY, matchesKey } from '../shell/shortcuts'
 import { useLoad } from '../shell/useLoad'
 import { fileChangeSeq, useCanvasStore } from '../store/canvasStore'
 import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
-import { topWindowPath, useWindowStore } from '../store/windowStore'
+import { topWindowPath, useWindowStore, type MarkdownMode } from '../store/windowStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
 import { FileEditor } from './FileEditor'
-import { isEnvironmentLog, isImagePath, isRunFile, scriptAgent, splitPath } from './paths'
+import { isEnvironmentLog, isImagePath, isMarkdownPath, isRunFile, scriptAgent, splitPath } from './paths'
 import { shellArea } from './placement'
 
 /**
@@ -70,11 +73,14 @@ function FileWindowBody({
   path,
   dirtyRef,
   draftRef,
+  view,
 }: {
   projectId: string
   path: string
   dirtyRef: MutableRefObject<boolean>
   draftRef: MutableRefObject<string>
+  /** For a Markdown file, the view that shows; null for any other file. */
+  view: MarkdownMode | null
 }) {
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const setDirty = useWindowStore((s) => s.setDirty)
@@ -100,6 +106,11 @@ function FileWindowBody({
   // still (briefly) dirty, and flashes the ConflictBar over a save that
   // actually succeeded.
   const savingRef = useRef(false)
+  // A Markdown file also keeps its unsaved draft as state: the rendered view
+  // shows it, saved or not ("edits happen in raw"), and a ref cannot be read
+  // while rendering. Any other file never re-renders this body for a key.
+  const [unsavedDraft, setUnsavedDraft] = useState<string | null>(null)
+  const markdownFile = isMarkdownPath(path)
   // Memoized so `FileEditor`'s own reset effect (keyed on `path`/`initial`)
   // can safely depend on it too, without also depending on every render of
   // this component — `dirtyRef`/`draftRef` are stable ref identities.
@@ -108,8 +119,9 @@ function FileWindowBody({
       draftRef.current = draft
       dirtyRef.current = dirty
       setDirty(path, dirty)
+      if (markdownFile) setUnsavedDraft(dirty ? draft : null)
     },
-    [draftRef, dirtyRef, setDirty, path],
+    [draftRef, dirtyRef, setDirty, path, markdownFile],
   )
   // False once this body unmounts (its window closed, or the project left):
   // a save, an overwrite or a reload still in flight then settles without
@@ -247,6 +259,7 @@ function FileWindowBody({
     )
   }
 
+  const readOnly = isRunFile(path) || isEnvironmentLog(path)
   return (
     <>
       {conflict && (
@@ -257,13 +270,12 @@ function FileWindowBody({
           onFetchDiff={fetchDiff}
         />
       )}
-      <FileEditor
-        path={path}
-        initial={content.text}
-        onSave={save}
-        readOnly={isRunFile(path) || isEnvironmentLog(path)}
-        onDraftChange={onDraftChange}
-      />
+      {view === 'rendered' && <MarkdownView path={path} text={unsavedDraft ?? content.text} readOnly={readOnly} />}
+      {/* The raw editor stays mounted while the rendered view shows, so its
+          draft survives a round trip through the toggle. */}
+      <div className="file-window-editor" hidden={view === 'rendered'}>
+        <FileEditor path={path} initial={content.text} onSave={save} readOnly={readOnly} onDraftChange={onDraftChange} />
+      </div>
     </>
   )
 }
@@ -297,12 +309,14 @@ function focusAfterClose(): void {
  * One floating file window (D8): a `react-rnd` box — drag by its title bar,
  * resize, bounded to the browser window, brought to the front on any click
  * inside it. Maximize (the button, or a double-click on the title bar) fills
- * the shell under the header; the window on top carries the accent border.
- * Escape asks to close, the same as the close button — so a dirty window only
- * ever shows its confirm. Rendered once per open path by `WindowLayer`, and
- * kept mounted (just `hidden`) while minimized so an unsaved draft survives
- * the round trip to the canvas panel's minimized-file tray and back
- * (`MinimizedFilesTray.tsx`).
+ * the shell under the toolbar. Escape restores a maximized window; else it
+ * asks to close, as the close button does, so a dirty window only ever shows
+ * its question (R19). A Markdown file opens rendered; the title bar's toggle
+ * and MARKDOWN_TOGGLE_KEY switch to the raw editor and back, and the window
+ * store keeps the last view of each file (R22). Rendered once for each open
+ * path by `WindowLayer`, and kept mounted (only `hidden`) while minimized, so
+ * an unsaved draft survives the round trip to the canvas panel's
+ * minimized-file tray and back (`MinimizedFilesTray.tsx`).
  */
 export function FileWindow({ projectId, path }: { projectId: string; path: string }) {
   const win = useWindowStore((s) => s.windows[path])
@@ -312,6 +326,9 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const minimize = useWindowStore((s) => s.minimize)
   const toggleMaximize = useWindowStore((s) => s.toggleMaximize)
   const close = useWindowStore((s) => s.close)
+  const markdown = isMarkdownPath(path) && !isImagePath(path)
+  const view = useWindowStore((s) => (markdown ? (s.markdownView[path] ?? 'rendered') : null))
+  const setMarkdownView = useWindowStore((s) => s.setMarkdownView)
   const openRunScript = useShellStore((s) => s.openRunScript)
   const focused = useWindowStore((s) => topWindowPath(s) === path)
   const dirtyRef = useRef(false)
@@ -347,6 +364,9 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     focusBeforeConfirm.current = null
   }
 
+  const toggleView = () => setMarkdownView(path, view === 'raw' ? 'rendered' : 'raw')
+  const toggleTip = `${view === 'raw' ? 'Show rendered' : 'Show raw Markdown'} (${MARKDOWN_TOGGLE_KEY.label})`
+
   const maximized = win.restoreTo !== null
   const { folder, name } = splitPath(path)
   const scriptAgentOf = scriptAgent(path)
@@ -364,9 +384,16 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
       onKeyDown={(event) => {
         // An editor that used the key itself (closing its search panel or a
         // completion list) has already called preventDefault.
-        if (event.key !== 'Escape' || event.defaultPrevented) return
+        if (event.defaultPrevented) return
+        if (markdown && matchesKey(event, MARKDOWN_TOGGLE_KEY)) {
+          event.preventDefault()
+          toggleView()
+          return
+        }
+        if (event.key !== 'Escape') return
         event.preventDefault()
         if (confirmClose) cancelClose()
+        else if (maximized) toggleMaximize(path, shellArea())
         else requestClose()
       }}
     >
@@ -419,13 +446,25 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
             </button>
           )}
           <OpenInVsCode projectId={projectId} relpath={path} kind="file" label="VS Code" />
+          {markdown && (
+            <button
+              type="button"
+              className="wc-icon-btn wc-md-toggle"
+              aria-label="Show raw Markdown"
+              aria-pressed={view === 'raw'}
+              title={toggleTip}
+              onClick={toggleView}
+            >
+              <Code aria-hidden="true" strokeWidth={1.5} />
+            </button>
+          )}
           <button type="button" aria-label="Minimize" title="Minimize" onClick={() => minimize(path)}>
             —
           </button>
           <button
             type="button"
             aria-label={maximized ? 'Restore size' : 'Maximize'}
-            title={maximized ? 'Restore size' : 'Maximize'}
+            title={maximized ? 'Restore size (Esc)' : 'Maximize'}
             onClick={() => toggleMaximize(path, shellArea())}
           >
             {maximized ? '❐' : '□'}
@@ -456,7 +495,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
           {isImagePath(path) ? (
             <ImagePane projectId={projectId} path={path} />
           ) : (
-            <FileWindowBody projectId={projectId} path={path} dirtyRef={dirtyRef} draftRef={draftRef} />
+            <FileWindowBody projectId={projectId} path={path} dirtyRef={dirtyRef} draftRef={draftRef} view={view} />
           )}
         </div>
       </Rnd>

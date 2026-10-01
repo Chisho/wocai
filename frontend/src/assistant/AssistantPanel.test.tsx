@@ -74,15 +74,19 @@ describe('AssistantPanel', () => {
     expect(container.querySelectorAll('.turn-reply')).toHaveLength(1)
   })
 
-  it('opens a reply link in a new tab', () => {
-    seedTurns(
-      [turn({ turn_id: 't1', messages: ['See [the report](files/report.md).'] })],
-      1,
-    )
+  it('opens a web link of a reply in a new tab', () => {
+    seedTurns([turn({ turn_id: 't1', messages: ['See [the docs](https://example.com/docs).'] })], 1)
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
-    const link = screen.getByRole('link', { name: 'the report' })
+    const link = screen.getByRole('link', { name: 'the docs' })
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  })
+
+  it('opens a project file a reply links to in a file window', () => {
+    seedTurns([turn({ turn_id: 't1', messages: ['See [the report](files/report.md).'] })], 1)
+    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'the report' }))
+    expect(useWindowStore.getState().windows['files/report.md']).toBeDefined()
   })
 
   // Fix round 1, Important 1: an <img> left as one auto-fetches the instant
