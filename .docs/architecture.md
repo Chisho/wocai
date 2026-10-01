@@ -129,8 +129,8 @@ never modified).
 .
 ├── Wocai/
 │   ├── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
-│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27,
-│                            #   2026-10-01)
+│                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26,
+│                            #   2026-09-27, 2026-09-28, 2026-10-01)
 │   └── USER-GUIDE.md        # the user documentation: prerequisites, the projects, the environment, backup
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/, skills/)

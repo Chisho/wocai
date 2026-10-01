@@ -352,6 +352,24 @@ Phase 10 — users (SPEC §1, §3, §8–§11, §14, §16):
 - **U9 Future.** A manager container that starts one set of containers for
   each user, a slice of the app per user (§16).
 
+Staleness check (the user asked that the spec not be stale): on 2026-10-01
+the architect agent compared the rest of the spec with the code and the
+docs and found 27 statements that no longer matched the build. Each was
+checked against the code and corrected: the missing 2026-09-24 (CR-007) and
+2026-09-28 amendments and the closed CRs' location (header); Req_Extractor
+in `archive/`, the worker container (§1); one Input per file, where a
+Script lives (§2); the store-owned files, `ended_by` values, the second log
+of a second (§3); the agent scaffold (§4); every reason a run refuses to
+start, the ` — attempt <n>` heading, cancel and resume, the full stage
+manifest, the read scope, `finish_stage`'s check, `model_error` (§5, §12);
+the Assistant without a model, its store-owned write limit (§6); the key
+sources and the fixed label (§8, §14); the dev compose file, the container
+hardening (§10); the proxy's ports and blocked ranges (§11); the browser
+suite and the real worker in tests (§13); TASK-062, TASK-069, TASK-070 and
+TASK-072 in §16. Outside the spec, `docker-compose.yml` and
+`.claude/agents/security-expert.md` still say "no authentication yet
+(TASK-072)", which is true of the build until Phase 10.
+
 *Tally: 10 total (2 open, 8 done)*
 
 ---

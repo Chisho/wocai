@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-25, 2026-09-26, 2026-09-27, 2026-10-01**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -12,7 +12,7 @@ app-managed file (§3), the runtime-owned files an agent may not write (§5),
 which produced files become Output nodes (§5), the per-attempt report headings
 and footer (§5), `interrupted` as a fourth way a run ends (§5), and key files
 as an alternative to inline keys (§8). The reasoning for each is recorded as
-CR-002 in `.docs/todo.md`.
+CR-002 in `.docs/todo_done.md`.
 
 Amended 2026-09-16, with the user's approval, for four points Phase 3's
 implementation showed the original could not describe: the `assistant/`
@@ -57,7 +57,11 @@ canvas (§5, §7); a dockable panel shell with floating file windows, a
 stale-save guard and prominent "Open in VS Code" buttons (§4); Assistant
 attachments and paging (§6); the frontend stack (§9); tray sources and broken
 chain edges (§12); the browser test (§13); and Phases 6 and 7 (§15). The
-reasoning for each is recorded as CR-006 in `.docs/todo.md`.
+reasoning for each is recorded as CR-006 in `.docs/todo_done.md`.
+
+Amended 2026-09-24, with the user's approval: the per-stage token budget and
+the iteration limit are optional and off by default ("no limit") (§2, §5,
+§11). The reasoning is recorded as CR-007 in `.docs/todo_done.md`.
 
 Amended 2026-09-25, under the user's direction to finish Phase 7 without a
 stop for review, and flagged for their review, for the points Phase 7's
@@ -69,13 +73,13 @@ edit of `canvas.json` as a no-op on undo (§7); an agent whose `agent.json`
 is broken (§12); and pinned backend dependencies (§10). The reasoning for
 each is recorded as CR-008 in `.docs/todo_done.md`.
 
-Amended 2026-09-25, with the user's approval, for Phase 8A: the projects
+Amended 2026-09-26, with the user's approval, for Phase 8A: the projects
 live in the named volume `wocai-projects` (§3, §10); "Open in VS Code"
 opens the item inside the container through Dev Containers, with no host
 projects path setting (§4, §10, §14); a remote Docker host is future work
 (§16); and Phase 8 on the roadmap (§15). The designs are
 `.docs/plans/phase-8a…8d-*-design.md`; the deltas are CR-009 in
-`.docs/todo.md`.
+`.docs/todo_done.md`.
 
 Amended 2026-09-26, with the user's approval, for Phase 8B: scripts now run
 in a separate worker container (`wocai-worker`), reached over a Unix socket,
@@ -86,7 +90,7 @@ failure ends a run as an infrastructure failure; every tool result and
 every run-log line is redacted, so a key a script prints or a file holds
 never reaches the model or the log (§4, §5, §6, §9, §10, §11, §12, §16).
 The reasoning for each point is recorded as CR-009, items B1–B8, in
-`.docs/todo.md`.
+`.docs/todo_done.md`.
 
 Amended 2026-09-27, with the user's approval (the 8C design and the rulings
 R1–R11 of 2026-09-27), for Phase 8C: each project has one Python
@@ -103,9 +107,9 @@ review: uv copies packages into each venv (no hard links); Sync keeps the
 old pins where it can and only Update moves every pin; the requirements
 files have a size cap; a script command line that holds a key is refused;
 undo is refused during a sync. The reasoning for each point is recorded as
-CR-009, items C1–C19, in `.docs/todo.md`.
+CR-009, items C1–C19, in `.docs/todo_done.md`.
 
-Amended 2026-09-27, with the user's approval (the 8D design and the rulings
+Amended 2026-09-27 and 2026-09-28, with the user's approval (the 8D design and the rulings
 R1–R16 of 2026-09-27), for Phase 8D: the stage context puts the fixed text
 first and the run facts in the first user message, the provider's cached
 tokens are recorded and the cache hit rate is shown, and masking clears old
@@ -118,7 +122,7 @@ from the reviews of the build, and are flagged for the user's review: a
 model entry that no longer exists gives the flat trigger; a result not
 longer than its stub is never cleared; with mixed calls the hit rate is a
 lower bound. The reasoning for each point is recorded as CR-009, items
-D1–D23, in `.docs/todo.md`.
+D1–D23, in `.docs/todo_done.md`.
 
 Amended 2026-10-01, with the user's approval, for two phases that are not
 built yet. Phase 9, the interface redesign: light, dark and automatic
@@ -136,8 +140,11 @@ reference is `.docs/design-system/`. Some details were added to make the
 spec complete and are flagged for the user's review: the layout kept per
 user and project; the allow list file; the code and session limits; that
 every user can edit the shared models; that scripts can still read every
-user's projects until the per-user containers. The reasoning for each
-point is recorded as CR-010 in `.docs/todo.md`.
+user's projects until the per-user containers. The same day, a check
+against the code corrected 27 statements that no longer matched the build
+(the header's dates and CR locations; §1, §2, §3, §4, §5, §6, §8, §10, §11,
+§12, §13, §14, §16). The reasoning for each point is recorded as CR-010 in
+`.docs/todo.md`.
 
 ---
 
@@ -151,9 +158,9 @@ inspectable file. An embedded Assistant builds alongside you: it can write
 an agent's soul, add stages, rewire the graph, and kick off runs, all
 through conversation, with undo/redo protecting every step.
 
-Wocai generalizes the Req_Extractor pipeline (this repository): what is
-today one hand-run, file-based staged pipeline driven by Claude Code
-becomes something you can build, run, and evolve visually for any
+Wocai generalizes the Req_Extractor pipeline (kept as read-only reference
+in `archive/`): what was one hand-run, file-based staged pipeline driven by
+Claude Code becomes something you can build, run, and evolve visually for any
 document/file-processing job — with the same core ethos:
 
 - **State is files.** A project is a folder of human-readable files. If a
@@ -171,15 +178,16 @@ Claude Code" to a **built-in agent runtime** — Wocai itself calls LLM APIs
 (via user-configured keys) and runs the agentic loop. One `docker compose
 up` command starts the whole application — three containers, built from
 two images (§9, §10): run it at home, run it at work, carry the project
-folders between them.
+folders between them (copy them out of the volume, §10).
 
 ### Non-goals (v1)
 
 - Not a multi-user collaboration platform. Users sign in, and each user
   has separate projects (§9, Phase 10); there is no sharing and no
   concurrent editing of one project.
-- Not a hardened multi-tenant sandbox (scripts run in-container with
-  rails, §11; per-script container isolation is deferred hardening).
+- Not a hardened multi-tenant sandbox (scripts run in the worker container
+  `wocai-worker`, with rails and no keys, §10, §11; per-script isolation is
+  deferred hardening, §16).
 - Not a marketplace/plugin system. Six object types, one script language.
 - Not tied to any one LLM vendor. v1 speaks the OpenAI-compatible
   protocol, which covers GLM (z.AI), Copilot-style work endpoints, OpenAI,
@@ -197,11 +205,11 @@ that node, and Outputs are docked to it.
 
 | Object | What it is | Backing files |
 |---|---|---|
-| **Input** | One or more files the user provides (PDF, images, CSV, …) | files under the project's `files/`, at any depth |
+| **Input** | One file the user provides (PDF, image, CSV, …) | one file under the project's `files/`, at any depth |
 | **Agent** | An LLM worker: a soul, a workspace, a model choice, an output template | `agents/<name>/soul.md` + `agent.json` + `workspace/` |
 | **Workflow** | The agent's staged plan; belongs to exactly one agent; rendered inside the agent node, never a node of its own | `agents/<name>/workflow/` |
 | **Stage** | One step in a workflow: rules + optional attached scripts; a row inside the agent node | `workflow/<nn>-<name>/rules.md` (+ `scripts/`) |
-| **Script** | A Python file — user-written or agent-generated | a `.py` file in its owning location |
+| **Script** | A Python file — user-written or agent-generated | a `.py` file in an agent's `workspace/` or in a stage's `scripts/` |
 | **Output** | A file the agent declares in its output template; docked to the agent; materialized by runs | an entry in `agent.json`'s `outputs`, resolving to a file in the agent's `runs/<run-id>/` |
 
 ### Edges are typed and meaningful
@@ -266,9 +274,10 @@ template — and is never a node of its own.
 A project is one folder in its user's folder of the mounted `projects/`
 volume: `projects/<email>/<project>/`, where `<email>` is the signed-in
 user's email in lower case (§9). In production that volume is the named
-Docker volume `wocai-projects` (§10).
-Everything except `canvas.json` and `history/` is plain, human-editable
-content.
+Docker volume `wocai-projects` (§10). The app owns `canvas.json`,
+`history/`, the `assistant/` folder (except `memory.md`) and each run's
+`run.json` (see the contract below). Everything else is plain,
+human-editable content.
 
 ```
 projects/<email>/<project>/
@@ -311,13 +320,14 @@ projects/<email>/<project>/
   references a file that vanished, the node renders in a
   "missing backing file" state (§12) — the app never silently
   self-repairs or crashes.
-- `canvas.json`, `runs/<run-id>/run.json` and the `assistant/` folder are
-  store-owned; everything else in a project is plain, human-editable
+- `canvas.json`, `history/`, `runs/<run-id>/run.json` and the `assistant/`
+  folder are store-owned; everything else in a project is plain, human-editable
   content. `run.json` holds a run's status, its per-stage token spend and
   its resume point — none of which can be derived from which files exist.
   It also records, per stage, the token spend updated on every model
   call, how the stage ended (`finish_stage`, `fail_stage`, a budget or
-  iteration limit, a model or internal error, a cancel), its masking
+  iteration limit, a model or internal error, an infrastructure failure, a
+  cancel), its masking
   clearings (§5), and the budget, script limits and masking settings its
   latest stage ran under — numbers only, never a
   key. Everything a human needs to read is in `run-report.md`; `run.json`
@@ -335,7 +345,8 @@ projects/<email>/<project>/
   `requirements.txt` holds the exact pins that Sync compiled from it; its
   first line, `# wocai: requirements.in sha256=<hex>`, names the
   `requirements.in` the pins came from. Each sync writes one log,
-  `environment/logs/<YYYYMMDD-HHMMSS>-<sync|update|install>.log`; its first
+  `environment/logs/<YYYYMMDD-HHMMSS>-<sync|update|install>.log`, with
+  `-<n>` after the stamp when an earlier log has the same second; its first
   line gives the mode, `ok` or `failed`, and the two hashes. A new project
   gets a default `requirements.in`: numpy, pandas, openpyxl, pillow, pypdf,
   one per line, with no pins.
@@ -509,8 +520,9 @@ of an agent shows both kinds: Delete on each run, Resume on agent runs only.
 - Creating a project scaffolds `environment/requirements.in` with the
   default list and starts the first Sync in the background, authored by
   the creator (§5).
-- Creating an agent scaffolds its folder (`soul.md` stub, empty workflow,
-  workspace). Creating a stage scaffolds its numbered folder + `rules.md`
+- Creating an agent scaffolds its folder: a `soul.md` stub, an
+  `agent.json` with no model, no budgets and an empty output template, and
+  empty `workflow/`, `workspace/` and `runs/` folders. Creating a stage scaffolds its numbered folder + `rules.md`
   stub. Dropping OS files onto the canvas copies them into `files/` and
   creates an Input node. A folder copied into `files/` on disk yields one
   Input per file, placeable from the Files panel.
@@ -552,10 +564,12 @@ Pressing Run on an agent (human button or Assistant tool):
 0. Check the project environment (below). If it is not ready, the run
    refuses to start and says what to do.
 1. Resolve wiring: collect connected Input files and upstream Output
-   files (each Output resolved through its pin). If a required upstream
-   Output has no file yet, the
-   run refuses to start and names what must run first (Req_Extractor's
-   "stop and name the stage" rule, generalized).
+   files (each Output resolved through its pin). If a wired Input is not
+   on disk, a chain edge is broken, or a required upstream Output has no
+   file yet, the run refuses to start and names what must run first
+   (Req_Extractor's "stop and name the stage" rule, generalized). A run
+   also refuses when the agent has no model, no stage, or an agent run
+   that is live.
 2. Create `runs/<run-id>/` (timestamp-based id).
 3. Execute the workflow **stage by stage, in order**. Each stage runs the
    agent loop (below) until the stage finishes, fails, or hits a limit.
@@ -563,7 +577,8 @@ Pressing Run on an agent (human button or Assistant tool):
    `runs/<run-id>/run-report.md` — one section per **attempt**, never
    rewritten, so a resumed stage shows what actually happened rather than
    only how it ended. A heading carries `(FAILED)`, `(CANCELLED)` or
-   `(INTERRUPTED)` when it did, and each section ends with a line
+   `(INTERRUPTED)` when it did, and ` — attempt <n>` from the second
+   attempt on, and each section ends with a line
    recording the stage's outputs, then that attempt's own iteration count
    and token spend, then the stage's totals across all its attempts, each
    labelled. When the provider reported cached tokens, each spend also
@@ -583,13 +598,17 @@ Pressing Run on an agent (human button or Assistant tool):
 
 Running a chain (A's output → B) is sequential runs with wiring carrying
 files forward. Re-running after a failure resumes from the failed stage:
-prior stages' outputs are files that already exist.
+prior stages' outputs are files that already exist. A live run can be
+cancelled: it ends `cancelled`, keeps its files, and resumes from its stage
+like a failed one. A finished run and a script run cannot be resumed.
 
 ### The agent loop (per stage)
 
 Wocai builds the stage context — `soul.md`, the stage's `rules.md`, the
-manifest of input/upstream files and prior-stage outputs (paths, not
-inlined content), the agent's declared deliverables (the output template's
+manifest — input and upstream files, prior-stage outputs, what the run
+folder already holds (at most 50 entries, saying when the list is cut),
+the files in the agent's workspace and the stage's attached scripts
+(paths, not inlined content) — the agent's declared deliverables (the output template's
 names and descriptions), and a standing description of the tools — then loops
 against the agent's configured model. The stage context is two messages,
 the fixed text first, so that the provider's prompt cache can hit (see
@@ -607,21 +626,20 @@ the fixed text first, so that the provider's prompt cache can hit (see
   two forms: as a tool takes it, and as a script sees it from the run
   folder), the deliverables and, on a resumed stage, the resume facts last.
 
-A resumed stage's first user message also states the attempt number, how
-the previous attempt ended (its `ended_by` and its message) and what the run
-folder holds (at most 50 entries, saying when the list is cut), and tells
-the agent to check what already exists before it does work again. Every
+A resumed stage's first user message also states the attempt number and how
+the previous attempt ended (its `ended_by` and its message), and tells the
+agent to check what already exists before it does work again. Every
 stage's context tells the agent to call `finish_stage` as soon as the
 rules' "Done when" is met; a check that passed is not run again. Tools,
 deliberately small:
 
 | Tool | Scope |
 |---|---|
-| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow rules, and `environment/requirements.txt` (read-only, so the agent can see what is installed). One read returns at most 20 000 characters, cut at a line boundary; optional `offset`/`limit` (in lines) read a part, and a cut result ends with a note giving the file's size and the `offset` to read on from; a file over 50 MB is refused — process it with a script |
+| `read_file` | workspace, run folder, inputs and upstream outputs (read-only), own workflow folder (rules and attached scripts), and `environment/requirements.txt` (read-only, so the agent can see what is installed). One read returns at most 20 000 characters, cut at a line boundary; optional `offset`/`limit` (in lines) read a part, and a cut result ends with a note giving the file's size and the `offset` to read on from; a file over 50 MB is refused — process it with a script |
 | `write_file` | workspace and run folder only — except the run's own `run.json`, `run-report.md` and `run.log`, which the runtime owns; the agent's account of a stage reaches the report through `finish_stage` |
 | `list_files` | same scopes as read |
 | `run_script` | execute a Python script (stage-attached or agent-written) with the interpreter of the project environment; cwd locked to the run folder; stdout/stderr returned to the loop; timeout + output-size caps; a script path or argument that holds a configured key is refused |
-| `finish_stage` | declare the stage done: named output files + a short report (becomes the run-report section) |
+| `finish_stage` | declare the stage done: named output files, which must exist in the run folder, + a short report (becomes the run-report section) |
 | `fail_stage` | give up explicitly: what was tried, what is needed (becomes the red node's error text) |
 
 Every tool result, and every `run.log` line, is redacted before it reaches
@@ -744,9 +762,9 @@ the stage is the Assistant's or the user's call (§6).
   needs);
 - hard limits hit: per-stage token budget or max loop iterations
   exhausted (runaway protection, only when that limit is set);
-- infrastructure breaks: model unreachable, auth failure, or the script
-  worker giving no usable answer (`ended_by = "infrastructure"`; the reason
-  names the socket).
+- infrastructure breaks: model unreachable or auth failure
+  (`ended_by = "model_error"`), or the script worker giving no usable
+  answer (`ended_by = "infrastructure"`; the reason names the socket).
 
 A run can also end without failing: the backend stopped while it was in
 progress. Such a run is reported as **interrupted** rather than left claiming
@@ -871,14 +889,15 @@ of that agent; a link to the script of a different agent is refused.
 
 A chat panel docked beside the canvas, powered by one of the configured
 models. Each user chooses the Assistant's model, in Settings → Assistant or
-in the message box; configuring at least one model and picking the
-Assistant's is the required first-run setup. It uses the **same
+in the message box. The Assistant needs a configured model and a chosen
+Assistant model; until then the chat panel says so and offers Settings
+(§14). It uses the **same
 tool-loop engine** as agents, with a builder's toolset:
 
 | Tool group | Tools |
 |---|---|
 | Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input, agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
-| Authoring | read/write any project file — souls, rules, scripts, inputs, `environment/requirements.in`, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`; `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager); and `environment/requirements.txt` and `environment/logs/`, which Sync writes. Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
+| Authoring | read/write any project file — souls, rules, scripts, inputs, `environment/requirements.in`, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`; `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager); and `environment/requirements.txt` and `environment/logs/`, which Sync writes; and the store-owned files of §3. Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
 | Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, `run_script`, read run reports, logs, and outputs |
 | Environment | `sync_environment` |
 | Memory | `remember`, `forget` |
@@ -1090,9 +1109,12 @@ mounted `config/` volume — **never inside a project** (sharing a project
 must never leak keys). The models and their keys are shared by all users;
 there is no admin role, so every signed-in user can edit them in Settings.
 
-**A model entry:** label (what agents reference), base URL, API key,
-model name, default sampling settings (temperature, max tokens), and an
-optional `context_window` (tokens, at least 1,024). The base
+**A model entry:** label (what agents reference; it cannot be changed —
+delete the entry and add it again), base URL, model name, one key source —
+the key inline, or `api_key_file`, the name of a file in `config/` that
+holds the key — default sampling settings (temperature, max tokens), and
+an optional `context_window` (tokens, at least 1,024). A key has at least
+16 characters. The base
 URL may not carry a query, a fragment or user-info — it is shown in
 Settings and in the Assistant's prompt, so a key belongs in the key field.
 The masking trigger (§5) is a share of `context_window`; with no value set,
@@ -1217,6 +1239,10 @@ canvas.
   `wocai-projects` is a named volume and delivers native file events, so
   the watcher does not poll. `wocai-envs` holds no state: it is not in the
   backup, and Sync builds each venv again.
+- Every container runs as a non-root user, with `init`,
+  `no-new-privileges` and every capability dropped. The worker has a
+  memory limit of 2 GB and at most 256 processes for all its scripts
+  together.
 - Browser to `http://localhost:8700`.
 - The backend's Python dependencies are pinned in a lockfile the image
   installs from; it is refreshed on purpose, not on every build.
@@ -1232,10 +1258,13 @@ canvas.
 
 ### Development (building Wocai)
 
-- A compose override (`docker-compose.dev.yml`): backend container with
-  source bind-mounted and uvicorn auto-reload; Vite dev server with HMR
-  proxying API/WebSocket to the backend. Day-to-day dev happens here.
-- The dev container is named `wocai-dev`; its projects stay a bind mount.
+- A separate compose file, `docker-compose.dev.yml` (project `wocai-dev`),
+  with the same three containers: `wocai-dev` (the backend, source
+  bind-mounted, uvicorn auto-reload, on `127.0.0.1:8700`),
+  `wocai-dev-worker` and `wocai-dev-egress`. The projects stay a bind mount
+  (`./projects`); `WOCAI_CONTAINER_NAME` is `wocai-dev-worker`.
+- The Vite dev server runs on the host (`npm run dev`, port 5173) with HMR
+  and proxies `/api` and `/ws` to the backend. Day-to-day dev happens here.
 - VS Code **Dev Containers → Attach to Running Container** works for
   in-container debugging.
 - On a bind mount that delivers no file events to the container (a
@@ -1263,8 +1292,10 @@ remote-host work (§16).
   start of every stage; editing them needs no restart. Scripts run in the
   worker container as its non-root user. The worker has no `/data/config`
   mount (its own copy of that folder is empty), so no script can read a
-  key; its only network exit is the egress proxy, which refuses the host,
-  the app and private, loopback, link-local and CGNAT addresses. Known
+  key; its only network exit is the egress proxy, which passes only ports
+  80 and 443 (CONNECT to 443 only) and refuses the host, the app and
+  private, loopback, link-local, CGNAT, multicast and reserved addresses.
+  Known
   limits: a script can read every project in the
   volume and reach public internet addresses; it is not further isolated
   inside the worker (§16). With separate users (§9) this limit crosses
@@ -1343,8 +1374,8 @@ remote-host work (§16).
 
 - **Runs fail loudly and locally** — but only after the agent's own
   recovery fails (§5): the run halts at its stage, the node turns red
-  with the cause (the agent's `fail_stage` message, a budget breach, or
-  an infrastructure error — `ended_by = "infrastructure"` when the script
+  with the cause (the agent's `fail_stage` message, a budget or iteration
+  limit, a model error, or an infrastructure error — `ended_by = "infrastructure"` when the script
   worker gave no usable answer, its reason naming the socket), all files
   produced so far are kept, and re-run resumes from the failed stage.
 - **Model calls:** bounded retries with backoff for transient errors
@@ -1392,12 +1423,15 @@ remote-host work (§16).
 - **Integration:** run a real mini-workflow end-to-end with a **fake
   LLM** (scripted tool-call responses) so the whole loop — stage context,
   tools, self-recovery on a deliberately crashing script, run folder,
-  report — is exercised deterministically without tokens.
+  report — is exercised deterministically without tokens. The tests talk to
+  a real script worker over its socket; no test runs a script in-process.
 - **Live smoke:** one small manual test against a real configured model.
 - **Frontend:** component tests for the canvas store; one Playwright
   happy-path: drop input → create an agent and declare an output in its
   template → wire → run with fake LLM → the docked output resolves and
-  opens in a file window. The browser test runs against a separate backend on a
+  opens in a file window. The same browser suite checks that the
+  Assistant's replies survive a reload and that the backend names its
+  container for "Open in VS Code". The browser test runs against a separate backend on a
   temporary root, with a scripted OpenAI-compatible endpoint standing in
   for the model; it is started by `npm run e2e`, not by the unit suites,
   and it never reads the repository's `config/`.
@@ -1424,7 +1458,7 @@ remote-host work (§16).
 1. Put the users' emails in `config/allowed-emails.txt`, `docker compose
    up`, open `localhost:8700`, and sign in (§9).
 2. Setup screen, when no model is configured yet: add one model (label,
-   base URL, key, model name), test connection, set it as the Assistant's
+   base URL, model name, and a key or a key file), test connection, set it as the Assistant's
    model. The three steps show on one screen, numbered; a done step shows
    a check. A user who signs in when a model already exists only chooses
    their Assistant's model.
@@ -1520,8 +1554,15 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
   Anthropic adapter adds its `cache_control` markers.
 - **Context compaction (TASK-071):** an LLM summary step in the
   request-view function, when masking is not enough.
-- **Remote Docker host** (a NAS such as TrueNAS): a host-folder volume
-  option for projects, the Docker host in the "Open in VS Code" link (Dev
-  Containers over SSH — probe first) and HTTPS.
+- **Remote Docker host (TASK-072)** (a NAS such as TrueNAS): a host-folder
+  volume option for projects, the Docker host in the "Open in VS Code" link
+  (Dev Containers over SSH — probe first), HTTPS, and no path from a script
+  to the published port.
+- **Stage run and chain run (TASK-069, TASK-070):** run one stage in a new
+  run folder from the outputs of a source run; run an agent, then each
+  agent downstream.
+- **Images for the model (TASK-062):** an image content part in the adapter
+  contract and a per-model "supports images" flag, so the model sees an
+  attached image, not only its name.
 - **Richer canvas objects** (notes, groups/frames), branching history,
   scheduled runs — only if real use demands them.
