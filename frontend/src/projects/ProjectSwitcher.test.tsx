@@ -42,6 +42,23 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('ProjectSwitcher', () => {
+  it('shows the time of the moment it opens, not of the moment it mounted', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 9, 1, 12, 0, 0))
+      const running: ProjectStatus = { ...idle, kind: 'running', run_kind: 'agent', stage: '20-extract', stage_index: 2, stage_count: 3, started_at: new Date(2026, 9, 1, 12, 0, 0).toISOString() }
+      useProjectsStore.setState({ projects: [summary('alpha', running), summary('beta')], loaded: true })
+      const { button } = renderSwitcher()
+      act(() => {
+        vi.advanceTimersByTime(10 * 60_000)
+      })
+      fireEvent.click(button)
+      expect(screen.getByRole('menuitem', { name: /alpha/ }).textContent).toContain('Running · stage 20 (2 of 3) · 10 min')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('lists the pinned projects with their status, and a check on the open one', () => {
     const { button } = renderSwitcher()
     expect(button.textContent).toContain('alpha')

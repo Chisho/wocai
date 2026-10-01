@@ -2473,7 +2473,6 @@ input[type='checkbox'] {
 .wc-switcher .wc-menu-item:focus-visible .wc-proj-status { color: var(--text-on-accent); }
 .wc-switcher .wc-menu-item:focus-visible .wc-dot { box-shadow: 0 0 0 1.5px var(--text-on-accent); }
 .wc-switcher-empty { margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); font-size: var(--fs-secondary); color: var(--text-secondary); }
-.wc-menu-item .wc-key { margin-left: auto; font-size: var(--fs-caption); color: var(--text-tertiary); }
 
 /* -- Settings sheet (SPEC §4, SettingsSheet.md) ----------------------------- */
 
