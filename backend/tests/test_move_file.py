@@ -130,6 +130,24 @@ async def test_a_move_from_or_to_a_place_where_files_are_not_renamed_is_refused(
     assert (store.project_root("demo") / "files" / "a.txt").read_text(encoding="utf-8") == "A"
 
 
+STAGE = "agents/extractor/workflow/10-extract"
+
+
+@pytest.mark.parametrize("variant", ["RULES.md", "Rules.md"])
+async def test_a_case_variant_of_a_stages_rules_is_not_renamed_either(store, variant):
+    """On a Windows bind mount `RULES.md` is the stage's `rules.md` (security L4)."""
+    root = store.project_root("demo")
+    (root / STAGE / variant).write_text("shadow", encoding="utf-8")
+    with pytest.raises(PathError) as source:
+        await store.apply(MoveFile(project="demo", path=f"{STAGE}/{variant}", to=f"{STAGE}/old.md"), USER)
+    assert source.value.code == "invalid_name"
+    with pytest.raises(PathError) as target:
+        await store.apply(MoveFile(project="demo", path=f"{STAGE}/old.md", to=f"{STAGE}/{variant}"), USER)
+    assert target.value.code == "invalid_name"
+    assert (root / STAGE / variant).read_text(encoding="utf-8") == "shadow"
+    assert (root / STAGE / "rules.md").is_file()
+
+
 async def test_a_folder_a_missing_file_and_a_missing_target_folder_are_refused(store):
     root = store.project_root("demo")
     (root / "files" / "dir").mkdir()

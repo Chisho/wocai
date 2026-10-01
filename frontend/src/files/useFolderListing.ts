@@ -9,6 +9,9 @@ import { useToastStore } from '../store/toastStore'
 /** A burst of writes (a run, an import) makes one read of the folder. */
 export const LISTING_DEBOUNCE_MS = 250
 
+/** The server cuts a folder listing at 5,000 entries (`INDEX_MAX_ENTRIES`). */
+export const LISTING_TRUNCATED_NOTE = 'This folder holds more than 5,000 items. The list shows the first 5,000.'
+
 interface Result {
   key: string
   listing: FolderListing | null

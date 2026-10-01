@@ -189,8 +189,8 @@ before it is held whole."""
 async def import_files(
     project_id: str,
     into: str = Form("files"),
-    x: float | None = Form(None),
-    y: float | None = Form(None),
+    x: float | None = Form(None, allow_inf_nan=False),
+    y: float | None = Form(None, allow_inf_nan=False),
     uploads: list[UploadFile] = File(...),
     store: ProjectStore = Depends(get_store),
     author: Author = Depends(current_author),

@@ -1338,6 +1338,8 @@ export interface components {
             entries: components["schemas"]["ListingEntry"][];
             /** Path */
             path: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1648,7 +1650,11 @@ export interface components {
             path: string;
             position: components["schemas"]["Position"];
         };
-        /** Position */
+        /**
+         * Position
+         * @description A finite point: JSON has no NaN or Infinity, so `canvas.json` would
+         *     hold `null` and the whole project would fail to read (security L1).
+         */
         Position: {
             /** X */
             x: number;

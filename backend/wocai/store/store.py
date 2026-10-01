@@ -312,6 +312,9 @@ class ListingEntry(BaseModel):
 class FolderListing(BaseModel):
     path: str
     entries: list[ListingEntry]
+    truncated: bool
+    """The folder holds more entries than INDEX_MAX_ENTRIES; `entries` has
+    the first ones the scan found."""
 
 
 class FileIndex(BaseModel):
@@ -1254,24 +1257,29 @@ class ProjectStore:
         children, files and folders only, in the Inputs and Workflow scopes.
         A link is not listed and never entered; a store-owned name and a
         temp name are not listed. A folder's `items` counts what its own
-        listing gives."""
+        listing gives. At most INDEX_MAX_ENTRIES entries, and a folder's
+        `items` stops at the same number; `truncated` says the folder holds
+        more entries than the listing gives."""
         root = self.project_root(project_id)
         folder = _scoped(relpath)
         resolve_in_project(root, folder)
         if not confined.is_dir(root, folder):
             raise PathError("not_found", f"{folder!r} is not a folder in this project")
+
+        def listed(parent: str) -> Callable[[str, confined.Kind], bool]:
+            return lambda name, what: what in ("file", "dir") and _shown(f"{parent}/{name}")
+
         entries: list[ListingEntry] = []
-        for name, what, found in confined.scan(root, folder):
+        found_all, truncated = confined.scan_capped(
+            root, folder, limit=INDEX_MAX_ENTRIES, keep=listed(folder)
+        )
+        for name, what, found in found_all:
             path = f"{folder}/{name}"
-            if what not in ("file", "dir") or not _shown(path):
-                continue
             items = None
             if what == "dir":
                 try:
-                    items = sum(
-                        1
-                        for child, kind in confined.listdir(root, path)
-                        if kind in ("file", "dir") and _shown(f"{path}/{child}")
+                    items = confined.count_capped(
+                        root, path, limit=INDEX_MAX_ENTRIES, keep=listed(path)
                     )
                 except (PathError, FileNotFoundError, NotADirectoryError):
                     continue  # it became a link or went away after the scan
@@ -1285,7 +1293,7 @@ class ProjectStore:
                     items=items,
                 )
             )
-        return FolderListing(path=folder, entries=entries)
+        return FolderListing(path=folder, entries=entries, truncated=truncated)
 
     def file_index(self, project_id: str, root: str) -> FileIndex:
         """Every file below one scope root (the `@` list, the Files panel's

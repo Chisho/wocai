@@ -234,7 +234,13 @@ def _assert_renamable(path: str) -> None:
             "invalid_name",
             f"{path!r} is in a run folder: a run's files are records. Delete the run as a whole instead.",
         )
-    if len(parts) == 5 and parts[0] == "agents" and parts[2] == WORKFLOW_DIR and parts[4] == "rules.md":
+    # Case-folded: on a Windows bind mount `RULES.md` is the stage's rules.md.
+    if (
+        len(parts) == 5
+        and parts[0] == "agents"
+        and parts[2] == WORKFLOW_DIR
+        and parts[4].casefold() == "rules.md"
+    ):
         raise PathError("invalid_name", f"{path!r} is the rules of a stage. Rename the stage instead.")
     try:
         assert_import_target(PurePosixPath(path).parent.as_posix())

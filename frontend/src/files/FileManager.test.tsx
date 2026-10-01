@@ -9,6 +9,7 @@ import { useToastStore } from '../store/toastStore'
 import { FileManager } from './FileManager'
 import { useFilesStore } from './filesStore'
 import { FILE_DRAG_TYPE } from './transfer'
+import { LISTING_TRUNCATED_NOTE } from './useFolderListing'
 import { INDEX_TRUNCATED_NOTE } from './useScopeIndex'
 
 const entry = (path: string, kind: 'file' | 'dir' = 'file'): ListingEntry => ({
@@ -43,7 +44,7 @@ beforeEach(() => {
   vi.spyOn(api, 'listFolder').mockImplementation(async (_p, path) => {
     const entries = listings[path]
     if (!entries) throw new ApiError(404, 'not_found', `${path} does not exist`)
-    return { path, entries }
+    return { path, entries, truncated: false }
   })
   vi.spyOn(api, 'readRange').mockResolvedValue({ path: 'x', offset: 0, end: 4, size: 4, text: 'a,b\n' })
   useCanvasStore.getState().reset()
@@ -124,6 +125,19 @@ describe('FileManager', () => {
     await screen.findByText('data.csv')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search Inputs' }), { target: { value: 'report' } })
     expect(await screen.findByText(INDEX_TRUNCATED_NOTE)).toBeTruthy()
+  })
+
+  it('says so when the folder listing is cut at 5,000 entries', async () => {
+    vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: listings.files, truncated: true })
+    render(<FileManager projectId="demo" />)
+    await screen.findByText('data.csv')
+    expect(await screen.findByText(LISTING_TRUNCATED_NOTE)).toBeTruthy()
+  })
+
+  it('shows no cut note when the folder listing is whole', async () => {
+    render(<FileManager projectId="demo" />)
+    await screen.findByText('data.csv')
+    expect(screen.queryByText(LISTING_TRUNCATED_NOTE)).toBeNull()
   })
 
   it('a run folder is a record: Import, Rename and Delete are disabled; a file nothing declared is marked', async () => {

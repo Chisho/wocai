@@ -24,6 +24,7 @@ from wocai.store.commands.base import (
 from wocai.store.history import sha256
 from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
+    MAX_SEGMENT_LENGTH,
     PathError,
     assert_import_target,
     assert_writable,
@@ -199,25 +200,38 @@ class RecordAssistantTurn(Command):
     record: TurnRecord
 
 
-def unique_name(root: Path, folder: str, name: str) -> str:
-    """`name`, or else `stem (2).ext`, `stem (3).ext` … — the first name
-    that nothing in `folder` holds (R9). A link at a name counts as taken."""
+def _numbered(stem: str, suffix: str, number: int, limit: int) -> str:
+    """`stem (number)suffix` within `limit` characters: the stem is cut, the
+    number and the extension stay."""
+    tail = f" ({number}){suffix}"
+    return f"{stem[: max(1, limit - len(tail))]}{tail}"
+
+
+def unique_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
+    """`name`, or else `stem (2).ext`, `stem (3).ext` … — the first name that
+    nothing in `folder` holds and `taken` (the names this import already
+    chose) does not hold (R9). A link at a name counts as taken. A number
+    shortens the stem so that the name stays one the store can write
+    (`confined.MAX_WRITABLE_NAME`). The result is added to `taken`."""
     candidate = PurePosixPath(name)
     stem, suffix = candidate.stem, candidate.suffix
     result, number = name, 1
-    while confined.exists(root, f"{folder}/{result}"):
+    while result in taken or confined.exists(root, f"{folder}/{result}"):
         number += 1
-        result = f"{stem} ({number}){suffix}"
+        result = _numbered(stem, suffix, number, confined.MAX_WRITABLE_NAME)
+    taken.add(result)
     return result
 
 
-def _unique_folder_name(root: Path, folder: str, name: str) -> str:
+def _unique_folder_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
     """A dropped folder's name: `name`, or `name (2)`, `name (3)` … — the
-    number goes after the whole name, as a folder has no extension."""
+    number goes after the whole name, as a folder has no extension. The
+    result is added to `taken`."""
     result, number = name, 1
-    while confined.exists(root, f"{folder}/{result}"):
+    while result in taken or confined.exists(root, f"{folder}/{result}"):
         number += 1
-        result = f"{name} ({number})"
+        result = _numbered(name, "", number, MAX_SEGMENT_LENGTH)
+    taken.add(result)
     return result
 
 
@@ -242,10 +256,13 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
             f"A folder in {into}/ must be a numbered stage. Add a stage, then import into its folder.",
         )
     # A dropped folder's top name is new or gets a number, so a path in it
-    # can be taken only by this same import: refused before any write.
+    # can be taken only by this same import: refused before any write. The
+    # names are compared case-folded: a Windows bind mount holds "Data" and
+    # "data" as one folder.
     nested = [parts for parts in asked if len(parts) > 1]
-    if len(set(nested)) != len(nested):
-        twice = next(parts for parts in nested if nested.count(parts) > 1)
+    folded = [tuple(part.casefold() for part in parts) for parts in nested]
+    if len(set(folded)) != len(folded):
+        twice = next(parts for parts, key in zip(nested, folded) if folded.count(key) > 1)
         raise PathError("name_conflict", f"{'/'.join((into, *twice))!r} is named twice in this import")
     caps = ImportCaps()
     for item in cmd.files:
@@ -256,21 +273,34 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
         # Tx would make the folder on the way to the write. A folder that
         # vanished mid-request is reported, not repaired.
         raise PathError("not_found", f"{into}/{asked[0][0]}: the folder {into}/ is missing")
+    # Every target name and path is chosen and checked here, before the first
+    # write: a name that fails after earlier files were written would leave a
+    # partial entry (security L3).
     folders: dict[str, str] = {}
-    changed: list[str] = []
-    renamed: dict[str, str] = {}
-    for offset, (item, parts) in enumerate(zip(cmd.files, asked)):
+    taken: set[str] = set()
+    planned: list[tuple[ImportedFile, str, str]] = []
+    for item, parts in zip(cmd.files, asked):
         if len(parts) == 1:
-            top = unique_name(tx.root, into, parts[0])
+            top = unique_name(tx.root, into, parts[0], taken)
         else:
             # A dropped folder: only its top name gets a number, once for
             # all of its files.
             if parts[0] not in folders:
-                folders[parts[0]] = _unique_folder_name(tx.root, into, parts[0])
+                folders[parts[0]] = _unique_folder_name(tx.root, into, parts[0], taken)
             top = folders[parts[0]]
         relpath = "/".join((into, top, *parts[1:]))
-        wanted = "/".join((into, *parts))
         assert_writable(tx.root, relpath)
+        name = PurePosixPath(relpath).name
+        if len(name) > confined.MAX_WRITABLE_NAME:
+            raise PathError(
+                "invalid_name",
+                f"{name!r} is {len(name)} characters; a file name may hold "
+                f"{confined.MAX_WRITABLE_NAME} at most (the write makes a temp file with a longer name)",
+            )
+        planned.append((item, relpath, "/".join((into, *parts))))
+    changed: list[str] = []
+    renamed: dict[str, str] = {}
+    for offset, (item, relpath, wanted) in enumerate(planned):
         tx.write_bytes(relpath, item.content)
         changed.append(relpath)
         if relpath != wanted:

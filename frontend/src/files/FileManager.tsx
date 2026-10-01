@@ -19,7 +19,7 @@ import { useFilesStore } from './filesStore'
 import { FileTiles, type Marks } from './FileTiles'
 import { FileTree } from './FileTree'
 import { checkImportCaps, collectDroppedFiles, filesToUploads, importedMessage } from './transfer'
-import { useFolderListing } from './useFolderListing'
+import { LISTING_TRUNCATED_NOTE, useFolderListing } from './useFolderListing'
 import { INDEX_TRUNCATED_NOTE, useScopeIndex } from './useScopeIndex'
 
 const IMPORT_REFUSED = 'An import goes into files/, or into the workspace or workflow folder of an agent.'
@@ -248,6 +248,9 @@ export function FileManager({ projectId }: { projectId: string }) {
         )}
         {searching && index.truncated && (
           <p className="wc-menu-label">{INDEX_TRUNCATED_NOTE}</p>
+        )}
+        {!searching && filter === 'all' && listing.listing?.truncated && (
+          <p className="wc-menu-label">{LISTING_TRUNCATED_NOTE}</p>
         )}
         {dropCount !== null && (
           <div className="wc-dropzone" role="status">

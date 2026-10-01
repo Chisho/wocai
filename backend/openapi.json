@@ -881,11 +881,16 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
           "path",
-          "entries"
+          "entries",
+          "truncated"
         ],
         "title": "FolderListing",
         "type": "object"
@@ -1722,6 +1727,7 @@
         "type": "object"
       },
       "Position": {
+        "description": "A finite point: JSON has no NaN or Infinity, so `canvas.json` would\nhold `null` and the whole project would fail to read (security L1).",
         "properties": {
           "x": {
             "title": "X",

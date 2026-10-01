@@ -44,8 +44,11 @@ def parse_output_id(value: str) -> tuple[str, str] | None:
 
 
 class Position(BaseModel):
-    x: float
-    y: float
+    """A finite point: JSON has no NaN or Infinity, so `canvas.json` would
+    hold `null` and the whole project would fail to read (security L1)."""
+
+    x: float = Field(allow_inf_nan=False)
+    y: float = Field(allow_inf_nan=False)
 
 
 class Node(BaseModel):

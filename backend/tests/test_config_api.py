@@ -455,6 +455,20 @@ async def test_an_error_whose_input_holds_a_non_finite_number_is_still_a_422(app
     assert {"input", "output"} <= fields
 
 
+async def test_a_422_body_never_echoes_the_input(app_and_mock):
+    """A mis-shaped `api_key` is a secret the user typed: the error names the
+    field and the rule, never the value (security L2)."""
+    http, _, _ = app_and_mock
+    secret = "sk-test-1234567890abcdef"
+    async with http:
+        response = await http.patch("/api/config/models/x", json={"api_key": [secret]})
+    assert response.status_code == 422
+    assert secret not in response.text
+    errors = response.json()["detail"]
+    assert errors and all(set(error) == {"loc", "msg", "type"} for error in errors)
+    assert any(error["loc"][-1] == "api_key" or "api_key" in error["loc"] for error in errors)
+
+
 async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mock):
     http, _, _ = app_and_mock
     async with http:

@@ -70,6 +70,74 @@ async def test_two_files_named_like_an_existing_one_get_two_numbers_in_one_entry
     assert names(root / "files") == ["notes (2).md", "notes (3).md", "notes.md"]
 
 
+# -- names are checked before the first write (security L3) ---------------
+#
+# A write goes through a temp file, `.<name>.tmp`: the longest name the store
+# can write is 250 characters, five less than a path segment may hold.
+
+
+def made(root: Path, relpath: str, data: bytes = b"first") -> None:
+    (root / relpath).parent.mkdir(parents=True, exist_ok=True)
+    (root / relpath).write_bytes(data)
+
+
+async def test_a_number_on_a_long_name_shortens_the_stem(store):
+    root = store.project_root("demo")
+    name = "x" * 249 + ".md"  # 252 characters, made by a disk edit
+    made(root, f"files/{name}")
+    result = await store.apply(
+        ImportFiles(project="demo", files=[one("fine.txt"), one(name, b"A"), one(name, b"B")]), USER
+    )
+    first, second = "x" * 243 + " (2).md", "x" * 243 + " (3).md"
+    assert (root / "files" / first).read_bytes() == b"A"
+    assert (root / "files" / second).read_bytes() == b"B"
+    assert len(first) == 250
+    assert result.renamed == {f"files/{first}": f"files/{name}", f"files/{second}": f"files/{name}"}
+    assert (root / "files" / name).read_bytes() == b"first"
+
+
+async def test_a_dropped_folder_with_a_long_name_shortens_its_number_too(store):
+    root = store.project_root("demo")
+    folder = "d" * 255
+    (root / "files" / folder).mkdir()
+    await store.apply(ImportFiles(project="demo", files=[one(f"{folder}/a.txt", b"a")]), USER)
+    assert (root / "files" / ("d" * 251 + " (2)") / "a.txt").read_bytes() == b"a"
+
+
+async def test_a_name_that_cannot_take_a_number_is_refused_before_any_write(store):
+    root = store.project_root("demo")
+    name = "a." + "e" * 248  # 250 characters; its extension leaves no room for " (2)"
+    made(root, f"files/{name}")
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(ImportFiles(project="demo", files=[one("first.txt"), one(name)]), USER)
+    assert exc.value.code == "invalid_name"
+    assert names(root / "files") == [name]
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_name_too_long_for_its_temp_file_is_refused_before_any_write(store):
+    root = store.project_root("demo")
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            ImportFiles(project="demo", files=[one("first.txt"), one("y" * 251)]), USER
+        )
+    assert exc.value.code == "invalid_name"
+    assert names(root / "files") == []
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_second_file_with_a_bad_name_leaves_no_file_and_no_entry(store):
+    root = store.project_root("demo")
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(ImportFiles(project="demo", files=[one("first.txt"), one("sec:ond.txt")]), USER)
+    assert exc.value.code == "invalid_name"
+    assert names(root / "files") == []
+    assert len(store.history("demo").entries) == before
+
+
 # -- the target folder ----------------------------------------------------
 
 
@@ -96,6 +164,17 @@ async def test_one_path_twice_in_a_dropped_folder_is_refused_before_any_write(st
     with pytest.raises(PathError) as exc:
         await store.apply(
             ImportFiles(project="demo", files=[one("data/a.csv"), one("data/a.csv")]), USER
+        )
+    assert exc.value.code == "name_conflict"
+    assert names(store.project_root("demo") / "files") == []
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_path_that_differs_only_in_case_is_the_same_path_twice(store):
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            ImportFiles(project="demo", files=[one("data/a.csv"), one("Data/A.csv")]), USER
         )
     assert exc.value.code == "name_conflict"
     assert names(store.project_root("demo") / "files") == []

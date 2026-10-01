@@ -94,6 +94,36 @@ async def test_a_listing_of_a_file_or_a_missing_folder_is_404(http, tmp_path):
         assert response.status_code == 404, path
 
 
+async def test_a_listing_stops_at_its_cap(http, tmp_path, monkeypatch):
+    monkeypatch.setattr(store_module, "INDEX_MAX_ENTRIES", 3)
+    root = project(tmp_path)
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt", "e.txt"):
+        put(root, f"files/{name}", b"x")
+    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
+    assert len(listing["entries"]) == 3 and listing["truncated"] is True
+    names = [entry["name"] for entry in listing["entries"]]
+    assert names == sorted(names)
+
+
+async def test_a_listing_at_its_cap_is_not_truncated(http, tmp_path, monkeypatch):
+    monkeypatch.setattr(store_module, "INDEX_MAX_ENTRIES", 3)
+    root = project(tmp_path)
+    for name in ("a.txt", "b.txt", "c.txt"):
+        put(root, f"files/{name}", b"x")
+    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
+    assert len(listing["entries"]) == 3 and listing["truncated"] is False
+
+
+async def test_a_folders_items_stop_at_the_cap(http, tmp_path, monkeypatch):
+    monkeypatch.setattr(store_module, "INDEX_MAX_ENTRIES", 3)
+    root = project(tmp_path)
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt", "e.txt"):
+        put(root, f"files/big/{name}", b"x")
+    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
+    assert [(entry["name"], entry["items"]) for entry in listing["entries"]] == [("big", 3)]
+    assert listing["truncated"] is False
+
+
 @posix_only
 async def test_a_link_is_not_listed_and_not_entered(http, tmp_path):
     root = project(tmp_path)
@@ -237,3 +267,56 @@ async def test_the_raw_route_lets_the_browser_keep_an_image_only_with_a_version(
     assert versioned.status_code == 200
     assert versioned.headers["cache-control"] == "private, max-age=300"
     assert versioned.content == PNG
+
+
+# -- non-finite positions (security L1) ---------------------------------
+
+
+def canvas_bytes(tmp_path: Path) -> bytes:
+    return (project(tmp_path) / "canvas.json").read_bytes()
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+async def test_a_drop_with_a_non_finite_coordinate_is_refused(http, tmp_path, bad):
+    before = canvas_bytes(tmp_path)
+    response = await http.post(
+        "/api/projects/demo/files",
+        data={"x": bad, "y": "0"},
+        files={"uploads": ("a.txt", b"a", "text/plain")},
+    )
+    assert response.status_code == 422, response.text
+    assert canvas_bytes(tmp_path) == before
+    assert not (project(tmp_path) / "files" / "a.txt").exists()
+    after = await http.get("/api/projects/demo")
+    assert after.status_code == 200, after.text
+
+
+@pytest.mark.parametrize("bad", ["Infinity", "-Infinity", "NaN"])
+async def test_a_node_move_to_a_non_finite_position_is_refused(http, tmp_path, bad):
+    dropped = await http.post(
+        "/api/projects/demo/files",
+        data={"x": "0", "y": "0"},
+        files={"uploads": ("a.txt", b"a", "text/plain")},
+    )
+    assert dropped.status_code == 200, dropped.text
+    node_id = dropped.json()["project"]["canvas"]["nodes"][0]["id"]
+    before = canvas_bytes(tmp_path)
+    response = await http.patch(
+        f"/api/projects/demo/nodes/{node_id}",
+        content=('{"position": {"x": %s, "y": 0}}' % bad).encode(),
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert canvas_bytes(tmp_path) == before
+
+
+async def test_a_placement_at_a_non_finite_position_is_refused(http, tmp_path):
+    put(project(tmp_path), "files/b.txt", b"b")
+    before = canvas_bytes(tmp_path)
+    response = await http.post(
+        "/api/projects/demo/nodes",
+        content=b'{"path": "files/b.txt", "position": {"x": 0, "y": Infinity}}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert canvas_bytes(tmp_path) == before

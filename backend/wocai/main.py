@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -309,13 +307,15 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        """FastAPI's own 422, with one change. Each error carries the input
-        that failed, and Python's JSON reader accepts `Infinity` and `NaN`
-        where JSON does not: the error for a price of `Infinity` then holds a
-        number that no JSON response can write, and the refusal became a 500.
-        An input that JSON cannot hold is left out of its error, and the
-        error still names the field (`loc`)."""
-        detail = [_json_safe(error) for error in jsonable_encoder(exc.errors())]
+        """FastAPI's own 422, with one change: each error keeps `loc`, `msg`
+        and `type`, and never the `input` or the `ctx`. The input is what the
+        client sent: a mis-shaped `api_key` would come back in the response
+        (security L2), and `Infinity` or `NaN` is a number that no JSON
+        response can write. The error still names the field (`loc`)."""
+        detail = [
+            {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+            for error in exc.errors()
+        ]
         return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.exception_handler(OSError)
@@ -335,16 +335,6 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         return _envelope(code, f"{_name(exc.filename, settings.projects_root)}: {exc.strerror}")
 
     return app
-
-
-def _json_safe(error: dict) -> dict:
-    """The error as it is, or without its `input` when JSON cannot write it
-    (a non-finite number, alone or inside a larger input)."""
-    try:
-        json.dumps(error, allow_nan=False)
-    except ValueError:
-        return {key: value for key, value in error.items() if key != "input"}
-    return error
 
 
 async def notify_project_status(app: FastAPI, project_id: str) -> None:
