@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, Settings as SettingsIcon } from 'lucide-react'
 
 import { api } from './api/client'
 import { connectCanvasSocket } from './api/ws'
@@ -7,6 +8,7 @@ import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
 import { RunScriptHost } from './runs/RunScriptDialog'
 import { SettingsSheet, type SectionId } from './settings/SettingsSheet'
+import { ConnectionState } from './shell/ConnectionState'
 import { Layout, type LayoutHandle } from './shell/Layout.tsx'
 import { Toasts } from './shell/Toasts'
 import { ViewMenu } from './shell/ViewMenu'
@@ -225,19 +227,30 @@ export function App() {
   return (
     <>
       <div className="app-shell" inert={showSettings || scriptDialogOpen}>
-        <header>
-          <button onClick={leaveProject}>← Projects</button>
-          <span className="app-title">{projectId}</span>
-          <OpenInVsCode projectId={projectId} kind="folder" label="Open project in VS Code" />
-          <span className={`conn conn-${connection}`}>{connection}</span>
-          <ViewMenu layout={layoutRef} />
+        <header className="toolbar">
+          <button type="button" className="toolbar-back" onClick={leaveProject}>
+            <ChevronLeft aria-hidden="true" />
+            Projects
+          </button>
+          <span className="toolbar-sep" aria-hidden="true" />
+          {/* The project switcher opens from this button (Task 13). */}
+          <button type="button" className="project-button" data-testid="project-switcher-button" title={projectId}>
+            <span>{projectId}</span>
+            <ChevronDown aria-hidden="true" />
+          </button>
+          <span className="toolbar-spacer" />
+          <ConnectionState connection={connection} />
+          <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />
+          <span className="toolbar-sep" aria-hidden="true" />
           <HistoryControls
             projectId={projectId}
             shortcuts={!showSettings && !scriptDialogOpen}
             onOpenHistory={() => layoutRef.current?.openPanel('history')}
           />
-          <button type="button" onClick={() => openSettings()}>
-            Settings
+          <span className="toolbar-sep" aria-hidden="true" />
+          <ViewMenu layout={layoutRef} />
+          <button type="button" className="wc-icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+            <SettingsIcon aria-hidden="true" />
           </button>
         </header>
         <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />

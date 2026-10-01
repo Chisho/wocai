@@ -2,7 +2,7 @@ import { create } from 'zustand'
 
 import type { EdgeView, FileChangedPayload, NodeView, ProjectView, WsEvent, XY } from '../api/types'
 
-type Connection = 'closed' | 'connecting' | 'open'
+export type Connection = 'closed' | 'connecting' | 'open'
 
 interface CanvasState {
   projectId: string | null

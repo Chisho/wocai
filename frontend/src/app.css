@@ -758,10 +758,11 @@ input[type='checkbox'] {
   margin-top: var(--space-5);
 }
 
-/* -- App shell ------------------------------------------------------------- */
+/* -- App shell (SPEC §4, Workspace.md, Toolbar.md) ------------------------ */
 
-/* A header bar over the dockview shell (D7). Panel placement, sizing and
-   visibility are dockview's job (`shell/Layout.tsx`, `shell/layout.ts`). */
+/* The toolbar over the dockview shell. Placement, sizes and visibility of
+   the panels are dockview's (`shell/Layout.tsx`); the layout is kept per user
+   and project on the server (`shell/useLayoutPersistence.ts`). */
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -770,40 +771,89 @@ input[type='checkbox'] {
   background: var(--surface-0);
 }
 
-/* The toolbar: slim, surface-1, title left, ghost actions right. */
-.app-shell > header {
+/* The 34 px toolbar sits on the window surface, not in a card. */
+.toolbar {
   flex-shrink: 0;
-  height: 42px;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  height: var(--size-toolbar);
   padding: 0 var(--space-4);
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-0);
 }
 
-.app-shell > header button,
-.first-run button {
-  border-color: transparent;
-}
-
-.app-title {
+.toolbar-spacer {
   flex: 1;
-  margin-left: var(--space-4);
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 var(--space-2);
+  background: var(--hairline-strong);
+}
+
+.toolbar-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  min-height: 0;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 0;
+  color: var(--text-secondary);
+}
+
+.toolbar-back .lucide {
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.project-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 320px;
+  height: var(--size-control);
+  min-height: 0;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border: 0;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.project-button > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.app-shell > header .vscode-link {
-  margin-right: var(--space-4);
+.project-button .lucide {
+  width: 12px;
+  height: 12px;
+  color: var(--text-secondary);
 }
 
+.first-run button {
+  border-color: transparent;
+}
+
+/* The connection state: a `.wc-dot`; a word only when it is not normal. */
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-secondary);
+  color: var(--status-warning);
+}
+
+/* The panel cards, 4 px from each other and from the window edge. */
 .shell {
   flex: 1;
   min-height: 0;
+  padding: 0 var(--space-2) var(--space-2);
+  box-sizing: border-box;
 }
 
 .shell-dockview {
@@ -811,23 +861,23 @@ input[type='checkbox'] {
   height: 100%;
 }
 
-/* Dockview's own theme variables, mapped onto the tokens. Scoped under
-   `.shell` so these win over `dockview.css`, which loads after this file. */
+/* Dockview's own variables on the tokens. Scoped under `.shell` so these win
+   over `dockview.css`, which loads after this file. */
 .shell .wocai-dock {
   --dv-group-view-background-color: var(--surface-1);
   --dv-tabs-and-actions-container-background-color: var(--surface-1);
-  --dv-tabs-and-actions-container-height: 34px;
-  --dv-tabs-and-actions-container-font-size: var(--fs-caption);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--surface-1);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--surface-1);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-1);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--surface-1);
+  --dv-tabs-and-actions-container-height: var(--size-row);
+  --dv-tabs-and-actions-container-font-size: var(--fs-secondary);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--surface-2);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-2);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
-  --dv-activegroup-hiddenpanel-tab-color: var(--text-tertiary);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-tertiary);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
   --dv-tab-divider-color: transparent;
-  --dv-separator-border: var(--hairline);
+  --dv-separator-border: transparent;
   --dv-paneview-header-border-color: var(--hairline);
   --dv-paneview-active-outline-color: var(--accent-ring);
   --dv-drag-over-background-color: var(--accent-tint);
@@ -843,120 +893,103 @@ input[type='checkbox'] {
   --dv-transition-duration: var(--duration-fast);
 }
 
+/* Each group is a panel card; the canvas card is surface-0 (Workspace.md). */
+.shell .dv-groupview {
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+.shell .dv-groupview:has(.canvas) {
+  background: var(--surface-0);
+}
+
+/* The panel header (PanelHeader.md): a group with more panels shows its tabs
+   as a segmented control. Dockview gives the visible tab surface-2 (the
+   thumb) through the variables above. */
 .shell .dv-tabs-and-actions-container {
-  border-bottom: 1px solid var(--hairline);
+  box-sizing: border-box;
+  padding: 0 var(--space-2) 0 var(--space-5);
+  border-bottom: 0;
+}
+
+.shell .dv-tabs-container {
+  flex: none;
+  align-self: center;
+  height: auto;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: calc(var(--radius-control) + 2px);
+  background: var(--surface-3);
 }
 
 .shell .dv-tab {
   display: flex;
   align-items: center;
-  font-weight: 600;
-  transition: color var(--duration-fast) var(--ease-standard);
+  height: calc(var(--size-control) - 4px);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control);
+  transition:
+    background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .shell .dv-tab.dv-active-tab {
-  box-shadow: inset 0 -2px 0 var(--accent-ring);
+  font-weight: 600;
+  box-shadow: 0 0 0 0.5px var(--hairline-strong);
 }
 
-.shell .dv-inactive-group .dv-tab.dv-active-tab {
-  box-shadow: inset 0 -2px 0 var(--hairline-strong);
+/* More specific than dockview's own tab-colour rules. */
+.shell .dv-groupview > .dv-tabs-and-actions-container .dv-tabs-container > .dv-tab.dv-inactive-tab:hover {
+  background: var(--surface-4);
+  color: var(--text-primary);
+}
+
+/* A group with one panel shows its title, not a control with one segment. */
+.shell .dv-groupview > .dv-tabs-and-actions-container .dv-tabs-container:has(> .dv-tab:only-child) {
+  padding: 0;
+  background: transparent;
+}
+
+.shell .dv-groupview > .dv-tabs-and-actions-container .dv-tabs-container > .dv-tab.dv-active-tab:only-child {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-body);
+  color: var(--text-primary);
 }
 
 .shell .dv-tab:focus-visible::after,
 .shell .dv-tab:has(:focus-visible)::after {
-  outline: 2px solid var(--accent-ring) !important;
+  outline: var(--focus-width) solid var(--accent-ring) !important;
 }
 
-/* The header's View menu (D7): lists every closable panel, reopens a
-   closed one in its default position. */
+.panel-empty {
+  margin: 0;
+  padding: var(--space-6);
+  color: var(--text-tertiary);
+}
+
+/* The View menu (Menu.md): a `.wc-menu.wc-float` under its button. */
 .view-menu {
   position: relative;
 }
 
-.view-menu-list {
+.view-menu > .wc-icon-btn[aria-expanded='true'] {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.view-menu > .wc-menu {
   position: absolute;
-  top: 100%;
+  top: calc(100% + var(--space-2));
   right: 0;
   z-index: var(--z-overlay);
-  margin: var(--space-2) 0 0;
-  padding: var(--space-2);
-  min-width: 200px;
-  list-style: none;
-  background: var(--surface-3);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-node);
-  box-shadow: var(--shadow-dialog);
-}
-
-/* Rows tall enough to hit, and a hover/focus state that reads at a glance:
-   the accent-muted fill and a bar on the left edge. The focus ring is the
-   fill here, not the global outline, so the two never stack. */
-.view-menu-list button {
-  display: block;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 12px;
-  text-align: left;
-  border: none;
-  border-radius: var(--radius-control);
-  color: var(--text-primary);
-  font-size: var(--fs-body);
-}
-
-.view-menu-list button:hover:not(:disabled),
-.view-menu-list button:focus-visible {
-  outline: none;
-  background: var(--accent-tint);
-  color: var(--text-primary);
-  box-shadow: inset 3px 0 0 var(--accent-ring);
-}
-
-.view-menu > button[aria-expanded='true'] {
-  background: var(--surface-3);
-  color: var(--text-primary);
-}
-
-/* The socket state: a coloured dot plus the word, never colour alone. */
-.conn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: var(--space-4);
-  font-size: var(--fs-secondary);
-  text-transform: capitalize;
-  color: var(--text-secondary);
-}
-
-.conn::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-}
-
-.conn-open::before {
-  background: var(--status-success);
-}
-
-.conn-connecting::before {
-  background: var(--status-warning);
-}
-
-.conn-closed::before {
-  background: var(--status-danger);
+  min-width: 220px;
 }
 
 /* -- Panels: palette, inspector, tray, runs, history, Assistant ----------- */
-
-/* A panel's own heading: secondary size, sentence case, ink-2 — no heavy
-   bar and no small caps (Phase 7: uppercase tracking read as noise). A
-   panel whose dockview tab already names it has no heading of its own. */
-.palette h2 {
-  font-size: var(--fs-secondary);
-  font-weight: 600;
-  color: var(--text-secondary);
-}
 
 /* A group of fields inside a panel or Settings: a step above the fields'
    own labels, which are secondary size in ink-2. */
@@ -966,83 +999,123 @@ input[type='checkbox'] {
   color: var(--text-primary);
 }
 
+/* The Palette, expanded: the panel left of the canvas (Palette.md). */
 .palette {
   height: 100%;
   overflow-y: auto;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-2);
   box-sizing: border-box;
   background: var(--surface-1);
 }
 
-.palette h2 {
-  margin: 0 var(--space-2) var(--space-6);
+.palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 var(--space-2) var(--space-4);
+}
+
+.palette-title {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .palette-list {
-  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   margin: 0;
   padding: 0;
+  list-style: none;
+}
+
+.palette-row {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-4);
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: grab;
 }
 
-.palette-item {
+.palette-row[data-kind='input'] {
+  cursor: pointer;
+}
+
+.palette-row .lucide {
+  width: var(--size-icon);
+  height: var(--size-icon);
+  margin-top: 1px;
+}
+
+.palette-row-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-4) 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--hairline);
-  border-left: 3px solid var(--hairline-strong);
-  border-radius: var(--radius-node);
-  cursor: grab;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard);
+  gap: var(--space-1);
+  min-width: 0;
 }
 
-.palette-item:hover {
-  background: var(--surface-3);
-}
-
-.palette-item-input {
-  border-left-color: var(--type-input);
-}
-
-.palette-item-agent {
-  border-left-color: var(--type-agent);
-}
-
-.palette-item-stage {
-  border-left-color: var(--type-stage);
-}
-
-.palette-item-script {
-  border-left-color: var(--type-script);
-}
-
-/* The Input entry is not draggable (files come from the OS) — shown by the
-   dashed card and the plain cursor, not by fading its hint out. */
-.palette-item-disabled {
-  cursor: default;
-  background: transparent;
-  border-style: dashed;
-  border-left-style: solid;
-}
-
-.palette-item-disabled:hover {
-  background: transparent;
-}
-
-.palette-item-label {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.palette-item-hint {
+.palette-row-hint {
   font-size: var(--fs-secondary);
   color: var(--text-secondary);
+}
+
+.palette-row[aria-disabled='true'] .palette-row-label {
+  color: var(--text-secondary);
+}
+
+/* Type colours mark the object icons only (brand.md). */
+.palette-icon-input {
+  color: var(--type-input);
+}
+
+.palette-icon-agent {
+  color: var(--type-agent);
+}
+
+.palette-icon-stage {
+  color: var(--type-stage);
+}
+
+.palette-icon-script {
+  color: var(--type-script);
+}
+
+/* The Palette, collapsed: a capsule in the canvas card's top-left corner,
+   12 px from its edges, with no shadow (it sits on the canvas). */
+.palette-capsule {
+  position: absolute;
+  top: var(--space-5);
+  left: var(--space-5);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-capsule);
+  background: var(--surface-2);
+}
+
+.palette-capsule .wc-icon-btn {
+  border-radius: var(--radius-capsule);
+}
+
+.palette-capsule .wc-icon-btn[draggable='true'] {
+  cursor: grab;
+}
+
+.palette-capsule-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 var(--space-1);
+  background: var(--hairline-strong);
 }
 
 /* Empty states: centered, ink-3, a subtle mark, at most one action. */
@@ -3655,7 +3728,7 @@ input[type='checkbox'] {
 }
 
 /* Minimized windows (D8): small boxes docked to the canvas panel's own
-   top-left corner (`Canvas.tsx`'s `MinimizedFilesTray` — a plain child of
+   bottom-left corner (the top-left corner is the collapsed Palette's) (`Canvas.tsx`'s `MinimizedFilesTray` — a plain child of
    `.canvas`, not a portal, so this never needs its own fixed positioning or
    `--z-windows`: it moves and resizes with the panel for free, and paints
    below every open window, which live in `WindowLayer`'s own higher
@@ -3668,11 +3741,12 @@ input[type='checkbox'] {
    in on every actual box and button below. */
 .minimized-tray {
   position: absolute;
-  top: var(--space-6);
-  left: var(--space-6);
+  bottom: var(--space-5);
+  /* Right of React Flow's zoom controls in the bottom-left corner. */
+  left: calc(var(--space-5) + var(--size-control) + var(--space-6));
   z-index: 1;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: var(--space-2);
   margin: 0;
   padding: 0;
@@ -3682,7 +3756,7 @@ input[type='checkbox'] {
 }
 
 /* BUG-030: edges with no end left to draw on, listed over the canvas's top
-   edge (the minimized-file tray keeps the top-left corner). */
+   edge (the collapsed Palette keeps the top-left corner). */
 .undrawable-edges {
   position: absolute;
   top: var(--space-6);
