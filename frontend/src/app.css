@@ -874,35 +874,6 @@ input[type='checkbox'] {
   height: var(--size-icon);
 }
 
-.project-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: 320px;
-  height: var(--size-control);
-  min-height: 0;
-  padding: 0 var(--space-3) 0 var(--space-4);
-  border: 0;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.project-button > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-button .lucide {
-  width: 12px;
-  height: 12px;
-  color: var(--text-secondary);
-}
-
-.first-run button {
-  border-color: transparent;
-}
-
 /* The connection state: a `.wc-dot`; a word only when it is not normal. */
 .conn {
   display: inline-flex;
@@ -2462,89 +2433,47 @@ input[type='checkbox'] {
   background: var(--surface-0);
 }
 
-.picker {
-  max-width: 520px;
-  margin: 72px auto;
-  padding: 0 var(--space-6);
-}
-
-.picker h1 {
-  font-size: var(--fs-heading);
-  margin: 0 0 var(--space-7);
-}
-
-.picker-new {
-  display: flex;
-  gap: var(--space-4);
-  margin-bottom: var(--space-7);
-}
-
-.picker-new input {
-  flex: 1;
-}
-
-.picker ul {
-  list-style: none;
-  margin: 0;
-  padding: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: var(--surface-1);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-node);
-}
-
-.picker ul:empty {
-  display: none;
-}
-
-.picker li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) 10px;
-  border-radius: var(--radius-control);
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-
-.picker li:hover {
-  background: var(--surface-3);
-}
-
-.picker li .link {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-/* Rename/Delete: revealed on hover or keyboard focus, always tabbable. */
-.picker li > button:not(.link) {
-  border-color: transparent;
-  opacity: 0;
-}
-
-.picker li:hover > button:not(.link),
-.picker li:focus-within > button:not(.link) {
-  opacity: 1;
-}
-
-/* The pre-project bar over the picker (SPEC §14). */
-.first-run {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  height: 42px;
-  padding: 0 var(--space-4) 0 var(--space-6);
-  box-sizing: border-box;
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--hairline);
-}
-
-.first-run-hint {
-  font-size: var(--fs-secondary);
-  color: var(--status-warning);
-}
+/* -- Project picker and switcher (SPEC §4, ProjectPicker.md,
+      ProjectSwitcher.md) ------------------------------------------------------- */
+.wc-picker-top { display: flex; align-items: center; gap: var(--space-3); height: var(--size-toolbar); padding: 0 var(--space-4); }
+.wc-account-slot { width: var(--size-control); height: var(--size-control); }
+.wc-picker-column { width: 480px; max-width: calc(100% - 2 * var(--space-6)); margin: var(--space-8) auto; display: flex; flex-direction: column; gap: var(--space-6); }
+.wc-picker-column h1 { margin: 0; font-size: var(--fs-heading); }
+.wc-picker-hint { margin: 0; font-size: var(--fs-secondary); color: var(--status-warning); }
+.wc-picker-new { display: flex; gap: var(--space-4); }
+.wc-picker-new .wc-field { flex: 1; }
+.wc-picker-card { background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-panel); padding: var(--space-2) 0; }
+.wc-picker-label { margin: 0; padding: var(--space-3) var(--space-5) var(--space-1); font-size: var(--fs-caption); font-weight: 400; color: var(--text-tertiary); }
+.wc-project-open { font: inherit; font-size: var(--fs-body); font-weight: 600; border: 0; padding: 0; background: transparent; color: var(--text-primary); text-align: left; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-project-open:hover { color: var(--accent-text); }
+.wc-project-status { max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+.wc-project-status.running { color: var(--accent-text); }
+.wc-project-status.failed { color: var(--status-danger); }
+.wc-project-row .wc-row-actions { display: inline-flex; gap: var(--space-1); opacity: 0; }
+.wc-project-row:hover .wc-row-actions,
+.wc-project-row:focus-within .wc-row-actions { opacity: 1; }
+@media (hover: none) { .wc-project-row .wc-row-actions { opacity: 1; } }
+.wc-pin-btn[aria-pressed='true'] { color: var(--accent-text); }
+.wc-pin-btn[aria-pressed='true'] .wc-icon { fill: var(--accent-tint); }
+.wc-project-btn { font: inherit; font-size: var(--fs-body); font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-2); height: var(--size-control); padding: 0 var(--space-3) 0 var(--space-4); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-primary); transition: background var(--duration-fast) var(--ease-standard); }
+.wc-project-btn > span { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-project-btn .wc-icon { width: 12px; height: 12px; color: var(--text-secondary); }
+.wc-project-btn:hover,
+.wc-project-btn[aria-expanded='true'] { background: var(--surface-3); }
+.wc-menu-below-left { top: calc(100% + var(--space-2)); left: 0; }
+.wc-switcher { width: 320px; }
+.wc-switcher .wc-menu-item { height: auto; min-height: 40px; padding: var(--space-3) var(--space-4); align-items: flex-start; }
+.wc-switcher .wc-menu-item .wc-dot { margin-top: 5px; }
+.wc-switcher .wc-menu-item .wc-check { margin-top: 2px; }
+.wc-switcher .wc-proj { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.wc-switcher .wc-proj-name { font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-switcher .wc-proj-status { font-size: var(--fs-secondary); color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-switcher .wc-proj-status.running { color: var(--accent-text); }
+.wc-switcher .wc-proj-status.failed { color: var(--status-danger); }
+.wc-switcher .wc-menu-item:focus-visible .wc-proj-status { color: var(--text-on-accent); }
+.wc-switcher .wc-menu-item:focus-visible .wc-dot { box-shadow: 0 0 0 1.5px var(--text-on-accent); }
+.wc-switcher-empty { margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); font-size: var(--fs-secondary); color: var(--text-secondary); }
+.wc-menu-item .wc-key { margin-left: auto; font-size: var(--fs-caption); color: var(--text-tertiary); }
 
 /* -- Settings sheet (SPEC §4, SettingsSheet.md) ----------------------------- */
 
@@ -4807,7 +4736,6 @@ button.wc-capsule-name:hover {
 @media (hover: none) {
   .wf-row-actions,
   .wf-insert,
-  .picker li > button:not(.link),
   .minimized-file-close {
     opacity: 1;
   }

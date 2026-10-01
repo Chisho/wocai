@@ -132,3 +132,41 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
     socket?.close()
   }
 }
+
+/**
+ * The user's own socket (Phase 9): `/ws` with no project, so the server
+ * subscribes it to the topic of the user (Task 6). It carries
+ * `project.status` for each project of the user, for the picker and the
+ * switcher. It is open while the app is open, the picker included.
+ *
+ * `onOpen` runs on every connect, the first included: the caller reads the
+ * list again (SPEC §12: a dropped socket resyncs from the server). It does
+ * not touch the connection state of the toolbar; that is the project socket.
+ */
+export function connectUserSocket(onEvent: (event: WsEvent) => void, onOpen?: () => void): () => void {
+  let socket: WebSocket | null = null
+  let attempt = 0
+  let disposed = false
+
+  const open = () => {
+    if (disposed) return
+    const base = window.location.origin.replace(/^http/, 'ws')
+    socket = new WebSocket(`${base}/ws`)
+    socket.onopen = () => {
+      attempt = 0
+      onOpen?.()
+    }
+    socket.onmessage = (event) => onEvent(JSON.parse(event.data) as WsEvent)
+    socket.onclose = () => {
+      if (disposed) return
+      attempt += 1
+      setTimeout(open, Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS))
+    }
+  }
+
+  open()
+  return () => {
+    disposed = true
+    socket?.close()
+  }
+}

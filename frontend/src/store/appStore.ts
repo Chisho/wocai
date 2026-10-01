@@ -43,7 +43,7 @@ export const useAppStore = create<AppState>((set) => ({
       const [settings, models] = await Promise.all([api.getAppSettings(), api.listModels()])
       set({ settings, models: models.models, loaded: true })
     } catch {
-      // The picker and the first-run bar already report an outage; the
+      // The picker already reports an outage; the
       // store keeps what the server last said.
       set((state) => ({ loaded: state.loaded || state.settings !== null }))
     }

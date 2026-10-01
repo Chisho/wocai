@@ -236,7 +236,7 @@ test("the Assistant's replies survive a reload", async ({ page }) => {
   await expect(reply).toContainText('Hello from the e2e mock.')
 
   await page.reload()
-  const reopen = page.getByRole('button', { name: 'e2e-assistant' })
+  const reopen = page.getByRole('button', { name: 'e2e-assistant', exact: true })
   await expect(reopen).toBeVisible()
   await reopen.click()
   await expect(page.getByTestId('canvas')).toBeVisible()

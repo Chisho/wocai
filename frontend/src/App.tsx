@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, Settings as SettingsIcon } from 'lucide-react'
+import { ChevronLeft, Settings as SettingsIcon } from 'lucide-react'
 
 import { api } from './api/client'
-import { connectCanvasSocket } from './api/ws'
+import { connectCanvasSocket, connectUserSocket } from './api/ws'
 import { useEnvironmentStore } from './environment/environmentStore'
 import { useFilesStore } from './files/filesStore'
 import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
+import { ProjectSwitcher } from './projects/ProjectSwitcher'
 import { RunScriptHost } from './runs/RunScriptDialog'
 import { SettingsSheet, type SectionId } from './settings/SettingsSheet'
 import { ConnectionState } from './shell/ConnectionState'
@@ -24,6 +25,7 @@ import { useAppStore } from './store/appStore'
 import { useAssistantStore } from './store/assistantStore'
 import { useCanvasStore } from './store/canvasStore'
 import { useHistoryStore } from './store/historyStore'
+import { useProjectsStore } from './store/projectsStore'
 import { useRunStore } from './store/runStore'
 import { useShellStore } from './store/shellStore'
 import { useUserStore } from './store/userStore'
@@ -31,24 +33,9 @@ import { hasDirtyWindow, useWindowStore } from './store/windowStore'
 import { OpenInVsCode } from './vscode/OpenInVsCode'
 import { WindowLayer } from './windows/WindowLayer'
 
-/**
- * The way into Settings before a project opens (SPEC §14). Also says the one
- * thing a first-run user cannot guess: that this user has no Assistant model
- * yet. Reads the user store; `App` loads it on mount.
- */
-function FirstRunBar({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const settings = useUserStore((s) => s.settings)
-
-  return (
-    <div className="first-run">
-      <button type="button" onClick={() => onOpenSettings()}>
-        Settings
-      </button>
-      {settings !== null && settings.assistant_model === null && (
-        <span className="first-run-hint">You have no Assistant model yet. Choose one in Settings.</span>
-      )}
-    </div>
-  )
+/** D8: unsaved edits ask before the file windows go. */
+function confirmLeave(): boolean {
+  return !hasDirtyWindow(useWindowStore.getState()) || window.confirm('Discard unsaved changes in the open file windows?')
 }
 
 export function App() {
@@ -151,6 +138,24 @@ export function App() {
     return dispose
   }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resetFiles, closeRunScript, forgetEnvironment, resync])
 
+  // The project status of the picker and the switcher (R14): one socket for
+  // the user, open on the picker and in a project.
+  useEffect(
+    () =>
+      connectUserSocket(
+        (event) => useProjectsStore.getState().apply(event),
+        () => {
+          useProjectsStore
+            .getState()
+            .load()
+            .catch(() => {
+              // The next open reads the list again.
+            })
+        },
+      ),
+    [],
+  )
+
   // D8: unsaved edits ask before close — and closing the browser tab (or
   // reloading it) closes every window at once. The browser shows its own
   // generic prompt; the text is not ours to set.
@@ -164,16 +169,14 @@ export function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [])
 
-  // Leaving the project unmounts every file window, so a dirty one asks
-  // first (D8), the way its own close button does.
-  const leaveProject = () => {
-    if (
-      hasDirtyWindow(useWindowStore.getState()) &&
-      !window.confirm('Discard unsaved changes in the open file windows?')
-    )
-      return
-    setProjectId(null)
-  }
+  // Leaving or switching the project unmounts every file window, so a dirty
+  // one asks first (D8), the way its own close button does.
+  const leaveProject = useCallback(() => {
+    if (confirmLeave()) setProjectId(null)
+  }, [])
+  const switchProject = useCallback((id: string) => {
+    if (confirmLeave()) setProjectId(id)
+  }, [])
 
   // Settings is a sheet over a scrim, never a screen of its own: the shell,
   // the file windows (and any unsaved draft in one) and the socket all stay
@@ -214,8 +217,7 @@ export function App() {
     return (
       <>
         <div className="picker-shell" inert={showSettings}>
-          <FirstRunBar onOpenSettings={openSettings} />
-          <ProjectPicker onOpen={setProjectId} />
+          <ProjectPicker onOpen={setProjectId} onOpenSettings={openSettings} />
         </div>
         {settingsOverlay}
         <Toasts />
@@ -237,11 +239,12 @@ export function App() {
             Projects
           </button>
           <span className="toolbar-sep" aria-hidden="true" />
-          {/* The project switcher opens from this button (Task 13). */}
-          <button type="button" className="project-button" data-testid="project-switcher-button" title={projectId}>
-            <span>{projectId}</span>
-            <ChevronDown aria-hidden="true" />
-          </button>
+          <ProjectSwitcher
+            projectId={projectId}
+            shortcut={!showSettings && !scriptDialogOpen}
+            onOpen={switchProject}
+            onAllProjects={leaveProject}
+          />
           <span className="toolbar-spacer" />
           <ConnectionState connection={connection} />
           <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />

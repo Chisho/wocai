@@ -42,6 +42,7 @@ vi.mock('@uiw/react-codemirror', () => ({
 // either; this smoke test does not exercise live updates.
 vi.mock('./api/ws', () => ({
   connectCanvasSocket: vi.fn(() => () => {}),
+  connectUserSocket: vi.fn(() => () => {}),
 }))
 
 const model: ModelView = {
@@ -83,6 +84,7 @@ function mockAppLoad() {
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
   vi.spyOn(api, 'getMySettings').mockResolvedValue(user)
   vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+  vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [] })
   vi.spyOn(api, 'getLayout').mockResolvedValue({ layout: null })
   vi.spyOn(api, 'putLayout').mockResolvedValue(undefined)
   vi.spyOn(api, 'deleteLayout').mockResolvedValue(undefined)

@@ -62,6 +62,14 @@ export type EnvLogInfo = Wire<components['schemas']['EnvLogInfo']>
 /** An `environment.line` frame's payload: one line of a live sync's log. */
 export type EnvironmentLinePayload = components['schemas']['EnvironmentLinePayload']
 
+/** A `project.status` frame (Phase 9, R14): the status and the last change
+ *  of one project of the user. */
+export interface ProjectStatusPayload {
+  project: string
+  status: ProjectStatus
+  changed_at: string | null
+}
+
 /**
  * The envelope every WebSocket frame arrives in. Frontend-only, not a
  * `Wire<components["schemas"]["WsEvent"]>` alias: the backend's `WsEvent`
@@ -70,6 +78,8 @@ export type EnvironmentLinePayload = components['schemas']['EnvironmentLinePaylo
  * not from a model, so the schema cannot name the closed set of event names
  * or which payload shape goes with which (see `wocai/api/schema.py`). Each
  * store narrows `payload` itself once it has switched on `type`.
+ * `project.status` comes on the user socket only (`connectUserSocket`),
+ * never on a project socket.
  */
 export interface WsEvent {
   type:
@@ -81,6 +91,7 @@ export interface WsEvent {
     | 'history.changed'
     | 'environment.changed'
     | 'environment.line'
+    | 'project.status'
   seq: number
   payload: unknown
   author: Author
