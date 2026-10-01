@@ -2,7 +2,7 @@ Wocai is a workbench for one technical user who works for hours at a time. The u
 
 ## Principles
 
-1. **The work is the color.** The interface is gray. Color shows only state (status colors), object type (small marks in type colors) and the user's accent (focus, selection, the primary action).
+1. **The work is the color.** The interface is gray. Color shows only state (status colors), object type (small marks in type colors) and the user's accent (focus, selection, the running stage, the primary action, links and the active label). Folder icons, the tool lines of the Console and the check boxes of a task list use `text-secondary`, not the accent.
 2. **Level shows depth.** Five surface levels, `surface-0` to `surface-4`, make the hierarchy. Only floating parts have a shadow.
 3. **Radius shows the level.** Window and panel cards 10 px, the agent node 12 px, small nodes and menus 9 px, controls 6 px, chips are capsules.
 4. **Dense, not crowded.** 28 px rows, 24 px controls, a 34 px toolbar, 4 px gaps between cards.
@@ -13,7 +13,7 @@ Wocai is a workbench for one technical user who works for hours at a time. The u
 - Write in plain, short sentences. Use the active voice and a verb first on every control: "Run", "Create project", "Test connection", "Open in VS Code".
 - Use sentence case everywhere. Do not use all-caps labels. Do not put a small label above every heading.
 - Name things as the user sees them: agent, stage, input, output, script, run, project. Stage numbers keep their gaps: 10, 20, 30.
-- An error says what went wrong and what to do: "Stage 30 failed: budget used up ($0.50 of $0.50). Raise the budget in the Inspector, then resume."
+- An error says what went wrong and what to do: "Stage 30 failed: token budget used up (50,000 of 50,000 tokens). Raise the budget in the Inspector, then resume."
 - A tooltip names the action and its object: "Undo: add stage".
 - No emoji. Use the ellipsis character for work in progress: "Running…", "Saving…".
 - Numbers (costs, stage numbers, times, sizes) use tabular figures (`.wc-num`, `font-variant-numeric: tabular-nums`).
@@ -24,7 +24,7 @@ Wocai is a workbench for one technical user who works for hours at a time. The u
 - Floating parts (file windows, menus, dialogs, toasts) use `surface-float` with `blur-float` behind it. With reduce transparency, use `surface-2` and no blur. Never put text on a glass panel over moving content other than these.
 - Text: `text-primary` for content, `text-secondary` for paths, hints and meta, `text-tertiary` for time stamps and placeholders. Each one meets 4.5:1 on every surface and every accent tint, in both themes.
 - Borders: `hairline` for cards and dividers; `hairline-strong` for fields, the tool-call row and dashed placeholders. Field borders do not meet 3:1; the fill, the label and the focus ring identify a field.
-- The accent: `accent-fill` with `text-on-accent` for the primary button and the selected sidebar section; `accent-text` for links, the active label and "Running"; `accent-ring` for focus, selection borders and the running-stage ring; `accent-tint` for the user's message bubble and text selection. The four tokens point at the accent the user chose: set `data-accent` on `<html>` (blue, purple, pink, orange, green, graphite).
+- The accent: `accent-fill` with `text-on-accent` for the primary button and the selected sidebar section (`accent-fill-hover` on hover and press: the six `accent-<name>-fill-hover` tokens, one for each accent in each theme; never `filter: brightness`); `accent-text` for links, the active label and "Running"; `accent-ring` for focus, selection borders and the running-stage ring; `accent-tint` for the user's message bubble and text selection. The four tokens point at the accent the user chose: set `data-accent` on `<html>` (blue, purple, pink, orange, green, graphite).
 - Type colors (`type-agent` indigo, `type-stage` teal, `type-input` orange, `type-output` purple, `type-script` green) are for icons and small marks only. Never fill a node, a panel or a button with them.
 - Status: `status-success` (finished), `status-danger` (failed), `status-warning` (attention, offline). Running uses the accent. A status color always comes with a shape or a word, so color is never the only signal. The status colors meet 4.5:1, so they also work as text.
 - Code: the `syntax-*` tokens, on `surface-2` (the editor) and `surface-3` (the active line).
@@ -63,7 +63,6 @@ Wocai is a workbench for one technical user who works for hours at a time. The u
 - Every icon has a text label or a tooltip and an `aria-label`.
 - Icons take `text-secondary` by default, the type color for an object's type, and a status color for a state.
 - Object icons: agent `bot`, stage `layers`, input `file-input`, output `file-check`, script `file-code`.
-- In these previews the icons come from `components/bundle.js` (`Wocai.mount()` replaces `<i data-icon="name">`). The app imports them from `lucide-react`.
 
 ## Accessibility
 

@@ -68,8 +68,7 @@ body {
 .wc-btn:hover, .wc-btn[data-demo="hover"] { background: var(--surface-3); border-color: var(--hairline-strong); }
 .wc-btn:active, .wc-btn[data-demo="pressed"] { background: var(--surface-4); }
 .wc-btn.primary { background: var(--accent-fill); border-color: transparent; color: var(--text-on-accent); font-weight: 600; }
-.wc-btn.primary:hover, .wc-btn.primary[data-demo="hover"] { filter: brightness(1.08); }
-.wc-btn.primary:active, .wc-btn.primary[data-demo="pressed"] { filter: brightness(0.92); }
+.wc-btn.primary:hover, .wc-btn.primary:active, .wc-btn.primary[data-demo="hover"], .wc-btn.primary[data-demo="pressed"] { background: var(--accent-fill-hover); }
 .wc-btn.plain { background: transparent; border-color: transparent; color: var(--accent-text); }
 .wc-btn.plain:hover, .wc-btn.plain[data-demo="hover"] { background: var(--surface-3); }
 .wc-btn.danger { color: var(--status-danger); }
@@ -359,9 +358,9 @@ body {
 .wc-ctx .value { fill: none; stroke: var(--text-secondary); stroke-width: 2.5; stroke-linecap: round; }
 .wc-ctx.high { color: var(--status-warning); }
 .wc-ctx.high .value { stroke: var(--status-warning); }
-.wc-send { width: 28px; height: 28px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent-fill); color: var(--text-on-accent); flex: none; transition: filter var(--duration-fast) var(--ease-standard); }
-.wc-send:hover { filter: brightness(1.08); }
-.wc-send:disabled { opacity: var(--opacity-disabled); filter: none; }
+.wc-send { width: 28px; height: 28px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent-fill); color: var(--text-on-accent); flex: none; transition: background var(--duration-fast) var(--ease-standard); }
+.wc-send:hover { background: var(--accent-fill-hover); }
+.wc-send:disabled { opacity: var(--opacity-disabled); }
 .wc-send.stop { background: var(--text-primary); color: var(--surface-2); }
 .wc-send.stop .wc-icon { width: 12px; height: 12px; fill: currentColor; }
 .wc-composer-wrap > .wc-menu { position: absolute; bottom: calc(100% + var(--space-3)); z-index: 2; }

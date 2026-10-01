@@ -124,7 +124,7 @@ longer than its stub is never cleared; with mixed calls the hit rate is a
 lower bound. The reasoning for each point is recorded as CR-009, items
 D1–D23, in `.docs/todo_done.md`.
 
-Amended 2026-10-01, with the user's approval, for two phases that are not
+Amended 2026-10-01, with the user's approval, for two phases that were not
 built yet. Phase 9, the interface redesign: light, dark and automatic
 themes, six accent colors and four text sizes, all from design tokens; a
 default layout with the Palette collapsed onto the canvas, a Files panel
@@ -145,6 +145,19 @@ against the code corrected 27 statements that no longer matched the build
 (the header's dates and CR locations; §1, §2, §3, §4, §5, §6, §8, §10, §11,
 §12, §13, §14, §16). The reasoning for each point is recorded as CR-010 in
 `.docs/todo.md`.
+
+Amended 2026-10-01, under the user's direction to build Phase 9 and flagged
+for their review (the rulings R6–R25 and the rulings made while the phase
+was built), for the points the build of Phase 9 showed the text above could
+not describe or described wrongly: the user's config folder, with the author
+id `local` until Phase 10, and the script streams in `run.log` (§3); the
+Palette, the import targets, sources, caps and name rules, the move and
+delete rules, thumbnails, the listing cap, files outside the two scopes, the
+status wording, the Console's end lines, the Markdown view, the accent list
+and the shortcuts (§4); the context meter, the working indicator, the model
+picker and the cost (§6); `prices` on a model entry (§8); the known limits
+of the upload size and of the file move (§11); and Phase 9 as built (§15).
+The reasoning for each point is recorded as CR-011 in `.docs/todo.md`.
 
 ---
 
@@ -307,6 +320,11 @@ projects/<email>/<project>/
   history/                 # undo/redo log + before-content blobs (app-managed)
 ```
 
+Until Phase 10 (§15) Wocai has one user, whose author id is `local`. The
+projects are directly in `projects/<project>/`, and the user's config is in
+`config/users/local/`. Phase 10 makes the author id the email and puts each
+user's projects in `projects/<email>/`.
+
 **The contract:**
 
 - The canvas is a *view* of the folder, never a competing copy. Edits made
@@ -341,6 +359,24 @@ projects/<email>/<project>/
   `assistant/memory.md` is the one file in the store-owned `assistant/`
   folder a human and the inspector may write; the watcher records edits
   to it (§6).
+- `run.log` has one line for each event of a run:
+  `<time> [<kind>] <text>`. After the line of a `run_script` result (agent
+  run), and when a script ends (script run), it has the redacted stdout and
+  stderr of the script as continuation lines. Each starts with four spaces
+  and `stdout | ` or `stderr | `. The log keeps the last 4,000 characters
+  of each stream; when it cut the start, the first line says how many
+  characters are not shown. The tool result and the `stdout.txt` and
+  `stderr.txt` of a script run do not change.
+- A user's own settings are **config**, not project state, and are not in a
+  project. `config/users/<author id>/` holds `settings.json` (the
+  appearance, the Assistant's model and the pins), `layouts/<project>.json`
+  (the panel layout and the Palette mode of one project, at most 65,536
+  bytes) and `assistant-memory.md` (the app-wide Assistant memory, §6). They
+  have no history entry and no undo, and only their owner can read the
+  files (mode 0600). A renamed project keeps its pin and its layout; a
+  deleted project loses them. A corrupt `settings.json` gives the error
+  `invalid_config`; a corrupt layout is ignored and the default layout
+  opens.
 - `environment/requirements.in` lists the packages the project wants.
   `requirements.txt` holds the exact pins that Sync compiled from it; its
   first line, `# wocai: requirements.in sha256=<hex>`, names the
@@ -382,8 +418,10 @@ Appearance:
 
 - **Appearance:** Light, Dark or Automatic (follows the operating system).
 - **Accent color:** Blue (default), Purple, Pink, Orange, Green or Graphite.
-  The accent marks focus, selection, the running stage and the primary
-  action; nothing else.
+  The accent marks focus, selection, the running stage, the primary action,
+  links and the active label; nothing else. Folder icons, the tool lines of
+  the Console and the check boxes of a task list use the secondary text
+  color.
 - **Text size:** Small, Default, Large or Larger. All text changes
   together, also the canvas nodes and the code editors.
 
@@ -411,32 +449,47 @@ control.
 
 **Toolbar:** "Projects" (back to the project picker) and the project name,
 which opens the **project switcher**: the user's pinned projects, each with
-a live status line ("Running · stage 20 of 3", "Failed at stage 30",
-"Finished · Yesterday", "No runs yet"), and "All projects…"
-(Shift+Cmd/Ctrl+O). On the right: the connection state (a dot; a word only
+a live status line ("Running · stage 20 (2 of 3) · 1 min", "Failed at stage
+30", "Finished · Yesterday", "No runs yet", "Assistant is working…"), and
+"All projects…" (Shift+Cmd/Ctrl+O). A run that is live comes first in the
+line, then the Assistant, then the last run that ended. On the right: the connection state (a dot; a word only
 when it is not normal), Open in VS Code, Undo and Redo (their tooltips name
 the action), History, View and Settings.
 
 **Project picker:** create a project; **Pinned** projects with their status
-and an unpin button; **All projects** with a pin button. Pins are the
-user's settings, never in a project. Settings and the account menu (the
-email and Sign out, §9) are in the top right.
+and an unpin button; **All projects** with a pin button, newest change
+first. Pins are the user's settings, never in a project. Settings and the
+account menu (the email and Sign out, §9) are in the top right; until
+Phase 10 the account menu is an empty slot. The status of each project
+changes live, with a `project.status` event on the user's topic of the
+WebSocket.
 
 **Palette:** collapsed by default: a small capsule of icons in the
 canvas's top-left corner — "Expand palette", then Input, Agent, Stage and
 Script in their type colors, each with its name and hint as a tooltip —
-dragged onto the canvas as from the panel. Expanded, it is a left panel of
-rows with an icon, a name and a one-line hint. The choice is kept with the
-layout.
+dragged onto the canvas as from the panel. Expanded, it is a panel of rows
+with an icon, a name and a one-line hint, left of the canvas and right of
+the Inspector. The choice is kept with the layout. The capsule cannot be
+hidden: the View menu switches the Palette between collapsed and expanded.
+Enter on Stage or Script adds it to the selected agent; with no agent
+selected, the item is disabled and its tooltip says why. A click on Input
+opens the file picker and imports the files with an Input node at the
+canvas center.
 
 **Files panel:** the project's file manager. On the left, a folder tree in
 two scopes, with a separator: **Inputs** (`files/` and its sub-folders: the
 files the user brought in) and **Workflow** (`agents/` with each agent's
 `workflow`, `workspace` and `runs`, and `environment/`). Store-owned files
-(`canvas.json`, `history/`, `assistant/` except `memory.md`) do not show.
-On the right, the current folder as large tiles (a thumbnail, the name, the
+(`canvas.json`, `history/`, `assistant/` except `memory.md`) do not show,
+and neither do files outside the two scopes (the project root, a folder
+that is not listed here): the user sees them in VS Code. A folder shows at
+most 5,000 entries, and a note says when it shows fewer than it holds. On
+the right, the current folder as large tiles (a thumbnail, the name, the
 size) or as a list, with search and a filter that stay inside the scope.
-Marks:
+A thumbnail of an image comes from the file itself (only for a file up to
+5 MiB; a larger one shows a glyph); a `.py`, `.md`, `.csv`, `.txt` or
+`.json` file shows its first 2 KiB; any other file shows a glyph and its
+extension. Marks:
 
 - An Input file with no node on the canvas has a small dot, "Not on
   canvas"; the filter of that name lists them. Drag a tile onto the canvas
@@ -446,29 +499,53 @@ Marks:
   declared", and "Promote to output template" in its menu.
 
 Double-click opens a file in a file window. The menu also has Open in VS
-Code, Show on canvas, Rename and Delete; a user's delete is undoable. Files
-under `runs/` are records: they open read-only, and a run is deleted as a
-whole from the Runs panel.
+Code, Show on canvas, Rename and Delete; a user's rename and delete are
+undoable. Rename works only where an import can go (below), and not for a
+stage's `rules.md`; the move is refused when another node already shows
+the new path. Delete is off for `agent.json`, `soul.md`, a stage's
+`rules.md` and every file of `environment/`, because they keep an agent or
+the environment working; the tooltip says why. Deleting a file that a
+node shows (an Input or a Script) asks first, and removes the node and the
+file in one history entry. A folder cannot be renamed or deleted from the
+panel. Files under `runs/` are records: they open read-only, and a run is
+deleted as a whole from the Runs panel.
 
 **Import:** the Files panel's Import menu, and a drop of files onto the
 panel or the canvas:
 
-- **From this computer:** a file picker or a drop. The files go into the
-  current folder (into `files/` from the canvas).
+- **From this computer:** a file picker or a drop of files or a folder. The
+  files go into the current folder (into `files/` from the canvas, where
+  each file also gets an Input node; an import from the Files panel makes no
+  node). A dropped folder keeps its structure.
 - **From another project:** a sheet of the user's other projects and their
   files, with check marks, and the target folder. Only files under a
-  project's `files/`, an agent's `workspace/` and its run folders can be
-  imported.
+  project's `files/`, an agent's `workspace/` and the run folders of an
+  agent (not a `run.json`) can be imported. They land flat in the target
+  folder.
 
-An import copies; the source does not change. A name that exists gets a
-number (`notes (2).md`), and a toast names the renamed files. One import is
-one history entry, so Undo removes the copies.
+An import goes only into `files/` and its sub-folders, and into the
+`workspace/` or the `workflow/` of an agent and their sub-folders; any other
+folder refuses it, and Import is disabled there. A folder dropped straight
+into `agents/<agent>/workflow` is refused. The caps are 100 MiB for a file,
+and 256 MiB and 1,000 files for one import; a file name has at most 250
+characters. An import copies; the source does not change. A name that
+exists gets a number (`notes (2).md`; for a dropped folder, only its
+top-level name), and a toast names the renamed files. One import is one
+history entry, so Undo removes the copies. The server checks every name and
+path before it writes the first file.
 
 **Console:** the live log of a run — stage headings, tool calls with their
 main argument, script output, tracebacks in full, results — with a run
 picker (the running run, else the last one), an "All / Errors" filter,
 Follow (stay at the end) and "Open run.log". It reads the run's `run.log`,
-`stdout.txt` and `stderr.txt`; it adds no state.
+`stdout.txt` and `stderr.txt`; it adds no state. It shows the last 256 KiB
+of a log first, and follows the `file.changed` events of the run's files
+(each event starts a read from the last offset, at most one in 250 ms).
+Every end of a run other than "finished" (a failure, a budget or iteration
+stop, a cancel, an interrupted run) shows as an error line, so the
+"Errors" filter keeps it. A run that is deleted while the Console shows it
+stays on screen with a note that its log is gone; a new live run replaces
+it.
 
 **Runs panel:** the runs of the project, newest first, each with its state,
 cost and time, and the stage timeline of the selected run (spend against
@@ -488,12 +565,22 @@ movable, resizable, brought to the front on focus, minimizable to a chip
 bar. Text files open in a code editor; files under `runs/` open read-only;
 raster images show as images. A Markdown file opens **rendered**, with one
 small toggle in the title bar for the raw text (Cmd/Ctrl+E); edits happen in
-the raw view, and the window keeps the last view per file. HTML inside
+the raw view. A line above the text names who wrote the file (the author of
+the newest history entry that touches the path, "A run" for a file under
+`runs/`; with no such entry, nobody), its size and when, and says "Read-only"
+for a record. The window keeps the last view of each file for the browser
+session only, not on the server. HTML inside
 Markdown shows as text and never runs; a link to a project file opens it in
 a file window. A save carries the version the editor loaded;
 if the file changed since (the Assistant, a run or VS Code wrote it), the
 save is refused and the window offers to reload, to overwrite, or to show
-the difference.
+the difference. In a maximized window, Escape first restores it, then
+closes it.
+
+**Keyboard shortcuts** that a browser can keep for itself: the Markdown
+toggle is Cmd/Ctrl+E and "All projects…" is Shift+Cmd/Ctrl+O. If Chromium or
+Firefox keeps a key, that key becomes its Alt form (Alt+E, Alt+Shift+O).
+Esc stops an Assistant turn only when the focus is in the Assistant panel.
 
 **Environment panel:** the state of the project's environment (§5) as a
 badge — `No requirements.in`, `Not synced`, `Not built`, `Failed`,
@@ -971,8 +1058,9 @@ after it, so history stays linear; the chat says how many.
 `assistant/memory.md` inside the project (portable; undoable like any
 Assistant edit; edited by the user in the chat panel or in an editor) and
 the user's `assistant-memory.md` in the app's config folder,
-`config/users/<email>/` (app-wide across that user's projects; not
-undoable; never inside a project). The Assistant reads both
+`config/users/<author id>/` (app-wide across that user's projects; not
+undoable; never inside a project; the author id is `local` until Phase 10,
+§3). The Assistant reads both
 at the start of every turn and keeps them with `remember` and `forget`:
 preferences, corrections, what worked, decisions — never what the files
 already say, and never a key, token or password; a memory write that
@@ -998,23 +1086,30 @@ the bottom holds:
   dropped on the box are uploaded as attachments;
 - a **+** menu: attach a project file, upload from this computer, open the
   memory;
-- the **model picker**: the configured models with their provider; it sets
-  the user's Assistant model (the value in Settings → Assistant), and
-  "Manage models…" opens Settings → Models;
+- the **model picker**: the configured models, each with its provider (the
+  host of its base URL, for example `api.z.ai`); it sets the user's
+  Assistant model (the value in Settings → Assistant), and "Manage
+  models…" opens Settings → Models;
 - the **context meter**: the share of the model's `context_window` (§8) that
-  the next request uses, amber from 80 % (with no `context_window`, the
-  token count only); its tooltip gives the tokens, the cache hit rate (§5)
-  and the cost of the last turn;
+  the last request of the last turn used (its `prompt_tokens`), amber from
+  80 %. The window is the one of the model that turn used; the tooltip
+  names that model when it is not the one chosen now. With no
+  `context_window` the meter shows the token count only, with no ring and no
+  amber; before the first turn it shows nothing. The tooltip gives the
+  tokens, the cache hit rate (§5) and the cost of the last turn (§8);
 - **Send**, which becomes **Stop** while a turn runs (Esc stops too). The
   user can type the next message during a turn, but not send it.
 
 **It shows that it works.** From Send to the end of a turn, a small
 **working spark** wiggles at the end of the conversation, with one line
 that names the current step ("Thinking…", "Reading `stderr.txt`…",
-"Running `check_totals.py`…") and the elapsed time; while a reply arrives,
-the spark follows its last word. The turn ends with a footer: the time, the
-tokens, the cache hit rate, the cost, Copy, and "Undo this turn". A turn
-that fails or is stopped says so in the footer.
+"Running `check_totals.py`…") and the elapsed time with the tokens, which
+change after each model call. The indicator has three states: Waiting (the
+model thinks), Working (a tool call runs) and Done; it has no state for a
+reply that arrives, because each reply arrives whole (§9). The
+turn ends with a footer: the time, the tokens, the cache hit rate, the
+cost, Copy, and "Undo this turn". A turn that fails or is stopped says so
+in the footer.
 
 **It can run things.** "Set up an extractor agent on this PDF and run it"
 is one conversation: build the graph, start the run, report what came
@@ -1113,13 +1208,17 @@ there is no admin role, so every signed-in user can edit them in Settings.
 delete the entry and add it again), base URL, model name, one key source —
 the key inline, or `api_key_file`, the name of a file in `config/` that
 holds the key — default sampling settings (temperature, max tokens), and
-an optional `context_window` (tokens, at least 1,024). A key has at least
+an optional `context_window` (tokens, at least 1,024), and optional
+`prices`: US dollars per million tokens for input, for cached input (with
+none, the input price) and for output. A key has at least
 16 characters. The base
 URL may not carry a query, a fragment or user-info — it is shown in
 Settings and in the Assistant's prompt, so a key belongs in the key field.
 The masking trigger (§5) is a share of `context_window`; with no value set,
 it is a flat 100,000 tokens. An edit that sends `context_window: null`
-clears the value.
+clears the value. The cost of a run or a turn is calculated from its token
+counts and the model's prices when it is shown, and is never stored; with no
+prices it shows "—". A budget stays in tokens.
 
 **v1 adapter: OpenAI-compatible only.** One adapter type covers GLM
 (z.AI's OpenAI-compatible endpoint), Copilot-style work endpoints,
@@ -1130,8 +1229,10 @@ later without touching the runtime.
 **Behavior:**
 
 - Agents reference models by label; each user's Assistant model is a
-  required setting of that user. Deleting a model in use prompts for a
-  replacement.
+  setting of that user, in `config/users/<author id>/settings.json` (§3).
+  After the upgrade to Phase 9, each user chooses it once more. Deleting a
+  model in use (by an agent or by a user's Assistant) prompts for a
+  replacement; with the replacement, the user's setting changes to it.
 - Keys are masked in the UI and **never sent to the frontend**; all model
   calls originate in the backend.
 - A "test connection" button per entry (small completion round-trip).
@@ -1368,6 +1469,24 @@ remote-host work (§16).
   state-changing request or a WebSocket upgrade whose `Origin` is foreign —
   so a web page cannot use the local app as a same-origin client (DNS
   rebinding, cross-site form posts). A request with no `Origin` passes.
+- **Import, move and request rails (Phase 9):** an import writes only into the
+  targets of §4, reads another project only through the sources of §4, and
+  refuses a link in a source. The caps (§4) are checked while the upload is
+  read. A 422 answer carries only `loc`, `msg` and `type` of each error,
+  never the input; a position must be a finite number. Known limits:
+  - The upload has no limit on the size of the request body. Starlette
+    keeps an upload in a temporary file before the caps are checked, so a
+    large request fills the disk of the app container. This must be fixed
+    before Phase 10 (a limit in front of the app, or a streaming read).
+  - A move checks the target and then renames. A script of an agent that
+    runs at that moment can take the path between the two steps.
+  - An import reads and writes on the event loop of the app, so a large
+    import stops other requests for its duration.
+  - Two places read the author id and must change with Phase 10: the topic
+    of the `project.status` events (made from the current author), and the
+    user id as a path segment of the config (an email must be checked
+    before it is a path segment).
+  - The browser walks a dropped folder fully before it checks the caps.
 
 ---
 
@@ -1432,7 +1551,12 @@ remote-host work (§16).
   template → wire → run with fake LLM → the docked output resolves and
   opens in a file window. The same browser suite checks that the
   Assistant's replies survive a reload and that the backend names its
-  container for "Open in VS Code". The browser test runs against a separate backend on a
+  container for "Open in VS Code". A second browser spec (Phase 9) checks
+that the appearance applies at once and survives a reload; that a file
+imported into one project and then into another is placed on the canvas
+from the Files panel, run, followed in the Console and read in the run
+report; and that a pinned project shows its status on the picker. The
+browser test runs against a separate backend on a
   temporary root, with a scripted OpenAI-compatible endpoint standing in
   for the model; it is started by `npm run e2e`, not by the unit suites,
   and it never reads the repository's `config/`.
@@ -1514,7 +1638,8 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
    named volume with "Open in VS Code" into the container; scripts in a
    worker container with no keys; a uv environment per project with script
    runs; prompt caching and masking of old tool results.
-9. **Interface redesign** — the look of §4 (light, dark and automatic,
+9. **Interface redesign** (built 2026-10-01; the manual checks are
+   open; the exit record is `.docs/plans/phase-9-exit-test.md`) — the look of §4 (light, dark and automatic,
    six accents, four text sizes, design tokens, AA contrast), the default
    layout with the collapsed Palette, the Files panel with import from the
    computer and from another project, the Console, the Markdown viewer,

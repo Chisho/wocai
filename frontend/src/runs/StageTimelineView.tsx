@@ -8,7 +8,7 @@ import { hardStop, maskingSummary, stageDuration, stageGlyph } from './stageTime
  * spend against the budget, the cache hit rate when known, the masking
  * clearings when there were any, duration; the reason under a failed row and
  * the hard-stop sentence when a rail ended it (SPEC §4, §8, §11). Used by
- * the run monitor and by the agent pane's run list.
+ * the Runs panel and by the agent pane's run list.
  */
 export function StageTimeline({ run }: { run: RunView }) {
   // No timer: a running stage's duration is read from the clock once here,

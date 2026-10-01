@@ -9,7 +9,7 @@ import { splitArgs } from './splitArgs'
 /**
  * Starts one script of an agent as a script run (Phase 8C): the user types
  * the arguments on one line, split the way a shell splits them
- * (`splitArgs`). The run then shows in the run monitor. A refusal shows
+ * (`splitArgs`). The run then shows in the Runs panel and the Console. A refusal shows
  * here; when the environment is not ready, the Environment panel opens
  * too, because the cause and the fix are there.
  */

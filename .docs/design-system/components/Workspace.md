@@ -12,4 +12,4 @@ The project window in its default layout. Every panel can move, close and come b
 
 ## Rules
 - At most one bold element: the agent node. The rest stays quiet gray.
-- The panel groups and their sizes are kept per project with the layout.
+- The panel groups and their sizes are kept for each user and project, on the server, with the layout.

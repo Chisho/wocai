@@ -10,6 +10,8 @@ dark, is the Design System artifact
 This folder is a copy of its text, so the build does not depend on the link.
 When the two differ, change the artifact first, then copy again.
 
+The files in this folder changed after that copy (Phase 9, CR-011: the hover tokens, the corrected component notes, `brand.md`, `components.css`). The Design System artifact must get the same changes.
+
 | File | What it is |
 |---|---|
 | `brand.md` | The brand book: principles, content, color, type, layout, depth, motion, focus, icons, accessibility. Read it first. |
