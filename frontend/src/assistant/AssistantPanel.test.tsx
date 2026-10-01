@@ -265,7 +265,7 @@ describe('AssistantPanel', () => {
           ],
           edges: [],
         },
-        unplaced: [],
+        not_on_canvas: [], not_declared: [],
       },
       node_id: null,
       edge_id: null,

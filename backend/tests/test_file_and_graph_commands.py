@@ -287,7 +287,7 @@ async def test_removing_a_node_leaves_the_file_on_disk_by_default(store):
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
     await store.apply(RemoveNode(project="demo", node=node.id), USER)
     assert (store.project_root("demo") / "files" / "a.txt").exists()
-    assert store.get_project("demo").unplaced == ["files/a.txt"]
+    assert store.get_project("demo").not_on_canvas == ["files/a.txt"]
 
 
 async def test_removing_a_node_can_delete_its_backing_file_too(store):

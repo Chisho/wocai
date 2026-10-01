@@ -68,10 +68,11 @@ from wocai.store.history import (
     undone_ids,
 )
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
-from wocai.store.mirror import Mirror
+from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.paths import (
     CANVAS_FILE,
     PathError,
+    is_store_owned,
     normalize_relpath,
     resolve_in_project,
     validate_project_id,
@@ -204,7 +205,12 @@ class CanvasView(BaseModel):
 class ProjectView(BaseModel):
     id: str
     canvas: CanvasView
-    unplaced: list[str]
+    not_on_canvas: list[str]
+    """Files under files/ that no node shows — the Files panel's "Not on
+    canvas" mark and filter (SPEC §4)."""
+    not_declared: list[str]
+    """Files of each agent's latest run of each kind that neither the output
+    template nor a stage declared — the "Not declared" mark (SPEC §4)."""
 
 
 class FileContent(BaseModel):
@@ -214,6 +220,95 @@ class FileContent(BaseModel):
     sha: str
     """sha256 hex of the file's raw bytes — the stale-save guard's `base_sha`
     (D8a, SPEC §4, §12)."""
+
+
+INDEX_MAX_ENTRIES = 5_000
+"""The most paths one `file_index` gives (the `@` list, the search)."""
+RANGE_MAX_BYTES = 262_144
+"""The most bytes one `read_range` gives: the Console's first load, a
+thumbnail's head, each next read of a log."""
+SCOPE_ROOTS = ("files", "agents", "environment")
+"""The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
+is files/; Workflow is agents/ and environment/. Nothing else is listed or
+indexed."""
+
+
+class ListingEntry(BaseModel):
+    name: str
+    path: str
+    kind: Literal["file", "dir"]
+    size: int | None
+    """Files only, in bytes."""
+    modified_at: str
+    """ISO 8601, UTC, to the microsecond: the thumbnail URL's `v` (R10), so
+    each write gives a new value."""
+    items: int | None
+    """Folders only: how many entries the listing of that folder gives."""
+
+
+class FolderListing(BaseModel):
+    path: str
+    entries: list[ListingEntry]
+
+
+class FileIndex(BaseModel):
+    root: str
+    paths: list[str]
+    """Files only, project-relative, sorted."""
+    truncated: bool
+
+
+class FileRange(BaseModel):
+    path: str
+    offset: int
+    """Where `text` starts in the file, in bytes."""
+    size: int
+    """The file's size now. Smaller than the caller's last `end`: the file
+    became shorter, so read it again from the start."""
+    text: str
+    """UTF-8, from a whole character to a whole character. A byte that is
+    not UTF-8 is U+FFFD."""
+    end: int
+    """Where the next read starts: `offset` plus the bytes `text` used."""
+
+
+_CONTINUATION = range(0x80, 0xC0)
+"""The bytes that continue a UTF-8 character and never start one."""
+
+
+def _iso(ns: int) -> str:
+    return (
+        datetime.fromtimestamp(ns / 1e9, timezone.utc)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _shown(relpath: str) -> bool:
+    """A name the Files panel shows: not store-owned, not a temp name."""
+    return not is_store_owned(relpath) and not is_temp_path(relpath)
+
+
+def _scoped(relpath: str) -> str:
+    """`relpath`, normalized, when it is in one of the two scopes."""
+    path = normalize_relpath(relpath).as_posix()
+    parts = PurePosixPath(path).parts
+    if not parts or parts[0] not in SCOPE_ROOTS or is_store_owned(path):
+        raise PathError(
+            "invalid_name",
+            f"{relpath!r} is outside the Inputs and Workflow scopes: files/, agents/ and environment/",
+        )
+    return path
+
+
+def _decode_whole(data: bytes) -> tuple[str, int]:
+    """`data` as UTF-8 up to the last whole character, and the count of
+    bytes that text used. An incomplete character at the end is left for
+    the next read; a byte that is not UTF-8 becomes U+FFFD."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(data, final=False)
+    pending, _ = decoder.getstate()
+    return text, len(data) - len(pending)
 
 
 class EnvLogInfo(BaseModel):
@@ -463,7 +558,7 @@ def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[s
 
     A folder whose run.json is not written yet (or does not parse) has no
     kind. When it is the newest folder of all, it is the agent run that is
-    starting, and the tray shows what it has made so far; any other such
+    starting, and `not_declared` lists what it has made so far; any other such
     folder is not shown. Run ids are `YYYYMMDD-HHMMSS`, so lexical order is
     chronological order.
     """
@@ -531,7 +626,7 @@ class ProjectStore:
                 templates[slug] = []
                 template_errors[slug] = exc.message
         # Refreshed once per agent here, then handed down: every unpinned
-        # Output and the tray ask the same question of it, and each refresh
+        # Output and `not_declared` ask the same question of it, and each refresh
         # stats every run.json the agent has.
         runs = {slug: self._run_index(project_id, root, slug) for slug in templates}
         nodes: list[NodeView] = []
@@ -558,7 +653,8 @@ class ProjectStore:
                     for edge in canvas.edges
                 ],
             ),
-            unplaced=self._unplaced(root, canvas, templates, runs, nodes),
+            not_on_canvas=self._not_on_canvas(root, canvas),
+            not_declared=self._not_declared(root, canvas, templates, runs, nodes),
         )
 
     def _node_view(self, root: Path, node: Node) -> NodeView:
@@ -623,7 +719,20 @@ class ProjectStore:
         except PathError:
             return False
 
-    def _unplaced(
+    def _not_on_canvas(self, root: Path, canvas: Canvas) -> list[str]:
+        """Files under files/ that no node shows (SPEC §4, "Not on canvas"):
+        a file the user copied in by hand, a folder dropped in whole, a
+        file whose node was removed. A temp name is not listed."""
+        if not confined.is_dir(root, "files"):
+            return []
+        shown = {node.path for node in canvas.nodes}
+        return sorted(
+            path
+            for path in confined.walk_files(root, "files")
+            if path not in shown and not is_temp_path(path)
+        )
+
+    def _not_declared(
         self,
         root: Path,
         canvas: Canvas,
@@ -631,28 +740,24 @@ class ProjectStore:
         runs: dict[str, dict[str, RunState]],
         views: list[NodeView],
     ) -> list[str]:
-        """Files on disk that nothing on the canvas shows (SPEC §12, D5).
-
-        Two sources. `files/`: something the user copied in by hand. And the
-        latest run of each agent: what it produced that is neither a name of
-        the output template nor declared by a stage (`finish_stage`) — both
-        of those are shown already, on an Output and on a stage row — minus
-        the runtime's own records and minus whatever an Output resolves to.
-        Without it, what a run left undeclared would sit on disk invisible
-        in the app, which is "the canvas never lies" failing in the quiet
-        direction.
+        """Files of a run that nothing on the canvas shows (SPEC §4, "Not
+        declared"; D5): what the latest run of each agent produced that is
+        neither a name of the output template nor declared by a stage
+        (`finish_stage`) — both of those are shown already, on an Output
+        and on a stage row — minus the runtime's own records and minus
+        whatever an Output resolves to. Without it, what a run left
+        undeclared would sit on disk invisible in the app, which is "the
+        canvas never lies" failing in the quiet direction.
 
         Only the LATEST run of each kind per agent, deliberately: the newest
         agent run and the newest script run (Phase 8C), so a script run does
         not hide what the agent run before it left. Every run of every agent
-        would grow without bound and bury today's work under last week's, and
-        older runs are reachable from the run list anyway. A script run's
+        would grow without bound and bury today's work under last week's,
+        and older runs are reachable from the Runs panel. A script run's
         stdout.txt and stderr.txt are the runtime's record of the script and
-        stay out, as RUNTIME_OWNED does.
+        stay out, as RUNTIME_OWNED does. A temp name is not listed.
         """
         found: list[str] = []
-        if confined.is_dir(root, "files"):
-            found += confined.walk_files(root, "files")
         for slug, template in templates.items():
             agent_runs = runs.get(slug, {})
             names = {entry.name for entry in template}
@@ -674,7 +779,7 @@ class ProjectStore:
         shown = {node.path for node in canvas.nodes} | {
             view.resolved_path for view in views if view.resolved_path is not None
         }
-        return sorted(path for path in found if path not in shown)
+        return sorted(path for path in found if path not in shown and not is_temp_path(path))
 
     # -- the run index (D3a) -------------------------------------------
 
@@ -1034,13 +1139,99 @@ class ProjectStore:
                     pending.append(f"{prefix}/{name}")
         return listed, False
 
+    def list_folder(self, project_id: str, relpath: str) -> FolderListing:
+        """One folder of the Files panel (SPEC §4, R13): its direct
+        children, files and folders only, in the Inputs and Workflow scopes.
+        A link is not listed and never entered; a store-owned name and a
+        temp name are not listed. A folder's `items` counts what its own
+        listing gives."""
+        root = self.project_root(project_id)
+        folder = _scoped(relpath)
+        resolve_in_project(root, folder)
+        if not confined.is_dir(root, folder):
+            raise PathError("not_found", f"{folder!r} is not a folder in this project")
+        entries: list[ListingEntry] = []
+        for name, what, found in confined.scan(root, folder):
+            path = f"{folder}/{name}"
+            if what not in ("file", "dir") or not _shown(path):
+                continue
+            items = None
+            if what == "dir":
+                try:
+                    items = sum(
+                        1
+                        for child, kind in confined.listdir(root, path)
+                        if kind in ("file", "dir") and _shown(f"{path}/{child}")
+                    )
+                except (PathError, FileNotFoundError, NotADirectoryError):
+                    continue  # it became a link or went away after the scan
+            entries.append(
+                ListingEntry(
+                    name=name,
+                    path=path,
+                    kind=what,
+                    size=found.st_size if what == "file" else None,
+                    modified_at=_iso(found.st_mtime_ns),
+                    items=items,
+                )
+            )
+        return FolderListing(path=folder, entries=entries)
+
+    def file_index(self, project_id: str, root: str) -> FileIndex:
+        """Every file below one scope root (the `@` list, the Files panel's
+        search), project-relative and sorted, at most INDEX_MAX_ENTRIES. A
+        link is never entered; store-owned and temp names are left out."""
+        if root not in SCOPE_ROOTS:
+            raise PathError(
+                "invalid_name", f"{root!r} is not an index root: use files, agents or environment"
+            )
+        project = self.project_root(project_id)
+        if not confined.is_dir(project, root):
+            raise PathError("not_found", f"{root}/ is not a folder in this project")
+        paths, truncated = confined.walk_files_capped(
+            project, root, limit=INDEX_MAX_ENTRIES, skip=lambda rel: not _shown(rel)
+        )
+        return FileIndex(root=root, paths=paths, truncated=truncated)
+
+    def read_range(
+        self, project_id: str, relpath: str, offset: int, length: int = RANGE_MAX_BYTES
+    ) -> FileRange:
+        """A part of a file as text (the Console, R8; a thumbnail's head,
+        R10). `offset` below 0 reads the last -offset bytes (at most the
+        cap); `length` is capped at RANGE_MAX_BYTES. The text starts and
+        ends on whole UTF-8 characters, and `end` says where the next read
+        starts. A store-owned path is refused; `confined` follows no link
+        and opens only a regular file."""
+        root = self.project_root(project_id)
+        path = normalize_relpath(relpath).as_posix()
+        if is_store_owned(path):
+            raise PathError(
+                "store_owned", f"{path!r} is managed by the project store and is not read here"
+            )
+        resolve_in_project(root, path)
+        # 4 bytes at least: one whole character always fits.
+        want = max(4, min(length, RANGE_MAX_BYTES))
+        with confined.open_file(root, path) as handle:
+            size = os.fstat(handle.fileno()).st_size
+            start = max(0, size - min(-offset, want)) if offset < 0 else min(offset, size)
+            handle.seek(start)
+            data = handle.read(want)
+        skip = 0
+        if start > 0:
+            while skip < min(3, len(data)) and data[skip] in _CONTINUATION:
+                skip += 1
+        text, used = _decode_whole(data[skip:])
+        return FileRange(
+            path=path, offset=start + skip, size=size, text=text, end=start + skip + used
+        )
+
     def list_script_made(
         self, project_id: str, agent: str, run_id: str, *, max_entries: int
     ) -> tuple[list[str], bool]:
         """The files a script run made: the names of the regular files
         directly in its run folder, less the runtime's records (run.json,
         run-report.md, run.log, stdout.txt, stderr.txt) — what the
-        unplaced-files tray counts. At most `max_entries`, sorted; the flag
+        `not_declared` counts. At most `max_entries`, sorted; the flag
         says there are more."""
         validate_segment(agent)
         validate_segment(run_id)

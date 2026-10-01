@@ -86,8 +86,8 @@ async def test_a_pinned_output_is_left_alone_by_a_later_run(store):
     await pin(store, "r1")
     await make_run(store, "r3", {"report.md": "three"})
     assert the_output(store).resolved_path == "agents/extractor/runs/r1/report.md"
-    # A template name is shown by its Output, never in the tray (D5).
-    assert "agents/extractor/runs/r3/report.md" not in store.get_project("demo").unplaced
+    # A template name is shown by its Output, never as Not declared (D5).
+    assert "agents/extractor/runs/r3/report.md" not in store.get_project("demo").not_declared
 
 
 async def test_unpinning_follows_the_newest_succeeded_run_again(store):

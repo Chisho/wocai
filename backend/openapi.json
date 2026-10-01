@@ -735,6 +735,32 @@
         "title": "FileContent",
         "type": "object"
       },
+      "FileIndex": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "root",
+          "paths",
+          "truncated"
+        ],
+        "title": "FileIndex",
+        "type": "object"
+      },
       "FileOpView": {
         "description": "A `FileOp` with the before/after blob hashes dropped \u2014 `entry_view`'s\nper-op shape, typed for the API schema.",
         "properties": {
@@ -775,6 +801,39 @@
         "title": "FileOpView",
         "type": "object"
       },
+      "FileRange": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "offset",
+          "size",
+          "text",
+          "end"
+        ],
+        "title": "FileRange",
+        "type": "object"
+      },
       "FileText": {
         "properties": {
           "base_sha": {
@@ -797,6 +856,27 @@
           "text"
         ],
         "title": "FileText",
+        "type": "object"
+      },
+      "FolderListing": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ListingEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "entries"
+        ],
+        "title": "FolderListing",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -912,6 +992,62 @@
           "layout"
         ],
         "title": "LayoutView",
+        "type": "object"
+      },
+      "ListingEntry": {
+        "properties": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "dir"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified_at": {
+            "title": "Modified At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "kind",
+          "size",
+          "modified_at",
+          "items"
+        ],
+        "title": "ListingEntry",
         "type": "object"
       },
       "MaskRecord": {
@@ -1613,18 +1749,26 @@
             "title": "Id",
             "type": "string"
           },
-          "unplaced": {
+          "not_declared": {
             "items": {
               "type": "string"
             },
-            "title": "Unplaced",
+            "title": "Not Declared",
+            "type": "array"
+          },
+          "not_on_canvas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not On Canvas",
             "type": "array"
           }
         },
         "required": [
           "id",
           "canvas",
-          "unplaced"
+          "not_on_canvas",
+          "not_declared"
         ],
         "title": "ProjectView",
         "type": "object"
@@ -4829,6 +4973,77 @@
         "summary": "Write File"
       }
     },
+    "/api/projects/{project_id}/file/range": {
+      "get": {
+        "description": "A part of a file as text: the Console's tail of run.log (R8), the\nhead of a text thumbnail (R10). A negative `offset` counts from the\nend. The next read starts at the answer's `end`.",
+        "operationId": "read_range_api_projects__project_id__file_range_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "length",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Length",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Range"
+      }
+    },
     "/api/projects/{project_id}/files": {
       "post": {
         "operationId": "import_files_api_projects__project_id__files_post",
@@ -5113,6 +5328,104 @@
         "summary": "Undo Turn"
       }
     },
+    "/api/projects/{project_id}/index": {
+      "get": {
+        "description": "Every file below `root` (files, agents or environment), sorted and\ncapped \u2014 the `@` list and the Files panel's search.",
+        "operationId": "file_index_api_projects__project_id__index_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "root",
+            "required": true,
+            "schema": {
+              "title": "Root",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Index"
+      }
+    },
+    "/api/projects/{project_id}/listing": {
+      "get": {
+        "description": "One folder of the Files panel (SPEC \u00a74). Only folders under files/,\nagents/ and environment/; links, store-owned and temp names are not\nlisted. Plain `def`: the scan runs in the thread pool.",
+        "operationId": "list_folder_api_projects__project_id__listing_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Folder"
+      }
+    },
     "/api/projects/{project_id}/nodes": {
       "post": {
         "operationId": "place_file_api_projects__project_id__nodes_post",
@@ -5328,7 +5641,7 @@
     },
     "/api/projects/{project_id}/raw": {
       "get": {
-        "description": "A raster image for a file window (D8a's raw-file route, SPEC \u00a74, \u00a711).\n\nConfined by `read_bytes` like every other read, and bounded by it too:\nthe size cap lives in the store (`max_bytes`), which checks `stat()`\nbefore ever opening the file and bounds the read itself, so a hostile or\nmerely huge file cannot be pulled fully into memory through one image\nwindow. Plain `def`, not `async def` \u2014 FastAPI runs a sync route in its\nthread pool, so a read up to the cap does not block the event loop.\n\nOnly the four raster types below are ever served, chosen by content\nsniffing so a mislabeled file (an SVG or an HTML payload named `x.png`)\ncannot ride the extension through \u2014 SVG and HTML are never served from\nthe app's origin.",
+        "description": "A raster image for a file window (D8a's raw-file route, SPEC \u00a74, \u00a711).\n\n`v` is the file's `modified_at` from the listing (R10). With it the\nbrowser may keep the image for five minutes \u2014 a new write gives a new\n`v`, so a kept image is never a stale one; without it nothing is kept.\n\nConfined by `read_bytes` like every other read, and bounded by it too:\nthe size cap lives in the store (`max_bytes`), which checks `stat()`\nbefore ever opening the file and bounds the read itself, so a hostile or\nmerely huge file cannot be pulled fully into memory through one image\nwindow. Plain `def`, not `async def` \u2014 FastAPI runs a sync route in its\nthread pool, so a read up to the cap does not block the event loop.\n\nOnly the four raster types below are ever served, chosen by content\nsniffing so a mislabeled file (an SVG or an HTML payload named `x.png`)\ncannot ride the extension through \u2014 SVG and HTML are never served from\nthe app's origin.",
         "operationId": "read_raw_file_api_projects__project_id__raw_get",
         "parameters": [
           {
@@ -5347,6 +5660,22 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
             }
           }
         ],

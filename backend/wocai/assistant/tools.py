@@ -553,7 +553,8 @@ class AssistantToolset:
             ],
             "edges": [e.model_dump() for e in view.canvas.edges],
             "agents": agents,
-            "unplaced": view.unplaced,
+            "not_on_canvas": view.not_on_canvas,
+            "not_declared": view.not_declared,
         }
 
     # -- canvas tools --------------------------------------------------
@@ -566,7 +567,8 @@ class AssistantToolset:
         if kind == "input":
             return _error(
                 "Inputs are files the user drops on the canvas — ask them to drop it. "
-                "A file you write under files/ appears in the unplaced-files tray."
+                "A file you write under files/ shows in the Files panel as \"Not on canvas\"; "
+                "the user drags it onto the canvas."
             )
         if kind == "output":
             return _error(

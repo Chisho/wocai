@@ -82,7 +82,7 @@ def _reconcile_disk_change(tx: Tx, cmd: ReconcileDiskChange) -> CommandResult:
     for relpath in sorted(paths):
         if not on_surface(relpath):
             # Under runs/ or a temp name: no entry, but a file appearing or
-            # vanishing there changes what an Output node and the tray say.
+            # vanishing there changes what an Output node and the Not declared list say.
             # A sync's log is a record too: no entry, and the frame names it
             # so the environment panel reads again; the canvas is unchanged.
             parts = PurePosixPath(relpath).parts

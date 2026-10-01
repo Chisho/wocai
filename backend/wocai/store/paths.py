@@ -164,6 +164,18 @@ def assert_writable(project_root: Path, relpath: str) -> None:
             )
 
 
+def is_store_owned(relpath: str) -> bool:
+    """True for a path the store owns: canvas.json and its temp file,
+    history/**, assistant/** except the memory file. A check by name,
+    case-folded as `assert_writable`'s first gate is: the Files panel's
+    listing, index and range read hide and refuse these (Phase 9). The read
+    itself then goes through `confined`, which follows no link."""
+    relative = normalize_relpath(relpath)
+    if not relative.parts or relative.as_posix().casefold() == ASSISTANT_MEMORY:
+        return False
+    return relative.parts[0].casefold() in _STORE_OWNED
+
+
 def _is_memory_file(root: Path, relative: PurePosixPath, resolved: Path) -> bool:
     """The lexical name must be the memory file, and the resolved path must
     be exactly `<resolved root>/assistant/memory.md` — a plain join, never a

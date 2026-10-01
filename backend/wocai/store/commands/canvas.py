@@ -1,6 +1,6 @@
 """Generic node and edge mutations — the graph commands behind
 `wocai/api/graph.py` (TASK-051 B1): moving, repointing and removing a node,
-placing an unplaced file, and connecting or disconnecting an edge.
+placing a file that has no node, and connecting or disconnecting an edge.
 
 A derived Output (`out:<agent node id>:<name>`) is no node of canvas.json:
 it is an entry of its agent's output template, so these commands refuse it
@@ -48,8 +48,9 @@ class RemoveNode(Command):
 
 
 class PlaceFile(Command):
-    """A node for a file that exists with no node — the unplaced tray's drag
-    (CR-004 delta 13). The node type follows the location."""
+    """A node for a file that exists with no node — a drag from the Files
+    panel onto the canvas (CR-004 delta 13). The node type follows the
+    location."""
 
     project: str
     path: str
@@ -166,8 +167,8 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
         raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
     parts = PurePosixPath(path).parts
     if parts[0] == "files" and len(parts) >= 2:
-        # Any depth under files/ (BUG-017): the tray lists files/ recursively,
-        # so a folder dropped in whole must be placeable file by file.
+        # Any depth under files/ (BUG-017): the Files panel lists files/
+        # recursively, so a folder dropped in whole must be placeable file by file.
         node_type = "input"
     elif len(parts) >= 4 and parts[0] == "agents" and parts[2] == "runs":
         # SPEC §2, §12: what a run produced reaches the canvas through the

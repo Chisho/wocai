@@ -20,7 +20,7 @@ const node = (id: string, x = 0, y = 0): NodeView => ({
 const view = (nodes: NodeView[]): ProjectView => ({
   id: 'demo',
   canvas: { nodes, edges: [] },
-  unplaced: [],
+  not_on_canvas: [], not_declared: [],
 })
 
 beforeEach(() => useCanvasStore.getState().reset())

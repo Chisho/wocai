@@ -89,9 +89,9 @@ async def test_the_apps_own_write_is_not_echoed_as_a_disk_edit(world):
 async def test_a_new_file_and_a_deleted_file_are_entries_and_canvas_changes(world):
     store, root, events, _, _, _ = world
     (root / "files" / "dropped.csv").write_bytes(b"a,b\n")
-    # `unplaced` reads disk and is true at once; the entry is what the watcher adds.
+    # `not_on_canvas` reads disk and is true at once; the entry is what the watcher adds.
     assert await wait_for(lambda: any(e.paths == ["files/dropped.csv"] for e in store.history("demo").entries))
-    assert "files/dropped.csv" in store.get_project("demo").unplaced
+    assert "files/dropped.csv" in store.get_project("demo").not_on_canvas
     entry = store.history("demo").entries[-1]
     assert entry.files[-1].before is None and entry.reversible
     assert events[-1]["canvas_changed"] is True

@@ -109,7 +109,7 @@ describe('runStore', () => {
     useRunStore.getState().applyRunEvent({
       type: 'canvas.changed',
       seq: 2,
-      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
+      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
       author: { kind: 'user', id: 'local' },
     })
     expect(Object.keys(useRunStore.getState().runs)).toEqual(['r1'])

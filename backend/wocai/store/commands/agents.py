@@ -345,7 +345,7 @@ def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
         raise PathError("not_found", f"{cmd.owner!r} is not a folder in this project")
     # Build the relpath from the normalized owner, never by string concatenation:
     # concatenation preserves whatever the caller sent, so owner "." produced the
-    # registry path "./root.py" — an entry that neither _unplaced's set comparison
+    # registry path "./root.py" — an entry that neither _not_on_canvas's set comparison
     # nor _repath_nodes' prefix matching can ever match against a real disk path.
     relpath = (home / f"{slug}.py").as_posix()
     # _assert_script_home above only gates the NAME — it never touches disk.

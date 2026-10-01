@@ -595,6 +595,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/file/range": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Range
+         * @description A part of a file as text: the Console's tail of run.log (R8), the
+         *     head of a text thumbnail (R10). A negative `offset` counts from the
+         *     end. The next read starts at the answer's `end`.
+         */
+        get: operations["read_range_api_projects__project_id__file_range_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/files": {
         parameters: {
             query?: never;
@@ -701,6 +723,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Index
+         * @description Every file below `root` (files, agents or environment), sorted and
+         *     capped — the `@` list and the Files panel's search.
+         */
+        get: operations["file_index_api_projects__project_id__index_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/listing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Folder
+         * @description One folder of the Files panel (SPEC §4). Only folders under files/,
+         *     agents/ and environment/; links, store-owned and temp names are not
+         *     listed. Plain `def`: the scan runs in the thread pool.
+         */
+        get: operations["list_folder_api_projects__project_id__listing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/nodes": {
         parameters: {
             query?: never;
@@ -771,6 +836,10 @@ export interface paths {
         /**
          * Read Raw File
          * @description A raster image for a file window (D8a's raw-file route, SPEC §4, §11).
+         *
+         *     `v` is the file's `modified_at` from the listing (R10). With it the
+         *     browser may keep the image for five minutes — a new write gives a new
+         *     `v`, so a kept image is never a stale one; without it nothing is kept.
          *
          *     Confined by `read_bytes` like every other read, and bounded by it too:
          *     the size cap lives in the store (`max_bytes`), which checks `stat()`
@@ -1180,6 +1249,15 @@ export interface components {
             /** Text */
             text: string | null;
         };
+        /** FileIndex */
+        FileIndex: {
+            /** Paths */
+            paths: string[];
+            /** Root */
+            root: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /**
          * FileOpView
          * @description A `FileOp` with the before/after blob hashes dropped — `entry_view`'s
@@ -1201,12 +1279,32 @@ export interface components {
             /** To */
             to?: string | null;
         };
+        /** FileRange */
+        FileRange: {
+            /** End */
+            end: number;
+            /** Offset */
+            offset: number;
+            /** Path */
+            path: string;
+            /** Size */
+            size: number;
+            /** Text */
+            text: string;
+        };
         /** FileText */
         FileText: {
             /** Base Sha */
             base_sha?: string | null;
             /** Text */
             text: string;
+        };
+        /** FolderListing */
+        FolderListing: {
+            /** Entries */
+            entries: components["schemas"]["ListingEntry"][];
+            /** Path */
+            path: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1242,6 +1340,24 @@ export interface components {
         /** LayoutView */
         LayoutView: {
             layout: components["schemas"]["ProjectLayout"] | null;
+        };
+        /** ListingEntry */
+        ListingEntry: {
+            /** Items */
+            items: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "file" | "dir";
+            /** Modified At */
+            modified_at: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size */
+            size: number | null;
         };
         /**
          * MaskRecord
@@ -1528,8 +1644,10 @@ export interface components {
             canvas: components["schemas"]["CanvasView"];
             /** Id */
             id: string;
-            /** Unplaced */
-            unplaced: string[];
+            /** Not Declared */
+            not_declared: string[];
+            /** Not On Canvas */
+            not_on_canvas: string[];
         };
         /** Rename */
         Rename: {
@@ -3528,6 +3646,41 @@ export interface operations {
             };
         };
     };
+    read_range_api_projects__project_id__file_range_get: {
+        parameters: {
+            query: {
+                path: string;
+                offset?: number;
+                length?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     import_files_api_projects__project_id__files_post: {
         parameters: {
             query?: never;
@@ -3731,6 +3884,72 @@ export interface operations {
             };
         };
     };
+    file_index_api_projects__project_id__index_get: {
+        parameters: {
+            query: {
+                root: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileIndex"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_folder_api_projects__project_id__listing_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderListing"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     place_file_api_projects__project_id__nodes_post: {
         parameters: {
             query?: never;
@@ -3875,6 +4094,7 @@ export interface operations {
         parameters: {
             query: {
                 path: string;
+                v?: string | null;
             };
             header?: never;
             path: {

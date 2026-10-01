@@ -15,7 +15,7 @@ const lost: EdgeView = {
 }
 
 const answer: MutationResponse = {
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
   edge_id: null,
   node_id: null,
 }

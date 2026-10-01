@@ -66,7 +66,7 @@ it('feeds incoming frames to the store', () => {
     data: JSON.stringify({
       type: 'canvas.changed',
       seq: 1,
-      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: ['files/x.txt'] },
+      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: ['files/x.txt'], not_declared: [] },
       author: { kind: 'user', id: 'local' },
     }),
   })

@@ -169,7 +169,7 @@ describe('AgentNode', () => {
   it("lists a stage's declared outputs from the latest run and promotes one to the template", async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
-      project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
       edge_id: null,
       node_id: null,
     })
@@ -228,7 +228,7 @@ describe('AgentNode', () => {
     expect(promote.disabled).toBe(true)
 
     await act(async () =>
-      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] }, edge_id: null, node_id: null }),
+      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] }, edge_id: null, node_id: null }),
     )
     expect(promote.disabled).toBe(false)
   })

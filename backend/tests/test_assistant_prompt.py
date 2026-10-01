@@ -14,7 +14,8 @@ SNAPSHOT = {
     "nodes": [{"id": "n_1", "type": "input", "path": "files/source.pdf", "label": "source.pdf", "status": "ok", "parent": None}],
     "edges": [],
     "agents": {},
-    "unplaced": [],
+    "not_on_canvas": [],
+    "not_declared": [],
 }
 MODELS = [
     ModelView(label="zai", base_url="https://api.z.ai/api/coding/paas/v4", model="glm-5.3-flash", key_set=True, key_file="zai.key", temperature=0.2, max_tokens=4096, context_window=None),
@@ -98,7 +99,7 @@ def test_the_three_edge_types_and_the_output_template_are_taught():
     assert "data_in" in system and "chain" in system and "attach" in system
     assert "update_node's 'outputs'" in system
     assert "never added with add_node" in system
-    assert "unplaced-files tray" in system
+    assert "Not declared" in system
     assert "finish_stage declares that stage's own outputs" in system
 
 

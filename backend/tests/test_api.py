@@ -42,7 +42,7 @@ async def test_getting_a_project_returns_the_derived_view(client):
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
         view = (await http.get("/api/projects/demo")).json()
-        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "unplaced": []}
+        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "not_on_canvas": [], "not_declared": []}
 
 
 async def test_creating_an_agent_returns_the_new_canvas_and_node_id(client):

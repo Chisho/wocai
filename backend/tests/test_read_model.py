@@ -67,19 +67,19 @@ async def test_status_is_never_written_back_into_canvas_json(demo):
     assert "label" not in raw
 
 
-async def test_files_with_no_node_are_reported_as_unplaced(demo):
+async def test_files_with_no_node_are_not_on_canvas(demo):
     root = demo.project_root("demo")
     (root / "files" / "placed.txt").write_text("a", encoding="utf-8")
     (root / "files" / "loose.txt").write_text("b", encoding="utf-8")
     write_canvas(root, Canvas(nodes=[Node(id="n_1", type="input", path="files/placed.txt")]))
-    assert demo.get_project("demo").unplaced == ["files/loose.txt"]
+    assert demo.get_project("demo").not_on_canvas == ["files/loose.txt"]
 
 
-async def test_unplaced_scanning_reaches_into_subfolders(demo):
+async def test_not_on_canvas_reaches_into_subfolders(demo):
     root = demo.project_root("demo")
     (root / "files" / "nested").mkdir()
     (root / "files" / "nested" / "deep.txt").write_text("c", encoding="utf-8")
-    assert demo.get_project("demo").unplaced == ["files/nested/deep.txt"]
+    assert demo.get_project("demo").not_on_canvas == ["files/nested/deep.txt"]
 
 
 async def test_reading_a_text_file_returns_its_content(demo):
@@ -187,7 +187,7 @@ async def test_read_bytes_never_reads_more_than_the_cap_plus_one(demo, monkeypat
     assert requested == [11]
 
 
-# -- derived Outputs, broken edges, the run index, the tray (TASK-052) -------
+# -- derived Outputs, broken edges, the run index, Not declared (TASK-052) -------
 
 
 @pytest.fixture
@@ -448,8 +448,8 @@ async def test_a_run_folder_indexed_before_its_run_json_is_seen_once_written(dem
 
 async def test_one_project_read_stats_each_run_json_once(demo, agent, monkeypatch):
     """The index is refreshed once per agent per `get_project` and handed
-    to every Output and the tray — not once per Output (a stat per run each
-    time, slow on a Windows bind mount)."""
+    to every Output and the Not declared list — not once per Output (a stat
+    per run each time, slow on a Windows bind mount)."""
     import wocai.store.store as store_module
 
     await demo.apply(
@@ -484,29 +484,29 @@ async def test_the_run_index_is_a_cache_a_fresh_store_reads_the_same_view(demo, 
     assert fresh.list_runs("demo") == demo.list_runs("demo")
 
 
-async def test_the_tray_lists_only_what_nothing_on_the_canvas_shows(demo, agent):
+async def test_not_declared_lists_only_what_nothing_on_the_canvas_shows(demo, agent):
     """D5: of the latest run, a template name (shown by its Output), a
     stage-declared file (shown on the stage row) and the runtime's records
-    stay out of the tray; an undeclared file is listed."""
+    stay out of the Not declared list; an undeclared file is listed."""
     await make_run(
         demo,
         "r1",
         {"report.md": "one", "items.csv": "a", "scratch.py": "x"},
         declared=("items.csv",),
     )
-    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/r1/scratch.py"]
+    assert demo.get_project("demo").not_declared == ["agents/extractor/runs/r1/scratch.py"]
 
 
-async def test_a_file_an_output_resolves_to_never_shows_in_the_tray(demo, agent):
+async def test_a_file_an_output_resolves_to_is_never_not_declared(demo, agent):
     """A pinned run that is not the latest still shows its file on the
     Output; the latest run's same-named file is a template name."""
     await make_run(demo, "r1", {"report.md": "one"})
     await make_run(demo, "r2", {"report.md": "two", "notes.md": "n"})
     await demo.apply(demo.pin_command("demo", outputs(demo)["report.md"].id, "r1"), USER)
-    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/r2/notes.md"]
+    assert demo.get_project("demo").not_declared == ["agents/extractor/runs/r2/notes.md"]
 
 
-# -- script runs (Phase 8C): Outputs and the tray know the run's kind --------
+# -- script runs (Phase 8C): Outputs and the Not declared list know the run's kind --------
 
 
 async def test_outputs_ignore_a_newer_finished_script_run(demo, agent):
@@ -518,33 +518,33 @@ async def test_outputs_ignore_a_newer_finished_script_run(demo, agent):
     assert view.resolved_path == "agents/extractor/runs/20260927-100000/report.md"
 
 
-async def test_the_tray_lists_the_latest_run_of_each_kind(demo, agent):
+async def test_not_declared_lists_the_latest_run_of_each_kind(demo, agent):
     agent_run, script_run = "20260927-100000", "20260927-110000"
     await make_run(demo, agent_run, {"report.md": "one", "extra.txt": "x"})
     await make_run(
         demo, script_run, {"made.txt": "m", "stdout.txt": "out", "stderr.txt": ""}, kind="script"
     )
-    unplaced = demo.get_project("demo").unplaced
-    assert f"agents/extractor/runs/{agent_run}/extra.txt" in unplaced
-    assert f"agents/extractor/runs/{script_run}/made.txt" in unplaced
-    assert f"agents/extractor/runs/{script_run}/stdout.txt" not in unplaced
-    assert f"agents/extractor/runs/{script_run}/stderr.txt" not in unplaced
+    not_declared = demo.get_project("demo").not_declared
+    assert f"agents/extractor/runs/{agent_run}/extra.txt" in not_declared
+    assert f"agents/extractor/runs/{script_run}/made.txt" in not_declared
+    assert f"agents/extractor/runs/{script_run}/stdout.txt" not in not_declared
+    assert f"agents/extractor/runs/{script_run}/stderr.txt" not in not_declared
 
 
-async def test_the_tray_shows_only_the_newest_run_of_one_kind(demo, agent):
+async def test_not_declared_shows_only_the_newest_run_of_one_kind(demo, agent):
     await make_run(demo, "20260927-090000", {"old.txt": "x"}, kind="script")
     await make_run(demo, "20260927-100000", {"new.txt": "x"}, kind="script")
-    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/20260927-100000/new.txt"]
+    assert demo.get_project("demo").not_declared == ["agents/extractor/runs/20260927-100000/new.txt"]
 
 
-async def test_an_agent_run_may_leave_its_own_stdout_txt_in_the_tray(demo, agent):
+async def test_an_agent_runs_own_stdout_txt_is_not_declared(demo, agent):
     await make_run(demo, "20260927-100000", {"stdout.txt": "mine"})
-    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/20260927-100000/stdout.txt"]
+    assert demo.get_project("demo").not_declared == ["agents/extractor/runs/20260927-100000/stdout.txt"]
 
 
 async def test_a_starting_run_with_no_run_json_is_the_newest_agent_run(demo, agent):
     """The folder of the newest run exists before its first run.json: it is
-    the agent run that is starting, and the tray shows what it makes."""
+    the agent run that is starting, and the Not declared list shows what it makes."""
     await make_run(demo, "20260927-090000", {"old.txt": "x"})
     await make_run(demo, "20260927-100000", {"made.txt": "x"}, kind="script")
     runner = Author(kind="agent_run", id="20260927-110000")
@@ -553,7 +553,7 @@ async def test_a_starting_run_with_no_run_json_is_the_newest_agent_run(demo, age
         WriteFile(project="demo", path="agents/extractor/runs/20260927-110000/early.txt", text="x"),
         runner,
     )
-    assert demo.get_project("demo").unplaced == [
+    assert demo.get_project("demo").not_declared == [
         "agents/extractor/runs/20260927-100000/made.txt",
         "agents/extractor/runs/20260927-110000/early.txt",
     ]
@@ -567,4 +567,4 @@ async def test_a_run_folder_with_no_run_json_that_is_not_the_newest_is_not_shown
         runner,
     )
     await make_run(demo, "20260927-100000", {"made.txt": "x"})
-    assert demo.get_project("demo").unplaced == ["agents/extractor/runs/20260927-100000/made.txt"]
+    assert demo.get_project("demo").not_declared == ["agents/extractor/runs/20260927-100000/made.txt"]

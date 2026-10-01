@@ -75,7 +75,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       projectId: view.id,
       nodes: view.canvas.nodes,
       edges: view.canvas.edges,
-      unplaced: view.unplaced,
+      unplaced: [...view.not_on_canvas, ...view.not_declared],
       seq: seq ?? state.seq,
       dragPositions: pruneDragPositions(state.dragPositions, view.canvas.nodes),
       selectedNodeId: view.canvas.nodes.some((n) => n.id === state.selectedNodeId)

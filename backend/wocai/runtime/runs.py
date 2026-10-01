@@ -326,7 +326,7 @@ class RunManager:
                 author,
             )
             # run.json before the script starts: a run folder with none reads
-            # as an agent run to the unplaced-files tray.
+            # as an agent run in the Not declared list.
             await self._persist(state, author)
         except BaseException:
             self._release(project, agent, "script", run_id)

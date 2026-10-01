@@ -102,9 +102,11 @@ fail_stage). It writes into its run folder agents/<name>/runs/<run-id>/.
 finish_stage declares that stage's own outputs — shown on its stage row,
 openable and promotable into the output template, but never a node of
 their own. A file a stage produces that is named in neither place stays in
-the run folder and surfaces in the unplaced-files tray instead of the
-canvas — a run's scratch scripts and intermediate files would otherwise
-crowd it; nothing is hidden, the run report and the tray both name them.
+the run folder, and the Files panel marks it "Not declared" instead of
+showing it on the canvas — a run's scratch scripts and intermediate files
+would otherwise crowd it; nothing is hidden, the run report and the Files
+panel both name them. get_canvas lists these files in 'not_declared', and
+the files under files/ that no node shows in 'not_on_canvas'.
 The run folder also holds run-report.md (one section per stage, written
 from the agent's own account), run.log (every tool call) and run.json
 (status) — yours to read, never to write; the runtime owns them. A

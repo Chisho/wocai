@@ -25,7 +25,7 @@ import shutil
 import stat as st
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, Iterator, Literal
+from typing import BinaryIO, Callable, Iterator, Literal
 
 from wocai.store.paths import PathError, normalize_relpath
 
@@ -171,15 +171,30 @@ def listdir(root: Path, relpath: str) -> list[tuple[str, Kind]]:
         os.close(fd)
 
 
-def _scan(fd: int) -> list[tuple[str, Kind]]:
-    found: list[tuple[str, Kind]] = []
+def scan(root: Path, relpath: str) -> list[tuple[str, Kind, os.stat_result]]:
+    """A folder's direct children, sorted by name, each with its kind and
+    its own stat — never the stat of what a link points at."""
+    fd = _open_folder(root, _parts(root, relpath), relpath)
+    try:
+        return _scan_stat(fd)
+    finally:
+        os.close(fd)
+
+
+def _scan_stat(fd: int) -> list[tuple[str, Kind, os.stat_result]]:
+    found: list[tuple[str, Kind, os.stat_result]] = []
     with os.scandir(fd) as entries:
         for entry in entries:
             try:
-                found.append((entry.name, _kind(entry.stat(follow_symlinks=False).st_mode)))
+                info = entry.stat(follow_symlinks=False)
             except FileNotFoundError:
                 continue  # gone between the listing and the stat
-    return sorted(found)
+            found.append((entry.name, _kind(info.st_mode), info))
+    return sorted(found, key=lambda item: item[0])
+
+
+def _scan(fd: int) -> list[tuple[str, Kind]]:
+    return [(name, what) for name, what, _ in _scan_stat(fd)]
 
 
 def files_capped(
@@ -243,6 +258,49 @@ def _walk_fd(fd: int, prefix: str, found: list[tuple[str, Kind]]) -> None:
 def walk_files(root: Path, relpath: str) -> list[str]:
     """The regular files below `relpath`, project-relative."""
     return [rel for rel, what in walk(root, relpath) if what == "file"]
+
+
+def walk_files_capped(
+    root: Path, relpath: str, *, limit: int, skip: Callable[[str], bool]
+) -> tuple[list[str], bool]:
+    """The regular files below `relpath`, project-relative, sorted, at most
+    `limit`; the flag says there are more. A path for which `skip` is true
+    is left out and, for a folder, not entered. The walk stops at the first
+    file past the limit, so a run folder of a million files costs `limit`
+    entries. A link is never entered; a folder that turns into a link or
+    goes away during the walk is not entered."""
+    top = normalize_relpath(relpath).as_posix()
+    fd = _open_folder(root, _parts(root, relpath), relpath)
+    found: list[str] = []
+    try:
+        more = _walk_capped(fd, top, found, limit, skip)
+    finally:
+        os.close(fd)
+    return sorted(found), more
+
+
+def _walk_capped(
+    fd: int, prefix: str, found: list[str], limit: int, skip: Callable[[str], bool]
+) -> bool:
+    for name, what in _scan(fd):
+        rel = name if prefix == "." else f"{prefix}/{name}"
+        if skip(rel):
+            continue
+        if what == "file":
+            if len(found) == limit:
+                return True
+            found.append(rel)
+        elif what == "dir":
+            try:
+                child = _open_at(fd, name, _DIR, rel)
+            except (PathError, FileNotFoundError, NotADirectoryError):
+                continue
+            try:
+                if _walk_capped(child, rel, found, limit, skip):
+                    return True
+            finally:
+                os.close(child)
+    return False
 
 
 # -- reads -------------------------------------------------------------

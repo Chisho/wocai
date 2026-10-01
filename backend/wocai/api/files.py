@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel
 
 from wocai.api.deps import current_author, get_config, get_store
@@ -9,7 +9,14 @@ from wocai.store.canvas import Position
 from wocai.store.commands import Author, DeleteFile, ImportedFile, ImportFiles, WriteFile
 from wocai.store.config import ConfigStore
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath
-from wocai.store.store import FileContent, ProjectStore
+from wocai.store.store import (
+    RANGE_MAX_BYTES,
+    FileContent,
+    FileIndex,
+    FileRange,
+    FolderListing,
+    ProjectStore,
+)
 
 router = APIRouter()
 
@@ -67,6 +74,37 @@ async def list_dir(project_id: str, path: str, store: ProjectStore = Depends(get
     return DirListing(entries=store.list_dir(project_id, path))
 
 
+@router.get("/projects/{project_id}/listing")
+def list_folder(
+    project_id: str, path: str, store: ProjectStore = Depends(get_store)
+) -> FolderListing:
+    """One folder of the Files panel (SPEC §4). Only folders under files/,
+    agents/ and environment/; links, store-owned and temp names are not
+    listed. Plain `def`: the scan runs in the thread pool."""
+    return store.list_folder(project_id, path)
+
+
+@router.get("/projects/{project_id}/index")
+def file_index(project_id: str, root: str, store: ProjectStore = Depends(get_store)) -> FileIndex:
+    """Every file below `root` (files, agents or environment), sorted and
+    capped — the `@` list and the Files panel's search."""
+    return store.file_index(project_id, root)
+
+
+@router.get("/projects/{project_id}/file/range")
+def read_range(
+    project_id: str,
+    path: str,
+    offset: int = 0,
+    length: int = Query(RANGE_MAX_BYTES, ge=1, le=RANGE_MAX_BYTES),
+    store: ProjectStore = Depends(get_store),
+) -> FileRange:
+    """A part of a file as text: the Console's tail of run.log (R8), the
+    head of a text thumbnail (R10). A negative `offset` counts from the
+    end. The next read starts at the answer's `end`."""
+    return store.read_range(project_id, path, offset, length)
+
+
 @router.put("/projects/{project_id}/file")
 async def write_file(
     project_id: str,
@@ -112,8 +150,17 @@ async def delete_file(
         },
     },
 )
-def read_raw_file(project_id: str, path: str, store: ProjectStore = Depends(get_store)) -> Response:
+def read_raw_file(
+    project_id: str,
+    path: str,
+    v: str | None = None,
+    store: ProjectStore = Depends(get_store),
+) -> Response:
     """A raster image for a file window (D8a's raw-file route, SPEC §4, §11).
+
+    `v` is the file's `modified_at` from the listing (R10). With it the
+    browser may keep the image for five minutes — a new write gives a new
+    `v`, so a kept image is never a stale one; without it nothing is kept.
 
     Confined by `read_bytes` like every other read, and bounded by it too:
     the size cap lives in the store (`max_bytes`), which checks `stat()`
@@ -138,7 +185,7 @@ def read_raw_file(project_id: str, path: str, store: ProjectStore = Depends(get_
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox",
             "Cross-Origin-Resource-Policy": "same-site",
-            "Cache-Control": "no-store",
+            "Cache-Control": "private, max-age=300" if v is not None else "no-store",
         },
     )
 
