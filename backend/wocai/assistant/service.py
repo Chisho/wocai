@@ -173,6 +173,7 @@ class AssistantService:
             status="running",
             created_at=_now(),
             requested_by=requested_by,
+            model=label,
             user_text=text,
             attachments=attachments,
         )
@@ -357,6 +358,10 @@ class AssistantService:
                 view.usage = view.usage + event.usage
                 view.usage_known = view.usage_known and event.usage_reported
                 view.cache_reported = view.cache_reported or event.cache_reported
+                if event.usage_reported:
+                    # The size of the last request (R6). Set here, where the
+                    # spend is summed, and never from the loop's outcome.
+                    view.context_tokens = event.usage.prompt_tokens
             await self._notify(view)
 
         try:

@@ -2015,6 +2015,8 @@ export interface components {
             changelog: string;
             /** Changes */
             changes?: components["schemas"]["Change"][];
+            /** Context Tokens */
+            context_tokens?: number | null;
             /** Created At */
             created_at: string;
             /** Finished At */
@@ -2026,6 +2028,8 @@ export interface components {
             iterations: number;
             /** Messages */
             messages?: string[];
+            /** Model */
+            model?: string | null;
             /** Project */
             project: string;
             /** Reason */

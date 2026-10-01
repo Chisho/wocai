@@ -140,6 +140,64 @@ async def test_an_unmetered_turn_records_its_spend_as_unknown(world):
     assert "spend unknown" in md
 
 
+async def test_a_turn_records_its_model_and_the_prompt_of_its_last_call(world):
+    """R6: the context meter shows how full the last request was, so the
+    turn keeps the prompt tokens of its last call, and the model it ran on.
+    The observer sets both, live, next to the one accumulator of spend."""
+    store, config, make = world
+    events = []
+    model = ScriptedModel(
+        [
+            tool("add_node", type="agent", name="extractor", prompt=1000, completion=10),
+            say("Added the extractor agent.", prompt=1400, completion=20),
+        ]
+    )
+    service = make(model, events=events)
+    view = await service.start("demo", "add an extractor agent", USER)
+    assert view.model == "fake-assistant"
+    assert view.context_tokens is None
+    await settle(service)
+
+    assert any(e.status == "running" and e.context_tokens == 1000 for e in events)
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished"
+    assert done.model == "fake-assistant"
+    assert done.context_tokens == 1400
+    assert done.usage.prompt_tokens == 2400  # the sum stays the sum
+    last = (store.project_root("demo") / "assistant" / "transcript.jsonl").read_text(encoding="utf-8")
+    assert json.loads(last.splitlines()[-1])["context_tokens"] == 1400
+
+
+async def test_a_last_call_with_no_usage_keeps_the_context_tokens_of_the_call_before(world):
+    """The size is that of the last call that REPORTED usage. A last call
+    with no usage block does not set it back to None."""
+    store, config, make = world
+    model = ScriptedModel(
+        [
+            tool("add_node", type="agent", name="extractor", prompt=1000, completion=10),
+            unmetered("Added the extractor agent."),
+        ]
+    )
+    service = make(model)
+    await service.start("demo", "add an extractor agent", USER)
+    await settle(service)
+
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished" and not done.usage_known
+    assert done.context_tokens == 1000
+
+
+async def test_a_turn_with_no_reported_usage_has_no_context_tokens(world):
+    store, config, make = world
+    service = make(ScriptedModel([unmetered("Nothing to change.")]))
+    await service.start("demo", "look around", USER)
+    await settle(service)
+
+    done = service.list_turns("demo")[0]
+    assert done.model == "fake-assistant"
+    assert done.context_tokens is None
+
+
 async def test_a_tool_result_containing_the_word_error_is_not_flagged_as_one(world):
     """A successful tool's own content can say ": error" without it being one
     (e.g. text a file happens to contain) — only the loop's own "name: ok/error"

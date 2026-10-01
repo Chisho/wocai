@@ -2574,6 +2574,17 @@
             "title": "Changes",
             "type": "array"
           },
+          "context_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Tokens"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -2600,6 +2611,17 @@
             },
             "title": "Messages",
             "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "project": {
             "title": "Project",
