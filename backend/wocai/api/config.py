@@ -8,7 +8,7 @@ from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.models.manager import ModelManager, TestConnectionResult
 from wocai.models.types import ModelError
 from wocai.store.commands import AgentSettings, Author, Budgets, OutputEntry, UpdateAgentSettings
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry, ModelView
+from wocai.store.config import AppSettings, ConfigStore, ModelEntry, ModelView, Prices
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
@@ -23,8 +23,8 @@ class ModelRequest(BaseModel):
     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
     from an explicit null by `model_fields_set`, because a UI that renders the
     masked view and submits the form back must not blank the key it was never
-    shown. `context_window` follows the same rule (R12): absent keeps the
-    stored value, an explicit null clears it.
+    shown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same
+    rule: absent keeps the stored value, an explicit null clears it.
     """
 
     label: str | None = None
@@ -35,6 +35,7 @@ class ModelRequest(BaseModel):
     temperature: float | None = None
     max_tokens: int | None = None
     context_window: int | None = Field(None, ge=1024)
+    prices: Prices | None = None
 
 
 class AgentSettingsBody(BaseModel):
@@ -82,6 +83,7 @@ async def create_model(
         api_key=body.api_key,
         api_key_file=body.api_key_file,
         context_window=body.context_window,
+        prices=body.prices,
         **optional,
     )
     config.save_model(entry)
@@ -115,10 +117,14 @@ async def update_model(
         updated = updated.model_copy(
             update={"api_key": body.api_key, "api_key_file": body.api_key_file}
         )
-    if "context_window" in sent:
-        # Copied whole, null included (R12): the field is present with an
-        # explicit null clears it, the way the key field already does above.
-        updated = updated.model_copy(update={"context_window": body.context_window})
+    nullable = {
+        field: getattr(body, field) for field in ("context_window", "prices") if field in sent
+    }
+    if nullable:
+        # Copied whole, null included (R12, R3): a field that is present
+        # with an explicit null clears the stored value, the way the key
+        # field already does above.
+        updated = updated.model_copy(update=nullable)
     config.save_model(updated)
     return config.view(label)
 

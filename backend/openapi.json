@@ -1193,7 +1193,7 @@
         "type": "object"
       },
       "ModelRequest": {
-        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` follows the same rule (R12): absent keeps the\nstored value, an explicit null clears it.",
+        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same\nrule: absent keeps the stored value, an explicit null clears it.",
         "properties": {
           "api_key": {
             "anyOf": [
@@ -1273,6 +1273,16 @@
             ],
             "title": "Model"
           },
+          "prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Prices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "temperature": {
             "anyOf": [
               {
@@ -1333,6 +1343,16 @@
             "title": "Model",
             "type": "string"
           },
+          "prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Prices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "temperature": {
             "title": "Temperature",
             "type": "number"
@@ -1346,7 +1366,8 @@
           "key_file",
           "temperature",
           "max_tokens",
-          "context_window"
+          "context_window",
+          "prices"
         ],
         "title": "ModelView",
         "type": "object"
@@ -1732,6 +1753,39 @@
           "y"
         ],
         "title": "Position",
+        "type": "object"
+      },
+      "Prices": {
+        "description": "What a model costs, in US dollars per million tokens (Phase 9, R3).\nThe frontend calculates the cost of a run or a turn from its token\ncounts and these prices when it shows the cost. No cost is stored, and a\nbudget stays in tokens.",
+        "properties": {
+          "cached_input": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input"
+          },
+          "input": {
+            "minimum": 0.0,
+            "title": "Input",
+            "type": "number"
+          },
+          "output": {
+            "minimum": 0.0,
+            "title": "Output",
+            "type": "number"
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "title": "Prices",
         "type": "object"
       },
       "ProjectDeletedPayload": {

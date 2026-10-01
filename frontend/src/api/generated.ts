@@ -1489,8 +1489,8 @@ export interface components {
          *     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
          *     from an explicit null by `model_fields_set`, because a UI that renders the
          *     masked view and submits the form back must not blank the key it was never
-         *     shown. `context_window` follows the same rule (R12): absent keeps the
-         *     stored value, an explicit null clears it.
+         *     shown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same
+         *     rule: absent keeps the stored value, an explicit null clears it.
          */
         ModelRequest: {
             /** Api Key */
@@ -1507,6 +1507,7 @@ export interface components {
             max_tokens?: number | null;
             /** Model */
             model?: string | null;
+            prices?: components["schemas"]["Prices"] | null;
             /** Temperature */
             temperature?: number | null;
         };
@@ -1534,6 +1535,7 @@ export interface components {
             max_tokens: number;
             /** Model */
             model: string;
+            prices: components["schemas"]["Prices"] | null;
             /** Temperature */
             temperature: number;
         };
@@ -1676,6 +1678,21 @@ export interface components {
             x: number;
             /** Y */
             y: number;
+        };
+        /**
+         * Prices
+         * @description What a model costs, in US dollars per million tokens (Phase 9, R3).
+         *     The frontend calculates the cost of a run or a turn from its token
+         *     counts and these prices when it shows the cost. No cost is stored, and a
+         *     budget stays in tokens.
+         */
+        Prices: {
+            /** Cached Input */
+            cached_input?: number | null;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
         };
         /**
          * ProjectDeletedPayload

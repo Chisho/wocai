@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -357,6 +358,103 @@ async def test_a_patched_context_window_round_trips_and_null_clears_it(app_and_m
     assert cleared.json()["context_window"] is None
 
 
+PRICES = {"input": 0.6, "cached_input": 0.11, "output": 2.2}
+
+
+async def test_a_model_with_no_prices_shows_null(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body())
+    assert created.status_code == 200, created.text
+    assert created.json()["prices"] is None
+
+
+async def test_prices_round_trip_and_an_absent_field_keeps_them(app_and_mock):
+    """R3: prices are kept on the model entry, in models.json, and shown in
+    the model view. A PATCH without the field keeps them."""
+    http, _, tmp_path = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body(prices=PRICES))
+        assert created.status_code == 200, created.text
+        assert created.json()["prices"] == PRICES
+        kept = await http.patch("/api/config/models/glm", json={"temperature": 0.5})
+        assert kept.json()["prices"] == PRICES
+        listed = await http.get("/api/config/models")
+    assert listed.json()["models"][0]["prices"] == PRICES
+    on_disk = json.loads((tmp_path / "config" / "models.json").read_text(encoding="utf-8"))
+    assert on_disk["models"][0]["prices"] == PRICES
+
+
+async def test_a_null_prices_clears_them(app_and_mock):
+    """The context_window rule: an explicit null clears the stored value."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body(prices=PRICES))
+        cleared = await http.patch("/api/config/models/glm", json={"prices": None})
+        assert cleared.status_code == 200, cleared.text
+        listed = await http.get("/api/config/models")
+    assert cleared.json()["prices"] is None
+    assert listed.json()["models"][0]["prices"] is None
+
+
+async def test_a_patch_with_prices_replaces_them_whole(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body(prices=PRICES))
+        patched = await http.patch(
+            "/api/config/models/glm", json={"prices": {"input": 1.0, "output": 3.0}}
+        )
+    assert patched.json()["prices"] == {"input": 1.0, "cached_input": None, "output": 3.0}
+
+
+@pytest.mark.parametrize(
+    "prices, field",
+    [
+        ({"input": -1, "output": 1}, "input"),
+        ({"input": 1, "output": -0.5}, "output"),
+        ({"input": 1, "cached_input": -2, "output": 1}, "cached_input"),
+        ({"output": 1}, "input"),
+    ],
+)
+async def test_a_negative_or_missing_price_is_refused_with_the_field_named(
+    app_and_mock, prices, field
+):
+    http, _, _ = app_and_mock
+    async with http:
+        response = await http.post("/api/config/models", json=model_body(prices=prices))
+    assert response.status_code == 422
+    assert any(detail["loc"][-1] == field for detail in response.json()["detail"])
+
+
+async def test_an_infinite_price_is_refused_and_no_model_is_made(app_and_mock):
+    """`json.dumps` writes `Infinity`, which Python's JSON reader accepts.
+    The body is sent as raw text: httpx's `json=` can refuse to encode it."""
+    http, _, _ = app_and_mock
+    body = json.dumps(model_body(prices={"input": float("inf"), "output": 1}))
+    async with http:
+        response = await http.post(
+            "/api/config/models", content=body, headers={"content-type": "application/json"}
+        )
+        listed = await http.get("/api/config/models")
+    assert response.status_code == 422
+    assert any(detail["loc"][-1] == "input" for detail in response.json()["detail"])
+    assert listed.json()["models"] == []
+
+
+async def test_an_error_whose_input_holds_a_non_finite_number_is_still_a_422(app_and_mock):
+    """The error for the missing `output` carries the whole prices object as
+    its input, and that object holds `NaN`."""
+    http, _, _ = app_and_mock
+    body = json.dumps(model_body(prices={"input": float("nan")}))
+    async with http:
+        response = await http.post(
+            "/api/config/models", content=body, headers={"content-type": "application/json"}
+        )
+    assert response.status_code == 422
+    fields = {detail["loc"][-1] for detail in response.json()["detail"]}
+    assert {"input", "output"} <= fields
+
+
 async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mock):
     http, _, _ = app_and_mock
     async with http:
@@ -484,12 +582,25 @@ async def test_an_old_host_projects_path_key_is_read_without_error_and_dropped_o
     assert "host_projects_path" not in json.loads(app_file.read_text(encoding="utf-8"))
 
 
+async def wait_for_the_first_sync(http, project: str) -> None:
+    """A new project starts a sync, and its log is a history entry of its
+    own that lands when the sync ends. A test that reads the newest entry
+    waits for it first."""
+    for _ in range(400):
+        view = (await http.get(f"/api/projects/{project}/environment")).json()
+        if view["live"] is None:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("the first sync of the project did not end")
+
+
 async def test_append_output_through_the_settings_route(app_and_mock):
     """R11: the Files panel's Promote is one PATCH with `append_output`."""
     http, _, _ = app_and_mock
     settings = "/api/projects/demo/agents/extractor/settings"
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
+        await wait_for_the_first_sync(http, "demo")
         await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
         await http.patch(settings, json={"outputs": [{"name": "report.md"}]})
         appended = await http.patch(

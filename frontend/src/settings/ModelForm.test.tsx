@@ -13,6 +13,7 @@ const STORED: ModelView = {
   temperature: 0.2,
   max_tokens: 4096,
   context_window: 128000,
+  prices: null,
 }
 
 afterEach(cleanup)

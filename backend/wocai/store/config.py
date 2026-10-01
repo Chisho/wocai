@@ -48,6 +48,20 @@ def remove_fact(text: str, needle: str) -> tuple[str, str | None]:
     return text, None
 
 
+class Prices(BaseModel):
+    """What a model costs, in US dollars per million tokens (Phase 9, R3).
+    The frontend calculates the cost of a run or a turn from its token
+    counts and these prices when it shows the cost. No cost is stored, and a
+    budget stays in tokens."""
+
+    input: float = Field(ge=0, allow_inf_nan=False)
+    """Per million prompt tokens that the provider did not serve from cache."""
+    cached_input: float | None = Field(None, ge=0, allow_inf_nan=False)
+    """Per million prompt tokens served from cache. None: the input price."""
+    output: float = Field(ge=0, allow_inf_nan=False)
+    """Per million completion tokens."""
+
+
 class ModelEntry(BaseModel):
     """One configured model. Lives ONLY in /data/config, never in a project.
 
@@ -68,6 +82,8 @@ class ModelEntry(BaseModel):
     """The model's context size, in tokens (R12). Empty (the default) means
     unknown; the masking rails then use a flat trigger instead of a share of
     this number."""
+    prices: Prices | None = None
+    """Optional (R3). With no prices, the cost shows "—"."""
 
 
 class ModelView(BaseModel):
@@ -87,6 +103,7 @@ class ModelView(BaseModel):
     temperature: float
     max_tokens: int
     context_window: int | None
+    prices: Prices | None
 
 
 class Masking(BaseModel):
@@ -336,6 +353,7 @@ def _view(entry: ModelEntry) -> ModelView:
         temperature=entry.temperature,
         max_tokens=entry.max_tokens,
         context_window=entry.context_window,
+        prices=entry.prices,
     )
 
 
