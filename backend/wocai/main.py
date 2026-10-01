@@ -351,14 +351,17 @@ async def notify_project_status(app: FastAPI, project_id: str) -> None:
     """Send one project's status (R14) to the user topic: after each
     `run.changed`, and when an Assistant turn starts or ends. Phase 9 has
     one user; `current_author()` names them, and Phase 10 changes only what
-    it returns. A project renamed or deleted since the event sends
-    nothing."""
+    it returns. The status is a report, never a condition: this runs inside
+    a run's and a turn's own notify, so any failure to read it — a project
+    renamed or deleted since the event, a disk error — is logged and sends
+    nothing, and the run or the turn goes on."""
     state = app.state
     try:
         summary = state.store.project_summary(
             project_id, state.runs.held_run_keys(), state.assistant.live_projects()
         )
-    except PathError:
+    except Exception:  # noqa: BLE001
+        log.exception("project.status for %s failed", project_id)
         return
     payload = ProjectStatusPayload(
         project=project_id, status=summary.status, changed_at=summary.changed_at

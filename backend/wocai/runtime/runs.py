@@ -373,12 +373,16 @@ class RunManager:
         # fixes a bad input or a bad connection and then re-runs from the
         # failed stage, which only works if the graph is read again here.
         wiring, model_label = self._preflight(project, agent)
+        # Held from here, as a start holds its minted id: `_prepare_resume`
+        # writes the `running` record and its `run.changed` before `_spawn`,
+        # and the project status reads a run not in `_kinds` as interrupted.
+        self._kinds[f"{project}/{agent}/{run_id}"] = "agent"
         try:
             state = await self._prepare_resume(
                 state, project, agent, run_id, index, wiring, model_label, author
             )
         except BaseException:
-            self._release(project, agent, "agent", None)
+            self._release(project, agent, "agent", run_id)
             raise
         self._spawn(state, author, lambda: self._drive(state, wiring, author, index))
         return state

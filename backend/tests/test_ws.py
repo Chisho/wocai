@@ -7,6 +7,9 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from tests.fake_llm import ScriptedModel, fail, finish, say
+from tests.phase_harness import drain, make_world
+from tests.phase_harness import settle as settle_all
 from tests.test_run_api import running_app, settle  # noqa: F401 — `running_app` is a fixture
 from wocai.hub import user_topic
 from wocai.main import create_app, notify_project_status
@@ -73,3 +76,65 @@ def test_a_user_topic_cannot_be_asked_for_as_a_project(app):
             with client.websocket_connect("/ws?project=user:local"):
                 pass
     assert refused.value.code == 1008
+
+
+@pytest.fixture
+async def world(tmp_path, monkeypatch):
+    async for made in make_world(tmp_path, monkeypatch, "demo"):
+        yield made
+
+
+async def test_a_resumed_run_is_running_in_its_first_status_frame(world):
+    http, app, adapters, _ = world
+    await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
+    for name in ("extract", "report"):
+        await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
+    await http.patch(
+        "/api/projects/demo/agents/extractor/settings", json={"model": "fake-agent", "budgets": {}}
+    )
+    adapters["fake-agent"] = ScriptedModel(
+        [fail("tried it", "a better input"), finish([], "One."), finish([], "Two.")]
+    )
+    run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
+    await settle_all(app)
+    failed = (await http.get(f"/api/projects/demo/agents/extractor/runs/{run_id}")).json()
+    assert failed["status"] == "failed"
+
+    queue = app.state.hub.subscribe(user_topic("local"))
+    resumed = await http.post(f"/api/projects/demo/agents/extractor/runs/{run_id}/resume")
+    assert resumed.status_code == 200, resumed.text
+    await settle_all(app)
+    frames = [frame for frame in drain(queue) if frame["type"] == "project.status"]
+    assert frames, "no frame reached the user topic"
+    assert frames[0]["payload"]["project"] == "demo"
+    assert frames[0]["payload"]["status"]["kind"] == "running"
+    assert frames[-1]["payload"]["status"]["kind"] == "finished"
+
+
+async def test_a_status_that_cannot_be_read_never_fails_the_run(running_app, monkeypatch):
+    http, app = running_app
+
+    def unreadable(*_args):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(app.state.store, "project_summary", unreadable)
+    queue = app.state.hub.subscribe(user_topic("local"))
+    run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
+    await settle(app)
+    run = (await http.get(f"/api/projects/demo/agents/extractor/runs/{run_id}")).json()
+    assert run["status"] == "finished"
+    assert queue.empty()
+
+
+async def test_an_assistant_turn_sends_working_at_its_start_and_not_working_at_its_end(world):
+    http, app, adapters, _ = world
+    adapters["fake-assistant"] = ScriptedModel([say("Nothing to change.")])
+    queue = app.state.hub.subscribe(user_topic("local"))
+    started = await http.post("/api/projects/demo/assistant/turns", json={"text": "hello"})
+    assert started.status_code == 200, started.text
+    await settle_all(app)
+    turns = (await http.get("/api/projects/demo/assistant/turns")).json()["turns"]
+    assert turns[-1]["status"] == "finished", turns[-1]["reason"]
+    frames = [frame["payload"] for frame in drain(queue) if frame["type"] == "project.status"]
+    assert [frame["status"]["assistant_working"] for frame in frames] == [True, False]
+    assert {frame["project"] for frame in frames} == {"demo"}
