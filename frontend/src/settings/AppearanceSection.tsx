@@ -9,7 +9,8 @@ import {
   type TextSize,
   type Theme,
 } from '../design/appearance'
-import { SegmentedControl, nextIndex, type SegmentOption } from '../design/SegmentedControl'
+import { nextIndex } from '../design/roving'
+import { SegmentedControl, type SegmentOption } from '../design/SegmentedControl'
 import { useUserStore } from '../store/userStore'
 
 const THEME_OPTIONS: readonly SegmentOption<Theme>[] = [

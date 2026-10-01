@@ -2351,6 +2351,14 @@ input[type='checkbox'] {
   padding: var(--space-2) 0;
 }
 
+.settings-radio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--fs-body);
+  margin-bottom: var(--space-2);
+}
+
 .settings-keys {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-node);
