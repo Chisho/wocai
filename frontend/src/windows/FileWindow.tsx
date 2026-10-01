@@ -299,8 +299,12 @@ function windowElement(path: string): HTMLElement | null {
 function focusAfterClose(): void {
   const next = topWindowPath(useWindowStore.getState())
   const element = next ? windowElement(next) : null
+  // The pane that shows: the rendered Markdown, else the editor. A hidden
+  // editor (under a rendered view) cannot take focus.
   const target = element
-    ? element.querySelector<HTMLElement>('.cm-content, textarea') ?? element.querySelector<HTMLElement>('button')
+    ? element.querySelector<HTMLElement>(
+        '.wc-md-scroll, .file-window-editor:not([hidden]) .cm-content, .file-window-editor:not([hidden]) textarea',
+      ) ?? element.querySelector<HTMLElement>('button')
     : document.querySelector<HTMLElement>('[data-testid="canvas"]')
   target?.focus()
 }
@@ -342,6 +346,22 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     if (confirmClose) cancelRef.current?.focus()
   }, [confirmClose])
 
+  // Focus follows the pane that shows. The toggle hides the focused editor,
+  // and focus would drop to the page, where Escape and the toggle key reach
+  // no window. Rendered view: `MarkdownView` takes focus when it mounts, which
+  // covers a window that opens rendered; this takes the editor back.
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const previousView = useRef(view)
+  useEffect(() => {
+    const before = previousView.current
+    previousView.current = view
+    if (view === 'raw' && before === 'rendered') {
+      wrapperRef.current
+        ?.querySelector<HTMLElement>('.file-window-editor .cm-content, .file-window-editor textarea')
+        ?.focus()
+    }
+  }, [view])
+
   if (!win) return null
 
   const closeWindow = () => {
@@ -373,6 +393,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
 
   return (
     <div
+      ref={wrapperRef}
       className={`file-window-wrapper${focused ? ' file-window-focused' : ''}${maximized ? ' file-window-maximized' : ''}`}
       data-testid={`file-window-${path}`}
       hidden={win.minimized}

@@ -3963,6 +3963,12 @@ input[type='checkbox'] {
   background: var(--surface-2);
 }
 
+/* The region takes focus for the window's keys; an inset ring is not clipped
+   by the scroll box. */
+.wc-md-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
 .wc-md-meta {
   display: flex;
   flex-wrap: wrap;

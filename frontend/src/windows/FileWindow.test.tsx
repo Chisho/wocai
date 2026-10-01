@@ -738,6 +738,67 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     expect(screen.getByTestId('markdown-view').textContent).toContain('The Assistant')
   })
 
+  it('a window that opens rendered holds focus in its rendered view, and Escape closes it', async () => {
+    openRules()
+    const view = await screen.findByRole('region', { name: 'Rendered Markdown' })
+    expect(document.activeElement).toBe(view)
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(useWindowStore.getState().windows[RULES]).toBeUndefined()
+  })
+
+  it('the toggle key moves focus with the pane: rendered to raw to rendered, with no click between', async () => {
+    openRules()
+    const view = await screen.findByRole('region', { name: 'Rendered Markdown' })
+    const press = () =>
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'e', code: 'KeyE', ctrlKey: true })
+
+    press()
+    const editor = screen.getByTestId('editor-textarea')
+    expect(useWindowStore.getState().markdownView[RULES]).toBe('raw')
+    expect(document.activeElement).toBe(editor)
+
+    press()
+    expect(useWindowStore.getState().markdownView[RULES]).toBe('rendered')
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Rendered Markdown' }))
+    expect(screen.getByTestId(`file-window-${RULES}`).contains(document.activeElement)).toBe(true)
+    expect(view.isConnected).toBe(false)
+  })
+
+  it('a maximized rendered window: Escape restores it, a second Escape closes it, from the real focus', async () => {
+    openRules()
+    await screen.findByRole('region', { name: 'Rendered Markdown' })
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }))
+    // The click moved focus to the button; give it back to the view, as a user's Tab would.
+    screen.getByRole('region', { name: 'Rendered Markdown' }).focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(useWindowStore.getState().windows[RULES].restoreTo).toBeNull()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(useWindowStore.getState().windows[RULES]).toBeUndefined()
+  })
+
+  it('closing a rendered window hands focus to the rendered view of the window underneath', async () => {
+    const other = 'agents/a/workflow/20-check/rules.md'
+    vi.spyOn(api, 'readFile').mockImplementation((_project, path) =>
+      Promise.resolve(fileContent({ path, text: `# ${path === other ? 'Check' : 'Extract'}` })),
+    )
+    useWindowStore.getState().open(other, openArea())
+    useWindowStore.getState().open(RULES, openArea())
+    render(
+      <>
+        <FileWindow projectId="demo" path={other} />
+        <FileWindow projectId="demo" path={RULES} />
+      </>,
+    )
+    await screen.findByRole('heading', { level: 1, name: 'Check' })
+    await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    const regions = screen.getAllByRole('region', { name: 'Rendered Markdown' })
+    const top = screen.getByTestId(`file-window-${RULES}`)
+    ;(top.querySelector('.wc-md-scroll') as HTMLElement).focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(useWindowStore.getState().windows[RULES]).toBeUndefined()
+    expect(document.activeElement).toBe(regions[0])
+  })
+
   it('Escape in a maximized window restores it first, then closes it (R19)', async () => {
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
     useWindowStore.getState().open('agents/a/soul.md', openArea())
