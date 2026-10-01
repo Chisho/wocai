@@ -22,7 +22,7 @@ import type {
 } from './runTypes'
 import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
 import type { HistoryPage, RevertResponse } from './historyTypes'
-import type { UserSettings, UserSettingsPatch } from './userTypes'
+import type { LayoutView, ProjectLayout, UserSettings, UserSettingsPatch } from './userTypes'
 
 /**
  * The one shape every failed call surfaces (D13a/B3, TASK-051b): a non-2xx
@@ -324,6 +324,10 @@ export const api = {
     request<UserSettings>('/api/me/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
   pinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'PUT' }),
   unpinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'DELETE' }),
+  getLayout: (project: string) => request<LayoutView>(`/api/me/layouts/${seg(project)}`),
+  putLayout: (project: string, layout: ProjectLayout) =>
+    request<void>(`/api/me/layouts/${seg(project)}`, { method: 'PUT', body: JSON.stringify(layout) }),
+  deleteLayout: (project: string) => request<void>(`/api/me/layouts/${seg(project)}`, { method: 'DELETE' }),
   // The user's app-wide Assistant memory: one Markdown file in the user's
   // config folder, not undoable. A project's own memory is an ordinary
   // project file (`assistant/memory.md`), read and written with readFile/writeFile.

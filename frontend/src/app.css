@@ -783,8 +783,7 @@ input[type='checkbox'] {
 }
 
 .app-shell > header button,
-.first-run button,
-.settings-header > button {
+.first-run button {
   border-color: transparent;
 }
 
@@ -961,8 +960,7 @@ input[type='checkbox'] {
 
 /* A group of fields inside a panel or Settings: a step above the fields'
    own labels, which are secondary size in ink-2. */
-.agent-settings-heading,
-.settings-section h3 {
+.agent-settings-heading {
   font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
@@ -2002,57 +2000,303 @@ input[type='checkbox'] {
   color: var(--status-warning);
 }
 
-/* -- Settings screen (SPEC §8, §14) ---------------------------------------- */
+/* -- Settings sheet (SPEC §4, SettingsSheet.md) ----------------------------- */
 
-/* Settings covers the shell rather than replacing it: the shell and the
-   file windows stay mounted beneath (D8 — a window's unsaved draft survives
-   a visit to Settings). Above the windows, below the toasts. */
-.settings-overlay {
+/* Settings covers the shell, never replaces it: the shell and the file
+   windows stay mounted beneath it. Above the windows, below the toasts. */
+.settings-scrim {
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
+  display: grid;
+  place-items: center;
+  padding: var(--space-7);
+  background: var(--scrim);
+}
+
+/* Focused by script when it opens (BUG-032); its controls keep their rings. */
+.settings-scrim:focus {
+  outline: none;
+}
+
+.settings-sheet {
+  position: relative;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  width: min(880px, 100%);
+  height: min(640px, 100%);
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-dialog);
+  background: var(--surface-1);
+}
+
+/* The question before a draft is dropped: over the sheet, not over the app. */
+.settings-sheet > .settings-discard {
+  position: absolute;
+  inset: 0;
+}
+
+.settings-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-5) var(--space-2);
+  border-right: 1px solid var(--hairline);
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  height: var(--size-row);
+  min-height: 0;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.settings-nav-item .lucide {
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--text-secondary);
+}
+
+.settings-nav-item[aria-current='true'],
+.settings-nav-item[aria-current='true']:hover:not(:disabled) {
+  background: var(--accent-fill);
+  color: var(--text-on-accent);
+}
+
+.settings-nav-item[aria-current='true'] .lucide {
+  color: var(--text-on-accent);
+}
+
+/* The signed-in user and Sign out: Phase 10 fills this slot (R24). */
+.settings-sidebar-foot {
+  margin-top: auto;
+  min-height: var(--size-row);
+}
+
+.settings-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
-  background: var(--surface-0);
+  padding: var(--space-7);
+}
+
+.settings-main-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.settings-main-head h1 {
+  flex: 1;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-heading);
+  line-height: 1.27;
+}
+
+/* Grouped rows (FormGroup.md): a surface-2 card on a surface-1 sheet. */
+.form-group-title {
+  margin: 0 0 calc(-1 * var(--space-3)) var(--space-5);
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.form-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
+  overflow: hidden;
+}
+
+.form-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-5);
+  box-sizing: border-box;
+}
+
+.form-row + .form-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.form-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.form-help {
+  display: block;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.form-row input:not([type='checkbox']):not([type='radio']),
+.form-row select {
+  width: 180px;
+  min-height: var(--size-control-large);
+  font-variant-numeric: tabular-nums;
+}
+
+.form-note {
+  margin: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.form-problem {
+  margin: 0;
+  font-size: var(--fs-secondary);
+  color: var(--status-danger);
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+/* The six accent swatches (AppearanceSettings.md). */
+.swatches {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.swatch {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+}
+
+.swatch[aria-checked='true'] {
+  outline: var(--focus-width) solid var(--hairline-strong);
+  outline-offset: var(--focus-offset);
+}
+
+.swatch[aria-checked='true']::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-on-accent);
+}
+
+.swatch:focus-visible {
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.swatch-blue,
+.swatch-blue:hover:not(:disabled) {
+  background: var(--accent-blue-fill);
+}
+
+.swatch-purple,
+.swatch-purple:hover:not(:disabled) {
+  background: var(--accent-purple-fill);
+}
+
+.swatch-pink,
+.swatch-pink:hover:not(:disabled) {
+  background: var(--accent-pink-fill);
+}
+
+.swatch-orange,
+.swatch-orange:hover:not(:disabled) {
+  background: var(--accent-orange-fill);
+}
+
+.swatch-green,
+.swatch-green:hover:not(:disabled) {
+  background: var(--accent-green-fill);
+}
+
+.swatch-graphite,
+.swatch-graphite:hover:not(:disabled) {
+  background: var(--accent-graphite-fill);
+}
+
+/* Settings → Models: one row for each entry in a form-group card. */
+.model-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-4) var(--space-5);
+}
+
+.model-row + .model-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.model-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.model-row-label {
+  font-weight: 600;
+}
+
+.model-row-detail {
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.model-row-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.model-row > .test-result,
+.model-row > .model-form,
+.model-row > .settings-inuse {
+  flex-basis: 100%;
+}
+
+.model-new {
+  padding: var(--space-5);
 }
 
 /* Focused by script when it opens (BUG-032), as the dialog itself; its own
    controls keep their focus rings. */
-.settings-overlay:focus {
-  outline: none;
-}
-
-.settings {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 0 var(--space-6) 48px;
-}
-
-.settings-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: var(--space-6) 0;
-}
-
-.settings-header h1 {
-  font-size: var(--fs-heading);
-  margin: 0;
-}
-
-.settings-section {
-  border-top: 1px solid var(--hairline);
-  padding: 20px 0;
-}
-
-.settings-section h2 {
-  font-size: var(--fs-title);
-  margin: 0 0 var(--space-4);
-}
-
-.settings-section h3 {
-  margin: 20px 0 var(--space-4);
-}
-
 .settings-hint {
   font-size: var(--fs-secondary);
   color: var(--text-secondary);
@@ -2107,54 +2351,20 @@ input[type='checkbox'] {
   padding: var(--space-2) 0;
 }
 
-.settings-radio {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-body);
-  margin-bottom: var(--space-2);
-}
-
-.settings-keys,
-.settings-masking {
+.settings-keys {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-node);
   padding: 10px 12px;
   margin: 0 0 12px;
 }
 
-.settings-keys legend,
-.settings-masking legend {
+.settings-keys legend {
   font-size: var(--fs-secondary);
   font-weight: 600;
   color: var(--text-secondary);
   padding: 0 var(--space-2);
 }
 
-.model-row {
-  background: var(--surface-1);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-node);
-  padding: 12px 14px;
-}
-
-.model-row-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.model-row-label {
-  font-weight: 600;
-}
-
-.model-row-detail,
-.model-row-key {
-  font-size: var(--fs-secondary);
-  color: var(--text-secondary);
-}
-
-.model-row-actions,
 .model-form-actions,
 .model-form-row {
   display: flex;
@@ -3034,58 +3244,153 @@ input[type='checkbox'] {
   gap: var(--space-4);
 }
 
-/* -- First-run setup (SPEC §14) ------------------------------------------- */
+/* -- First-run setup (SPEC §14, FirstRunSetup.md) ------------------------- */
 
 .setup {
   max-width: 640px;
-  margin: 56px auto;
-  padding: 0 var(--space-6) 48px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-7);
 }
 
-.setup h1 {
+.setup-heading {
+  margin: 0;
+  font-family: var(--font-display);
   font-size: var(--fs-heading);
-  margin: 0 0 var(--space-2);
+  line-height: 1.27;
 }
 
-.setup-step {
-  border-top: 1px solid var(--hairline);
-  border-left: 3px solid transparent;
-  padding: var(--space-6) 0 var(--space-6) var(--space-6);
-  transition: border-color var(--duration-fast) var(--ease-standard);
-}
-
-.setup-step h2 {
-  font-size: var(--fs-title);
-  margin: 0 0 12px;
+.setup-lead {
+  margin: var(--space-2) 0 var(--space-6);
   color: var(--text-secondary);
 }
 
-.setup-step-active {
-  border-left-color: var(--accent-ring);
+.setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.setup-step-active h2 {
-  color: var(--text-primary);
+.setup-step {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-5);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
 }
 
-.setup-step .link {
-  flex: 0 0 auto;
-  margin-left: var(--space-4);
+.setup-step-later {
+  background: transparent;
 }
 
-.setup-skip {
-  display: block;
-  margin-top: var(--space-6);
+.setup-step-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--text-tertiary);
+  border-radius: 50%;
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
 }
 
-.setup .model-row {
+.setup-step-current .setup-step-num {
+  border-color: var(--accent-ring);
+  color: var(--accent-text);
+}
+
+.setup-step-done .setup-step-num {
+  background: var(--status-success);
+  border-color: var(--status-success);
+  color: var(--surface-2);
+}
+
+.setup-step-num .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.setup-step-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 22px;
+}
+
+.setup-step-body {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.setup-models {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-models li {
   display: flex;
   align-items: center;
   gap: var(--space-4);
 }
 
-.setup .model-row .model-row-detail {
+.setup-model-name {
+  font-weight: 600;
+}
+
+.setup-model-detail {
   flex: 1;
+  color: var(--text-secondary);
+}
+
+.setup-test,
+.setup-summary {
+  margin: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.setup-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.setup-field > span {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.setup-field input,
+.setup-field select {
+  min-height: var(--size-control-large);
+}
+
+.setup-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.setup-actions .link {
+  flex: 0 0 auto;
+}
+
+.setup-skip {
+  display: block;
+  margin-top: var(--space-6);
 }
 
 /* -- "Open in VS Code" (SPEC §4, §10; CR-005 delta 4; D12) ---------------- */

@@ -7,6 +7,7 @@ import { api } from './api/client'
 import type { AppSettings, ModelView } from './api/runTypes'
 import type { UserSettings } from './api/userTypes'
 import { useShellStore } from './store/shellStore'
+import { useUserStore } from './store/userStore'
 import { useWindowStore } from './store/windowStore'
 import { openArea } from './windows/placement'
 
@@ -87,9 +88,38 @@ function mockAppLoad() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  for (const name of ['data-theme', 'data-accent', 'data-text-size']) document.documentElement.removeAttribute(name)
 })
 
 describe('App', () => {
+  it('waits for the user settings before the canvas mounts, so its first fit reads the saved text size', async () => {
+    useUserStore.setState({ settings: null, loaded: false })
+    document.documentElement.removeAttribute('data-text-size')
+    vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+    vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    let answer: (value: UserSettings) => void = () => {}
+    vi.spyOn(api, 'getMySettings').mockImplementation(() => new Promise<UserSettings>((resolve) => (answer = resolve)))
+
+    render(<App />)
+    // The picker has opened the project, but the settings have not come yet.
+    await act(async () => {})
+    expect(screen.queryByTestId('canvas')).toBeNull()
+
+    answer({ ...user, appearance: { theme: 'auto', accent: 'blue', text_size: 'larger' } })
+    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+    expect(document.documentElement.getAttribute('data-text-size')).toBe('larger')
+  })
+
+  it('opens the canvas after a failed load of the user settings, with the defaults', async () => {
+    useUserStore.setState({ settings: null, loaded: false })
+    vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+    vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    vi.spyOn(api, 'getMySettings').mockRejectedValue(new Error('down'))
+
+    render(<App />)
+    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+  })
+
   it('renders the canvas screen inside the dockview shell, with the canvas panel present', async () => {
     mockAppLoad()
 
@@ -149,12 +179,12 @@ describe('App', () => {
     act(() => useWindowStore.getState().setDirty('notes.md', true))
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByRole('button', { name: '← Back' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Close settings' })).toBeTruthy()
     // Under the overlay, not unmounted: the window (and its draft) is still there.
     expect(screen.getByTestId('file-window-notes.md')).toBeTruthy()
     expect(screen.getByTestId('canvas')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '← Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
     expect(screen.getByTestId('file-window-notes.md')).toBeTruthy()
     expect(useWindowStore.getState().windows['notes.md'].dirty).toBe(true)
   })
@@ -178,7 +208,7 @@ describe('App', () => {
     expect(windows.hasAttribute('inert')).toBe(true)
     expect(document.activeElement).toBe(dialog)
 
-    fireEvent.click(screen.getByRole('button', { name: '← Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
     expect(shell.hasAttribute('inert')).toBe(false)
     expect(windows.hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(opener)

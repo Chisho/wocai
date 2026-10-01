@@ -6,11 +6,11 @@ import { useEnvironmentStore } from './environment/environmentStore'
 import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
 import { RunScriptHost } from './runs/RunScriptDialog'
-import { Settings } from './settings/Settings'
+import { SettingsSheet, type SectionId } from './settings/SettingsSheet'
 import { Layout, type LayoutHandle } from './shell/Layout.tsx'
 import { Toasts } from './shell/Toasts'
 import { ViewMenu } from './shell/ViewMenu'
-// Explicit extension, the same reason `Settings.tsx` imports `ModelForm.tsx`
+// Explicit extension, the same reason `ModelsSection.tsx` imports `ModelForm.tsx`
 // with one: this folder holds both `Setup.tsx` (the component) and
 // `setup.ts` (the pure logic), names differing only in casing. Extensionless
 // resolution tries `.ts` before `.tsx`, so on a case-insensitive filesystem
@@ -29,18 +29,16 @@ import { OpenInVsCode } from './vscode/OpenInVsCode'
 import { WindowLayer } from './windows/WindowLayer'
 
 /**
- * The pre-project door into Settings (SPEC §14: configure a model and pick the
- * Assistant's before doing anything else). Also states the one thing a
- * first-run user cannot guess — that this user has no Assistant model yet.
- * Reads the user store rather than fetching for itself: `App` already loads
- * it on mount.
+ * The way into Settings before a project opens (SPEC §14). Also says the one
+ * thing a first-run user cannot guess: that this user has no Assistant model
+ * yet. Reads the user store; `App` loads it on mount.
  */
 function FirstRunBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const settings = useUserStore((s) => s.settings)
 
   return (
     <div className="first-run">
-      <button type="button" onClick={onOpenSettings}>
+      <button type="button" onClick={() => onOpenSettings()}>
         Settings
       </button>
       {settings !== null && settings.assistant_model === null && (
@@ -53,6 +51,7 @@ function FirstRunBar({ onOpenSettings }: { onOpenSettings: () => void }) {
 export function App() {
   const [projectId, setProjectId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<SectionId>('appearance')
   const [setupPhase, setSetupPhase] = useState<SetupPhase>('pending')
   const connection = useCanvasStore((s) => s.connection)
   const reset = useCanvasStore((s) => s.reset)
@@ -69,6 +68,7 @@ export function App() {
   const appLoaded = useAppStore((s) => s.loaded)
   const loadUser = useUserStore((s) => s.load)
   const userSettings = useUserStore((s) => s.settings)
+  const userLoaded = useUserStore((s) => s.loaded)
   const layoutRef = useRef<LayoutHandle>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   // Where focus was when Settings opened, so closing it can put focus back.
@@ -77,8 +77,9 @@ export function App() {
   // guarantee) so `Layout`'s `components` map — memoized on this — is not
   // rebuilt, and every dockview panel's content remounted, on every render
   // of `App` (fix round 1, Minor).
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((section: SectionId = 'appearance') => {
     settingsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setSettingsSection(section)
     setShowSettings(true)
   }, [])
 
@@ -168,21 +169,15 @@ export function App() {
     setProjectId(null)
   }
 
-  // Settings is an overlay, never a screen of its own: the shell, the file
-  // windows (and any unsaved draft in one) and the socket all stay mounted
-  // beneath it, so closing it finds everything exactly as it was. While it
-  // is open, what lies beneath is `inert` (BUG-032): no Tab stop, no click,
-  // so the header's Undo/Redo cannot change the project behind it.
+  // Settings is a sheet over a scrim, never a screen of its own: the shell,
+  // the file windows (and any unsaved draft in one) and the socket all stay
+  // mounted beneath it, so closing it finds everything exactly as it was.
+  // What lies beneath is `inert` (BUG-032): no Tab stop, no click, so the
+  // header's Undo/Redo cannot change the project behind it.
   const settingsOverlay = showSettings && (
-    <div
-      ref={settingsRef}
-      className="settings-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Settings"
-      tabIndex={-1}
-    >
-      <Settings
+    <div ref={settingsRef} className="settings-scrim" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
+      <SettingsSheet
+        initialSection={settingsSection}
         onClose={() => {
           setShowSettings(false)
           void loadApp()
@@ -222,6 +217,11 @@ export function App() {
     )
   }
 
+  // The canvas fits its first view at the text size on <html> (`currentTextSize`),
+  // so the user's saved appearance must be there before it mounts. A failed
+  // load also ends the wait; the defaults then stay.
+  if (!userLoaded) return <Toasts />
+
   return (
     <>
       <div className="app-shell" inert={showSettings || scriptDialogOpen}>
@@ -236,7 +236,7 @@ export function App() {
             shortcuts={!showSettings && !scriptDialogOpen}
             onOpenHistory={() => layoutRef.current?.openPanel('history')}
           />
-          <button type="button" onClick={openSettings}>
+          <button type="button" onClick={() => openSettings()}>
             Settings
           </button>
         </header>

@@ -1,0 +1,255 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError, api } from '../api/client'
+import type { AppSettings, ModelView } from '../api/runTypes'
+import type { UserSettings } from '../api/userTypes'
+import { useAppStore } from '../store/appStore'
+import { useUserStore } from '../store/userStore'
+import { SettingsSheet, type SectionId } from './SettingsSheet'
+
+const SHARED: AppSettings = {
+  version: 1,
+  defaults: {
+    stage_token_budget: null,
+    max_iterations: 40,
+    script_timeout_s: 60,
+    script_memory_cap_mb: 1024,
+    script_output_cap_bytes: 65536,
+    history_max_entries: 2000,
+    history_max_bytes: 268435456,
+    history_blob_cap_bytes: 10485760,
+    history_mirror_cap_bytes: 1048576,
+    masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
+  },
+}
+
+const MODEL: ModelView = {
+  label: 'zai',
+  base_url: 'https://api.z.ai/api/coding/paas/v4',
+  model: 'glm-5.3-flash',
+  key_set: true,
+  key_file: null,
+  temperature: 0.2,
+  max_tokens: 4096,
+  context_window: 128000,
+  prices: null,
+}
+
+const OTHER: ModelView = { ...MODEL, label: 'other', model: 'glm-other' }
+
+const USER: UserSettings = {
+  version: 1,
+  appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
+  assistant_model: 'zai',
+  pins: [],
+}
+
+beforeEach(() => {
+  useUserStore.setState({ settings: USER })
+  useAppStore.setState({ models: [MODEL, OTHER] })
+  vi.spyOn(api, 'listModels').mockResolvedValue({ models: [MODEL, OTHER] })
+  vi.spyOn(api, 'getAppSettings').mockResolvedValue(SHARED)
+  vi.spyOn(api, 'getMyMemory').mockResolvedValue({ text: '' })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function renderSheet(initialSection?: SectionId) {
+  const onClose = vi.fn()
+  const save = vi.spyOn(api, 'saveAppSettings').mockImplementation(async (sent) => sent)
+  render(<SettingsSheet initialSection={initialSection} onClose={onClose} />)
+  return { onClose, save }
+}
+
+const open = (section: string) => fireEvent.click(screen.getByRole('button', { name: section }))
+const saveButton = () => screen.getByRole('button', { name: 'Save shared settings' })
+
+describe('SettingsSheet', () => {
+  it('opens on Appearance, with six sections in the sidebar and an empty account slot', () => {
+    renderSheet()
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+    expect(Array.from(nav.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+      'Appearance',
+      'Models',
+      'Assistant',
+      'Run defaults',
+      'Masking',
+      'History',
+    ])
+    expect(screen.getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe('true')
+    expect(screen.getByRole('heading', { level: 1, name: 'Appearance' })).toBeTruthy()
+    const slot = nav.querySelector('[data-slot="account"]')
+    expect(slot).not.toBeNull()
+    expect(slot?.childElementCount).toBe(0)
+  })
+
+  it('shows the section chosen in the sidebar', async () => {
+    renderSheet()
+    open('Models')
+    expect(screen.getByRole('heading', { level: 1, name: 'Models' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Models' }).getAttribute('aria-current')).toBe('true')
+    expect(await screen.findByText('glm-5.3-flash · api.z.ai · key stored')).toBeTruthy()
+  })
+
+  it('opens on the section it is given', () => {
+    renderSheet('models')
+    expect(screen.getByRole('heading', { level: 1, name: 'Models' })).toBeTruthy()
+  })
+
+  it('closes with its close button and with Escape', () => {
+    const { onClose } = renderSheet()
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(screen.getByRole('heading', { level: 1 }), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('closes with Escape when the focus is outside the sheet, as App puts it on the scrim', () => {
+    const { onClose } = renderSheet()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('Assistant: choosing a model writes the user setting, not the shared settings', async () => {
+    const patch = vi.spyOn(api, 'patchMySettings').mockResolvedValue({ ...USER, assistant_model: 'other' })
+    const { save } = renderSheet('assistant')
+    fireEvent.change(screen.getByLabelText(/^Assistant model/), { target: { value: 'other' } })
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledWith({ assistant_model: 'other' }))
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('History: the caps are editable and saved with the shared settings (R18)', async () => {
+    const { save } = renderSheet('history')
+    const entries = (await screen.findByLabelText(/^Max entries/)) as HTMLInputElement
+    expect(entries.value).toBe('2000')
+    fireEvent.change(entries, { target: { value: '500' } })
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.history_max_entries).toBe(500)
+  })
+
+  it('keeps an unsaved shared draft while the user moves between sections', async () => {
+    const { save } = renderSheet('run-defaults')
+    fireEvent.change(await screen.findByLabelText(/^Max loop iterations/), { target: { value: '12' } })
+    open('Masking')
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.max_iterations).toBe(12)
+  })
+})
+
+describe('SettingsSheet, an unsaved memory draft', () => {
+  async function renderWithDraft() {
+    const view = renderSheet('assistant')
+    const memory = (await screen.findByPlaceholderText('(nothing yet)')) as HTMLTextAreaElement
+    fireEvent.change(memory, { target: { value: '- a new fact' } })
+    return { ...view, memory }
+  }
+
+  it('Escape asks before it closes; Cancel keeps the sheet and the draft', async () => {
+    const { onClose } = await renderWithDraft()
+    fireEvent.keyDown(screen.getByRole('heading', { level: 1 }), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    expect(screen.getByText('Discard the changes to the memory?')).toBeTruthy()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    expect((screen.getByPlaceholderText('(nothing yet)') as HTMLTextAreaElement).value).toBe('- a new fact')
+  })
+
+  it('Discard closes the sheet', async () => {
+    const { onClose } = await renderWithDraft()
+    fireEvent.keyDown(screen.getByRole('heading', { level: 1 }), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('the close button asks too, and Escape in the question is Cancel', async () => {
+    const { onClose } = await renderWithDraft()
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('another section asks too; Discard shows that section', async () => {
+    await renderWithDraft()
+    open('Models')
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'Assistant' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Models' })).toBeTruthy()
+  })
+
+  it('a saved or untouched draft closes at once', async () => {
+    const { onClose } = renderSheet('assistant')
+    await screen.findByPlaceholderText('(nothing yet)')
+    fireEvent.keyDown(screen.getByRole('heading', { level: 1 }), { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('SettingsSheet, the Masking section', () => {
+  it('shows the stored values and saves the whole document with the changed one', async () => {
+    const { save } = renderSheet('masking')
+    const ratio = (await screen.findByLabelText(/^Clear when the context is this full/)) as HTMLInputElement
+    expect(ratio.value).toBe('0.6')
+    expect((screen.getByLabelText('Clear old tool results') as HTMLInputElement).checked).toBe(true)
+    expect(saveButton()).toHaveProperty('disabled', true)
+
+    fireEvent.change(ratio, { target: { value: '0.75' } })
+    fireEvent.click(screen.getByLabelText('Clear old tool results'))
+    expect(saveButton()).toHaveProperty('disabled', false)
+    fireEvent.click(saveButton())
+
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toEqual({
+      ...SHARED,
+      defaults: {
+        ...SHARED.defaults,
+        masking: { enabled: false, trigger_ratio: 0.75, keep_recent: 5, min_clear_tokens: 20000 },
+      },
+    })
+  })
+
+  it('saves a small ratio the server accepts (no floor above 0)', async () => {
+    const { save } = renderSheet('masking')
+    fireEvent.change(await screen.findByLabelText(/^Clear when the context is this full/), { target: { value: '0.01' } })
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.masking.trigger_ratio).toBe(0.01)
+  })
+
+  it('refuses an out-of-range value: it names it and the save stays off', async () => {
+    const { save } = renderSheet('masking')
+    fireEvent.change(await screen.findByLabelText(/^Keep the last N results/), { target: { value: '0' } })
+    expect(screen.getByText(/must be a whole number, at least 1/)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    fireEvent.click(saveButton())
+    expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe('SettingsSheet, the Models section', () => {
+  it('after a delete with a replacement, loads the user settings again (one path)', async () => {
+    const refused = new ApiError(409, 'model_in_use', 'The model is in use.', 'extractor')
+    const del = vi.spyOn(api, 'deleteModel').mockRejectedValueOnce(refused).mockResolvedValueOnce(undefined)
+    const load = vi.spyOn(api, 'getMySettings').mockResolvedValue({ ...USER, assistant_model: 'other' })
+    renderSheet('models')
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Delete' }))[0])
+    fireEvent.change(await screen.findByLabelText('Use this model instead'), { target: { value: 'other' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Replace and delete' }))
+    await vi.waitFor(() => expect(del).toHaveBeenLastCalledWith('zai', 'other'))
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+    expect(useUserStore.getState().settings?.assistant_model).toBe('other')
+  })
+})

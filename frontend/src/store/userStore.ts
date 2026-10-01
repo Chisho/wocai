@@ -14,6 +14,9 @@ import { useToastStore } from './toastStore'
  */
 interface UserState {
   settings: UserSettings | null
+  /** True once the first `load` has ended, with the settings or without them.
+   *  The canvas waits for it, so that its first fit reads the saved text size. */
+  loaded: boolean
   load: () => Promise<void>
   patch: (p: UserSettingsPatch) => Promise<void>
   pin: (project: string) => Promise<void>
@@ -24,6 +27,7 @@ const fail = (failure: unknown) => useToastStore.getState().push({ kind: 'error'
 
 export const useUserStore = create<UserState>((set, get) => ({
   settings: null,
+  loaded: false,
 
   load: async () => {
     try {
@@ -32,6 +36,8 @@ export const useUserStore = create<UserState>((set, get) => ({
       applyAppearance(settings.appearance)
     } catch (failure) {
       fail(failure)
+    } finally {
+      set({ loaded: true })
     }
   },
 

@@ -19,6 +19,7 @@ import { UnplacedTray } from '../canvas/UnplacedTray'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { Inspector } from '../inspector/Inspector'
 import { RunMonitor } from '../runs/RunMonitor'
+import type { SectionId } from '../settings/SettingsSheet'
 import { useShellStore } from '../store/shellStore'
 import {
   CANVAS_PANEL_ID,
@@ -42,7 +43,7 @@ export interface LayoutHandle {
 
 interface LayoutProps {
   projectId: string
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }
 
 const SAVE_DEBOUNCE_MS = 500

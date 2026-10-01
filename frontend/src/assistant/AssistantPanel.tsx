@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { api } from '../api/client'
+import type { SectionId } from '../settings/SettingsSheet'
 import { liveTurn, orderedTurns, useAssistantStore } from '../store/assistantStore'
 import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
@@ -21,7 +22,7 @@ import { TurnItem } from './TurnItem'
  */
 export function AssistantPanel({ projectId, onOpenSettings }: {
   projectId: string
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   const turns = useAssistantStore((s) => s.turns)
   const hasMore = useAssistantStore((s) => s.hasMore)

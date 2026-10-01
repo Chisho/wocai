@@ -21,6 +21,10 @@ export type ModelView = Wire<components['schemas']['ModelView']>
  */
 export type ModelPayload = components['schemas']['ModelRequest']
 
+/** USD per million tokens (R3). The cost is calculated where it shows
+ *  (`money.ts`), never stored; a model with no prices shows `—`. */
+export type Prices = Wire<components['schemas']['Prices']>
+
 export type Defaults = Wire<components['schemas']['Defaults']>
 export type AppSettings = Wire<components['schemas']['AppSettings']>
 export type RuntimeView = Wire<components['schemas']['RuntimeView']>

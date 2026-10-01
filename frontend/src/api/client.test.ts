@@ -102,3 +102,59 @@ it('encodes every id that goes in a URL path segment', async () => {
     `/api/projects/p/history/turns/${encoded}`,
   ])
 })
+
+function recordFetch(body: unknown, status = 200) {
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(status === 204 ? null : JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+it('PATCHes the user settings with only the fields given', async () => {
+  const fetchMock = recordFetch({})
+  await api.patchMySettings({ assistant_model: null })
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/me/settings',
+    expect.objectContaining({ method: 'PATCH', body: '{"assistant_model":null}' }),
+  )
+})
+
+it('pins and unpins under /api/me/pins, with the project id encoded', async () => {
+  const fetchMock = recordFetch({})
+  await api.pinProject('my project')
+  await api.unpinProject('my project')
+  expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method])).toEqual([
+    ['/api/me/pins/my%20project', 'PUT'],
+    ['/api/me/pins/my%20project', 'DELETE'],
+  ])
+})
+
+it('reads, writes and deletes the layout of a project under /api/me/layouts', async () => {
+  const get = recordFetch({ layout: null })
+  expect(await api.getLayout('demo')).toEqual({ layout: null })
+  expect(get.mock.calls[0][0]).toBe('/api/me/layouts/demo')
+
+  const put = recordFetch(null, 204)
+  await api.putLayout('demo', { dockview: { grid: {} }, palette: 'collapsed' })
+  expect(put.mock.calls[0][0]).toBe('/api/me/layouts/demo')
+  expect(put.mock.calls[0][1]).toMatchObject({ method: 'PUT', body: '{"dockview":{"grid":{}},"palette":"collapsed"}' })
+
+  const del = recordFetch(null, 204)
+  await api.deleteLayout('demo')
+  expect(del.mock.calls[0][0]).toBe('/api/me/layouts/demo')
+  expect(del.mock.calls[0][1]).toMatchObject({ method: 'DELETE' })
+})
+
+it('reads and writes the user app-wide memory under /api/me/memory', async () => {
+  const fetchMock = recordFetch({ text: '- a fact' })
+  await api.putMyMemory('- a fact')
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/me/memory',
+    expect.objectContaining({ method: 'PUT', body: '{"text":"- a fact"}' }),
+  )
+})

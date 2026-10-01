@@ -7,6 +7,7 @@ import type { NodeView } from '../api/types'
 import { outputsOf, templateFromOutputNodes } from '../canvas/outputs'
 import { RunLinks } from '../runs/RunLinks'
 import { ScriptDetail } from '../runs/ScriptDetail'
+import type { SectionId } from '../settings/SettingsSheet'
 import { StageTimeline } from '../runs/StageTimelineView'
 import { LoadFailed } from '../shell/LoadFailed'
 import { useLoad } from '../shell/useLoad'
@@ -30,7 +31,7 @@ export function AgentSettings({
 }: {
   projectId: string
   agent: NodeView
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   // An agent node's path is always `agents/<slug>`; the run and settings
   // routes take the slug, the store keys runs by the full path.
@@ -210,7 +211,7 @@ export function AgentSettings({
         {!settings.model && (
           <p className="settings-problem">
             This agent has no model, so it cannot run. Pick one above, or{' '}
-            <button type="button" className="link" onClick={onOpenSettings}>
+            <button type="button" className="link" onClick={() => onOpenSettings('models')}>
               add a model in Settings
             </button>
             .

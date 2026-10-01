@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Check } from 'lucide-react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
@@ -7,36 +8,70 @@ import { ModelForm } from '../settings/ModelForm.tsx'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
-import { setupStep } from './setup'
+import { setupStep, type SetupStep } from './setup'
+
+const ORDER: readonly SetupStep[] = ['model', 'assistant', 'project']
+
+type StepState = 'done' | 'current' | 'later'
+
+/** One numbered step (FirstRunSetup.md): a done step shows a check and a
+ *  one-line summary, the current step its controls, a later step its title. */
+function Step({
+  number,
+  title,
+  state,
+  summary,
+  children,
+}: {
+  number: number
+  title: string
+  state: StepState
+  summary: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <li className={`setup-step setup-step-${state}`} aria-current={state === 'current' ? 'step' : undefined}>
+      <span className="setup-step-num" aria-hidden="true">
+        {state === 'done' ? <Check strokeWidth={1.5} /> : number}
+      </span>
+      <h2 className="setup-step-title">
+        {title}
+        {state === 'done' && <span className="visually-hidden"> (done)</span>}
+      </h2>
+      {state !== 'later' && <div className="setup-step-body">{state === 'done' ? summary : children}</div>}
+    </li>
+  )
+}
 
 /**
  * SPEC §14: add one model, test the connection, choose the Assistant's
- * model, then land on an empty
- * canvas with the Assistant greeting. The app has a project picker the spec
- * does not mention, so the last step creates the first project (CR-005
- * delta 3). "Setup done" is derived from the models and the user's settings
- * the stores already hold; nothing is written except through the existing
- * routes.
+ * model (the user's own setting, R2), then create the first project and land
+ * on its empty canvas with the Assistant greeting. Three numbered steps on
+ * one screen.
  */
 export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void; onSkip: () => void }) {
-  const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
-  const patchUser = useUserStore((s) => s.patch)
   const models = useAppStore((s) => s.models)
   const reloadModels = useAppStore((s) => s.reloadModels)
-  const step = setupStep(models, assistantModel)
+  const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
+  const patchUser = useUserStore((s) => s.patch)
   const pushToast = useToastStore((s) => s.push)
+  const step = setupStep(models, assistantModel)
   const [test, setTest] = useState<string | null>(null)
   const [assistant, setAssistant] = useState<string>(models[0]?.label ?? '')
   const [projectName, setProjectName] = useState('first-project')
+
+  const stateOf = (which: SetupStep): StepState => {
+    const at = ORDER.indexOf(which)
+    const now = ORDER.indexOf(step)
+    return at < now ? 'done' : at === now ? 'current' : 'later'
+  }
 
   const addModel = async (payload: ModelPayload) => {
     try {
       await api.createModel(payload)
       await reloadModels()
-      // `payload.label` is always set here — `toModelPayload` never omits it
-      // — but `ModelPayload` (generated from the same request schema PATCH
-      // uses) types every field optional, so the fallback is for the
-      // compiler, not a real case.
+      // `toModelPayload` always sets the label; the type marks every
+      // request field optional.
       setAssistant(payload.label ?? '')
     } catch (failure) {
       pushToast({ kind: 'error', message: errorMessage(failure) })
@@ -44,22 +79,15 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
   }
 
   const testConnection = async (label: string) => {
-    setTest('testing…')
+    setTest('Testing…')
     try {
       const result = await api.testModel(label)
-      setTest(`ok — ${result.latency_ms} ms · ${result.model} · replied “${result.sample}”`)
+      setTest(`OK: ${result.latency_ms} ms · ${result.model} · replied “${result.sample}”`)
     } catch (failure) {
-      // A failed test does not block the next step: a user without network
-      // can finish setup; the line says "not tested".
-      setTest(`${errorMessage(failure)} — you can continue and test again in Settings.`)
+      // A failed test does not stop the next step: a user with no network can
+      // finish setup and test again in Settings.
+      setTest(`${errorMessage(failure)} You can continue, and test again in Settings.`)
     }
-  }
-
-  // The Assistant's model is a setting of this user (R2); `patch` shows the
-  // failure itself.
-  const saveAssistant = async () => {
-    if (!assistant) return
-    await patchUser({ assistant_model: assistant })
   }
 
   const createProject = async () => {
@@ -72,73 +100,92 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
   }
 
   return (
-    <div className="setup">
-      <h1>Welcome to Wocai</h1>
-      <p className="settings-hint">Three steps, then an empty canvas and the Assistant.</p>
-
-      <section className={`setup-step${step === 'model' ? ' setup-step-active' : ''}`}>
-        <h2>1. Add a model</h2>
-        {models.length === 0 ? (
-          // Before any model exists, this form's own Cancel button is the
-          // only way to leave step 1, so it doubles as skip. ModelForm's
-          // button still reads "Cancel" (its label is not a prop) — the
-          // "Skip setup for now" link below does the naming instead.
+    <main className="setup">
+      <h1 className="setup-heading">Set up Wocai</h1>
+      <p className="setup-lead">Three steps. Then you see an empty canvas and the Assistant.</p>
+      <ol className="setup-steps">
+        <Step
+          number={1}
+          title="Add a model"
+          state={stateOf('model')}
+          summary={
+            <>
+              <ul className="setup-models">
+                {models.map((model) => (
+                  <li key={model.label}>
+                    <span className="setup-model-name">{model.label}</span>
+                    <span className="setup-model-detail">{model.model}</span>
+                    <button type="button" className="wc-btn" onClick={() => void testConnection(model.label)}>
+                      Test connection
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {test && (
+                <p className="setup-test" aria-live="polite">
+                  {test}
+                </p>
+              )}
+            </>
+          }
+        >
+          {/* With no model yet, the form's Cancel is the way out of step 1. */}
           <ModelForm mode="create" initial={null} onSubmit={addModel} onCancel={onSkip} />
-        ) : (
-          <ul className="settings-list">
-            {models.map((model) => (
-              <li key={model.label} className="model-row">
-                <span className="model-row-label">{model.label}</span>
-                <code className="model-row-detail">{model.model}</code>
-                <button type="button" onClick={() => void testConnection(model.label)}>
-                  Test connection
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {test && (
-          <div className="test-result" aria-live="polite">
-            {test}
+        </Step>
+
+        <Step
+          number={2}
+          title="Choose the Assistant’s model"
+          state={stateOf('assistant')}
+          summary={<p className="setup-summary">The Assistant uses {assistantModel}.</p>}
+        >
+          <label className="setup-field">
+            <span>Assistant model</span>
+            <select value={assistant} onChange={(event) => setAssistant(event.target.value)}>
+              <option value="">Choose a model</option>
+              {models.map((model) => (
+                <option key={model.label} value={model.label}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="setup-actions">
+            <button
+              type="button"
+              className="wc-btn primary lg"
+              disabled={!assistant}
+              onClick={() => void patchUser({ assistant_model: assistant })}
+            >
+              Use this model
+            </button>
           </div>
-        )}
-      </section>
+        </Step>
 
-      <section className={`setup-step${step === 'assistant' ? ' setup-step-active' : ''}`}>
-        <h2>2. Choose the Assistant’s model</h2>
-        <label className="settings-field">
-          <span>Assistant model</span>
-          <select value={assistant} onChange={(event) => setAssistant(event.target.value)} disabled={models.length === 0}>
-            <option value="">Choose…</option>
-            {models.map((model) => (
-              <option key={model.label} value={model.label}>
-                {model.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className="primary" onClick={() => void saveAssistant()} disabled={!assistant || step === 'project'}>
-          {step === 'project' ? 'Saved' : 'Save'}
-        </button>
-      </section>
-
-      <section className={`setup-step${step === 'project' ? ' setup-step-active' : ''}`}>
-        <h2>3. Create your first project</h2>
-        <label className="settings-field">
-          <span>Project name</span>
-          <input value={projectName} onChange={(event) => setProjectName(event.target.value)} disabled={step !== 'project'} />
-        </label>
-        <button type="button" className="primary" data-testid="project-create" onClick={() => void createProject()} disabled={step !== 'project' || !projectName.trim()}>
-          Create and open
-        </button>
-        <button type="button" className="link" onClick={onSkip}>
-          Open an existing project instead
-        </button>
-      </section>
-
+        <Step number={3} title="Create your first project" state={stateOf('project')} summary={null}>
+          <label className="setup-field">
+            <span>Project name</span>
+            <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+          </label>
+          <div className="setup-actions">
+            <button
+              type="button"
+              className="wc-btn primary lg"
+              data-testid="project-create"
+              disabled={!projectName.trim()}
+              onClick={() => void createProject()}
+            >
+              Create and open
+            </button>
+            <button type="button" className="link" onClick={onSkip}>
+              Open an existing project
+            </button>
+          </div>
+        </Step>
+      </ol>
       <button type="button" className="link setup-skip" onClick={onSkip}>
-        Skip setup for now
+        Skip setup
       </button>
-    </div>
+    </main>
   )
 }

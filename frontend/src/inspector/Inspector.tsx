@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { NodeView } from '../api/types'
+import type { SectionId } from '../settings/SettingsSheet'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
@@ -157,7 +158,7 @@ export function Inspector({
   onOpenSettings,
 }: {
   projectId: string
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   const nodes = useCanvasStore((s) => s.nodes)
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
