@@ -18,5 +18,5 @@ The status updates live while the menu is open.
 
 ## Use
 - Click an item to open that project. The open project has the check and does nothing.
-- Keyboard: Enter or Space on the name opens the menu; the arrow keys move; Enter opens; Escape closes. "All projects…" has the shortcut ⇧⌘O (Shift+Ctrl+O on Windows).
+- Keyboard: Enter or Space on the name opens the menu; the arrow keys move; Enter opens; Escape closes. "All projects…" has no keyboard shortcut (Shift+Ctrl+O is taken by other software on the user's machine).
 - With no pinned project, the menu shows only "All projects…" and a line: "Pin projects in the project list to see them here."

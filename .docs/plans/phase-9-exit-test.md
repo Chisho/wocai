@@ -114,7 +114,7 @@ Console stuck on a deleted run, and a budget stop that was shown as success
 
 ## Rulings made while the phase was built
 
-They are CR-011 X1–X12 in `.docs/todo.md`, in SPEC where they change
+They are CR-011 X1–X13 in `.docs/todo.md`, in SPEC where they change
 behavior: `MoveFile` refuses a path another node owns; Delete is off for
 `agent.json`, `soul.md`, a stage's `rules.md` and every `environment/` file;
 Delete on each run row; every end that is not "finished" is an error line in
@@ -271,10 +271,17 @@ source of one import).
 | 1 | Move the memory file | Not needed: the user had no `config/assistant-memory.md`. |
 | 2 | Upgrade, Assistant model | Pass: the app came up healthy; `/me/settings` holds `assistant_model: zai` and the pin of `first-project`. |
 | 3 | Look | Pass, in part: Light, Dark and Automatic apply at once; Automatic follows the OS theme both ways (emulated light → `#ececef`, dark → `#1c1c1e`); Purple and Larger apply and are kept after a reload; the picker, the Settings sheet and the project screen look right in dark. Not checked: "reduce motion" and "reduce transparency" (the tool cannot emulate them), the CodeMirror search panel and merge view. Found: BUG-043. |
-| 4 | Shortcut probe | Not done: the tool sends keys into the page, so it cannot show whether the browser keeps a key. Ctrl+E reaches the page and toggles the Markdown view. The probe in the user's own Chrome and Firefox is still open. |
+| 4 | Shortcut probe | Done by the user in Chrome on Windows: Ctrl+E opened the address bar when the focus was outside the Markdown window; Shift+Ctrl+O started the user's AMD software. The user ruled X13 (CR-011): keep Ctrl+E and catch it while a Markdown window is active; no All projects shortcut. Firefox not checked. |
 | 5 | Keyboard only | Pass, with BUG-042: every control shows the accent focus ring except the one-panel group titles and the Assistant's text field; a link-opened window does not take the focus. |
 | 6 | Files panel | Pass, with BUG-041: import of four files from the computer (image, `.py`, `.md`, `.csv`) with thumbnails and the "Not on canvas" mark; a second `notes.md` became `notes (2).md` with a message; Undo removed it; the Markdown window opened rendered, raw HTML showed as text, Ctrl+E switched views, a link opened `data.csv`, Escape closed the windows. Import from another project works (only `files/`, `workspace/` and run files offered, no `run.json`), but its file list shows empty lines (BUG-041). Not done: a real OS folder drop (the tool can upload files, not drop a folder). |
-| 7 | Live agent run | Waits for the user's approval of the token spend. |
+| 7 | Live agent run | Pass, with the user's approval, against `zai`. The Assistant made the agent `checker` (one stage, rules, model, output template) in one turn, and stopped with a clear message to ask the user to put the two input files on the canvas, because the Assistant cannot make an Input node from a file that exists. Both tiles were dragged onto the canvas (two Input nodes). In the second turn the Assistant wired them, started the run and waited: the working indicator showed "Calling wait_for_run…" for the whole 84 s wait (BUG-040 did not happen). The script crashed first (`FileNotFoundError`); the Console showed the full traceback as stream lines after the `run_script` result; the agent fixed its copy, ran it again and finished with the total 3; `10-total.txt` resolved on the canvas. The Runs panel showed the run (Finished, cost `—` because `zai` has no prices), its stage timeline (11 / 40 calls, 31,951 tokens, 86 % cached) and Delete, Report, Log, Show in Files. The turn footer and the context meter ("6.8k tokens", no context window) showed. Found: BUG-044. |
 
 Also confirmed: BUG-039 (the Inspector grows from 246 px to 550 px when the
 Palette collapses).
+
+A question for the user, not a bug: the Assistant cannot put a file that
+exists in the project on the canvas (its `add_node` refuses an input and
+asks the user to drop the file). With the unplaced-files tray gone, the
+user must drag the tile from the Files panel. If the Assistant should place
+such a file itself (a `PlaceFile` through `add_node`), that is a SPEC §6
+change for the user to decide.

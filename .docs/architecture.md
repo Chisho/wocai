@@ -101,7 +101,7 @@ request so the provider's prompt cache can hit, `cached_tokens` and the hit
 rate are recorded and shown, and `runtime/masking.py` clears old read-only
 tool results from the request (a view; the stored list is not changed).
 
-**Open, and said plainly:** BUG-038 to BUG-043 in
+**Open, and said plainly:** BUG-038 to BUG-044 in
 [`.docs/todo.md`](todo.md). Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
@@ -460,7 +460,7 @@ never modified).
         │   │                                 #   right, Files and a Console group below), panel ids and labels, the canvas width floor
         │   ├── useLayoutPersistence.ts       # the layout kept on the server for this user and project, saved 500 ms after the last change
         │   ├── PanelTabs.tsx, ViewMenu.tsx   # a panel's tab; the View menu (open or focus a panel, Palette collapsed/expanded, Reset layout)
-        │   ├── shortcuts.ts                  # the keys a browser can keep: Cmd/Ctrl+E (Markdown), Shift+Cmd/Ctrl+O (all projects), with their Alt forms
+        │   ├── shortcuts.ts                  # Cmd/Ctrl+E, the Markdown toggle, caught while a Markdown window is active
         │   ├── loadState.ts, useLoad.ts, LoadFailed.tsx  # loading / ready / failed for a "fetch once" pane, and its Retry
         │   └── ConnectionState.tsx, Toasts.tsx  # the connection dot; renders toastStore's queue
         ├── ui/

@@ -451,7 +451,7 @@ control.
 which opens the **project switcher**: the user's pinned projects, each with
 a live status line ("Running · stage 20 (2 of 3) · 1 min", "Failed at stage
 30", "Finished · Yesterday", "No runs yet", "Assistant is working…"), and
-"All projects…" (Shift+Cmd/Ctrl+O). A run that is live comes first in the
+"All projects…" (no keyboard shortcut). A run that is live comes first in the
 line, then the Assistant, then the last run that ended. On the right: the connection state (a dot; a word only
 when it is not normal), Open in VS Code, Undo and Redo (their tooltips name
 the action), History, View and Settings.
@@ -579,10 +579,12 @@ save is refused and the window offers to reload, to overwrite, or to show
 the difference. In a maximized window, Escape first restores it, then
 closes it.
 
-**Keyboard shortcuts** that a browser can keep for itself: the Markdown
-toggle is Cmd/Ctrl+E and "All projects…" is Shift+Cmd/Ctrl+O. If Chromium or
-Firefox keeps a key, that key becomes its Alt form (Alt+E, Alt+Shift+O).
-Esc stops an Assistant turn only when the focus is in the Assistant panel.
+**Keyboard shortcuts:** the Markdown toggle is Cmd/Ctrl+E. The app catches
+it while a Markdown window is the active file window, also when the keyboard
+focus is outside that window, so the browser does not get it (checked in
+Chrome on Windows on 2026-10-02: without this, Chrome opens its address bar).
+"All projects…" has no shortcut: Shift+Ctrl+O is taken by other software on
+the user's machine, and its Alt form was not wanted. Esc stops an Assistant turn only when the focus is in the Assistant panel.
 
 **Environment panel:** the state of the project's environment (§5) as a
 badge — `No requirements.in`, `Not synced`, `Not built`, `Failed`,

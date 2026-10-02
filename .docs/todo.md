@@ -249,9 +249,10 @@ change (§6, §8). Remove the "file name only" notice from TASK-057 when done.
 
 Deferred from Phase 6 (review C) to keep that phase's scope. Candidates:
 undo/redo, open file, run agent, focus Assistant, toggle panels, a Ctrl+K
-palette over the same actions. Phase 9 already defines two (Cmd/Ctrl+E for
-a Markdown file's raw view, Shift+Cmd/Ctrl+O for all projects) and Esc to
-stop an Assistant turn. Confirm the rest with the user before it is
+palette over the same actions. Phase 9 already defines Cmd/Ctrl+E for a
+Markdown file's raw view (caught while a Markdown window is active) and Esc
+to stop an Assistant turn; "All projects…" has no key (Shift+Ctrl+O is
+taken by other software on the user's machine). Confirm the rest with the user before it is
 scheduled.
 
 #### TASK-073 — Agents install packages — revisit after use (8C design backlog) — **Low**
@@ -422,9 +423,17 @@ in the Files panel, the folder name before the search field shows as "fil"
 for `files`. Give the name a minimum width or put it on its own line when
 the panel is narrow.
 
+### BUG-044 — The time column of the Console breaks at large text sizes — **Low**
+
+Found in the live run of the manual checks on 2026-10-02 (text size Larger,
+1600 px wide): the time of each Console line wraps, "11:42:3" on one line and
+"6" on the next. Give the time column a width that holds `HH:MM:SS` at every
+text size (for example `white-space: nowrap` and a width in `ch`), and check
+the four text sizes.
+
 Other bugs are fixed or closed — see `.docs/todo_done.md`.
 
-*Tally: 43 total (6 open, 37 done)*
+*Tally: 44 total (7 open, 37 done)*
 
 ---
 
@@ -553,10 +562,10 @@ Found while the plan and the build of Phase 9 showed that CR-010 left a
 point open or described one wrongly. R1–R5 are the user's rulings of
 2026-10-01. R6–R25 are the architect's recommendations; the user approved
 the plan on 2026-10-01 and said they apply as written, and that D1–D11 of
-the plan apply too. X1–X12 are rulings made while the phase was built.
+the plan apply too. X1–X13 are rulings made while the phase was built.
 Applied to `Wocai/SPEC.md` on 2026-10-01 (the amendment paragraph names the
 sections; the design-system text changed the same day). **Open until the
-user reviews R6–R25 and X1–X12.** The plan, `.docs/plans/phase-9-interface-redesign.md`,
+user reviews R6–R25 and X1–X13.** The plan, `.docs/plans/phase-9-interface-redesign.md`,
 has the full text of R1–R25.
 
 - **R1 Per-user config.** A user's settings are in `config/users/<author id>/`
@@ -599,10 +608,9 @@ has the full text of R1–R25.
 - **R17 Generated tokens.** `npm run gen:tokens`; the file is committed;
   `tokens.test.ts` fails when it is stale.
 - **R18 Settings → History** stays editable (shared settings).
-- **R19 Shortcuts.** Shift+Cmd/Ctrl+O and Cmd/Ctrl+E, with Alt forms as the
-  fallback; Esc stops a turn only when focus is in the Assistant panel; in a
-  maximized window, Escape restores first, then closes (SPEC §4). **The probe
-  in Chromium and Firefox is a manual check; it is open.**
+- **R19 Shortcuts.** Esc stops a turn only when focus is in the Assistant
+  panel; in a maximized window, Escape restores first, then closes (SPEC §4).
+  The keys themselves changed after the probe: see X13.
 - **R20 The model picker** shows the host of the base URL (SPEC §6).
 - **R21 Palette.** Where it docks; Enter on Stage or Script; a click on Input
   (SPEC §4).
@@ -646,6 +654,12 @@ has the full text of R1–R25.
 - **X12 The Files filter** goes back to "All" when the scope changes between
   Inputs and Workflow, because "Not on canvas" and "Not declared" are two
   different filters (final review; SPEC §4).
+- **X13 Shortcuts after the probe** (the user, 2026-10-02): the Markdown
+  toggle stays Cmd/Ctrl+E and is caught at the document while a Markdown
+  window is the active file window (in Chrome on Windows, Ctrl+E with the
+  focus outside the window opened the address bar); "All projects…" has no
+  shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
+  forms are not used (SPEC §4).
 
 *Tally: 11 total (3 open, 8 done)*
 

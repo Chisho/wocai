@@ -111,10 +111,11 @@ computer and from another project, rename and delete (it replaces the
 unplaced-files tray); the Console and the Runs panel; rendered Markdown
 files; the Assistant's message box with a model picker, a context meter and
 a working spark; model prices and the cost; pinned projects with a live
-status and a project switcher. The automated suites pass; **the checks on the
-user's machine are pending** (the upgrade and the move of
-`config/assistant-memory.md`, the shortcut probe in Chromium and Firefox, the
-look in light and dark, a real folder drop, keyboard-only use, a live run).
+status and a project switcher. The automated suites pass, and the checks on
+the user's machine ran on 2026-10-02 (the results, and what stays open — a
+real folder drop, "reduce motion", Firefox — are in the exit record); they
+found BUG-039 to BUG-044, and the shortcut ruling X13 (Cmd/Ctrl+E caught
+while a Markdown window is active; no All projects shortcut).
 Phase 10 (users: sign-in with an email allow list and a one-time code, a
 projects folder per user) is specified in SPEC since 2026-10-01 (CR-010) and
 not built; it starts with its plan (TASK-075), and the M1 upload-size fix

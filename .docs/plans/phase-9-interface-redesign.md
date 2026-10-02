@@ -42,7 +42,7 @@ R1–R5 are the user's rulings. R6–R25 are the architect's recommendations. Th
 | R24 | G25 | Phase 9 builds the empty account slot in the picker header and the Settings sidebar footer, and the `/me` routes keyed by the author id. It does not build SignIn, AccountMenu, the email, Sign out or the allow list (Phase 10). |
 | R25 | G26, G27 | The design-system text is corrected (`size-row`'s "Unplaced files", `brand.md`'s `bundle.js`, `Workspace.md` per user and project, `StateIndicators.md` motion). SPEC §3 and §6 already name `projects/<email>/` and `config/users/<email>/`; Phase 9 builds on the single projects root, and that is correct until Phase 10. |
 
-Probe (Task 8, 2026-10-01): not run. Playwright cannot see the accelerators of a browser, so the primary keys stay (Markdown toggle = Cmd/Ctrl+E; All projects = Shift+Cmd/Ctrl+O). A manual check in Chromium and Firefox is open: if a browser keeps a key, change that constant in `frontend/src/shell/shortcuts.ts` to its Alt form.
+Probe (Task 8, 2026-10-01): not run, because Playwright cannot see the accelerators of a browser. Probe by the user (2026-10-02, Chrome on Windows): Ctrl+E opened the address bar when the focus was outside the Markdown window, and Shift+Ctrl+O started the user's AMD software. The user ruled (X13 in CR-011): keep Cmd/Ctrl+E and catch it at the document while a Markdown window is active; remove the All projects shortcut.
 
 ## Global Constraints
 

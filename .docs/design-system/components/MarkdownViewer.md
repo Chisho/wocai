@@ -5,7 +5,7 @@ A simple viewer for Markdown files. A file window shows a `.md` file rendered; o
 ## The toggle
 - A 24 px icon button with the `code` icon, between the save state and Maximize.
 - Off (default): the rendered view. On (`aria-pressed="true"`, the icon in `accent-text` on `surface-4`): the raw Markdown in the code editor (see FileWindow), with the Markdown syntax colors.
-- Tooltip: "Show raw Markdown (⌘E)" or "Show rendered (⌘E)". Cmd/Ctrl+E toggles from the keyboard.
+- Tooltip: "Show raw Markdown (⌘E)" or "Show rendered (⌘E)". Cmd/Ctrl+E toggles from the keyboard while the window is the active file window, also when the focus is outside it.
 - The window remembers the last state per file. Edits happen in raw; the rendered view updates when you toggle back.
 - Files in a run folder are records: the raw view is read-only too, and the save state says "Read-only".
 
