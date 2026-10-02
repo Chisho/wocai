@@ -333,7 +333,6 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const close = useWindowStore((s) => s.close)
   const markdown = isMarkdownPath(path) && !isImagePath(path)
   const view = useWindowStore((s) => (markdown ? (s.markdownView[path] ?? 'rendered') : null))
-  const setMarkdownView = useWindowStore((s) => s.setMarkdownView)
   const openRunScript = useShellStore((s) => s.openRunScript)
   const focused = useWindowStore((s) => topWindowPath(s) === path)
   const dirtyRef = useRef(false)
@@ -363,24 +362,33 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     }
   }, [view])
 
+  // The one place that flips this window's view: the title bar's button and
+  // the toggle key both call it. It reads the store, so it never goes stale.
+  const toggleView = useCallback(() => {
+    const state = useWindowStore.getState()
+    state.setMarkdownView(path, (state.markdownView[path] ?? 'rendered') === 'raw' ? 'rendered' : 'raw')
+  }, [path])
+
   // The toggle key is caught at the document, not at this window's own
   // element: with the keyboard focus outside it, the browser would take the
   // key (Chrome opens its address bar on Ctrl+E). Every Markdown window
-  // listens; only the one on top acts, and none acts while a dialog above
-  // the windows makes this layer `inert`.
+  // listens; only the one on top acts, and none acts while a modal dialog is
+  // open (Settings, the script run, the file import, the undo conflict).
   useEffect(() => {
     if (!markdown) return
     const onKey = (event: KeyboardEvent) => {
       // An editor that used the key itself has already called preventDefault.
       if (event.defaultPrevented || !matchesKey(event, MARKDOWN_TOGGLE_KEY)) return
-      const state = useWindowStore.getState()
-      if (topWindowPath(state) !== path || wrapperRef.current?.closest('[inert]')) return
+      if (topWindowPath(useWindowStore.getState()) !== path) return
+      for (const modal of document.querySelectorAll('[aria-modal="true"]')) {
+        if (!wrapperRef.current?.contains(modal)) return
+      }
       event.preventDefault()
-      state.setMarkdownView(path, (state.markdownView[path] ?? 'rendered') === 'raw' ? 'rendered' : 'raw')
+      toggleView()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [markdown, path])
+  }, [markdown, path, toggleView])
 
   if (!win) return null
 
@@ -404,7 +412,6 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     focusBeforeConfirm.current = null
   }
 
-  const toggleView = () => setMarkdownView(path, view === 'raw' ? 'rendered' : 'raw')
   const toggleTip = `${view === 'raw' ? 'Show rendered' : 'Show raw Markdown'} (${MARKDOWN_TOGGLE_KEY.label})`
 
   const maximized = win.restoreTo !== null

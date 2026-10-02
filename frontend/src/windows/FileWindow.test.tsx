@@ -659,8 +659,8 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     return render(<FileWindow projectId="demo" path={RULES} />)
   }
 
-  // The key of the R19 probe. With the Alt fallback, the titles below
-  // read "(Alt+E)" and the key press is `{ key: 'e', code: 'KeyE', altKey: true }`.
+  // The R19 ruling: Ctrl+E is the toggle key, and a Markdown window that is
+  // active catches it at the document.
   it('opens rendered, with a meta line, and the raw editor hidden', async () => {
     openRules()
     expect(await screen.findByRole('heading', { level: 1, name: 'Extract' })).toBeTruthy()
@@ -744,10 +744,24 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
       expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()
     })
 
-    it('with a dialog over the windows (the layer is inert), does nothing', async () => {
+    it('with a modal dialog open and focused, does nothing and leaves the key', async () => {
       openRules()
       await screen.findByRole('heading', { level: 1, name: 'Extract' })
-      screen.getByTestId(`file-window-${RULES}`).parentElement?.setAttribute('inert', '')
+      render(
+        <div role="dialog" aria-modal="true" aria-label="Question">
+          <button type="button">Answer</button>
+        </div>,
+      )
+      screen.getByRole('button', { name: 'Answer' }).focus()
+      const notPrevented = fireEvent.keyDown(document.activeElement as HTMLElement, CTRL_E)
+      expect(notPrevented).toBe(true)
+      expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()
+    })
+
+    it('after its window closes, does nothing and leaves the key', async () => {
+      openRules()
+      await screen.findByRole('heading', { level: 1, name: 'Extract' })
+      act(() => useWindowStore.getState().close(RULES))
       const notPrevented = fireEvent.keyDown(document.body, CTRL_E)
       expect(notPrevented).toBe(true)
       expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()

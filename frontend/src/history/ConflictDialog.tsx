@@ -10,7 +10,7 @@ export function ConflictDialog({
   onCancel: () => void
 }) {
   return (
-    <div className="conflict-dialog" role="dialog" aria-label="Undo conflict">
+    <div className="conflict-dialog" role="dialog" aria-modal="true" aria-label="Undo conflict">
       <p>
         {conflicts.length} change{conflicts.length === 1 ? '' : 's'} since would be lost or cannot
         be reversed:
