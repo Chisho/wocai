@@ -1,6 +1,7 @@
 from wocai.models.types import Usage
-from wocai.runtime.report import log_line, report_header, stage_section
+from wocai.runtime.report import RUN_LOG_STREAM_CAP, log_line, report_header, stage_section, stream_lines
 from wocai.store.runstate import MaskRecord
+from wocai.worker.schema import TRUNCATION_NOTE_START
 
 
 def section(**overrides) -> str:
@@ -193,3 +194,68 @@ def test_the_percent_is_rounded_down():
     up: 999 of 1000 is 99%, never 100%."""
     assert Usage(prompt_tokens=1000, cached_tokens=999).figures(True).endswith("999 cached (99%)")
     assert Usage(prompt_tokens=3, cached_tokens=2).figures(True).endswith("2 cached (66%)")
+
+
+# -- Phase 9, R4: script streams in run.log ----------------------------------
+
+
+def test_the_stream_cap_is_4000_characters():
+    assert RUN_LOG_STREAM_CAP == 4_000
+
+
+def test_an_empty_stream_adds_no_line():
+    assert stream_lines("stdout", "", False) == ""
+    assert stream_lines("stderr", "", True) == ""
+
+
+def test_each_line_of_a_stream_is_one_continuation_line():
+    text = 'Traceback (most recent call last):\n  File "x.py", line 1\nValueError: boom\n'
+    assert stream_lines("stderr", text, False) == (
+        "    stderr | Traceback (most recent call last):\n"
+        '    stderr |   File "x.py", line 1\n'
+        "    stderr | ValueError: boom\n"
+    )
+
+
+def test_a_last_line_with_no_newline_is_kept():
+    assert stream_lines("stdout", "a\nb", False) == "    stdout | a\n    stdout | b\n"
+
+
+def test_no_line_of_a_script_can_look_like_an_event_line():
+    """A script can print a carriage return, a Unicode line separator or a
+    whole forged event line. Each reader that splits on any line boundary
+    must still see only continuation lines."""
+    forged = "ok\r2026-10-01T10:00:00Z [end] finished x\r\ny\u2028z\n"
+    text = stream_lines("stdout", forged, False)
+    for lines in (text.split("\n"), text.splitlines()):
+        assert all(line.startswith("    stdout | ") for line in lines if line)
+    # CR, CRLF and U+2028 are one boundary each: four lines of the script.
+    assert len(text.splitlines()) == 4
+
+
+def test_the_cap_keeps_the_end_and_says_how_much_is_not_shown():
+    end = "\nValueError: boom\n"
+    text = "x" * 5_000 + end
+    lines = stream_lines("stderr", text, False).splitlines()
+    assert lines[0] == f"    stderr | … ({len(text) - RUN_LOG_STREAM_CAP} characters before this are not shown)"
+    assert lines[1] == "    stderr | " + "x" * (RUN_LOG_STREAM_CAP - len(end))
+    assert lines[2] == "    stderr | ValueError: boom"
+    assert len(lines) == 3
+
+
+def test_a_stream_the_worker_cut_says_so_first_and_keeps_the_workers_note():
+    note = f"{TRUNCATION_NOTE_START}9000 bytes produced, first 1024 kept]\n"
+    assert stream_lines("stdout", "hi" + note, True).splitlines() == [
+        "    stdout | … (the script worker did not keep all of this stream; the last line tells more)",
+        "    stdout | hi",
+        "    stdout | [wocai: output truncated — 9000 bytes produced, first 1024 kept]",
+    ]
+
+
+def test_one_marker_line_when_both_caps_cut():
+    note = f"{TRUNCATION_NOTE_START}90000 bytes produced, first 65536 kept]\n"
+    lines = stream_lines("stdout", "y" * 10_000 + note, True).splitlines()
+    assert lines[0].startswith("    stdout | … (")
+    assert lines[0].endswith("characters before this are not shown)")
+    assert sum("…" in line for line in lines) == 1
+    assert lines[-1] == "    stdout | [wocai: output truncated — 90000 bytes produced, first 65536 kept]"

@@ -2,8 +2,18 @@
   "components": {
     "schemas": {
       "AgentSettingsBody": {
-        "description": "`agent.json` as the settings route reads and patches it. A PATCH sets\nonly the fields it carries; the rest of the file is left as it is.",
+        "description": "`agent.json` as the settings route reads and patches it. A PATCH sets\nonly the fields it carries; the rest of the file is left as it is.\n`append_output` (R11) adds one entry at the end of the output template;\nit is never sent with `outputs`, and a read gives it as null.",
         "properties": {
+          "append_output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutputEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "budgets": {
             "$ref": "#/components/schemas/Budgets",
             "default": {}
@@ -32,18 +42,8 @@
         "type": "object"
       },
       "AppSettings": {
+        "description": "Settings shared by all users (SPEC \u00a79). The Assistant's model is a\nsetting of each user (`UserSettings.assistant_model`, R2).",
         "properties": {
-          "assistant_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Model"
-          },
           "defaults": {
             "$ref": "#/components/schemas/Defaults"
           },
@@ -54,6 +54,46 @@
           }
         },
         "title": "AppSettings",
+        "type": "object"
+      },
+      "Appearance": {
+        "properties": {
+          "accent": {
+            "default": "blue",
+            "enum": [
+              "blue",
+              "purple",
+              "pink",
+              "orange",
+              "green",
+              "graphite"
+            ],
+            "title": "Accent",
+            "type": "string"
+          },
+          "text_size": {
+            "default": "default",
+            "enum": [
+              "small",
+              "default",
+              "large",
+              "larger"
+            ],
+            "title": "Text Size",
+            "type": "string"
+          },
+          "theme": {
+            "default": "auto",
+            "enum": [
+              "light",
+              "dark",
+              "auto"
+            ],
+            "title": "Theme",
+            "type": "string"
+          }
+        },
+        "title": "Appearance",
         "type": "object"
       },
       "Author": {
@@ -81,6 +121,11 @@
       },
       "Body_import_files_api_projects__project_id__files_post": {
         "properties": {
+          "into": {
+            "default": "files",
+            "title": "Into",
+            "type": "string"
+          },
           "uploads": {
             "items": {
               "contentMediaType": "application/octet-stream",
@@ -90,17 +135,29 @@
             "type": "array"
           },
           "x": {
-            "title": "X",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
           },
           "y": {
-            "title": "Y",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
           }
         },
         "required": [
-          "x",
-          "y",
           "uploads"
         ],
         "title": "Body_import_files_api_projects__project_id__files_post",
@@ -351,22 +408,6 @@
           }
         },
         "title": "Defaults",
-        "type": "object"
-      },
-      "DirListing": {
-        "properties": {
-          "entries": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entries",
-            "type": "array"
-          }
-        },
-        "required": [
-          "entries"
-        ],
-        "title": "DirListing",
         "type": "object"
       },
       "EdgeView": {
@@ -705,6 +746,32 @@
         "title": "FileContent",
         "type": "object"
       },
+      "FileIndex": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "root",
+          "paths",
+          "truncated"
+        ],
+        "title": "FileIndex",
+        "type": "object"
+      },
       "FileOpView": {
         "description": "A `FileOp` with the before/after blob hashes dropped \u2014 `entry_view`'s\nper-op shape, typed for the API schema.",
         "properties": {
@@ -745,6 +812,39 @@
         "title": "FileOpView",
         "type": "object"
       },
+      "FileRange": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "offset",
+          "size",
+          "text",
+          "end"
+        ],
+        "title": "FileRange",
+        "type": "object"
+      },
       "FileText": {
         "properties": {
           "base_sha": {
@@ -767,6 +867,32 @@
           "text"
         ],
         "title": "FileText",
+        "type": "object"
+      },
+      "FolderListing": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ListingEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "entries",
+          "truncated"
+        ],
+        "title": "FolderListing",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -865,6 +991,107 @@
         "title": "HistoryPage",
         "type": "object"
       },
+      "ImportFromProjectBody": {
+        "properties": {
+          "into": {
+            "title": "Into",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "paths",
+          "into"
+        ],
+        "title": "ImportFromProjectBody",
+        "type": "object"
+      },
+      "LayoutView": {
+        "properties": {
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectLayout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "layout"
+        ],
+        "title": "LayoutView",
+        "type": "object"
+      },
+      "ListingEntry": {
+        "properties": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "dir"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "modified_at": {
+            "title": "Modified At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "kind",
+          "size",
+          "modified_at",
+          "items"
+        ],
+        "title": "ListingEntry",
+        "type": "object"
+      },
       "MaskRecord": {
         "description": "One clearing of old tool results in a stage (Phase 8D): the attempt\nand the iteration of that attempt whose model call it came before, how\nmany results it cleared, and the estimate of the tokens it removed.",
         "properties": {
@@ -955,7 +1182,7 @@
         "type": "object"
       },
       "ModelRequest": {
-        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` follows the same rule (R12): absent keeps the\nstored value, an explicit null clears it.",
+        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same\nrule: absent keeps the stored value, an explicit null clears it.",
         "properties": {
           "api_key": {
             "anyOf": [
@@ -1035,6 +1262,16 @@
             ],
             "title": "Model"
           },
+          "prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Prices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "temperature": {
             "anyOf": [
               {
@@ -1095,6 +1332,16 @@
             "title": "Model",
             "type": "string"
           },
+          "prices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Prices"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "temperature": {
             "title": "Temperature",
             "type": "number"
@@ -1108,9 +1355,28 @@
           "key_file",
           "temperature",
           "max_tokens",
-          "context_window"
+          "context_window",
+          "prices"
         ],
         "title": "ModelView",
+        "type": "object"
+      },
+      "MoveBody": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "to"
+        ],
+        "title": "MoveBody",
         "type": "object"
       },
       "MutationResponse": {
@@ -1139,6 +1405,13 @@
           },
           "project": {
             "$ref": "#/components/schemas/ProjectView"
+          },
+          "renamed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Renamed",
+            "type": "object"
           }
         },
         "required": [
@@ -1454,6 +1727,7 @@
         "type": "object"
       },
       "Position": {
+        "description": "A finite point: JSON has no NaN or Infinity, so `canvas.json` would\nhold `null` and the whole project would fail to read (security L1).",
         "properties": {
           "x": {
             "title": "X",
@@ -1469,6 +1743,39 @@
           "y"
         ],
         "title": "Position",
+        "type": "object"
+      },
+      "Prices": {
+        "description": "What a model costs, in US dollars per million tokens (Phase 9, R3).\nThe frontend calculates the cost of a run or a turn from its token\ncounts and these prices when it shows the cost. No cost is stored, and a\nbudget stays in tokens.",
+        "properties": {
+          "cached_input": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input"
+          },
+          "input": {
+            "minimum": 0.0,
+            "title": "Input",
+            "type": "number"
+          },
+          "output": {
+            "minimum": 0.0,
+            "title": "Output",
+            "type": "number"
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "title": "Prices",
         "type": "object"
       },
       "ProjectDeletedPayload": {
@@ -1488,6 +1795,29 @@
           "id"
         ],
         "title": "ProjectIdView",
+        "type": "object"
+      },
+      "ProjectLayout": {
+        "properties": {
+          "dockview": {
+            "additionalProperties": true,
+            "title": "Dockview",
+            "type": "object"
+          },
+          "palette": {
+            "default": "collapsed",
+            "enum": [
+              "collapsed",
+              "expanded"
+            ],
+            "title": "Palette",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dockview"
+        ],
+        "title": "ProjectLayout",
         "type": "object"
       },
       "ProjectListView": {
@@ -1519,15 +1849,169 @@
         "title": "ProjectName",
         "type": "object"
       },
-      "ProjectSummary": {
+      "ProjectStatus": {
+        "description": "What a project is doing (R14), for the picker and the switcher:\nthe newest run of the project, a live run first; `idle` with no run.",
         "properties": {
-          "id": {
-            "title": "Id",
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "assistant_working": {
+            "default": false,
+            "title": "Assistant Working",
+            "type": "boolean"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "kind": {
+            "enum": [
+              "running",
+              "failed",
+              "finished",
+              "cancelled",
+              "interrupted",
+              "idle"
+            ],
+            "title": "Kind",
             "type": "string"
+          },
+          "run_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "script"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Kind"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "stage_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Count"
+          },
+          "stage_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Index"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
           }
         },
         "required": [
-          "id"
+          "kind"
+        ],
+        "title": "ProjectStatus",
+        "type": "object"
+      },
+      "ProjectStatusPayload": {
+        "description": "The `project.status` event's payload (R14), sent on the user topic\nafter each `run.changed` and when an Assistant turn starts or ends.",
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          }
+        },
+        "required": [
+          "project",
+          "status",
+          "changed_at"
+        ],
+        "title": "ProjectStatusPayload",
+        "type": "object"
+      },
+      "ProjectSummary": {
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProjectStatus"
+          }
+        },
+        "required": [
+          "id",
+          "changed_at",
+          "status"
         ],
         "title": "ProjectSummary",
         "type": "object"
@@ -1541,18 +2025,26 @@
             "title": "Id",
             "type": "string"
           },
-          "unplaced": {
+          "not_declared": {
             "items": {
               "type": "string"
             },
-            "title": "Unplaced",
+            "title": "Not Declared",
+            "type": "array"
+          },
+          "not_on_canvas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not On Canvas",
             "type": "array"
           }
         },
         "required": [
           "id",
           "canvas",
-          "unplaced"
+          "not_on_canvas",
+          "not_declared"
         ],
         "title": "ProjectView",
         "type": "object"
@@ -2280,6 +2772,17 @@
             "title": "Changes",
             "type": "array"
           },
+          "context_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Tokens"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -2306,6 +2809,17 @@
             },
             "title": "Messages",
             "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "project": {
             "title": "Project",
@@ -2419,6 +2933,66 @@
           }
         },
         "title": "Usage",
+        "type": "object"
+      },
+      "UserSettings": {
+        "properties": {
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "assistant_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Model"
+          },
+          "pins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "title": "UserSettings",
+        "type": "object"
+      },
+      "UserSettingsPatch": {
+        "description": "An absent field keeps the stored value. `appearance` is replaced\nwhole. `assistant_model` sent as null clears it (`model_fields_set`,\nthe `context_window` rule).",
+        "properties": {
+          "appearance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Appearance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assistant_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Model"
+          }
+        },
+        "title": "UserSettingsPatch",
         "type": "object"
       },
       "ValidationError": {
@@ -2550,60 +3124,6 @@
           }
         },
         "summary": "Write App Settings"
-      }
-    },
-    "/api/config/memory": {
-      "get": {
-        "operationId": "read_memory_api_config_memory_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryText"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Read Memory"
-      },
-      "put": {
-        "operationId": "write_memory_api_config_memory_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemoryText"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryText"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Write Memory"
       }
     },
     "/api/config/models": {
@@ -2812,8 +3332,305 @@
         "summary": "Health"
       }
     },
+    "/api/me/layouts/{project_id}": {
+      "delete": {
+        "description": "Reset layout (R1): the next GET gives `layout: null`.",
+        "operationId": "delete_my_layout_api_me_layouts__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete My Layout"
+      },
+      "get": {
+        "operationId": "read_my_layout_api_me_layouts__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read My Layout"
+      },
+      "put": {
+        "operationId": "write_my_layout_api_me_layouts__project_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectLayout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write My Layout"
+      }
+    },
+    "/api/me/memory": {
+      "get": {
+        "operationId": "read_my_memory_api_me_memory_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryText"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read My Memory"
+      },
+      "put": {
+        "operationId": "write_my_memory_api_me_memory_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryText"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write My Memory"
+      }
+    },
+    "/api/me/pins/{project_id}": {
+      "delete": {
+        "description": "No 404 for a project that is gone: its pin can still be removed.",
+        "operationId": "unpin_project_api_me_pins__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unpin Project"
+      },
+      "put": {
+        "description": "Pinning twice changes nothing; a new pin goes last.",
+        "operationId": "pin_project_api_me_pins__project_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Project"
+      }
+    },
+    "/api/me/settings": {
+      "get": {
+        "operationId": "read_my_settings_api_me_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read My Settings"
+      },
+      "patch": {
+        "operationId": "patch_my_settings_api_me_settings_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch My Settings"
+      }
+    },
     "/api/projects": {
       "get": {
+        "description": "Every project with its status and the time it last changed (R14).",
         "operationId": "list_projects_api_projects_get",
         "responses": {
           "200": {
@@ -2869,7 +3686,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
-        "description": "The project's venv is removed too (R9), best effort.",
+        "description": "The project's venv is removed too (R9), best effort. The users' pins\nand layouts of the project follow it (R1).",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {
@@ -2937,7 +3754,7 @@
         "summary": "Get Project"
       },
       "patch": {
-        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start.",
+        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start. The\nusers' pins and layouts of the project follow it (R1).",
         "operationId": "rename_project_api_projects__project_id__patch",
         "parameters": [
           {
@@ -4022,55 +4839,6 @@
         "summary": "Cancel Turn"
       }
     },
-    "/api/projects/{project_id}/dir": {
-      "get": {
-        "description": "A folder's direct children, folders with a trailing slash \u2014 the run\nfolder's trail (scratch scripts, dumps, failed attempts) for the run\nlinks. Confined by `list_dir` like every read.",
-        "operationId": "list_dir_api_projects__project_id__dir_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "path",
-            "required": true,
-            "schema": {
-              "title": "Path",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DirListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Dir"
-      }
-    },
     "/api/projects/{project_id}/edges": {
       "post": {
         "operationId": "connect_api_projects__project_id__edges_post",
@@ -4455,8 +5223,80 @@
         "summary": "Write File"
       }
     },
+    "/api/projects/{project_id}/file/range": {
+      "get": {
+        "description": "A part of a file as text: the Console's tail of run.log (R8), the\nhead of a text thumbnail (R10). A negative `offset` counts from the\nend. The next read starts at the answer's `end`.",
+        "operationId": "read_range_api_projects__project_id__file_range_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "length",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Length",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Range"
+      }
+    },
     "/api/projects/{project_id}/files": {
       "post": {
+        "description": "Files from this computer (SPEC \u00a74 Import, R9). A file name may be a\nrelative path, `folder/sub/name`, for a dropped folder. `x` and `y`\ntogether are a drop on the canvas: one Input node per file. The target\nfolder is checked before a byte is read; the caps are counted while\neach upload is read.",
         "operationId": "import_files_api_projects__project_id__files_post",
         "parameters": [
           {
@@ -4739,6 +5579,204 @@
         "summary": "Undo Turn"
       }
     },
+    "/api/projects/{project_id}/import": {
+      "post": {
+        "description": "Files of another project, copied flat into one folder (SPEC \u00a74\nImport, R9). The source does not change.",
+        "operationId": "import_from_project_api_projects__project_id__import_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFromProjectBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import From Project"
+      }
+    },
+    "/api/projects/{project_id}/index": {
+      "get": {
+        "description": "Every file below `root` (files, agents or environment), sorted and\ncapped \u2014 the `@` list and the Files panel's search.",
+        "operationId": "file_index_api_projects__project_id__index_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "root",
+            "required": true,
+            "schema": {
+              "title": "Root",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Index"
+      }
+    },
+    "/api/projects/{project_id}/listing": {
+      "get": {
+        "description": "One folder of the Files panel (SPEC \u00a74). Only folders under files/,\nagents/ and environment/; links, store-owned and temp names are not\nlisted. Plain `def`: the scan runs in the thread pool.",
+        "operationId": "list_folder_api_projects__project_id__listing_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Folder"
+      }
+    },
+    "/api/projects/{project_id}/move": {
+      "post": {
+        "description": "Rename or move one file (R12). Refused while a run of the agent whose\nfolder holds either path is live: the run may use the file.",
+        "operationId": "move_file_api_projects__project_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move File"
+      }
+    },
     "/api/projects/{project_id}/nodes": {
       "post": {
         "operationId": "place_file_api_projects__project_id__nodes_post",
@@ -4954,7 +5992,7 @@
     },
     "/api/projects/{project_id}/raw": {
       "get": {
-        "description": "A raster image for a file window (D8a's raw-file route, SPEC \u00a74, \u00a711).\n\nConfined by `read_bytes` like every other read, and bounded by it too:\nthe size cap lives in the store (`max_bytes`), which checks `stat()`\nbefore ever opening the file and bounds the read itself, so a hostile or\nmerely huge file cannot be pulled fully into memory through one image\nwindow. Plain `def`, not `async def` \u2014 FastAPI runs a sync route in its\nthread pool, so a read up to the cap does not block the event loop.\n\nOnly the four raster types below are ever served, chosen by content\nsniffing so a mislabeled file (an SVG or an HTML payload named `x.png`)\ncannot ride the extension through \u2014 SVG and HTML are never served from\nthe app's origin.",
+        "description": "A raster image for a file window (D8a's raw-file route, SPEC \u00a74, \u00a711).\n\n`v` is the file's `modified_at` from the listing (R10). With it the\nbrowser may keep the image for five minutes \u2014 a new write gives a new\n`v`, so a kept image is never a stale one; without it nothing is kept.\n\nConfined by `read_bytes` like every other read, and bounded by it too:\nthe size cap lives in the store (`max_bytes`), which checks `stat()`\nbefore ever opening the file and bounds the read itself, so a hostile or\nmerely huge file cannot be pulled fully into memory through one image\nwindow. Plain `def`, not `async def` \u2014 FastAPI runs a sync route in its\nthread pool, so a read up to the cap does not block the event loop.\n\nOnly the four raster types below are ever served, chosen by content\nsniffing so a mislabeled file (an SVG or an HTML payload named `x.png`)\ncannot ride the extension through \u2014 SVG and HTML are never served from\nthe app's origin.",
         "operationId": "read_raw_file_api_projects__project_id__raw_get",
         "parameters": [
           {
@@ -4973,6 +6011,22 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
             }
           }
         ],

@@ -3,30 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
-import type { AppSettings } from '../api/runTypes'
+import type { UserSettings } from '../api/userTypes'
 import type { MutationResponse } from '../api/types'
 import { useAppStore } from '../store/appStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
+import { useUserStore } from '../store/userStore'
 import { useWindowStore } from '../store/windowStore'
 import { AssistantPanel } from './AssistantPanel'
 
-const settings: AppSettings = {
+const user: UserSettings = {
   version: 1,
+  appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
   assistant_model: 'zai',
-  defaults: {
-    stage_token_budget: 1,
-    max_iterations: 1,
-    script_timeout_s: 1,
-    script_memory_cap_mb: 1,
-    script_output_cap_bytes: 1,
-    history_max_entries: 1,
-    history_max_bytes: 1,
-    history_blob_cap_bytes: 1,
-    history_mirror_cap_bytes: 1,
-    masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
-  },
+  pins: [],
 }
 
 const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => ({
@@ -35,6 +26,7 @@ const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => (
   created_at: '2026-09-16T10:00:00Z',
   finished_at: '2026-09-16T10:00:30Z',
   requested_by: { kind: 'user', id: 'local' },
+  model: 'fake-assistant',
   user_text: 'add an agent',
   attachments: [],
   reply_text: null,
@@ -44,6 +36,7 @@ const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => (
   usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
+  context_tokens: null,
   iterations: 3,
   reason: null,
   steps: [],
@@ -61,7 +54,7 @@ beforeEach(() => {
   useCanvasStore.getState().reset()
   useWindowStore.getState().reset()
   useToastStore.getState().reset()
-  useAppStore.setState({ settings, models: [], loaded: true })
+  useUserStore.setState({ settings: user })
 })
 
 afterEach(() => {
@@ -82,15 +75,19 @@ describe('AssistantPanel', () => {
     expect(container.querySelectorAll('.turn-reply')).toHaveLength(1)
   })
 
-  it('opens a reply link in a new tab', () => {
-    seedTurns(
-      [turn({ turn_id: 't1', messages: ['See [the report](files/report.md).'] })],
-      1,
-    )
+  it('opens a web link of a reply in a new tab', () => {
+    seedTurns([turn({ turn_id: 't1', messages: ['See [the docs](https://example.com/docs).'] })], 1)
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
-    const link = screen.getByRole('link', { name: 'the report' })
+    const link = screen.getByRole('link', { name: 'the docs' })
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  })
+
+  it('opens a project file a reply links to in a file window', () => {
+    seedTurns([turn({ turn_id: 't1', messages: ['See [the report](files/report.md).'] })], 1)
+    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'the report' }))
+    expect(useWindowStore.getState().windows['files/report.md']).toBeDefined()
   })
 
   // Fix round 1, Important 1: an <img> left as one auto-fetches the instant
@@ -110,16 +107,16 @@ describe('AssistantPanel', () => {
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
-  it('shows the usage footer: tokens and iterations, compact', () => {
+  it('shows the footer of a finished turn: time, tokens, cost', () => {
     seedTurns([turn({ turn_id: 't1' })], 1)
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
-    expect(screen.getByText('done · 3 iterations · 1,000 tok')).toBeTruthy()
+    expect(screen.getByText('30 s · 1,000 tokens · —')).toBeTruthy()
   })
 
-  it('says usage unknown when the provider reported none', () => {
+  it('says the tokens are not known when the provider reported none', () => {
     seedTurns([turn({ turn_id: 't1', usage_known: false })], 1)
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
-    expect(screen.getByText('done · 3 iterations · unknown')).toBeTruthy()
+    expect(screen.getByText('30 s · tokens unknown · —')).toBeTruthy()
   })
 
   it('renders a tool call/result as a card, collapsed by default', () => {
@@ -167,7 +164,7 @@ describe('AssistantPanel', () => {
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1', user_text: 'hello' }))
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
 
-    const textarea = screen.getByPlaceholderText('Tell the Assistant what to build…')
+    const textarea = screen.getByPlaceholderText('Ask the Assistant')
     fireEvent.change(textarea, { target: { value: 'hello' } })
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
     expect(startSpy).not.toHaveBeenCalled()
@@ -183,7 +180,7 @@ describe('AssistantPanel', () => {
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
 
-    const textarea = screen.getByPlaceholderText('Tell the Assistant what to build…')
+    const textarea = screen.getByPlaceholderText('Ask the Assistant')
     fireEvent.change(textarea, { target: { value: 'こんにちは' } })
     fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true })
     expect(startSpy).not.toHaveBeenCalled()
@@ -193,7 +190,7 @@ describe('AssistantPanel', () => {
     vi.spyOn(api, 'startTurn').mockRejectedValue(new Error('offline'))
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
 
-    const textarea = screen.getByPlaceholderText('Tell the Assistant what to build…') as HTMLTextAreaElement
+    const textarea = screen.getByPlaceholderText('Ask the Assistant') as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: 'hello' } })
     fireEvent.keyDown(textarea, { key: 'Enter' })
 
@@ -201,16 +198,21 @@ describe('AssistantPanel', () => {
     expect(textarea.value).toBe('hello')
   })
 
-  it('attaches a project file picked from the small file picker, and sends it with the turn', async () => {
-    vi.spyOn(api, 'listDir').mockResolvedValue({ entries: ['files/plan.md'] })
+  it('attaches a project file from the + menu, and sends it with the turn', async () => {
+    vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => ({
+      root,
+      truncated: false,
+      paths: root === 'files' ? ['files/plan.md'] : [],
+    }))
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Attach' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'plan.md' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Attach a project file…' }))
+    fireEvent.click(await screen.findByRole('option', { name: /plan\.md/ }))
     expect(screen.getByRole('button', { name: /Remove plan.md/ })).toBeTruthy()
 
-    const textarea = screen.getByPlaceholderText('Tell the Assistant what to build…')
+    const textarea = screen.getByPlaceholderText('Ask the Assistant')
     fireEvent.change(textarea, { target: { value: 'use this' } })
     fireEvent.keyDown(textarea, { key: 'Enter' })
 
@@ -236,20 +238,20 @@ describe('AssistantPanel', () => {
     expect(importSpy).not.toHaveBeenCalled()
   })
 
-  // Fix round 1, Minor: the picker's root listing hides the project's own
-  // internals — nothing a user would ever mean to attach to a turn.
-  it('hides store-owned entries at the project root in the attach picker', async () => {
-    vi.spyOn(api, 'listDir').mockResolvedValue({
-      entries: ['assistant/', 'canvas.json', 'files/', 'history/', 'agents/'],
-    })
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+  it('Manage models… opens Settings at Models', () => {
+    const onOpenSettings = vi.fn()
+    useAppStore.setState({ models: [] })
+    render(<AssistantPanel projectId="demo" onOpenSettings={onOpenSettings} />)
+    fireEvent.click(screen.getByRole('button', { name: /Assistant model/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage models…' }))
+    expect(onOpenSettings).toHaveBeenCalledWith('models')
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Attach' }))
-    expect(await screen.findByRole('button', { name: 'files/' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'agents/' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'assistant/' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'canvas.json' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'history/' })).toBeNull()
+  it('shows the working spark at the end of a running turn', () => {
+    seedTurns([turn({ turn_id: 't1', status: 'running', finished_at: null })], 1)
+    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    expect(screen.getByTestId('working-indicator')).toBeTruthy()
+    expect(screen.queryByTestId('turn-footer')).toBeNull()
   })
 
   it('shows a Load older button when more turns remain and the list does not overflow', async () => {
@@ -275,10 +277,10 @@ describe('AssistantPanel', () => {
           ],
           edges: [],
         },
-        unplaced: [],
+        not_on_canvas: [], not_declared: [],
       },
       node_id: null,
-      edge_id: null,
+      edge_id: null, renamed: {},
     }
     vi.spyOn(api, 'importFiles').mockResolvedValue(mutation)
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))
@@ -290,7 +292,7 @@ describe('AssistantPanel', () => {
 
     expect(await screen.findByText('photo-1.png')).toBeTruthy()
 
-    const textarea = screen.getByPlaceholderText('Tell the Assistant what to build…')
+    const textarea = screen.getByPlaceholderText('Ask the Assistant')
     fireEvent.change(textarea, { target: { value: 'look at this' } })
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(startSpy).toHaveBeenCalledWith('demo', 'look at this', ['files/photo-1.png'])

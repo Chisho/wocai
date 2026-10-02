@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from wocai.api.deps import current_author, get_runs, get_store
 from wocai.store.canvas import Position
 from wocai.store.commands import (
     Author,
     Command,
+    CommandResult,
     CreateAgent,
     CreateScript,
     CreateStage,
@@ -27,6 +28,9 @@ class MutationResponse(BaseModel):
     project: ProjectView
     node_id: str | None = None
     edge_id: str | None = None
+    renamed: dict[str, str] = Field(default_factory=dict)
+    """An import's written path → the path it asked for, for each file whose
+    name was taken (R9). The Files panel's toast names them."""
 
 
 def assert_no_live_run(runs: RunManager, project_id: str, agent: str | None = None) -> None:
@@ -36,11 +40,17 @@ def assert_no_live_run(runs: RunManager, project_id: str, agent: str | None = No
     runs.assert_no_live_run(project_id, agent)
 
 
-async def run(store: ProjectStore, cmd: Command, author: Author, project_id: str) -> MutationResponse:
-    result = await store.apply(cmd, author)
+def respond(store: ProjectStore, result: CommandResult, project_id: str) -> MutationResponse:
     return MutationResponse(
-        project=store.get_project(project_id), node_id=result.node_id, edge_id=result.edge_id
+        project=store.get_project(project_id),
+        node_id=result.node_id,
+        edge_id=result.edge_id,
+        renamed=result.renamed,
     )
+
+
+async def run(store: ProjectStore, cmd: Command, author: Author, project_id: str) -> MutationResponse:
+    return respond(store, await store.apply(cmd, author), project_id)
 
 
 class NewAgent(BaseModel):

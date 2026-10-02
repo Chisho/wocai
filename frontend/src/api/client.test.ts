@@ -102,3 +102,93 @@ it('encodes every id that goes in a URL path segment', async () => {
     `/api/projects/p/history/turns/${encoded}`,
   ])
 })
+
+function recordFetch(body: unknown, status = 200) {
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(status === 204 ? null : JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+it('PATCHes the user settings with only the fields given', async () => {
+  const fetchMock = recordFetch({})
+  await api.patchMySettings({ assistant_model: null })
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/me/settings',
+    expect.objectContaining({ method: 'PATCH', body: '{"assistant_model":null}' }),
+  )
+})
+
+it('pins and unpins under /api/me/pins, with the project id encoded', async () => {
+  const fetchMock = recordFetch({})
+  await api.pinProject('my project')
+  await api.unpinProject('my project')
+  expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method])).toEqual([
+    ['/api/me/pins/my%20project', 'PUT'],
+    ['/api/me/pins/my%20project', 'DELETE'],
+  ])
+})
+
+it('reads, writes and deletes the layout of a project under /api/me/layouts', async () => {
+  const get = recordFetch({ layout: null })
+  expect(await api.getLayout('demo')).toEqual({ layout: null })
+  expect(get.mock.calls[0][0]).toBe('/api/me/layouts/demo')
+
+  const put = recordFetch(null, 204)
+  await api.putLayout('demo', { dockview: { grid: {} }, palette: 'collapsed' })
+  expect(put.mock.calls[0][0]).toBe('/api/me/layouts/demo')
+  expect(put.mock.calls[0][1]).toMatchObject({ method: 'PUT', body: '{"dockview":{"grid":{}},"palette":"collapsed"}' })
+
+  const del = recordFetch(null, 204)
+  await api.deleteLayout('demo')
+  expect(del.mock.calls[0][0]).toBe('/api/me/layouts/demo')
+  expect(del.mock.calls[0][1]).toMatchObject({ method: 'DELETE' })
+})
+
+it('reads and writes the user app-wide memory under /api/me/memory', async () => {
+  const fetchMock = recordFetch({ text: '- a fact' })
+  await api.putMyMemory('- a fact')
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/me/memory',
+    expect.objectContaining({ method: 'PUT', body: '{"text":"- a fact"}' }),
+  )
+})
+
+it('sends an import with its target folder, the drop point and each relative path', async () => {
+  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }))
+  vi.stubGlobal('fetch', fetchSpy)
+  const file = new File(['x'], 'a.md')
+  await api.importFiles('demo', [{ file, path: 'notes/a.md' }], { into: 'files/in', place: { x: 1, y: 2 } })
+  const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
+  expect(url).toBe('/api/projects/demo/files')
+  const form = init.body as FormData
+  expect(form.get('into')).toBe('files/in')
+  expect(form.get('x')).toBe('1')
+  expect(form.get('y')).toBe('2')
+  expect((form.get('uploads') as File).name).toBe('notes/a.md')
+})
+
+it('sends no drop point for an import from the Files panel', async () => {
+  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }))
+  vi.stubGlobal('fetch', fetchSpy)
+  await api.importFiles('demo', [{ file: new File(['x'], 'a.md'), path: 'a.md' }], { into: 'files' })
+  const form = (fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData
+  expect(form.has('x')).toBe(false)
+})
+
+it('builds the range read and the cached raw URL', async () => {
+  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ path: 'a', offset: 0, end: 1, size: 1, text: 'a' }), { status: 200 }))
+  vi.stubGlobal('fetch', fetchSpy)
+  await api.readRange('demo', 'agents/a/runs/r 1/run.log', -262144)
+  expect((fetchSpy.mock.calls[0] as unknown as [string])[0]).toBe(
+    '/api/projects/demo/file/range?path=agents%2Fa%2Fruns%2Fr%201%2Frun.log&offset=-262144&length=262144',
+  )
+  expect(api.rawUrl('demo', 'files/a b.png', '2026-10-01T10:00:00Z')).toBe(
+    '/api/projects/demo/raw?path=files%2Fa%20b.png&v=2026-10-01T10%3A00%3A00Z',
+  )
+})

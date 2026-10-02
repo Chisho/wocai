@@ -17,6 +17,7 @@ import pytest
 
 from tests.env_helpers import ready_env, run_manager, run_managers
 from tests.fake_llm import ScriptedModel, fail, finish, say, tool
+from tests.user_helpers import set_assistant_model
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
 from wocai.models.types import ChatResponse, Message, ToolCall, ToolSpec, Usage
@@ -35,6 +36,7 @@ from wocai.store.commands import (
 from wocai.store.config import AppSettings, ConfigStore, Defaults, Masking, ModelEntry
 from wocai.store.runstate import MaskRecord, RunState
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 
 USER = Author()
 RESULT_CHARS = 6_000
@@ -281,8 +283,9 @@ async def world(tmp_path: Path):
         )
     )
     config.save_app_settings(
-        AppSettings(assistant_model="fake", defaults=Defaults(masking=MASK_SETTINGS))
+        AppSettings(defaults=Defaults(masking=MASK_SETTINGS))
     )
+    set_assistant_model(config, "fake")
     await store.apply(CreateProject(name="demo"), USER)
     await store.apply(
         CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), USER
@@ -462,8 +465,8 @@ async def test_an_assistant_turn_masks_inside_the_turn_and_logs_the_line(world):
         store=store, config=config, models=OneModel(model), executor=worker_client()
     )
     service = AssistantService(
-        store=store, config=config, runs=runs, environments=environments,
-        models=OneModel(model),
+        store=store, config=config, user_config=UserConfigStore(config), runs=runs,
+        environments=environments, models=OneModel(model),
     )
     await service.start("demo", "read the three parts", USER)
     await asyncio.gather(*list(service._tasks.values()), return_exceptions=True)
@@ -536,8 +539,8 @@ async def test_an_assistant_turn_with_no_model_entry_uses_the_flat_trigger(world
         store=store, config=config, models=OneModel(model), executor=worker_client()
     )
     service = AssistantService(
-        store=store, config=config, runs=runs, environments=environments,
-        models=OneModel(model),
+        store=store, config=config, user_config=UserConfigStore(config), runs=runs,
+        environments=environments, models=OneModel(model),
     )
     await service.start("demo", "read the three parts", USER)
     await asyncio.gather(*list(service._tasks.values()), return_exceptions=True)

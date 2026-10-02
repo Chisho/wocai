@@ -40,6 +40,8 @@ from wocai.store.commands import (
     DeleteEnvironmentLog,
     DeleteProject,
     DeleteRun,
+    ImportedFile,
+    ImportFiles,
     OutputEntry,
     PinEdit,
     RecordAssistantTurn,
@@ -52,6 +54,7 @@ from wocai.store.commands import (
     read_agent_settings,
 )
 from wocai.store.commands.environment import LOG_NAME
+from wocai.store.commands.files import ImportCaps
 from wocai.store.config import Defaults
 from wocai.store.history import (
     UNDOABLE_KINDS,
@@ -68,10 +71,13 @@ from wocai.store.history import (
     undone_ids,
 )
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
-from wocai.store.mirror import Mirror
+from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.paths import (
     CANVAS_FILE,
     PathError,
+    assert_import_source,
+    assert_import_target,
+    is_store_owned,
     normalize_relpath,
     resolve_in_project,
     validate_project_id,
@@ -82,6 +88,7 @@ from wocai.store.runstate import (
     RUNTIME_OWNED,
     SCRIPT_STREAM_FILES,
     RunState,
+    StageState,
     read_run_state,
     run_dir,
     runs_dir,
@@ -156,8 +163,65 @@ def _canvas_ops_for_disk_edit(root: Path, blobs: BlobStore, ops: list[FileOp]) -
     return canvas_diff(before, after)
 
 
+class ProjectStatus(BaseModel):
+    """What a project is doing (R14), for the picker and the switcher:
+    the newest run of the project, a live run first; `idle` with no run."""
+
+    kind: Literal["running", "failed", "finished", "cancelled", "interrupted", "idle"]
+    run_kind: Literal["agent", "script"] | None = None
+    agent: str | None = None
+    stage: str | None = None
+    """The stage folder the line names, e.g. "20-extract": the running
+    stage, or the one the run failed, was cancelled or was interrupted at."""
+    stage_index: int | None = None
+    """1-based position of `stage` among the run's stages."""
+    stage_count: int | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    assistant_working: bool = False
+    """An Assistant turn is live in the project."""
+
+
 class ProjectSummary(BaseModel):
     id: str
+    changed_at: str | None
+    """The newest of: the last history entry's time, a run's start, resume
+    or end. None for a project with no entry and no run."""
+    status: ProjectStatus
+
+
+def _current_stage(state: RunState) -> tuple[int, StageState] | None:
+    """The stage a status line names: the first one that did not finish —
+    running, failed, cancelled or interrupted — else the first pending one."""
+    for index, stage in enumerate(state.stages):
+        if stage.status in ("running", "failed", "cancelled", "interrupted"):
+            return index, stage
+    for index, stage in enumerate(state.stages):
+        if stage.status == "pending":
+            return index, stage
+    return None
+
+
+def _project_status(runs: list[RunState], assistant_working: bool) -> ProjectStatus:
+    """`runs` are as read (`_as_read`): a run is `running` or `pending` only
+    when it is live, so a live run wins over a newer one that ended."""
+    if not runs:
+        return ProjectStatus(kind="idle", assistant_working=assistant_working)
+    live = [run for run in runs if run.status in ("running", "pending")]
+    run = max(live or runs, key=lambda item: (item.created_at, item.run_id))
+    kind = "running" if run.status == "pending" else run.status
+    current = None if kind == "finished" else _current_stage(run)
+    return ProjectStatus(
+        kind=kind,
+        run_kind=run.kind,
+        agent=run.agent,
+        stage=current[1].folder if current else None,
+        stage_index=current[0] + 1 if current else None,
+        stage_count=len(run.stages) or None,
+        started_at=(run.resumed_at or run.created_at) if kind == "running" else run.created_at,
+        ended_at=run.finished_at,
+        assistant_working=assistant_working,
+    )
 
 
 class NodeView(Node):
@@ -204,7 +268,12 @@ class CanvasView(BaseModel):
 class ProjectView(BaseModel):
     id: str
     canvas: CanvasView
-    unplaced: list[str]
+    not_on_canvas: list[str]
+    """Files under files/ that no node shows — the Files panel's "Not on
+    canvas" mark and filter (SPEC §4)."""
+    not_declared: list[str]
+    """Files of each agent's latest run of each kind that neither the output
+    template nor a stage declared — the "Not declared" mark (SPEC §4)."""
 
 
 class FileContent(BaseModel):
@@ -214,6 +283,98 @@ class FileContent(BaseModel):
     sha: str
     """sha256 hex of the file's raw bytes — the stale-save guard's `base_sha`
     (D8a, SPEC §4, §12)."""
+
+
+INDEX_MAX_ENTRIES = 5_000
+"""The most paths one `file_index` gives (the `@` list, the search)."""
+RANGE_MAX_BYTES = 262_144
+"""The most bytes one `read_range` gives: the Console's first load, a
+thumbnail's head, each next read of a log."""
+SCOPE_ROOTS = ("files", "agents", "environment")
+"""The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
+is files/; Workflow is agents/ and environment/. Nothing else is listed or
+indexed."""
+
+
+class ListingEntry(BaseModel):
+    name: str
+    path: str
+    kind: Literal["file", "dir"]
+    size: int | None
+    """Files only, in bytes."""
+    modified_at: str
+    """ISO 8601, UTC, to the microsecond: the thumbnail URL's `v` (R10), so
+    each write gives a new value."""
+    items: int | None
+    """Folders only: how many entries the listing of that folder gives."""
+
+
+class FolderListing(BaseModel):
+    path: str
+    entries: list[ListingEntry]
+    truncated: bool
+    """The folder holds more entries than INDEX_MAX_ENTRIES; `entries` has
+    the first ones the scan found."""
+
+
+class FileIndex(BaseModel):
+    root: str
+    paths: list[str]
+    """Files only, project-relative, sorted."""
+    truncated: bool
+
+
+class FileRange(BaseModel):
+    path: str
+    offset: int
+    """Where `text` starts in the file, in bytes."""
+    size: int
+    """The file's size now. Smaller than the caller's last `end`: the file
+    became shorter, so read it again from the start."""
+    text: str
+    """UTF-8, from a whole character to a whole character. A byte that is
+    not UTF-8 is U+FFFD."""
+    end: int
+    """Where the next read starts: `offset` plus the bytes `text` used."""
+
+
+_CONTINUATION = range(0x80, 0xC0)
+"""The bytes that continue a UTF-8 character and never start one."""
+
+
+def _iso(ns: int) -> str:
+    return (
+        datetime.fromtimestamp(ns / 1e9, timezone.utc)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _shown(relpath: str) -> bool:
+    """A name the Files panel shows: not store-owned, not a temp name."""
+    return not is_store_owned(relpath) and not is_temp_path(relpath)
+
+
+def _scoped(relpath: str) -> str:
+    """`relpath`, normalized, when it is in one of the two scopes."""
+    path = normalize_relpath(relpath).as_posix()
+    parts = PurePosixPath(path).parts
+    if not parts or parts[0] not in SCOPE_ROOTS or is_store_owned(path):
+        raise PathError(
+            "invalid_name",
+            f"{relpath!r} is outside the Inputs and Workflow scopes: files/, agents/ and environment/",
+        )
+    return path
+
+
+def _decode_whole(data: bytes) -> tuple[str, int]:
+    """`data` as UTF-8 up to the last whole character, and the count of
+    bytes that text used. An incomplete character at the end is left for
+    the next read; a byte that is not UTF-8 becomes U+FFFD."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(data, final=False)
+    pending, _ = decoder.getstate()
+    return text, len(data) - len(pending)
 
 
 class EnvLogInfo(BaseModel):
@@ -296,6 +457,18 @@ def _first_line(root: Path, relpath: str) -> str:
     with confined.open_file(root, relpath) as handle:
         head = handle.readline(_FIRST_LINE_CAP)
     return head.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def _read_capped(root: Path, relpath: str, caps: ImportCaps) -> bytes:
+    """A regular file of another project, read in blocks against the
+    import's caps (R9). `confined` refuses a link at any component and
+    anything that is not a regular file."""
+    chunks: list[bytes] = []
+    with confined.open_file(root, relpath) as handle:
+        while block := handle.read(_HASH_BLOCK):
+            caps.add(relpath, len(block))
+            chunks.append(block)
+    return b"".join(chunks)
 
 
 def _env_log_info(root: Path, name: str) -> EnvLogInfo | None:
@@ -463,7 +636,7 @@ def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[s
 
     A folder whose run.json is not written yet (or does not parse) has no
     kind. When it is the newest folder of all, it is the agent run that is
-    starting, and the tray shows what it has made so far; any other such
+    starting, and `not_declared` lists what it has made so far; any other such
     folder is not shown. Run ids are `YYYYMMDD-HHMMSS`, so lexical order is
     chronological order.
     """
@@ -508,16 +681,55 @@ class ProjectStore:
             raise PathError("not_found", f"No project named {project_id!r}")
         return root
 
-    def list_projects(self) -> list[ProjectSummary]:
-        """Real folders of the projects root that hold a canvas.json. A link
-        in the projects root is not a project."""
+    def project_ids(self) -> list[str]:
+        """The real folders of the projects root that hold a canvas.json,
+        sorted. A link in the projects root is not a project."""
         if not self.projects_root.is_dir():
             return []
         return [
-            ProjectSummary(id=entry.name)
+            entry.name
             for entry in sorted(self.projects_root.iterdir(), key=lambda p: p.name)
             if confined.folder_exists(entry) and confined.is_file(entry, CANVAS_FILE)
         ]
+
+    def list_projects(
+        self, live_runs: set[str], live_turn_projects: set[str]
+    ) -> list[ProjectSummary]:
+        """Every project with its status (R14). The caller gives the live
+        sets — the store does not import the run manager or the Assistant:
+        `live_runs` as `project/agent/run-id` (`RunManager.held_run_keys`),
+        `live_turn_projects` the projects with a live Assistant turn. A
+        project that goes away during the listing is left out, and so is a
+        project whose history or run index cannot be read: one broken
+        project must not make the list unusable."""
+        found: list[ProjectSummary] = []
+        for project_id in self.project_ids():
+            try:
+                found.append(self.project_summary(project_id, live_runs, live_turn_projects))
+            except PathError:
+                continue
+            except OSError:
+                log.warning("project %s left out of the list: its files cannot be read", project_id, exc_info=True)
+        return found
+
+    def project_summary(
+        self, project_id: str, live_runs: set[str], live_turn_projects: set[str]
+    ) -> ProjectSummary:
+        """One project's status and the time it last changed (R14). Reads
+        the run index and the history index; writes nothing."""
+        self.project_root(project_id)
+        prefix = f"{project_id}/"
+        live = {key[len(prefix):] for key in live_runs if key.startswith(prefix)}
+        runs = self.list_runs(project_id, live=live)
+        entries = self.history(project_id).entries
+        stamps = [entries[-1].at] if entries else []
+        for run in runs:
+            stamps += [at for at in (run.created_at, run.resumed_at, run.finished_at) if at]
+        return ProjectSummary(
+            id=project_id,
+            changed_at=max(stamps) if stamps else None,
+            status=_project_status(runs, project_id in live_turn_projects),
+        )
 
     def get_project(self, project_id: str) -> ProjectView:
         root = self.project_root(project_id)
@@ -531,7 +743,7 @@ class ProjectStore:
                 templates[slug] = []
                 template_errors[slug] = exc.message
         # Refreshed once per agent here, then handed down: every unpinned
-        # Output and the tray ask the same question of it, and each refresh
+        # Output and `not_declared` ask the same question of it, and each refresh
         # stats every run.json the agent has.
         runs = {slug: self._run_index(project_id, root, slug) for slug in templates}
         nodes: list[NodeView] = []
@@ -558,7 +770,8 @@ class ProjectStore:
                     for edge in canvas.edges
                 ],
             ),
-            unplaced=self._unplaced(root, canvas, templates, runs, nodes),
+            not_on_canvas=self._not_on_canvas(root, canvas),
+            not_declared=self._not_declared(root, canvas, templates, runs, nodes),
         )
 
     def _node_view(self, root: Path, node: Node) -> NodeView:
@@ -623,7 +836,20 @@ class ProjectStore:
         except PathError:
             return False
 
-    def _unplaced(
+    def _not_on_canvas(self, root: Path, canvas: Canvas) -> list[str]:
+        """Files under files/ that no node shows (SPEC §4, "Not on canvas"):
+        a file the user copied in by hand, a folder dropped in whole, a
+        file whose node was removed. A temp name is not listed."""
+        if not confined.is_dir(root, "files"):
+            return []
+        shown = {node.path for node in canvas.nodes}
+        return sorted(
+            path
+            for path in confined.walk_files(root, "files")
+            if path not in shown and not is_temp_path(path)
+        )
+
+    def _not_declared(
         self,
         root: Path,
         canvas: Canvas,
@@ -631,28 +857,24 @@ class ProjectStore:
         runs: dict[str, dict[str, RunState]],
         views: list[NodeView],
     ) -> list[str]:
-        """Files on disk that nothing on the canvas shows (SPEC §12, D5).
-
-        Two sources. `files/`: something the user copied in by hand. And the
-        latest run of each agent: what it produced that is neither a name of
-        the output template nor declared by a stage (`finish_stage`) — both
-        of those are shown already, on an Output and on a stage row — minus
-        the runtime's own records and minus whatever an Output resolves to.
-        Without it, what a run left undeclared would sit on disk invisible
-        in the app, which is "the canvas never lies" failing in the quiet
-        direction.
+        """Files of a run that nothing on the canvas shows (SPEC §4, "Not
+        declared"; D5): what the latest run of each agent produced that is
+        neither a name of the output template nor declared by a stage
+        (`finish_stage`) — both of those are shown already, on an Output
+        and on a stage row — minus the runtime's own records and minus
+        whatever an Output resolves to. Without it, what a run left
+        undeclared would sit on disk invisible in the app, which is "the
+        canvas never lies" failing in the quiet direction.
 
         Only the LATEST run of each kind per agent, deliberately: the newest
         agent run and the newest script run (Phase 8C), so a script run does
         not hide what the agent run before it left. Every run of every agent
-        would grow without bound and bury today's work under last week's, and
-        older runs are reachable from the run list anyway. A script run's
+        would grow without bound and bury today's work under last week's,
+        and older runs are reachable from the Runs panel. A script run's
         stdout.txt and stderr.txt are the runtime's record of the script and
-        stay out, as RUNTIME_OWNED does.
+        stay out, as RUNTIME_OWNED does. A temp name is not listed.
         """
         found: list[str] = []
-        if confined.is_dir(root, "files"):
-            found += confined.walk_files(root, "files")
         for slug, template in templates.items():
             agent_runs = runs.get(slug, {})
             names = {entry.name for entry in template}
@@ -674,7 +896,7 @@ class ProjectStore:
         shown = {node.path for node in canvas.nodes} | {
             view.resolved_path for view in views if view.resolved_path is not None
         }
-        return sorted(path for path in found if path not in shown)
+        return sorted(path for path in found if path not in shown and not is_temp_path(path))
 
     # -- the run index (D3a) -------------------------------------------
 
@@ -955,12 +1177,12 @@ class ProjectStore:
         the delete — one broken project must not make the registry unusable.
         """
         using: list[str] = []
-        for summary in self.list_projects():
-            root = self.projects_root / summary.id
+        for project_id in self.project_ids():
+            root = self.projects_root / project_id
             for slug in self._agent_slugs(root):
                 try:
-                    if self.agent_settings(summary.id, slug).model == label:
-                        using.append(f"{summary.id}/{slug}")
+                    if self.agent_settings(project_id, slug).model == label:
+                        using.append(f"{project_id}/{slug}")
                 except PathError:
                     continue
         return sorted(using)
@@ -1034,13 +1256,104 @@ class ProjectStore:
                     pending.append(f"{prefix}/{name}")
         return listed, False
 
+    def list_folder(self, project_id: str, relpath: str) -> FolderListing:
+        """One folder of the Files panel (SPEC §4, R13): its direct
+        children, files and folders only, in the Inputs and Workflow scopes.
+        A link is not listed and never entered; a store-owned name and a
+        temp name are not listed. A folder's `items` counts what its own
+        listing gives. At most INDEX_MAX_ENTRIES entries, and a folder's
+        `items` stops at the same number; `truncated` says the folder holds
+        more entries than the listing gives."""
+        root = self.project_root(project_id)
+        folder = _scoped(relpath)
+        resolve_in_project(root, folder)
+        if not confined.is_dir(root, folder):
+            raise PathError("not_found", f"{folder!r} is not a folder in this project")
+
+        def listed(parent: str) -> Callable[[str, confined.Kind], bool]:
+            return lambda name, what: what in ("file", "dir") and _shown(f"{parent}/{name}")
+
+        entries: list[ListingEntry] = []
+        found_all, truncated = confined.scan_capped(
+            root, folder, limit=INDEX_MAX_ENTRIES, keep=listed(folder)
+        )
+        for name, what, found in found_all:
+            path = f"{folder}/{name}"
+            items = None
+            if what == "dir":
+                try:
+                    items = confined.count_capped(
+                        root, path, limit=INDEX_MAX_ENTRIES, keep=listed(path)
+                    )
+                except (PathError, FileNotFoundError, NotADirectoryError):
+                    continue  # it became a link or went away after the scan
+            entries.append(
+                ListingEntry(
+                    name=name,
+                    path=path,
+                    kind=what,
+                    size=found.st_size if what == "file" else None,
+                    modified_at=_iso(found.st_mtime_ns),
+                    items=items,
+                )
+            )
+        return FolderListing(path=folder, entries=entries, truncated=truncated)
+
+    def file_index(self, project_id: str, root: str) -> FileIndex:
+        """Every file below one scope root (the `@` list, the Files panel's
+        search), project-relative and sorted, at most INDEX_MAX_ENTRIES. A
+        link is never entered; store-owned and temp names are left out."""
+        if root not in SCOPE_ROOTS:
+            raise PathError(
+                "invalid_name", f"{root!r} is not an index root: use files, agents or environment"
+            )
+        project = self.project_root(project_id)
+        if not confined.is_dir(project, root):
+            raise PathError("not_found", f"{root}/ is not a folder in this project")
+        paths, truncated = confined.walk_files_capped(
+            project, root, limit=INDEX_MAX_ENTRIES, skip=lambda rel: not _shown(rel)
+        )
+        return FileIndex(root=root, paths=paths, truncated=truncated)
+
+    def read_range(
+        self, project_id: str, relpath: str, offset: int, length: int = RANGE_MAX_BYTES
+    ) -> FileRange:
+        """A part of a file as text (the Console, R8; a thumbnail's head,
+        R10). `offset` below 0 reads the last -offset bytes (at most the
+        cap); `length` is capped at RANGE_MAX_BYTES. The text starts and
+        ends on whole UTF-8 characters, and `end` says where the next read
+        starts. A store-owned path is refused; `confined` follows no link
+        and opens only a regular file."""
+        root = self.project_root(project_id)
+        path = normalize_relpath(relpath).as_posix()
+        if is_store_owned(path):
+            raise PathError(
+                "store_owned", f"{path!r} is managed by the project store and is not read here"
+            )
+        resolve_in_project(root, path)
+        # 4 bytes at least: one whole character always fits.
+        want = max(4, min(length, RANGE_MAX_BYTES))
+        with confined.open_file(root, path) as handle:
+            size = os.fstat(handle.fileno()).st_size
+            start = max(0, size - min(-offset, want)) if offset < 0 else min(offset, size)
+            handle.seek(start)
+            data = handle.read(want)
+        skip = 0
+        if start > 0:
+            while skip < min(3, len(data)) and data[skip] in _CONTINUATION:
+                skip += 1
+        text, used = _decode_whole(data[skip:])
+        return FileRange(
+            path=path, offset=start + skip, size=size, text=text, end=start + skip + used
+        )
+
     def list_script_made(
         self, project_id: str, agent: str, run_id: str, *, max_entries: int
     ) -> tuple[list[str], bool]:
         """The files a script run made: the names of the regular files
         directly in its run folder, less the runtime's records (run.json,
         run-report.md, run.log, stdout.txt, stderr.txt) — what the
-        unplaced-files tray counts. At most `max_entries`, sorted; the flag
+        `not_declared` counts. At most `max_entries`, sorted; the flag
         says there are more."""
         validate_segment(agent)
         validate_segment(run_id)
@@ -1057,6 +1370,43 @@ class ProjectStore:
         root = self.project_root(project_id)
         resolve_in_project(root, relpath)
         return confined.is_file(root, relpath)
+
+    async def import_from_project(
+        self, target: str, source: str, paths: list[str], into: str, author: Author
+    ) -> CommandResult:
+        """Copy files of another project into `into` of `target` (SPEC §4
+        Import, R9): one `ImportFiles`, one entry. The files land flat: each
+        keeps its name only. Every source path is checked by name
+        (`assert_import_source`, `resolve_in_project`) and read through
+        `confined`, which follows no link at any component: a link in the
+        source project — out of it, into the target or inside it — is
+        refused (RF2). All sources are read, against the caps, before the
+        one write, so a refusal writes nothing."""
+        validate_project_id(target)
+        validate_project_id(source)
+        if source == target:
+            raise PathError(
+                "import_source",
+                "A project cannot import from itself. Rename the file to move it in the project.",
+            )
+        assert_import_target(normalize_relpath(into).as_posix())
+        self.project_root(target)
+        source_root = self.project_root(source)
+        if not paths:
+            raise PathError("invalid_name", "An import names at least one file")
+        caps = ImportCaps()
+        files: list[ImportedFile] = []
+        for relpath in paths:
+            path = normalize_relpath(relpath).as_posix()
+            assert_import_source(path)
+            resolve_in_project(source_root, path)
+            caps.next_file(path)
+            files.append(
+                ImportedFile(path=PurePosixPath(path).name, content=_read_capped(source_root, path, caps))
+            )
+        return await self.apply(
+            ImportFiles(project=target, into=into, files=files, source=source), author
+        )
 
     # -- the environment (Phase 8C) -------------------------------------
 

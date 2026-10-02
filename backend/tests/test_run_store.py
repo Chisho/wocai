@@ -210,7 +210,7 @@ async def test_a_running_stage_of_an_interrupted_run_reads_as_interrupted(store)
     assert on_disk.stages[1].status == "running"  # derived, never written back
 
 
-async def test_a_runs_undeclared_files_surface_in_the_unplaced_tray(store):
+async def test_a_runs_undeclared_files_are_listed_as_not_declared(store):
     """D5: what a run produced that neither the output template nor a stage
     declared has to be visible somewhere, or the app is quietly hiding work
     that happened."""
@@ -222,11 +222,11 @@ async def test_a_runs_undeclared_files_surface_in_the_unplaced_tray(store):
     await store.apply(
         WriteRunState(project="demo", agent="extractor", run_id="r1", state=state("r1")), RUNNER
     )
-    unplaced = store.get_project("demo").unplaced
-    assert "agents/extractor/runs/r1/scratch.py" in unplaced
-    assert "agents/extractor/runs/r1/report.md" in unplaced
+    not_declared = store.get_project("demo").not_declared
+    assert "agents/extractor/runs/r1/scratch.py" in not_declared
+    assert "agents/extractor/runs/r1/report.md" in not_declared
     # run.log is the runtime's own bookkeeping, not something the agent left.
-    assert "agents/extractor/runs/r1/run.log" not in unplaced
+    assert "agents/extractor/runs/r1/run.log" not in not_declared
 
 
 def test_a_run_json_without_kind_does_not_validate():

@@ -13,34 +13,73 @@ const STORED: ModelView = {
   temperature: 0.2,
   max_tokens: 4096,
   context_window: 128000,
+  prices: { input: 0.3, cached_input: 0.03, output: 1.2 },
 }
 
 afterEach(cleanup)
 
+function renderEdit(initial: ModelView = STORED) {
+  const onSubmit = vi.fn<(payload: ModelPayload) => Promise<void>>(async () => {})
+  render(<ModelForm mode="edit" initial={initial} onSubmit={onSubmit} onCancel={() => {}} />)
+  const submit = () => fireEvent.submit(screen.getByRole('button', { name: 'Save changes' }).closest('form') as HTMLFormElement)
+  return { onSubmit, submit }
+}
+
+const field = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement
+
 describe('ModelForm, the context window field', () => {
   it('names a value that is not a number and does not save it (not a silent null)', () => {
-    const onSubmit = vi.fn<(payload: ModelPayload) => Promise<void>>(async () => {})
-    render(<ModelForm mode="edit" initial={STORED} onSubmit={onSubmit} onCancel={() => {}} />)
-    const field = screen.getByLabelText(/^Context window/) as HTMLInputElement
-
-    fireEvent.change(field, { target: { value: '32k' } })
-
-    expect(field.value).toBe('32k')
+    const { onSubmit, submit } = renderEdit()
+    fireEvent.change(field(/^Context window/), { target: { value: '32k' } })
+    expect(field(/^Context window/).value).toBe('32k')
     expect(screen.getByText(/Context window must be a whole number/)).toBeTruthy()
-    const save = screen.getByRole('button', { name: 'Save changes' })
-    expect(save).toHaveProperty('disabled', true)
-    fireEvent.submit(save.closest('form') as HTMLFormElement)
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true)
+    submit()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('sends a whole number that is typed', async () => {
-    const onSubmit = vi.fn<(payload: ModelPayload) => Promise<void>>(async () => {})
-    render(<ModelForm mode="edit" initial={STORED} onSubmit={onSubmit} onCancel={() => {}} />)
-
-    fireEvent.change(screen.getByLabelText(/^Context window/), { target: { value: '32768' } })
-    fireEvent.submit(screen.getByRole('button', { name: 'Save changes' }).closest('form') as HTMLFormElement)
-
+    const { onSubmit, submit } = renderEdit()
+    fireEvent.change(field(/^Context window/), { target: { value: '32768' } })
+    submit()
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ context_window: 32768 })
+  })
+})
+
+describe('ModelForm, the prices (R3)', () => {
+  it('shows the stored prices', () => {
+    renderEdit()
+    expect(field(/^Input price/).value).toBe('0.3')
+    expect(field(/^Cached input price/).value).toBe('0.03')
+    expect(field(/^Output price/).value).toBe('1.2')
+  })
+
+  it('sends the prices as numbers; a blank cached price is null', async () => {
+    const { onSubmit, submit } = renderEdit()
+    fireEvent.change(field(/^Input price/), { target: { value: '0.5' } })
+    fireEvent.change(field(/^Cached input price/), { target: { value: '' } })
+    submit()
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].prices).toEqual({ input: 0.5, cached_input: null, output: 1.2 })
+  })
+
+  it('clears the stored prices when all three fields are blank', async () => {
+    const { onSubmit, submit } = renderEdit()
+    for (const label of [/^Input price/, /^Cached input price/, /^Output price/]) {
+      fireEvent.change(field(label), { target: { value: '' } })
+    }
+    submit()
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].prices).toBeNull()
+  })
+
+  it('names a half-filled set of prices and does not save it', () => {
+    const { onSubmit, submit } = renderEdit()
+    fireEvent.change(field(/^Output price/), { target: { value: '' } })
+    expect(screen.getByText(/Give the input and the output price/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true)
+    submit()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

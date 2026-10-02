@@ -17,9 +17,10 @@ from typing import AsyncIterator
 import httpx
 
 from tests.env_helpers import created_env
+from tests.user_helpers import set_assistant_model
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.paths import PathError
 
 SECRET = "sk-phase3-must-not-leak"
@@ -68,7 +69,7 @@ async def make_world(
         config.save_model(
             ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key=SECRET)
         )
-    config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
+    set_assistant_model(config, "fake-assistant")
     adapters: dict = {}
     app = create_app(model_manager=ManyModels(config, adapters))
     stop = asyncio.Event()

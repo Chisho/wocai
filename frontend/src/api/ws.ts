@@ -1,5 +1,6 @@
 import { api } from './client'
 import { useEnvironmentStore } from '../environment/environmentStore'
+import { parseRunPath } from '../runPath'
 import { useAssistantStore } from '../store/assistantStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
@@ -29,7 +30,21 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
       .getState()
       .load(projectId)
       .catch(() => {
-        // Same reasoning as the runs resync below.
+        // Same reasoning as the runs read above.
+      })
+  }
+
+  // The runs, read again: on every open (the resync), and when a run folder
+  // itself is made or deleted. A delete sends no `run.changed` frame, and
+  // without this read a deleted run stays in the Runs panel and the Console
+  // of every other client.
+  const reloadRuns = () => {
+    api
+      .listRuns(projectId)
+      .then((result) => useRunStore.getState().resyncRuns(result.runs))
+      .catch(() => {
+        // Same transport as the socket: if this GET fails, the socket is
+        // about to drop too and the next reconnect retries.
       })
   }
 
@@ -45,30 +60,21 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
       onOpen()
       // SPEC §12: a dropped socket resyncs from the server. The project view
       // is the caller's job (it owns the project fetch); runs have no other
-      // owner, so this module re-GETs them here. Without it the monitor keeps
-      // rendering whatever it held when the socket died — and a run that
+      // owner, so this module reads them again. Without it the Runs panel
+      // keeps rendering whatever it held when the socket died, and a run that
       // finished or failed during the outage would still read as running.
-      api
-        .listRuns(projectId)
-        .then((result) => useRunStore.getState().resyncRuns(result.runs))
-        .catch(() => {
-          // Same transport as the socket: if this GET fails, the socket is
-          // about to drop too and the next reconnect retries. Nothing is
-          // invented meanwhile — the store keeps the last state the server
-          // confirmed, and the header badge stops reading "open" the moment
-          // the socket goes.
-        })
+      reloadRuns()
       api
         .listTurns(projectId)
         .then((result) => useAssistantStore.getState().resyncTurns(result.turns, result.has_more))
         .catch(() => {
-          // Same reasoning as the runs resync above.
+          // Same reasoning as the runs read above.
         })
       api
         .getHistory(projectId)
         .then((result) => useHistoryStore.getState().resyncHistory(result.entries, result.cursor))
         .catch(() => {
-          // Same reasoning as the runs resync above.
+          // Same reasoning as the runs read above.
         })
       reloadEnvironment()
     }
@@ -103,6 +109,10 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
         useEnvironmentStore.getState().appendLine(projectId, (frame.payload as EnvironmentLinePayload).line)
         return
       }
+      if (frame.type === 'file.changed') {
+        const changed = parseRunPath((frame.payload as FileChangedPayload).path)
+        if (changed && changed.rest.length === 0) reloadRuns()
+      }
       if (frame.type === 'file.changed' && (frame.payload as FileChangedPayload).path.startsWith('environment/')) {
         reloadEnvironment()
       }
@@ -110,6 +120,44 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
     }
     socket.onclose = () => {
       store.getState().setConnection('closed')
+      if (disposed) return
+      attempt += 1
+      setTimeout(open, Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS))
+    }
+  }
+
+  open()
+  return () => {
+    disposed = true
+    socket?.close()
+  }
+}
+
+/**
+ * The user's own socket (Phase 9): `/ws` with no project, so the server
+ * subscribes it to the topic of the user. It carries
+ * `project.status` for each project of the user, for the picker and the
+ * switcher. It is open while the app is open, the picker included.
+ *
+ * `onOpen` runs on every connect, the first included: the caller reads the
+ * list again (SPEC §12: a dropped socket resyncs from the server). It does
+ * not touch the connection state of the toolbar; that is the project socket.
+ */
+export function connectUserSocket(onEvent: (event: WsEvent) => void, onOpen?: () => void): () => void {
+  let socket: WebSocket | null = null
+  let attempt = 0
+  let disposed = false
+
+  const open = () => {
+    if (disposed) return
+    const base = window.location.origin.replace(/^http/, 'ws')
+    socket = new WebSocket(`${base}/ws`)
+    socket.onopen = () => {
+      attempt = 0
+      onOpen?.()
+    }
+    socket.onmessage = (event) => onEvent(JSON.parse(event.data) as WsEvent)
+    socket.onclose = () => {
       if (disposed) return
       attempt += 1
       setTimeout(open, Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS))

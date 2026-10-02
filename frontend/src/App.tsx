@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronLeft, Settings as SettingsIcon } from 'lucide-react'
 
 import { api } from './api/client'
-import { connectCanvasSocket } from './api/ws'
+import { connectCanvasSocket, connectUserSocket } from './api/ws'
 import { useEnvironmentStore } from './environment/environmentStore'
+import { useFilesStore } from './files/filesStore'
 import { HistoryControls } from './history/HistoryControls'
 import { ProjectPicker } from './projects/ProjectPicker'
+import { ProjectSwitcher } from './projects/ProjectSwitcher'
 import { RunScriptHost } from './runs/RunScriptDialog'
-import { Settings } from './settings/Settings'
+import { SettingsSheet, type SectionId } from './settings/SettingsSheet'
+import { ConnectionState } from './shell/ConnectionState'
 import { Layout, type LayoutHandle } from './shell/Layout.tsx'
 import { Toasts } from './shell/Toasts'
 import { ViewMenu } from './shell/ViewMenu'
-// Explicit extension, the same reason `Settings.tsx` imports `ModelForm.tsx`
+// Explicit extension, the same reason `ModelsSection.tsx` imports `ModelForm.tsx`
 // with one: this folder holds both `Setup.tsx` (the component) and
 // `setup.ts` (the pure logic), names differing only in casing. Extensionless
 // resolution tries `.ts` before `.tsx`, so on a case-insensitive filesystem
@@ -21,38 +25,23 @@ import { useAppStore } from './store/appStore'
 import { useAssistantStore } from './store/assistantStore'
 import { useCanvasStore } from './store/canvasStore'
 import { useHistoryStore } from './store/historyStore'
+import { useProjectsStore } from './store/projectsStore'
 import { useRunStore } from './store/runStore'
 import { useShellStore } from './store/shellStore'
+import { useUserStore } from './store/userStore'
 import { hasDirtyWindow, useWindowStore } from './store/windowStore'
 import { OpenInVsCode } from './vscode/OpenInVsCode'
 import { WindowLayer } from './windows/WindowLayer'
 
-/**
- * The pre-project door into Settings (SPEC §14: configure a model and pick the
- * Assistant's before doing anything else). Also states the one thing a
- * first-run user cannot guess — that nothing is configured yet. Reads the
- * app store rather than fetching for itself: `App` already loads it on mount.
- */
-function FirstRunBar({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const settings = useAppStore((s) => s.settings)
-
-  return (
-    <div className="first-run">
-      <button type="button" onClick={onOpenSettings}>
-        Settings
-      </button>
-      {settings?.assistant_model === null && (
-        <span className="first-run-hint">
-          No Assistant model is configured yet — add one in Settings.
-        </span>
-      )}
-    </div>
-  )
+/** D8: unsaved edits ask before the file windows go. */
+function confirmLeave(): boolean {
+  return !hasDirtyWindow(useWindowStore.getState()) || window.confirm('Discard unsaved changes in the open file windows?')
 }
 
 export function App() {
   const [projectId, setProjectId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<SectionId>('appearance')
   const [setupPhase, setSetupPhase] = useState<SetupPhase>('pending')
   const connection = useCanvasStore((s) => s.connection)
   const reset = useCanvasStore((s) => s.reset)
@@ -61,13 +50,16 @@ export function App() {
   const resetTurns = useAssistantStore((s) => s.resetTurns)
   const resetHistory = useHistoryStore((s) => s.resetHistory)
   const resetWindows = useWindowStore((s) => s.reset)
+  const resetFiles = useFilesStore((s) => s.reset)
   const closeRunScript = useShellStore((s) => s.closeRunScript)
   const forgetEnvironment = useEnvironmentStore((s) => s.forget)
   const scriptDialogOpen = useShellStore((s) => s.runScript !== null)
   const loadApp = useAppStore((s) => s.load)
   const models = useAppStore((s) => s.models)
-  const appSettings = useAppStore((s) => s.settings)
   const appLoaded = useAppStore((s) => s.loaded)
+  const loadUser = useUserStore((s) => s.load)
+  const userSettings = useUserStore((s) => s.settings)
+  const userLoaded = useUserStore((s) => s.loaded)
   const layoutRef = useRef<LayoutHandle>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   // Where focus was when Settings opened, so closing it can put focus back.
@@ -76,8 +68,9 @@ export function App() {
   // guarantee) so `Layout`'s `components` map — memoized on this — is not
   // rebuilt, and every dockview panel's content remounted, on every render
   // of `App` (fix round 1, Minor).
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((section: SectionId = 'appearance') => {
     settingsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setSettingsSection(section)
     setShowSettings(true)
   }, [])
 
@@ -96,7 +89,8 @@ export function App() {
 
   useEffect(() => {
     void loadApp()
-  }, [loadApp])
+    void loadUser()
+  }, [loadApp, loadUser])
 
   // BUG-029: a latch, not a derivation. Derived from `needsSetup` alone,
   // the screen vanished the moment step 2 saved the Assistant's model and
@@ -105,7 +99,12 @@ export function App() {
   // loaded and never moves `active` on its own; `onOpen` and `onSkip` do.
   // Adjusted during render (React's pattern for state that follows a
   // store value), not in an effect: no extra commit, no lint warning.
-  const decided = decideSetup(setupPhase, appLoaded, models, appSettings)
+  const decided = decideSetup(
+    setupPhase,
+    appLoaded && userSettings !== null,
+    models,
+    userSettings?.assistant_model ?? null,
+  )
   if (decided !== setupPhase) setSetupPhase(decided)
 
   // `resync`, not `replaceFromServer`: this runs on every fresh socket, and a
@@ -128,6 +127,8 @@ export function App() {
     // window from the last project would show a path that project has never
     // heard of.
     resetWindows()
+    // The Files panel starts on files/ in each project.
+    resetFiles()
     // A Run dialog is for a script of the project it was opened in.
     closeRunScript()
     // The environment view and lines of an earlier visit are old: the
@@ -135,7 +136,25 @@ export function App() {
     forgetEnvironment(projectId)
     const dispose = connectCanvasSocket(projectId, () => { void resync() })
     return dispose
-  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, closeRunScript, forgetEnvironment, resync])
+  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resetFiles, closeRunScript, forgetEnvironment, resync])
+
+  // The project status of the picker and the switcher (R14): one socket for
+  // the user, open on the picker and in a project.
+  useEffect(
+    () =>
+      connectUserSocket(
+        (event) => useProjectsStore.getState().apply(event),
+        () => {
+          useProjectsStore
+            .getState()
+            .load()
+            .catch(() => {
+              // The next open reads the list again.
+            })
+        },
+      ),
+    [],
+  )
 
   // D8: unsaved edits ask before close — and closing the browser tab (or
   // reloading it) closes every window at once. The browser shows its own
@@ -150,32 +169,24 @@ export function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [])
 
-  // Leaving the project unmounts every file window, so a dirty one asks
-  // first (D8), the way its own close button does.
-  const leaveProject = () => {
-    if (
-      hasDirtyWindow(useWindowStore.getState()) &&
-      !window.confirm('Discard unsaved changes in the open file windows?')
-    )
-      return
-    setProjectId(null)
-  }
+  // Leaving or switching the project unmounts every file window, so a dirty
+  // one asks first (D8), the way its own close button does.
+  const leaveProject = useCallback(() => {
+    if (confirmLeave()) setProjectId(null)
+  }, [])
+  const switchProject = useCallback((id: string) => {
+    if (confirmLeave()) setProjectId(id)
+  }, [])
 
-  // Settings is an overlay, never a screen of its own: the shell, the file
-  // windows (and any unsaved draft in one) and the socket all stay mounted
-  // beneath it, so closing it finds everything exactly as it was. While it
-  // is open, what lies beneath is `inert` (BUG-032): no Tab stop, no click,
-  // so the header's Undo/Redo cannot change the project behind it.
+  // Settings is a sheet over a scrim, never a screen of its own: the shell,
+  // the file windows (and any unsaved draft in one) and the socket all stay
+  // mounted beneath it, so closing it finds everything exactly as it was.
+  // What lies beneath is `inert` (BUG-032): no Tab stop, no click, so the
+  // header's Undo/Redo cannot change the project behind it.
   const settingsOverlay = showSettings && (
-    <div
-      ref={settingsRef}
-      className="settings-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Settings"
-      tabIndex={-1}
-    >
-      <Settings
+    <div ref={settingsRef} className="settings-scrim" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
+      <SettingsSheet
+        initialSection={settingsSection}
         onClose={() => {
           setShowSettings(false)
           void loadApp()
@@ -206,8 +217,7 @@ export function App() {
     return (
       <>
         <div className="picker-shell" inert={showSettings}>
-          <FirstRunBar onOpenSettings={openSettings} />
-          <ProjectPicker onOpen={setProjectId} />
+          <ProjectPicker onOpen={setProjectId} onOpenSettings={openSettings} />
         </div>
         {settingsOverlay}
         <Toasts />
@@ -215,22 +225,39 @@ export function App() {
     )
   }
 
+  // The canvas fits its first view at the text size on <html> (`currentTextSize`),
+  // so the user's saved appearance must be there before it mounts. A failed
+  // load also ends the wait; the defaults then stay.
+  if (!userLoaded) return <Toasts />
+
   return (
     <>
       <div className="app-shell" inert={showSettings || scriptDialogOpen}>
-        <header>
-          <button onClick={leaveProject}>← Projects</button>
-          <span className="app-title">{projectId}</span>
-          <OpenInVsCode projectId={projectId} kind="folder" label="Open project in VS Code" />
-          <span className={`conn conn-${connection}`}>{connection}</span>
-          <ViewMenu layout={layoutRef} />
+        <header className="toolbar">
+          <button type="button" className="toolbar-back" onClick={leaveProject}>
+            <ChevronLeft aria-hidden="true" />
+            Projects
+          </button>
+          <span className="toolbar-sep" aria-hidden="true" />
+          <ProjectSwitcher
+            projectId={projectId}
+            shortcut={!showSettings && !scriptDialogOpen}
+            onOpen={switchProject}
+            onAllProjects={leaveProject}
+          />
+          <span className="toolbar-spacer" />
+          <ConnectionState connection={connection} />
+          <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />
+          <span className="toolbar-sep" aria-hidden="true" />
           <HistoryControls
             projectId={projectId}
             shortcuts={!showSettings && !scriptDialogOpen}
             onOpenHistory={() => layoutRef.current?.openPanel('history')}
           />
-          <button type="button" onClick={openSettings}>
-            Settings
+          <span className="toolbar-sep" aria-hidden="true" />
+          <ViewMenu layout={layoutRef} />
+          <button type="button" className="wc-icon-btn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+            <SettingsIcon aria-hidden="true" />
           </button>
         </header>
         <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />

@@ -65,6 +65,9 @@ class TurnRecord(BaseModel):
     requested_by: Author
     """The person who typed the message — the inert auth seam. The turn's
     own writes are authored `Author(kind="assistant", id=turn_id)`."""
+    model: str | None = None
+    """The label of the model entry the turn ran on, set when the turn
+    starts (Phase 9). The model picker and the turn footer show it."""
     user_text: str
     attachments: list[str] = Field(default_factory=list)
     """Project-relative paths named alongside `user_text` (D11, SPEC §6 "It
@@ -86,6 +89,11 @@ class TurnRecord(BaseModel):
     usage_known: bool = True
     cache_reported: bool = False
     """True once any call of the turn reported cached tokens (Phase 8D)."""
+    context_tokens: int | None = None
+    """The prompt tokens of the last model call of the turn that reported
+    usage (Phase 9, R6): the size of the last request. The context meter
+    shows it as a share of the model's `context_window`. None while no call
+    of the turn has reported usage."""
     iterations: int = 0
     reason: str | None = None
 

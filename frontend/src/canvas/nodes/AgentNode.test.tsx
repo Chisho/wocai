@@ -124,7 +124,12 @@ function renderNode(data: AgentNodeData) {
   )
 }
 
-const noModel = { model: null, budgets: { stage_token_budget: null, max_iterations: null }, outputs: [] }
+const noModel = {
+  model: null,
+  budgets: { stage_token_budget: null, max_iterations: null },
+  outputs: [],
+  append_output: null,
+}
 
 beforeEach(() => {
   useCanvasStore.getState().reset()
@@ -169,8 +174,8 @@ describe('AgentNode', () => {
   it("lists a stage's declared outputs from the latest run and promotes one to the template", async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
-      project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
-      edge_id: null,
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+      edge_id: null, renamed: {},
       node_id: null,
     })
     useRunStore.getState().upsertRun(run)
@@ -182,7 +187,7 @@ describe('AgentNode', () => {
 
     fireEvent.click(screen.getByText('+ template'))
     expect(updateSpy).toHaveBeenCalledWith('demo', 'a', {
-      outputs: [{ name: 'report.md', description: '', pin: null }],
+      append_output: { name: 'report.md', description: '', pin: null },
     })
   })
 
@@ -228,7 +233,7 @@ describe('AgentNode', () => {
     expect(promote.disabled).toBe(true)
 
     await act(async () =>
-      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] }, edge_id: null, node_id: null }),
+      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] }, edge_id: null, node_id: null, renamed: {} }),
     )
     expect(promote.disabled).toBe(false)
   })

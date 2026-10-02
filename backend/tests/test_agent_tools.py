@@ -336,6 +336,34 @@ async def test_a_crashing_script_is_a_tool_result_carrying_the_traceback(toolset
     assert "deliberate crash" in result.content
 
 
+async def test_run_script_carries_its_streams_for_the_run_log(toolset):
+    """R4: the result carries the whole streams of the script for run.log.
+    The model gets only `content`. A tool that runs no script carries none."""
+    await ready_env(toolset._store, "demo")
+    await toolset.dispatch(
+        call(
+            "write_file",
+            {
+                "path": f"{RUN}/two.py",
+                "text": "import sys\nprint('out')\nprint('err', file=sys.stderr)\n",
+            },
+        )
+    )
+    result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/two.py"}))
+    assert result.streams is not None
+    assert (result.streams.stdout, result.streams.stderr) == ("out\n", "err\n")
+    assert result.streams.stdout_truncated is False and result.streams.stderr_truncated is False
+    listed = await toolset.dispatch(call("list_files", {"path": RUN}))
+    assert listed.streams is None
+
+
+async def test_a_refused_run_script_carries_no_streams(toolset):
+    """No script ran, so there is nothing to put in run.log."""
+    result = await toolset.dispatch(call("run_script", {"path": "files/input.csv"}))
+    assert result.is_error is True
+    assert result.streams is None
+
+
 async def test_a_key_in_a_script_command_line_is_a_tool_error_and_never_reaches_the_worker(toolset):
     """The worker holds no key, and a script can read any process's argv:
     the command line is refused, not redacted. A tool error, not a run end."""

@@ -3,58 +3,75 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
+import { ACCENTS } from './design/appearance'
+
 /**
- * The AA contrast of every text/surface pair `app.css` uses (D13, TASK-059),
- * computed from the `:root` tokens themselves — so a token edit that breaks
- * a pair fails here, not in a user's eyes. A token with alpha (the ink scale,
- * `--accent-muted`) is blended over what it sits on first, the way the
- * browser paints it. Paths resolve from `process.cwd()` (`frontend/`), the
- * same as `api/generated.test.ts`.
+ * WCAG AA for every pair `.docs/design-system/brand.md` names (SPEC §4,
+ * Phase 9), computed from `tokens.json` itself, in both themes and with all
+ * six accents: text 4.5:1 on every surface and tint it sits on; focus rings,
+ * selection and running borders, type-colour icons and wires 3:1. A token
+ * with alpha (`surface-float`) is composited over what it sits on first, the
+ * way the browser paints it. Paths resolve from `process.cwd()` (`frontend/`).
  */
 
-type Rgba = [number, number, number, number]
 type Rgb = [number, number, number]
+type Rgba = [number, number, number, number]
+type ThemeId = 'light' | 'dark'
 
-const css = readFileSync(path.resolve(process.cwd(), 'src/app.css'), 'utf8')
-
-function rootTokens(source: string): Map<string, string> {
-  const block = /:root\s*\{([^}]*)\}/.exec(source)
-  if (!block) throw new Error('app.css has no :root block')
-  const tokens = new Map<string, string>()
-  for (const match of block[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) tokens.set(match[1], match[2].trim())
-  return tokens
+interface ColorToken {
+  name: string
+  value: Record<ThemeId, string>
 }
 
-const tokens = rootTokens(css)
+const tokensFile = path.resolve(process.cwd(), '../.docs/design-system/tokens.json')
+const COLORS = (JSON.parse(readFileSync(tokensFile, 'utf8')) as { color: { tokens: ColorToken[] } }).color.tokens
+const THEMES: ThemeId[] = ['light', 'dark']
+const SURFACES = ['surface-0', 'surface-1', 'surface-2', 'surface-3', 'surface-4']
+const TEXT = ['text-primary', 'text-secondary', 'text-tertiary']
+const STATUS = ['status-success', 'status-danger', 'status-warning']
+const TYPES = ['type-agent', 'type-stage', 'type-input', 'type-output', 'type-script']
+const SYNTAX = [
+  'syntax-keyword',
+  'syntax-string',
+  'syntax-number',
+  'syntax-comment',
+  'syntax-function',
+  'syntax-heading',
+  'syntax-link',
+]
+const ACCENT_PARTS = ['fill', 'text', 'ring', 'tint', 'fill-hover']
+const REFERENCE = /^\{([a-z0-9-]+)\}$/
 
-function parseColor(value: string): Rgba {
-  const hex = /^#([0-9a-f]{6})$/i.exec(value)
+function value(name: string, theme: ThemeId): string {
+  const token = COLORS.find((t) => t.name === name)
+  if (!token) throw new Error(`no token ${name}`)
+  const raw = token.value[theme]
+  const reference = REFERENCE.exec(raw)
+  return reference ? value(reference[1], theme) : raw
+}
+
+function parseColor(raw: string): Rgba {
+  const hex = /^#([0-9a-f]{6})$/i.exec(raw)
   if (hex) {
     const n = parseInt(hex[1], 16)
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1]
   }
-  const rgba = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(value)
+  const rgba = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(raw)
   if (rgba) return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] === undefined ? 1 : Number(rgba[4])]
-  throw new Error(`not a colour: ${value}`)
+  throw new Error(`not a colour: ${raw}`)
 }
 
-function token(name: string): Rgba {
-  const value = tokens.get(name)
-  if (value === undefined) throw new Error(`no token ${name}`)
-  return parseColor(value)
+const color = (name: string, theme: ThemeId): Rgba => parseColor(value(name, theme))
+
+function opaque(name: string, theme: ThemeId): Rgb {
+  const [r, g, b, a] = color(name, theme)
+  if (a !== 1) throw new Error(`${name} is translucent; composite it over a surface first`)
+  return [r, g, b]
 }
 
 function over(top: Rgba, below: Rgb): Rgb {
   const a = top[3]
   return [0, 1, 2].map((i) => top[i] * a + below[i] * (1 - a)) as Rgb
-}
-
-/** An opaque surface, or a translucent layer painted over one. */
-function surface(name: string, base?: string): Rgb {
-  const color = token(name)
-  if (color[3] === 1) return [color[0], color[1], color[2]]
-  if (!base) throw new Error(`${name} is translucent; name the surface under it`)
-  return over(color, surface(base))
 }
 
 function luminance([r, g, b]: Rgb): number {
@@ -65,71 +82,97 @@ function luminance([r, g, b]: Rgb): number {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
-function contrast(fg: string, bg: Rgb): number {
-  const a = luminance(over(token(fg), bg))
+function contrast(fg: Rgba, bg: Rgb): number {
+  const a = luminance(over(fg, bg))
   const b = luminance(bg)
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
-const ALL_SURFACES = ['--surface-0', '--surface-1', '--surface-2', '--surface-3', '--surface-4']
-// Where a state or type colour appears as text: panels (1), cards, nodes and
-// the editor (2), hover and title bars (3) — never on surface-4.
-const TEXT_SURFACES = ['--surface-0', '--surface-1', '--surface-2', '--surface-3']
-
 interface Pair {
+  label: string
+  theme: ThemeId
   fg: string
   bg: Rgb
-  where: string
+  min: number
 }
 
-const pairs: Pair[] = []
-const on = (fgs: string[], bgs: string[]) => {
-  for (const fg of fgs) for (const bg of bgs) pairs.push({ fg, bg: surface(bg), where: bg })
-}
+function pairsOf(theme: ThemeId): Pair[] {
+  const pairs: Pair[] = []
+  const add = (fg: string, on: string, bg: Rgb, min: number) =>
+    pairs.push({ label: `${theme}: ${fg} on ${on} meets ${min}:1`, theme, fg, bg, min })
 
-// Body text, secondary text, hints and placeholders, links: on every surface.
-on(['--ink-1', '--ink-2', '--ink-3', '--accent-text'], ALL_SURFACES)
-// Status words (errors, warnings, "finished") and the type accents used as
-// badge and syntax colours.
-on(['--state-error', '--state-warning', '--state-ok'], TEXT_SURFACES)
-on(['--accent-agent', '--accent-stage', '--accent-input', '--accent-output', '--accent-script'], TEXT_SURFACES)
-// A primary button's label.
-pairs.push({ fg: '--on-accent', bg: surface('--accent'), where: '--accent' })
-pairs.push({ fg: '--on-accent', bg: surface('--accent-hover'), where: '--accent-hover' })
-// Text on an accent-muted layer: the user's chat bubble and toggles (over
-// surface-1), a running stage row, the stage timeline's running row and the
-// editor's selection (over surface-2), the View menu's hovered row (over
-// surface-3).
-for (const base of ['--surface-1', '--surface-2', '--surface-3']) {
-  for (const fg of ['--ink-1', '--ink-2', '--ink-3', '--accent-text']) {
-    pairs.push({ fg, bg: surface('--accent-muted', base), where: `--accent-muted over ${base}` })
+  for (const surface of SURFACES) {
+    const bg = opaque(surface, theme)
+    for (const fg of [...TEXT, ...STATUS]) add(fg, surface, bg, 4.5)
+    for (const fg of TYPES) add(fg, surface, bg, 3)
+    const float = over(color('surface-float', theme), bg)
+    for (const fg of TEXT) add(fg, `surface-float over ${surface}`, float, 4.5)
+    for (const accent of ACCENTS) {
+      add(`accent-${accent}-text`, surface, bg, 4.5)
+      add(`accent-${accent}-ring`, surface, bg, 3)
+    }
   }
+  for (const accent of ACCENTS) {
+    const tint = opaque(`accent-${accent}-tint`, theme)
+    for (const fg of [...TEXT, `accent-${accent}-text`]) add(fg, `accent-${accent}-tint`, tint, 4.5)
+    add('text-on-accent', `accent-${accent}-fill`, opaque(`accent-${accent}-fill`, theme), 4.5)
+    add('text-on-accent', `accent-${accent}-fill-hover`, opaque(`accent-${accent}-fill-hover`, theme), 4.5)
+  }
+  add('wire', 'surface-0', opaque('surface-0', theme), 3)
+  for (const surface of ['surface-2', 'surface-3']) {
+    for (const fg of SYNTAX) add(fg, surface, opaque(surface, theme), 4.5)
+  }
+  return pairs
 }
 
-describe('theme tokens', () => {
-  it.each(pairs.map((p) => [p.fg, p.where, p] as const))('%s on %s meets 4.5:1', (_fg, _where, pair) => {
-    expect(contrast(pair.fg, pair.bg)).toBeGreaterThanOrEqual(4.5)
-  })
+const PAIRS = THEMES.flatMap(pairsOf)
 
-  // Non-text UI (WCAG 1.4.11): the focus ring and the running/selected
-  // accent border against every surface they are drawn on.
-  it.each(TEXT_SURFACES)('the accent focus ring on %s meets 3:1', (bg) => {
-    expect(contrast('--accent', surface(bg))).toBeGreaterThanOrEqual(3)
+describe('contrast, both themes, all six accents', () => {
+  it.each(PAIRS.map((pair) => [pair.label, pair] as const))('%s', (_label, pair) => {
+    expect(contrast(color(pair.fg, pair.theme), pair.bg)).toBeGreaterThanOrEqual(pair.min)
   })
+})
 
-  // The selected node's border (fix round 1): accent against the canvas it
-  // stands on and the card it outlines.
-  it.each(['--surface-0', '--surface-2'])('the selected-node accent border on %s meets 3:1', (bg) => {
-    expect(contrast('--accent', surface(bg))).toBeGreaterThanOrEqual(3)
-  })
-
-  it('keeps the state and error colours distinguishable from the surfaces they mark', () => {
-    for (const fg of ['--state-error', '--state-ok', '--state-running', '--state-warning']) {
-      expect(contrast(fg, surface('--surface-2'))).toBeGreaterThanOrEqual(3)
+describe('the accent tokens', () => {
+  it('every accent has a fill, text, ring, tint and hover fill in both themes', () => {
+    for (const theme of THEMES) {
+      for (const accent of ACCENTS) {
+        for (const part of ACCENT_PARTS) expect(() => color(`accent-${accent}-${part}`, theme)).not.toThrow()
+      }
     }
   })
 
-  it('never uses pure white for text', () => {
-    for (const name of ['--ink-1', '--ink-2', '--ink-3']) expect(token(name)[3]).toBeLessThan(1)
+  it('the current-accent aliases point at Blue, the default', () => {
+    for (const part of ACCENT_PARTS) {
+      const alias = COLORS.find((t) => t.name === `accent-${part}`)
+      expect(alias?.value).toEqual({ light: `{accent-blue-${part}}`, dark: `{accent-blue-${part}}` })
+    }
+  })
+
+  it('a hover fill is darker than its fill in light, and lighter in dark', () => {
+    for (const accent of ACCENTS) {
+      const fill = (theme: ThemeId) => luminance(opaque(`accent-${accent}-fill`, theme))
+      const hover = (theme: ThemeId) => luminance(opaque(`accent-${accent}-fill-hover`, theme))
+      expect(hover('light')).toBeLessThan(fill('light'))
+      expect(hover('dark')).toBeGreaterThan(fill('dark'))
+    }
+  })
+})
+
+describe('the generated stylesheet', () => {
+  const css = readFileSync(path.resolve(process.cwd(), 'src/design/tokens.css'), 'utf8').replace(/\r\n/g, '\n')
+
+  function declarationsOf(selector: string): string[] {
+    const start = css.indexOf(`${selector} {`)
+    if (start < 0) throw new Error(`tokens.css has no block ${selector}`)
+    const body = css.slice(css.indexOf('{', start) + 1, css.indexOf('}', start))
+    return body
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+  }
+
+  it('the Automatic dark block equals the Dark block', () => {
+    expect(declarationsOf(':root:not([data-theme])')).toEqual(declarationsOf('[data-theme="dark"]'))
   })
 })

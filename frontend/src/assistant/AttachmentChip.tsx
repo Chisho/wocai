@@ -1,33 +1,31 @@
+import { File as FileIcon, Image as ImageIcon, X } from 'lucide-react'
+
 import { isImagePath } from '../windows/paths'
 
 /**
- * One attachment (D11, A9): the composer's draft (removable, `onRemove`) and
- * a sent turn's own record (`onOpen`, opens the file in a window through
- * `windowStore`) both use this, never a bespoke rendering of their own. The
- * adapter is text-only, so an image is named to the model, not seen — the
- * chip says so, right on the chip, rather than leaving that to a tooltip
- * nobody hovers.
+ * One attachment as a capsule (D11, Composer.md): the draft of the message
+ * box (`onRemove`) and the record of a sent turn (`onOpen` opens the file in
+ * a window). The adapter is text-only, so the capsule of an image says that
+ * the model sees the name, not the image.
  */
-export function AttachmentChip({ path, onOpen, onRemove }: {
-  path: string
-  onOpen?: () => void
-  onRemove?: () => void
-}) {
+export function AttachmentChip({ path, onOpen, onRemove }: { path: string; onOpen?: () => void; onRemove?: () => void }) {
   const name = path.split('/').pop() || path
   const image = isImagePath(path)
+  const Icon = image ? ImageIcon : FileIcon
   return (
-    <span className={`attachment-chip${image ? ' attachment-chip-image' : ''}`} title={path}>
+    <span className="wc-capsule" title={path}>
+      <Icon className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
       {onOpen ? (
-        <button type="button" className="attachment-chip-name link" onClick={onOpen}>
+        <button type="button" className="wc-capsule-name" onClick={onOpen}>
           {name}
         </button>
       ) : (
-        <span className="attachment-chip-name">{name}</span>
+        <span className="wc-capsule-name">{name}</span>
       )}
-      {image && <span className="attachment-chip-note">the model sees the file name, not the image</span>}
+      {image && <span className="wc-capsule-note">the model sees the file name, not the image</span>}
       {onRemove && (
-        <button type="button" className="attachment-chip-remove" aria-label={`Remove ${name}`} onClick={onRemove}>
-          ×
+        <button type="button" className="wc-chip-x" aria-label={`Remove ${name}`} title={`Remove ${name}`} onClick={onRemove}>
+          <X className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
         </button>
       )}
     </span>

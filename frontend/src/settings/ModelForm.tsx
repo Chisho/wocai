@@ -162,6 +162,28 @@ export function ModelForm({
         </small>
       </label>
 
+      <fieldset className="settings-keys">
+        <legend>Prices (optional)</legend>
+        <div className="model-form-row">
+          <label className="settings-field">
+            <span>Input price</span>
+            <input inputMode="decimal" value={draft.priceInput} onChange={(event) => set({ priceInput: event.target.value })} placeholder="none" />
+          </label>
+          <label className="settings-field">
+            <span>Cached input price</span>
+            <input inputMode="decimal" value={draft.priceCached} onChange={(event) => set({ priceCached: event.target.value })} placeholder="the input price" />
+          </label>
+          <label className="settings-field">
+            <span>Output price</span>
+            <input inputMode="decimal" value={draft.priceOutput} onChange={(event) => set({ priceOutput: event.target.value })} placeholder="none" />
+          </label>
+        </div>
+        <p className="settings-hint">
+          USD per million tokens. Wocai uses them only to show costs; a budget stays in tokens. With no
+          prices, a cost shows as —.
+        </p>
+      </fieldset>
+
       {problem && <p className="settings-problem">{problem}</p>}
 
       <div className="model-form-actions">

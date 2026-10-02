@@ -25,9 +25,9 @@ import shutil
 import stat as st
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, Iterator, Literal
+from typing import BinaryIO, Callable, Iterator, Literal
 
-from wocai.store.paths import PathError, normalize_relpath
+from wocai.store.paths import MAX_SEGMENT_LENGTH, PathError, normalize_relpath
 
 Kind = Literal["file", "dir", "link", "other"]
 
@@ -171,15 +171,73 @@ def listdir(root: Path, relpath: str) -> list[tuple[str, Kind]]:
         os.close(fd)
 
 
-def _scan(fd: int) -> list[tuple[str, Kind]]:
-    found: list[tuple[str, Kind]] = []
+def scan_capped(
+    root: Path, relpath: str, *, limit: int, keep: Callable[[str, Kind], bool]
+) -> tuple[list[tuple[str, Kind, os.stat_result]], bool]:
+    """A folder's direct children for which `keep(name, kind)` is true, each
+    with its kind and its own stat (never the stat of what a link points
+    at), at most `limit` of them, sorted by name; the flag says there are
+    more. The scan stops at the first child past the limit, so a folder of
+    a million files costs `limit` stats, not a million: which ones are
+    named then depends on the folder's own order."""
+    fd = _open_folder(root, _parts(root, relpath), relpath)
+    found: list[tuple[str, Kind, os.stat_result]] = []
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue  # gone between the listing and the stat
+                what = _kind(info.st_mode)
+                if not keep(entry.name, what):
+                    continue
+                if len(found) == limit:
+                    return sorted(found, key=lambda item: item[0]), True
+                found.append((entry.name, what, info))
+    finally:
+        os.close(fd)
+    return sorted(found, key=lambda item: item[0]), False
+
+
+def count_capped(
+    root: Path, relpath: str, *, limit: int, keep: Callable[[str, Kind], bool]
+) -> int:
+    """How many direct children of a folder pass `keep(name, kind)`, counted
+    up to `limit` and no further: a folder of a million files costs `limit`
+    steps."""
+    fd = _open_folder(root, _parts(root, relpath), relpath)
+    count = 0
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                try:
+                    what = _kind(entry.stat(follow_symlinks=False).st_mode)
+                except FileNotFoundError:
+                    continue  # gone between the listing and the stat
+                if keep(entry.name, what):
+                    count += 1
+                    if count == limit:
+                        break
+    finally:
+        os.close(fd)
+    return count
+
+
+def _scan_stat(fd: int) -> list[tuple[str, Kind, os.stat_result]]:
+    found: list[tuple[str, Kind, os.stat_result]] = []
     with os.scandir(fd) as entries:
         for entry in entries:
             try:
-                found.append((entry.name, _kind(entry.stat(follow_symlinks=False).st_mode)))
+                info = entry.stat(follow_symlinks=False)
             except FileNotFoundError:
                 continue  # gone between the listing and the stat
-    return sorted(found)
+            found.append((entry.name, _kind(info.st_mode), info))
+    return sorted(found, key=lambda item: item[0])
+
+
+def _scan(fd: int) -> list[tuple[str, Kind]]:
+    return [(name, what) for name, what, _ in _scan_stat(fd)]
 
 
 def files_capped(
@@ -245,6 +303,49 @@ def walk_files(root: Path, relpath: str) -> list[str]:
     return [rel for rel, what in walk(root, relpath) if what == "file"]
 
 
+def walk_files_capped(
+    root: Path, relpath: str, *, limit: int, skip: Callable[[str], bool]
+) -> tuple[list[str], bool]:
+    """The regular files below `relpath`, project-relative, sorted, at most
+    `limit`; the flag says there are more. A path for which `skip` is true
+    is left out and, for a folder, not entered. The walk stops at the first
+    file past the limit, so a run folder of a million files costs `limit`
+    entries. A link is never entered; a folder that turns into a link or
+    goes away during the walk is not entered."""
+    top = normalize_relpath(relpath).as_posix()
+    fd = _open_folder(root, _parts(root, relpath), relpath)
+    found: list[str] = []
+    try:
+        more = _walk_capped(fd, top, found, limit, skip)
+    finally:
+        os.close(fd)
+    return sorted(found), more
+
+
+def _walk_capped(
+    fd: int, prefix: str, found: list[str], limit: int, skip: Callable[[str], bool]
+) -> bool:
+    for name, what in _scan(fd):
+        rel = name if prefix == "." else f"{prefix}/{name}"
+        if skip(rel):
+            continue
+        if what == "file":
+            if len(found) == limit:
+                return True
+            found.append(rel)
+        elif what == "dir":
+            try:
+                child = _open_at(fd, name, _DIR, rel)
+            except (PathError, FileNotFoundError, NotADirectoryError):
+                continue
+            try:
+                if _walk_capped(child, rel, found, limit, skip):
+                    return True
+            finally:
+                os.close(child)
+    return False
+
+
 # -- reads -------------------------------------------------------------
 
 
@@ -295,6 +396,16 @@ def _create_exclusive(dir_fd: int, name: str, relpath: str) -> int:
         return _open_at(dir_fd, name, _CREATE, relpath)
 
 
+def temp_name_for(name: str) -> str:
+    """The temp file of a write at `name`, in the same folder."""
+    return f".{name}.tmp"
+
+
+MAX_WRITABLE_NAME = MAX_SEGMENT_LENGTH - len(temp_name_for(""))
+"""The longest file name a write can make: the temp file's name, five
+characters longer, must fit in a path segment too."""
+
+
 def write_bytes(root: Path, relpath: str, data: bytes, *, tmp_name: str | None = None) -> None:
     """A whole-file write: a temp file in the verified parent folder, fsync,
     then a rename onto the name, both relative to the parent descriptor. A
@@ -302,7 +413,7 @@ def write_bytes(root: Path, relpath: str, data: bytes, *, tmp_name: str | None =
     `.<name>.tmp`, a name the watcher skips."""
     with _parent(root, relpath) as (dir_fd, name):
         _refuse_link(dir_fd, name, relpath)
-        tmp = tmp_name or f".{name}.tmp"
+        tmp = tmp_name or temp_name_for(name)
         fd = _create_exclusive(dir_fd, tmp, relpath)
         try:
             with os.fdopen(fd, "wb") as handle:

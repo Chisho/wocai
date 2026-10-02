@@ -1,3 +1,5 @@
+import type { TextSize } from '../design/appearance'
+
 /**
  * When the canvas should fit its nodes into view (TASK-059 fix round 1): once
  * per opened project, and only when the fit can mean something — the canvas
@@ -23,13 +25,21 @@ export function shouldFitView(state: FitState): boolean {
  *  that the button fits everything — the user asked to see it all. */
 export const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1 } as const
 
-/** The zoom the canvas opens at never goes under this (Phase 7, workstream
- *  D): React Flow's own fit took a wide graph down to its 0.5 floor, where a
- *  node's 13 px text drew at 6 px. At 0.8 a stage name still reads. */
-export const OPEN_MIN_ZOOM = 0.8
+/** The body text size of each Appearance step, in px (`text-<step>-body` in
+ *  tokens.json; `fitOnOpen.test.ts` checks that the two agree). */
+export const BODY_PX: Readonly<Record<TextSize, number>> = { small: 12, default: 13, large: 14, larger: 16 }
+
+/** The smallest body text, in screen px, the canvas opens at: 13 px drawn at
+ *  Phase 7's floor of 0.8. A larger text size can open further out (R5). */
+export const READABLE_BODY_PX = 10.4
 export const OPEN_MAX_ZOOM = 1
 /** Screen pixels between the pane's edge and the nodes. */
 const OPEN_MARGIN = 32
+
+/** The lowest zoom the canvas opens at for a text size. */
+export function openMinZoom(size: TextSize): number {
+  return Math.min(OPEN_MAX_ZOOM, READABLE_BODY_PX / BODY_PX[size])
+}
 
 export interface Bounds {
   x: number
@@ -40,18 +50,17 @@ export interface Bounds {
 
 /**
  * The viewport the canvas opens at: the whole graph fitted and centred when
- * it fits at a readable zoom; otherwise the readable zoom, with the graph's
- * top-left corner in view (on each axis that does not fit) — where its flow
- * starts, inputs on the left — so the user pans or zooms out on purpose
- * rather than landing on text too small to read. React Flow's fit centres,
- * which on a too-wide graph cuts off both ends.
+ * it fits at a readable zoom (`minZoom`, from `openMinZoom`); otherwise that
+ * zoom, with the graph's top-left corner in view (on each axis that does not
+ * fit) — where its flow starts, inputs on the left — so the user pans or
+ * zooms out on purpose rather than landing on text too small to read.
  */
-export function openingViewport(bounds: Bounds, pane: { width: number; height: number }) {
+export function openingViewport(bounds: Bounds, pane: { width: number; height: number }, minZoom: number) {
   const fitZoom = Math.min(
     (pane.width - 2 * OPEN_MARGIN) / Math.max(bounds.width, 1),
     (pane.height - 2 * OPEN_MARGIN) / Math.max(bounds.height, 1),
   )
-  const zoom = Math.min(OPEN_MAX_ZOOM, Math.max(OPEN_MIN_ZOOM, fitZoom))
+  const zoom = Math.min(OPEN_MAX_ZOOM, Math.max(minZoom, fitZoom))
   const place = (start: number, length: number, room: number) =>
     length * zoom <= room - 2 * OPEN_MARGIN ? room / 2 - (start + length / 2) * zoom : OPEN_MARGIN - start * zoom
   return {

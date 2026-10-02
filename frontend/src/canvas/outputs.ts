@@ -61,10 +61,10 @@ export function nameInRun(path: string): string | null {
  * The current output template, as `UpdateAgentSettings` expects it, read back
  * off the derived Output rows themselves rather than a separate settings
  * fetch (D2): each carries its template entry's `name` (as `label`),
- * `description` and `pin` verbatim. Shared by "promote to template"
- * (`AgentNode.tsx`) and `OutputsEditor`'s own live baseline (TASK-056b) — the
- * canvas view already IS the current template, kept in step by every
- * `canvas.changed` frame, so neither reads `agent.json` a second time.
+ * `description` and `pin` verbatim. It is `OutputsEditor`'s live baseline
+ * (TASK-056b) — the canvas view already IS the current template, kept in
+ * step by every `canvas.changed` frame, so the editor does not read
+ * `agent.json` a second time.
  */
 export function templateFromOutputNodes(outputs: NodeView[]): OutputEntry[] {
   return outputs.map((output) => ({

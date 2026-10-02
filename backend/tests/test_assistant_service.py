@@ -6,6 +6,7 @@ import pytest
 
 from tests.env_helpers import run_managers
 from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool, unmetered
+from tests.user_helpers import set_assistant_model
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
 from wocai.store.commands import Author, CreateProject, WriteFile
@@ -37,7 +38,7 @@ async def world(tmp_path: Path):
     config = ConfigStore(config_root=tmp_path / "config")
     for label in ("fake-assistant", "fake-agent"):
         config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
+    user_config = set_assistant_model(config, "fake-assistant")
     await store.apply(CreateProject(name="demo"), USER)
 
     def make(assistant_model, agent_model=None, events=None):
@@ -54,7 +55,8 @@ async def world(tmp_path: Path):
                 events.append(view.model_copy(deep=True))
 
         return AssistantService(
-            store=store, config=config, runs=runs, environments=environments, models=models, emit=emit
+            store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+            models=models, emit=emit,
         )
 
     return store, config, make
@@ -136,6 +138,64 @@ async def test_an_unmetered_turn_records_its_spend_as_unknown(world):
     assert done.status == "finished" and not done.usage_known and not done.cache_reported
     md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
     assert "spend unknown" in md
+
+
+async def test_a_turn_records_its_model_and_the_prompt_of_its_last_call(world):
+    """R6: the context meter shows how full the last request was, so the
+    turn keeps the prompt tokens of its last call, and the model it ran on.
+    The observer sets both, live, next to the one accumulator of spend."""
+    store, config, make = world
+    events = []
+    model = ScriptedModel(
+        [
+            tool("add_node", type="agent", name="extractor", prompt=1000, completion=10),
+            say("Added the extractor agent.", prompt=1400, completion=20),
+        ]
+    )
+    service = make(model, events=events)
+    view = await service.start("demo", "add an extractor agent", USER)
+    assert view.model == "fake-assistant"
+    assert view.context_tokens is None
+    await settle(service)
+
+    assert any(e.status == "running" and e.context_tokens == 1000 for e in events)
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished"
+    assert done.model == "fake-assistant"
+    assert done.context_tokens == 1400
+    assert done.usage.prompt_tokens == 2400  # the sum stays the sum
+    last = (store.project_root("demo") / "assistant" / "transcript.jsonl").read_text(encoding="utf-8")
+    assert json.loads(last.splitlines()[-1])["context_tokens"] == 1400
+
+
+async def test_a_last_call_with_no_usage_keeps_the_context_tokens_of_the_call_before(world):
+    """The size is that of the last call that REPORTED usage. A last call
+    with no usage block does not set it back to None."""
+    store, config, make = world
+    model = ScriptedModel(
+        [
+            tool("add_node", type="agent", name="extractor", prompt=1000, completion=10),
+            unmetered("Added the extractor agent."),
+        ]
+    )
+    service = make(model)
+    await service.start("demo", "add an extractor agent", USER)
+    await settle(service)
+
+    done = service.list_turns("demo")[0]
+    assert done.status == "finished" and not done.usage_known
+    assert done.context_tokens == 1000
+
+
+async def test_a_turn_with_no_reported_usage_has_no_context_tokens(world):
+    store, config, make = world
+    service = make(ScriptedModel([unmetered("Nothing to change.")]))
+    await service.start("demo", "look around", USER)
+    await settle(service)
+
+    done = service.list_turns("demo")[0]
+    assert done.model == "fake-assistant"
+    assert done.context_tokens is None
 
 
 async def test_a_tool_result_containing_the_word_error_is_not_flagged_as_one(world):
@@ -249,7 +309,7 @@ async def test_a_record_failure_still_ends_the_turn_visibly(world, monkeypatch):
 
 async def test_no_assistant_model_is_a_clear_refusal(world):
     store, config, make = world
-    config.save_app_settings(AppSettings(assistant_model=None))
+    set_assistant_model(config, None)
     service = make(ScriptedModel([say("x")]))
     with pytest.raises(PathError) as exc:
         await service.start("demo", "x", USER)
@@ -271,7 +331,7 @@ async def test_a_model_error_fails_the_turn_and_names_the_cause(world):
 async def test_the_iteration_rail_applies_per_turn(world):
     store, config, make = world
     config.save_app_settings(
-        AppSettings(assistant_model="fake-assistant", defaults=Defaults(max_iterations=1))
+        AppSettings(defaults=Defaults(max_iterations=1))
     )
     service = make(ScriptedModel([tool("get_canvas"), tool("get_canvas"), say("never")]))
     await service.start("demo", "x", USER)
@@ -319,7 +379,7 @@ async def test_a_failed_turn_keeps_the_replies_it_gave(world):
     trips right after its one reply — must not lose that reply."""
     store, config, make = world
     config.save_app_settings(
-        AppSettings(assistant_model="fake-assistant", defaults=Defaults(max_iterations=1))
+        AppSettings(defaults=Defaults(max_iterations=1))
     )
     service = make(
         ScriptedModel([commentary("get_canvas", text="Here is what I found so far.")])

@@ -9,6 +9,8 @@ name them too. A payload a route already returns — `canvas.changed` is a
 routes), `assistant.changed` a `TurnView` (the turn routes),
 `environment.changed` an `EnvironmentView` (the environment routes) — is
 already in the schema through that route and is not duplicated here.
+`project.status` (`ProjectStatusPayload`, on the user topic) is one of the
+extra models.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import sys
 from pydantic import BaseModel
 
 from wocai.api.history import HistoryCursorView
+from wocai.api.projects import ProjectStatusPayload
 from wocai.main import create_app
 from wocai.store.author import Author
 from wocai.store.history import EntryView
@@ -73,6 +76,7 @@ _EXTRA_MODELS = (
     FileChangedPayload,
     HistoryChangedPayload,
     ProjectDeletedPayload,
+    ProjectStatusPayload,
     WsEvent,
 )
 

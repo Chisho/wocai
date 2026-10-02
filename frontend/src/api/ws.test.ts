@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { connectCanvasSocket } from './ws'
+import { connectCanvasSocket, connectUserSocket } from './ws'
 import { useCanvasStore } from '../store/canvasStore'
 
 class FakeSocket {
@@ -66,11 +66,11 @@ it('feeds incoming frames to the store', () => {
     data: JSON.stringify({
       type: 'canvas.changed',
       seq: 1,
-      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: ['files/x.txt'] },
+      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: ['files/x.txt'], not_declared: [] },
       author: { kind: 'user', id: 'local' },
     }),
   })
-  expect(useCanvasStore.getState().unplaced).toEqual(['files/x.txt'])
+  expect(useCanvasStore.getState().notOnCanvas).toEqual(['files/x.txt'])
 })
 
 it('routes assistant frames to the assistant store, not the canvas store', async () => {
@@ -147,4 +147,56 @@ it('routes environment frames to the environment store', async () => {
   })
   expect(useEnvironmentStore.getState().views.demo.state).toBe('syncing')
   expect(useEnvironmentStore.getState().lines.demo).toEqual(['Resolved 5 packages'])
+})
+
+it('reads the runs again when a run folder itself changes (a run deleted or made)', async () => {
+  const { api } = await import('./client')
+  const listRuns = vi.spyOn(api, 'listRuns').mockResolvedValue({ runs: [] })
+  connectCanvasSocket('demo', vi.fn())
+  const socket = FakeSocket.instances[0]
+  socket.onopen?.()
+  listRuns.mockClear()
+  const frame = (seq: number, path: string) => ({
+    data: JSON.stringify({ type: 'file.changed', seq, payload: { path }, author: { kind: 'user', id: 'local' } }),
+  })
+  socket.onmessage?.(frame(1, 'agents/a/runs/r1'))
+  expect(listRuns).toHaveBeenCalledWith('demo')
+  listRuns.mockClear()
+  socket.onmessage?.(frame(2, 'agents/a/runs/r1/run.log'))
+  expect(listRuns).not.toHaveBeenCalled()
+  listRuns.mockRestore()
+})
+
+it('the user socket subscribes without a project and hands on each frame', () => {
+  const onEvent = vi.fn()
+  const onOpen = vi.fn()
+  connectUserSocket(onEvent, onOpen)
+  const socket = FakeSocket.instances[0]
+  expect(socket.url).toMatch(/\/ws$/)
+  socket.onopen?.()
+  expect(onOpen).toHaveBeenCalledTimes(1)
+  socket.onmessage?.({
+    data: JSON.stringify({
+      type: 'project.status',
+      seq: 1,
+      payload: { project: 'p', status: { kind: 'idle' }, changed_at: null },
+      author: { kind: 'agent_run', id: 'r1' },
+    }),
+  })
+  expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'project.status' }))
+  expect(useCanvasStore.getState().connection).toBe('closed')
+})
+
+it('the user socket reconnects after a drop and calls onOpen again, until disposed', () => {
+  const onOpen = vi.fn()
+  const dispose = connectUserSocket(vi.fn(), onOpen)
+  FakeSocket.instances[0].onopen?.()
+  FakeSocket.instances[0].onclose?.()
+  vi.advanceTimersByTime(1000)
+  expect(FakeSocket.instances).toHaveLength(2)
+  FakeSocket.instances[1].onopen?.()
+  expect(onOpen).toHaveBeenCalledTimes(2)
+  dispose()
+  vi.advanceTimersByTime(30_000)
+  expect(FakeSocket.instances).toHaveLength(2)
 })

@@ -3,13 +3,22 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from wocai.api.deps import current_author, get_environments, get_runs, get_store
+from wocai.api.deps import (
+    current_author,
+    get_assistant,
+    get_environments,
+    get_runs,
+    get_store,
+    get_user_config,
+)
 from wocai.api.objects import assert_no_live_run
+from wocai.assistant.service import AssistantService
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.store.commands import Author, CreateProject, DeleteProject, RenameProject
 from wocai.store.paths import PathError
-from wocai.store.store import ProjectStore, ProjectSummary, ProjectView
+from wocai.store.store import ProjectStatus, ProjectStore, ProjectSummary, ProjectView
+from wocai.store.user_config import UserConfigStore
 
 router = APIRouter()
 
@@ -26,6 +35,15 @@ class ProjectIdView(BaseModel):
     id: str
 
 
+class ProjectStatusPayload(BaseModel):
+    """The `project.status` event's payload (R14), sent on the user topic
+    after each `run.changed` and when an Assistant turn starts or ends."""
+
+    project: str
+    status: ProjectStatus
+    changed_at: str | None
+
+
 def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> None:
     """A rename or a delete under a live sync would leave the sync writing
     its pins and its log into a folder that moved or is gone."""
@@ -37,8 +55,15 @@ def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> No
 
 
 @router.get("/projects")
-async def list_projects(store: ProjectStore = Depends(get_store)) -> ProjectListView:
-    return ProjectListView(projects=store.list_projects())
+async def list_projects(
+    store: ProjectStore = Depends(get_store),
+    runs: RunManager = Depends(get_runs),
+    assistant: AssistantService = Depends(get_assistant),
+) -> ProjectListView:
+    """Every project with its status and the time it last changed (R14)."""
+    return ProjectListView(
+        projects=store.list_projects(runs.held_run_keys(), assistant.live_projects())
+    )
 
 
 @router.post("/projects")
@@ -72,15 +97,18 @@ async def rename_project(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
     environments: EnvironmentManager = Depends(get_environments),
+    user_config: UserConfigStore = Depends(get_user_config),
 ) -> ProjectIdView:
     """The venv of the old name is removed (R9): the venv is not state, and
-    the renamed project builds its own at its next Sync or run start."""
+    the renamed project builds its own at its next Sync or run start. The
+    users' pins and layouts of the project follow it (R1)."""
     assert_no_live_run(runs, project_id)
     _refuse_during_sync(environments, project_id)
     old_root = store.project_root(project_id)
     result = await store.apply(RenameProject(project=project_id, name=body.name), author)
     if result.project_id != project_id:
         await environments.forget(old_root)
+        user_config.rename_project(project_id, result.project_id)
     return ProjectIdView(id=result.project_id)
 
 
@@ -91,11 +119,14 @@ async def delete_project(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
     environments: EnvironmentManager = Depends(get_environments),
+    user_config: UserConfigStore = Depends(get_user_config),
 ) -> Response:
-    """The project's venv is removed too (R9), best effort."""
+    """The project's venv is removed too (R9), best effort. The users' pins
+    and layouts of the project follow it (R1)."""
     assert_no_live_run(runs, project_id)
     _refuse_during_sync(environments, project_id)
     root = store.project_root(project_id)
     await store.apply(DeleteProject(project=project_id), author)
     await environments.forget(root)
+    user_config.forget_project(project_id)
     return Response(status_code=204)

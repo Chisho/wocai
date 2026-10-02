@@ -6,11 +6,12 @@ import pytest
 
 from tests.env_helpers import run_managers
 from tests.fake_llm import ScriptedModel, say, tool
+from tests.user_helpers import set_assistant_model
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
 from wocai.store.author import Author
 from wocai.store.commands import CreateProject, WriteFile
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 
@@ -42,13 +43,16 @@ async def world(tmp_path: Path):
     config = ConfigStore(config_root=tmp_path / "config")
     for label in ("fake-assistant", "fake-agent"):
         config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
+    user_config = set_assistant_model(config, "fake-assistant")
     await store.apply(CreateProject(name="demo"), USER)
 
     def make(model):
         models = ManyModels({"fake-assistant": model, "fake-agent": ScriptedModel([])})
         runs, environments = run_managers(store=store, config=config, models=models, executor=worker_client())
-        return AssistantService(store=store, config=config, runs=runs, environments=environments, models=models)
+        return AssistantService(
+            store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+            models=models,
+        )
 
     return store, make
 

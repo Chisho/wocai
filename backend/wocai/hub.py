@@ -10,40 +10,47 @@ wedged uvicorn's reloader and would make `docker stop` wait out its grace
 period (BUG-007)."""
 
 
+def user_topic(user_id: str) -> str:
+    """The topic of one user's app-level events (Phase 9, R14):
+    `project.status` for that user's projects. It can never be a project
+    id: `validate_segment` refuses `:` in a name."""
+    return f"user:{user_id}"
+
+
 class EventHub:
-    """Fan-out of canvas and file events to every client watching a project."""
+    """Fan-out of events to every client that watches a topic: a project id
+    (canvas, file, run, Assistant, history and environment events) or a
+    user topic (`user_topic`)."""
 
     def __init__(self) -> None:
         self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self._seq: dict[str, int] = defaultdict(int)
         self.closed = False
 
-    def subscribe(self, project_id: str) -> asyncio.Queue:
+    def subscribe(self, topic: str) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue()
         if self.closed:
             # A socket that arrives during shutdown is told to go away at
             # once, through the same path an open one takes.
             queue.put_nowait(CLOSE_SENTINEL)
             return queue
-        self._subscribers[project_id].add(queue)
+        self._subscribers[topic].add(queue)
         return queue
 
-    def unsubscribe(self, project_id: str, queue: asyncio.Queue) -> None:
-        self._subscribers[project_id].discard(queue)
+    def unsubscribe(self, topic: str, queue: asyncio.Queue) -> None:
+        self._subscribers[topic].discard(queue)
 
-    async def broadcast(
-        self, project_id: str, event_type: str, payload: dict, author: dict
-    ) -> None:
+    async def broadcast(self, topic: str, event_type: str, payload: dict, author: dict) -> None:
         if self.closed:
             return
-        self._seq[project_id] += 1
+        self._seq[topic] += 1
         event = {
             "type": event_type,
-            "seq": self._seq[project_id],
+            "seq": self._seq[topic],
             "payload": payload,
             "author": author,
         }
-        for queue in list(self._subscribers[project_id]):
+        for queue in list(self._subscribers[topic]):
             queue.put_nowait(event)
 
     def close(self) -> None:

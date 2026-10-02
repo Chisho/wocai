@@ -124,8 +124,7 @@ class ProjectWatcher:
         inputs as an "undo" would be a lie about what happened."""
         if not self._root.is_dir():
             return
-        for summary in self._store.list_projects():
-            project = summary.id
+        for project in self._store.project_ids():
             try:
                 mirror = self._store.mirror(project)
                 # No mirror yet, or one that did not parse: the last-known

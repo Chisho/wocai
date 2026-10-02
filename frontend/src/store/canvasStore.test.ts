@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { fileChangeSeq, useCanvasStore } from './canvasStore'
+import { fileChangeSeq, folderChangeSeq, useCanvasStore } from './canvasStore'
 import type { NodeView, ProjectView } from '../api/types'
 
 const node = (id: string, x = 0, y = 0): NodeView => ({
@@ -20,7 +20,8 @@ const node = (id: string, x = 0, y = 0): NodeView => ({
 const view = (nodes: NodeView[]): ProjectView => ({
   id: 'demo',
   canvas: { nodes, edges: [] },
-  unplaced: [],
+  not_on_canvas: [],
+  not_declared: [],
 })
 
 beforeEach(() => useCanvasStore.getState().reset())
@@ -166,5 +167,51 @@ describe('canvasStore resync', () => {
       author: { kind: 'user', id: 'local' },
     })
     expect(useCanvasStore.getState().nodes.map((n) => n.id)).toEqual(['b'])
+  })
+})
+
+const fileChanged = (seq: number, path: string) => ({
+  type: 'file.changed' as const,
+  seq,
+  payload: { path },
+  author: { kind: 'user' as const, id: 'local' },
+})
+
+describe('canvasStore — Phase 9', () => {
+  it('takes the two file marks from the server', () => {
+    useCanvasStore.getState().replaceFromServer({
+      id: 'demo',
+      canvas: { nodes: [], edges: [] },
+      not_on_canvas: ['files/a.csv'],
+      not_declared: ['agents/a/runs/r1/x.py'],
+    })
+    expect(useCanvasStore.getState().notOnCanvas).toEqual(['files/a.csv'])
+    expect(useCanvasStore.getState().notDeclared).toEqual(['agents/a/runs/r1/x.py'])
+  })
+
+  it('moves the counter of a folder when a file in it or under it changes', () => {
+    const files = () => folderChangeSeq('files')(useCanvasStore.getState())
+    const notes = () => folderChangeSeq('files/notes')(useCanvasStore.getState())
+    const before = [files(), notes()]
+    useCanvasStore.getState().applyEvent(fileChanged(1, 'files/notes/a.md'))
+    expect(files()).toBeGreaterThan(before[0])
+    expect(notes()).toBeGreaterThan(before[1])
+    const other = folderChangeSeq('agents')(useCanvasStore.getState())
+    expect(other).toBe(0)
+  })
+
+  it('moves the counter of a folder when the folder above it is deleted', () => {
+    const run = () => folderChangeSeq('agents/a/runs/r1/out')(useCanvasStore.getState())
+    const before = run()
+    useCanvasStore.getState().applyEvent(fileChanged(1, 'agents/a/runs/r1'))
+    expect(run()).toBeGreaterThan(before)
+  })
+
+  it('reveals a stage on the canvas through its agent, and selects the stage', () => {
+    useCanvasStore.getState().replaceFromServer(view([node('a1'), { ...node('s1'), type: 'stage', parent: 'a1' }]))
+    useCanvasStore.getState().revealNode('s1')
+    const state = useCanvasStore.getState()
+    expect(state.selectedNodeId).toBe('s1')
+    expect(state.reveal).toMatchObject({ nodeId: 's1', centerId: 'a1' })
   })
 })

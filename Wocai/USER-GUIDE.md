@@ -100,6 +100,108 @@ docker compose up -d --build
   add `"kind": "agent"` to its `run.json` (in VS Code, through "Open in VS
   Code"). Or delete the old run.
 
+## Upgrading to the new interface (one time)
+
+This version has a new interface (Phase 9): light and dark themes, a Files
+panel, a Console and a message box for the Assistant. Two things change in
+your settings.
+
+**1. Move the Assistant's app-wide memory.** Your settings now belong to
+you, in `config/users/local/`. The file `config/assistant-memory.md` is not
+read any more. Move it **before** you start the new version. In PowerShell:
+
+```
+New-Item -ItemType Directory -Force config/users/local
+Move-Item config/assistant-memory.md config/users/local/assistant-memory.md
+```
+
+In a POSIX shell (bash, zsh):
+
+```
+mkdir -p config/users/local
+mv config/assistant-memory.md config/users/local/assistant-memory.md
+```
+
+If you have no `config/assistant-memory.md`, skip this step. If you start
+the new version first, move the file afterward: the memory shows in
+Settings → Assistant at once.
+
+**2. Choose the Assistant's model again.** The Assistant's model is now a
+setting of each user. Open Settings → Assistant (or the model button in the
+message box) and choose it once more. Until you do, the chat panel says so.
+
+Then run once:
+
+```
+docker compose up -d --build
+```
+
+## Appearance
+
+Open Settings → Appearance. A change applies at once; there is no Save
+button.
+
+- **Appearance:** Light, Dark, or Automatic (follows your operating
+  system).
+- **Accent color:** Blue, Purple, Pink, Orange, Green or Graphite.
+- **Text size:** Small, Default, Large or Larger. All text changes,
+  also the canvas and the code editors.
+
+Wocai keeps these settings on the server, in `config/users/local/`, so they
+also apply in a different browser. With "reduce motion" on in your
+operating system, the running stage and the Assistant's spark do not move.
+The panel layout is kept for each project, on the server too. **View →
+Reset layout** returns to the default layout.
+
+## The Files panel and import
+
+The Files panel shows the files of the project: **Inputs** (the folder
+`files/`) and **Workflow** (`agents/` and `environment/`). Use the folder
+tree on the left, the search, the filter ("Not on canvas" for Inputs, "Not
+declared" for Workflow), and the grid or the list. A small dot marks a file
+with no node on the canvas, or a file of a run that no stage declared.
+Double-click opens a file. Drag a file of `files/` onto the canvas to make
+an Input node.
+
+**Files that do not show.** The panel shows only the two scopes above. A
+file in the project folder itself, or in another top-level folder, does
+not show. Use **Open in VS Code** to see it. A folder shows at most 5,000
+entries, and a note tells you when it holds more.
+
+**Import** (the button in the Files panel, or a drop on the panel or on
+the canvas):
+
+- **From this computer:** choose files, or drop files or a folder. A
+  folder keeps its structure. A drop on the canvas also makes an Input node
+  for each file; an import in the Files panel makes none.
+- **From another project:** choose a project and its files, and the target
+  folder. You can take files from `files/`, from the `workspace/` of an
+  agent and from its run folders (not `run.json`). The files are copied
+  into the target folder, one level, with no sub-folders.
+
+An import goes into `files/`, and into the `workspace/` and the `workflow/`
+folders of an agent, and into their sub-folders. In another folder, Import
+is disabled. A file is at most 100 MiB; one import is at most 256 MiB and
+1,000 files; a file name is at most 250 characters. When a name exists, the
+copy is named `notes (2).md`, and a message tells you which. One import is
+one entry in the history, so **Undo** removes all the copies. The source
+project does not change.
+
+**Rename** works in the same folders. **Delete** is not possible for
+`agent.json`, `soul.md`, the `rules.md` of a stage and the files of
+`environment/`: these keep an agent or the environment working. Delete a
+file that has a node on the canvas, and Wocai removes the node too.
+
+## The Console
+
+The Console panel shows the live log of a run: the stages, the tool calls,
+the output of scripts, the tracebacks and the results. Choose the run at
+the top (a running run first, else the last one). The filter "Errors"
+shows only the problems; every end of a run that is not "finished" is
+one. **Follow** keeps the view at the end; **Open run.log** opens the file.
+When a run is deleted while the Console shows it, the text stays and a
+note says the log is gone.
+
 ## The project environment
 
 Each project has one Python environment. Every agent of the project, and
@@ -170,7 +272,7 @@ and the file goes with it.
 
 A Script node, and a `.py` file window under an agent, has a **Run**
 button. It asks for the arguments and runs the script alone, with no
-model, in the project environment. The run shows in the run monitor with a
+model, in the project environment. The run shows in the Runs panel and the Console with a
 `script` badge. Its folder has `stdout.txt`, `stderr.txt` and a report.
 Save the file first: Run is disabled while the file has unsaved changes.
 Do not put a key in the arguments: Wocai refuses it.
@@ -234,6 +336,15 @@ that file (`api_key_file`).
 Note for z.ai: a GLM Coding Plan key works only on
 `https://api.z.ai/api/coding/paas/v4`.
 
+### Prices of a model
+
+In Settings, each model has optional **prices**: US dollars per million
+tokens for input, for cached input (leave it blank to use the input price)
+and for output. Get them from the provider. When a model has prices, the
+Runs panel and the turn footer show the cost of a run and of a turn. Wocai
+calculates the cost when it shows it, and does not store it. With no
+prices, the cost shows "—". A budget is always in tokens.
+
 ## Token use: the prompt cache and masking
 
 ### The context window of a model
@@ -252,7 +363,7 @@ from the cache. Cached tokens cost less on providers that price them
 lower. Wocai puts the text that does not change first in each request, so
 the cache can hit.
 
-The run monitor, the stage timeline and the Assistant's turn footer show
+The Runs panel, the stage timeline and the Assistant's turn footer show
 the **cache hit rate**, for example "82% cached": the cached tokens as a
 share of the prompt tokens, rounded down. The run report adds "N cached
 (P%)" to each spend.

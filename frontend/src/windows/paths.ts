@@ -1,20 +1,3 @@
-import { parseRunPath } from '../runPath'
-
-/**
- * A file inside a run folder (`agents/<agent>/runs/<run-id>/...`, SPEC §5/§7)
- * is a record of something that happened — its window opens read-only,
- * whether it got there through a stage's declared outputs (D4), a docked
- * Output (D2/D3), the unplaced tray (D5), or a run link. Broader than
- * `canvas/outputs.ts`'s `nameInRun` or `canvas/unplaced.ts`'s `runFileEntry`
- * on purpose: a window only needs to know *whether* to open read-only, at
- * any depth (a template name may itself hold a `/`, D2) — including the run
- * folder's own root, which has no file of its own but is never editable
- * either.
- */
-export function isRunFile(path: string): boolean {
-  return parseRunPath(path) !== null
-}
-
 /**
  * A sync log (`environment/logs/<name>`, Phase 8C) is a record of a sync,
  * as a run file is of a run: its window opens read-only, and the
@@ -52,4 +35,9 @@ export function isImagePath(path: string): boolean {
 export function splitPath(path: string): { folder: string; name: string } {
   const slash = path.lastIndexOf('/')
   return slash < 0 ? { folder: '', name: path } : { folder: path.slice(0, slash), name: path.slice(slash + 1) }
+}
+
+/** A Markdown file: its window opens rendered (MarkdownViewer.md). */
+export function isMarkdownPath(path: string): boolean {
+  return /\.md$/i.test(path)
 }

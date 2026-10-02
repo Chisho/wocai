@@ -1,19 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
-import { ApiError, api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
-import type { HistoryConflict } from '../api/historyTypes'
-import { ConflictDialog } from '../history/ConflictDialog'
-import { useCanvasStore } from '../store/canvasStore'
-import { useHistoryStore } from '../store/historyStore'
-import { useToastStore } from '../store/toastStore'
+import { Markdown } from '../markdown/Markdown'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AttachmentChip } from './AttachmentChip'
-import { stepLabel, turnStatusLabel } from './format'
-import { Markdown } from './Markdown'
+import { stepLabel } from './format'
 import { ToolCard } from './ToolCard'
-
-type TurnRange = { undoable: boolean; count: number; later: number; undone: boolean }
+import { TurnFooter } from './TurnFooter'
+import { WorkingIndicator } from './WorkingIndicator'
 
 export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: string }) {
   const live = turn.status === 'running'
@@ -29,50 +23,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
   }
   const open = live || showSteps
 
-  const cursor = useHistoryStore((s) => s.cursor)
-  const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const openWindow = useOpenWindow()
-  const pushToast = useToastStore((s) => s.push)
-  const [conflicts, setConflicts] = useState<HistoryConflict[] | null>(null)
-  const [range, setRange] = useState<TurnRange | null>(null)
-
-  // What "Undo this turn" would revert, from the server's own range
-  // (BUG-021): the history store's window is the newest 200 entries, not
-  // the log, so an older turn the server would still revert must not lose
-  // its button. Asked once the turn has ended and again whenever the
-  // cursor moves — an undo or a later write changes the answer.
-  useEffect(() => {
-    if (live) return
-    let stale = false
-    api
-      .turnRange(projectId, turn.turn_id)
-      .then((res) => {
-        if (!stale) setRange(res)
-      })
-      .catch(() => {
-        if (!stale) setRange(null)
-      })
-    return () => {
-      stale = true
-    }
-  }, [live, projectId, turn.turn_id, cursor])
-
-  const undoTurn = (force: boolean) => {
-    api
-      .undoTurn(projectId, turn.turn_id, force)
-      .then((res) => {
-        replaceFromServer(res.project)
-        setConflicts(null)
-      })
-      .catch((failure: ApiError) => {
-        if (failure.code === 'history_conflict' && failure.detail) {
-          setConflicts(JSON.parse(failure.detail) as HistoryConflict[])
-          return
-        }
-        setConflicts(null)
-        pushToast({ kind: 'error', message: failure.message })
-      })
-  }
 
   return (
     <li className={`turn turn-${turn.status}`}>
@@ -115,7 +66,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
         .filter((text) => text.trim() !== '')
         .map((text, index) => (
           <div key={index} className="turn-reply">
-            <Markdown text={text} />
+            <Markdown text={text} onOpenProjectFile={openWindow} />
           </div>
         ))}
 
@@ -125,17 +76,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
         </div>
       )}
 
-      <div className="turn-status">{turnStatusLabel(turn)}</div>
-
-      {!live && range?.undoable && (
-        <button type="button" className="turn-undo" onClick={() => undoTurn(false)}>
-          Undo this turn{range.later > 0 ? ` and the ${range.later} change${range.later === 1 ? '' : 's'} made after it` : ''}
-        </button>
-      )}
-      {!live && range?.undone && <span className="turn-undone">Undone</span>}
-      {conflicts && (
-        <ConflictDialog conflicts={conflicts} onForce={() => undoTurn(true)} onCancel={() => setConflicts(null)} />
-      )}
+      {live ? <WorkingIndicator turn={turn} /> : <TurnFooter turn={turn} projectId={projectId} />}
     </li>
   )
 }

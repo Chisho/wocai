@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -208,21 +209,29 @@ async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_temp
         "model": "backup",
         "budgets": {"stage_token_budget": 700, "max_iterations": 9},
         "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+        "append_output": None,
     }
 
 
-async def test_the_assistant_model_counts_as_a_use(app_and_mock):
-    """Phase 3 reads app.json's assistant_model; deleting it out from under
-    that setting now would leave Phase 3 pointing at nothing."""
+async def test_deleting_a_users_assistant_model_asks_for_a_replacement_and_moves_the_user(app_and_mock):
+    """RF5 (R2): the Assistant's model is a setting of each user. A delete
+    names every user who uses it; with a replacement, their setting changes."""
     http, _, _ = app_and_mock
     async with http:
         await http.post("/api/config/models", json=model_body())
-        settings = (await http.get("/api/config/app")).json()
-        settings["assistant_model"] = "glm"
-        await http.put("/api/config/app", json=settings)
+        await http.post("/api/config/models", json=model_body(label="backup"))
+        chosen = await http.patch("/api/me/settings", json={"assistant_model": "glm"})
+        assert chosen.status_code == 200, chosen.text
         refused = await http.delete("/api/config/models/glm")
-    assert refused.status_code == 409
-    assert "the Assistant" in refused.json()["error"]["detail"]
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "model_in_use"
+        assert "the Assistant's model of local" in refused.json()["error"]["detail"]
+        deleted = await http.delete("/api/config/models/glm", params={"replacement": "backup"})
+        assert deleted.status_code == 204
+        settings = (await http.get("/api/me/settings")).json()
+        labels = [m["label"] for m in (await http.get("/api/config/models")).json()["models"]]
+    assert settings["assistant_model"] == "backup"
+    assert labels == ["backup"]
 
 
 async def test_a_replacement_must_itself_exist(app_and_mock):
@@ -349,6 +358,140 @@ async def test_a_patched_context_window_round_trips_and_null_clears_it(app_and_m
     assert cleared.json()["context_window"] is None
 
 
+PRICES = {"input": 0.6, "cached_input": 0.11, "output": 2.2}
+
+
+async def test_a_model_with_no_prices_shows_null(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body())
+    assert created.status_code == 200, created.text
+    assert created.json()["prices"] is None
+
+
+async def test_prices_round_trip_and_an_absent_field_keeps_them(app_and_mock):
+    """R3: prices are kept on the model entry, in models.json, and shown in
+    the model view. A PATCH without the field keeps them."""
+    http, _, tmp_path = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body(prices=PRICES))
+        assert created.status_code == 200, created.text
+        assert created.json()["prices"] == PRICES
+        kept = await http.patch("/api/config/models/glm", json={"temperature": 0.5})
+        assert kept.json()["prices"] == PRICES
+        listed = await http.get("/api/config/models")
+    assert listed.json()["models"][0]["prices"] == PRICES
+    on_disk = json.loads((tmp_path / "config" / "models.json").read_text(encoding="utf-8"))
+    assert on_disk["models"][0]["prices"] == PRICES
+
+
+async def test_a_null_prices_clears_them(app_and_mock):
+    """The context_window rule: an explicit null clears the stored value."""
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body(prices=PRICES))
+        cleared = await http.patch("/api/config/models/glm", json={"prices": None})
+        assert cleared.status_code == 200, cleared.text
+        listed = await http.get("/api/config/models")
+    assert cleared.json()["prices"] is None
+    assert listed.json()["models"][0]["prices"] is None
+
+
+async def test_a_patch_with_prices_replaces_them_whole(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body(prices=PRICES))
+        patched = await http.patch(
+            "/api/config/models/glm", json={"prices": {"input": 1.0, "output": 3.0}}
+        )
+    assert patched.json()["prices"] == {"input": 1.0, "cached_input": None, "output": 3.0}
+
+
+@pytest.mark.parametrize(
+    "prices, field",
+    [
+        ({"input": -1, "output": 1}, "input"),
+        ({"input": 1, "output": -0.5}, "output"),
+        ({"input": 1, "cached_input": -2, "output": 1}, "cached_input"),
+        ({"output": 1}, "input"),
+    ],
+)
+async def test_a_negative_or_missing_price_is_refused_with_the_field_named(
+    app_and_mock, prices, field
+):
+    http, _, _ = app_and_mock
+    async with http:
+        response = await http.post("/api/config/models", json=model_body(prices=prices))
+    assert response.status_code == 422
+    assert any(detail["loc"][-1] == field for detail in response.json()["detail"])
+
+
+async def test_an_infinite_price_is_refused_and_no_model_is_made(app_and_mock):
+    """`json.dumps` writes `Infinity`, which Python's JSON reader accepts.
+    The body is sent as raw text: httpx's `json=` can refuse to encode it."""
+    http, _, _ = app_and_mock
+    body = json.dumps(model_body(prices={"input": float("inf"), "output": 1}))
+    async with http:
+        response = await http.post(
+            "/api/config/models", content=body, headers={"content-type": "application/json"}
+        )
+        listed = await http.get("/api/config/models")
+    assert response.status_code == 422
+    assert any(detail["loc"][-1] == "input" for detail in response.json()["detail"])
+    assert listed.json()["models"] == []
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity"])
+async def test_a_non_finite_temperature_is_refused_and_models_json_is_unchanged(app_and_mock, token):
+    """`models.json` would hold `null` for a NaN, and no entry would read."""
+    http, _, root = app_and_mock
+    models_file = root / "config" / "models.json"
+    async with http:
+        created = await http.post("/api/config/models", json=model_body())
+        assert created.status_code == 200, created.text
+        before = models_file.read_bytes()
+        body = json.dumps(model_body(temperature=0.5)).replace("0.5", token)
+        headers = {"content-type": "application/json"}
+        refused_post = await http.post("/api/config/models", content=body, headers=headers)
+        refused_patch = await http.patch(
+            "/api/config/models/glm", content='{"temperature": %s}' % token, headers=headers
+        )
+        listed = await http.get("/api/config/models")
+    assert refused_post.status_code == 422
+    assert refused_patch.status_code == 422
+    assert any(d["loc"][-1] == "temperature" for d in refused_patch.json()["detail"])
+    assert models_file.read_bytes() == before
+    assert listed.json()["models"][0]["temperature"] == 0.2
+
+
+async def test_an_error_whose_input_holds_a_non_finite_number_is_still_a_422(app_and_mock):
+    """The error for the missing `output` carries the whole prices object as
+    its input, and that object holds `NaN`."""
+    http, _, _ = app_and_mock
+    body = json.dumps(model_body(prices={"input": float("nan")}))
+    async with http:
+        response = await http.post(
+            "/api/config/models", content=body, headers={"content-type": "application/json"}
+        )
+    assert response.status_code == 422
+    fields = {detail["loc"][-1] for detail in response.json()["detail"]}
+    assert {"input", "output"} <= fields
+
+
+async def test_a_422_body_never_echoes_the_input(app_and_mock):
+    """A mis-shaped `api_key` is a secret the user typed: the error names the
+    field and the rule, never the value (security L2)."""
+    http, _, _ = app_and_mock
+    secret = "sk-test-1234567890abcdef"
+    async with http:
+        response = await http.patch("/api/config/models/x", json={"api_key": [secret]})
+    assert response.status_code == 422
+    assert secret not in response.text
+    errors = response.json()["detail"]
+    assert errors and all(set(error) == {"loc", "msg", "type"} for error in errors)
+    assert any(error["loc"][-1] == "api_key" or "api_key" in error["loc"] for error in errors)
+
+
 async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mock):
     http, _, _ = app_and_mock
     async with http:
@@ -362,6 +505,7 @@ async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mo
         "model": None,
         "budgets": {"stage_token_budget": None, "max_iterations": None},
         "outputs": [],
+        "append_output": None,
     }
 
 
@@ -391,6 +535,7 @@ async def test_a_settings_patch_sets_only_the_fields_it_carries(app_and_mock):
         "model": "glm",
         "budgets": {"stage_token_budget": 900, "max_iterations": None},
         "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+        "append_output": None,
     }
 
 
@@ -472,3 +617,39 @@ async def test_an_old_host_projects_path_key_is_read_without_error_and_dropped_o
         saved = await http.put("/api/config/app", json=read.json())
     assert saved.status_code == 200
     assert "host_projects_path" not in json.loads(app_file.read_text(encoding="utf-8"))
+
+
+async def wait_for_the_first_sync(http, project: str) -> None:
+    """A new project starts a sync, and its log is a history entry of its
+    own that lands when the sync ends. A test that reads the newest entry
+    waits for it first."""
+    for _ in range(400):
+        view = (await http.get(f"/api/projects/{project}/environment")).json()
+        if view["live"] is None:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("the first sync of the project did not end")
+
+
+async def test_append_output_through_the_settings_route(app_and_mock):
+    """R11: the Files panel's Promote is one PATCH with `append_output`."""
+    http, _, _ = app_and_mock
+    settings = "/api/projects/demo/agents/extractor/settings"
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await wait_for_the_first_sync(http, "demo")
+        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
+        await http.patch(settings, json={"outputs": [{"name": "report.md"}]})
+        appended = await http.patch(
+            settings, json={"append_output": {"name": "notes.md", "description": "Promoted."}}
+        )
+        assert appended.status_code == 200, appended.text
+        current = (await http.get(settings)).json()
+        again = await http.patch(settings, json={"append_output": {"name": "notes.md"}})
+        both = await http.patch(settings, json={"outputs": [], "append_output": {"name": "x.md"}})
+        history = (await http.get("/api/projects/demo/history")).json()
+    assert [item["name"] for item in current["outputs"]] == ["report.md", "notes.md"]
+    assert current["append_output"] is None
+    assert again.status_code == 409 and again.json()["error"]["code"] == "name_conflict"
+    assert both.status_code == 400 and both.json()["error"]["code"] == "invalid_name"
+    assert history["entries"][0]["summary"] == "changed extractor's output template"  # newest first

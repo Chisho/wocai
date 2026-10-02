@@ -232,7 +232,8 @@ async def test_a_key_in_the_arguments_is_a_tool_error_and_starts_no_run(world):
     script = "agents/a/workspace/args.py"
     await http.put(f"/api/projects/{PROJECT}/file?path={script}", json={"text": "import sys\nprint(sys.argv[1:])\n"})
     toolset = AssistantToolset(
-        store=app.state.store, config=app.state.config, runs=app.state.runs,
+        store=app.state.store, config=app.state.config, user_config=app.state.user_config,
+        user="local", runs=app.state.runs,
         environments=app.state.environments, project=PROJECT,
         author=Author(kind="assistant", id="t1"), redact=lambda text: text,
     )

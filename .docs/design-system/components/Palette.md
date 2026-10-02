@@ -3,9 +3,9 @@
 The objects the user can add: Input, Agent, Stage and Script. It has two modes: expanded (the left panel) and collapsed (an icon capsule on the canvas).
 
 ## Expanded
-- The left panel: one row per object with the icon in its type color, the name in `body`, and a one-line hint in `secondary`, `text-secondary`.
+- The left panel, right of the Inspector and left of the canvas: one row per object with the icon in its type color, the name in `body`, and a one-line hint in `secondary`, `text-secondary`.
 - Rows are draggable (Agent, Stage, Script). Input is not draggable: its hint says to drop files on the canvas.
-- Hover `surface-3`. Keyboard: Enter on a focused row adds the object at the canvas center.
+- Hover `surface-3`. Keyboard: Enter on a focused row adds the object at the canvas center. Enter on Stage or Script adds it to the selected agent; with no agent selected, the row is disabled and its tooltip says why. A click on Input opens the file picker and imports the files with a node at the canvas center.
 - The header has a "Collapse palette" icon button (`panel-left-close`).
 
 ## Collapsed
@@ -14,7 +14,7 @@ The objects the user can add: Input, Agent, Stage and Script. It has two modes: 
 - Each icon has a tooltip with the name and the hint ("Agent: drag onto empty canvas"), and the same text as `aria-label`. The tooltip uses `surface-float`, `shadow-menu` and shows below the capsule.
 - Drag works as in the panel: drag an icon onto the canvas or onto an Agent node. Input is not draggable; its tooltip says to drop files.
 - Keyboard: the capsule is one toolbar (`role="toolbar"`). Arrow keys move between icons; Enter adds the object at the canvas center.
-- Collapsed is the default in a new project. The mode is kept with the panel layout. The View menu still shows or hides the Palette in both modes.
+- Collapsed is the default in a new project. The mode is kept with the panel layout. The capsule cannot be hidden: the View menu switches the Palette between collapsed and expanded.
 
 ## Do not
 - Do not put other controls in the capsule. The top-left corner is for the collapsed palette only.

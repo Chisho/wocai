@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,139 +9,115 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react'
+import { ArrowUp, Plus, Square } from 'lucide-react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
+import { FILE_DRAG_TYPE, filesToUploads } from '../files/transfer'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
+import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
+import { splitPath } from '../windows/paths'
 import { AttachmentChip } from './AttachmentChip'
-import { ATTACHMENTS_CAP, attachmentCapMessage, newlyImportedPaths, uploadCapMessage, visibleAttachEntries } from './format'
+import { ContextMeter } from './ContextMeter'
+import { ATTACHMENTS_CAP, attachmentCapMessage, newlyImportedPaths, uploadCapMessage } from './format'
+import { matchFiles, mentionAt, withoutMention, type Mention } from './mention'
+import { ModelPicker } from './ModelPicker'
 
-/** How tall the textarea is allowed to grow before it scrolls internally
- *  instead of pushing the rest of the panel around. */
-const MAX_TEXTAREA_PX = 200
-
-const UNPLACED_DRAG_TYPE = 'application/wocai-unplaced'
-
-/**
- * One folder's own listing, keyed by `dir` at the call site so switching
- * folders remounts this rather than reusing it (TASK-057 lint: a fresh
- * mount starts `entries` at its own initial `null` — a "loading" state that
- * needs no explicit reset inside the effect, unlike `setEntries(null)`
- * would). Every `setEntries` here runs inside the fetch's own callback, not
- * synchronously in the effect body.
- */
-function AttachPickerListing({ projectId, dir, onNavigate, onPick, onClose }: {
+export interface ComposerProps {
   projectId: string
-  dir: string
-  onNavigate: (dir: string) => void
-  onPick: (path: string) => void
-  onClose: () => void
-}) {
-  const pushToast = useToastStore((s) => s.push)
-  const [entries, setEntries] = useState<string[] | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    api
-      .listDir(projectId, dir)
-      .then((res) => {
-        if (!cancelled) setEntries(visibleAttachEntries(dir, res.entries))
-      })
-      .catch((failure) => {
-        if (cancelled) return
-        pushToast({ kind: 'error', message: errorMessage(failure) })
-        onClose()
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, dir, pushToast, onClose])
-
-  return (
-    <ul className="attach-picker-list">
-      {entries === null && <li className="settings-empty">Loading…</li>}
-      {entries?.length === 0 && <li className="settings-empty">Empty.</li>}
-      {entries?.map((entry) => {
-        const folder = entry.endsWith('/')
-        const trimmed = folder ? entry.slice(0, -1) : entry
-        const name = trimmed.split('/').pop() ?? trimmed
-        return (
-          <li key={entry}>
-            {folder ? (
-              <button type="button" className="link" onClick={() => onNavigate(trimmed)}>
-                {name}/
-              </button>
-            ) : (
-              <button type="button" className="link" onClick={() => onPick(entry)}>
-                {name}
-              </button>
-            )}
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
-/**
- * A small popover onto the project's own files (D11: "picked from a small
- * project-file picker"), folder by folder — the same shape `RunLinks`' file
- * listing already uses (`api.listDir`, a trailing slash marks a folder).
- * Picking a file attaches its path and closes the popover.
- */
-function AttachPicker({ projectId, onPick, onClose }: {
-  projectId: string
-  onPick: (path: string) => void
-  onClose: () => void
-}) {
-  const [dir, setDir] = useState('')
-  const up = () => setDir(dir.split('/').filter(Boolean).slice(0, -1).join('/'))
-
-  return (
-    <div className="attach-picker" role="dialog" aria-label="Attach a project file">
-      <div className="attach-picker-path">
-        <button type="button" className="link" onClick={up} disabled={!dir}>
-          .. up
-        </button>
-        <span className="attach-picker-current">/{dir}</span>
-        <button type="button" className="link" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      <AttachPickerListing key={dir} projectId={projectId} dir={dir} onNavigate={setDir} onPick={onPick} onClose={onClose} />
-    </div>
-  )
-}
-
-export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
-  projectId: string
-  disabled: boolean
+  /** False while the user has no Assistant model: the user can type, not send. */
+  canSend: boolean
+  /** A turn runs: Send becomes Stop, and Esc stops it. */
   busy: boolean
   onSend: (text: string, attachments: string[]) => Promise<void>
   onCancel: () => void
-}) {
+  onOpenMemory: () => void
+  onManageModels: () => void
+}
+
+/**
+ * The message box of the Assistant (SPEC §6, Composer.md): the attachments
+ * as capsules, the text field (Enter sends, Shift+Enter adds a line, `@`
+ * lists the project files), the + menu, the model picker, the context
+ * meter, and Send, which becomes Stop during a turn. During a turn the user
+ * can type the next message but not send it.
+ */
+export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMemory, onManageModels }: ComposerProps) {
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const pushToast = useToastStore((s) => s.push)
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<string[]>([])
   const [sending, setSending] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [mention, setMention] = useState<Mention | null>(null)
+  const [index, setIndex] = useState<string[] | null>(null)
+  const [active, setActive] = useState(0)
+  const [plusOpen, setPlusOpen] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const plusRef = useRef<HTMLDivElement>(null)
+  const plusMenuRef = useRef<HTMLDivElement>(null)
+  const plusButtonRef = useRef<HTMLButtonElement>(null)
+  const caretRef = useRef<number | null>(null)
+  const listId = useId()
 
-  const inputDisabled = disabled || busy
-
-  // Auto-grow (TASK-057): reset to one row's height first so a deleted line
-  // shrinks the box back down, then grow to fit the content, capped so a long
-  // paste scrolls inside the box instead of pushing the turn list off screen.
+  // The field grows with its text; the CSS stops it at ten lines, then it
+  // scrolls. A caret that the + menu asked for is set after the new text.
   useLayoutEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_PX)}px`
+    const element = textareaRef.current
+    if (!element) return
+    element.style.height = 'auto'
+    element.style.height = `${element.scrollHeight}px`
+    if (caretRef.current !== null) {
+      element.focus()
+      element.setSelectionRange(caretRef.current, caretRef.current)
+      caretRef.current = null
+    }
   }, [text])
+
+  // The `@` list reads the file index of files/ and agents/ each time it
+  // opens (the index holds no store-owned file).
+  const listOpen = mention !== null
+  useEffect(() => {
+    if (!listOpen) return
+    let cancelled = false
+    Promise.all(
+      ['files', 'agents'].map((root) =>
+        api.fileIndex(projectId, root).then(
+          (result) => result.paths,
+          () => [] as string[],
+        ),
+      ),
+    ).then((lists) => {
+      if (!cancelled) setIndex(lists.flat())
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [listOpen, projectId])
+  const matches = mention && index ? matchFiles(index, mention.query) : []
+
+  // Esc stops the turn, but only when focus is in the Assistant panel (R19).
+  // A menu or the `@` list that used the key first marks it as handled.
+  useEffect(() => {
+    if (!busy) return
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const panel = formRef.current?.closest('[data-assistant-panel]')
+      if (!panel || !panel.contains(document.activeElement)) return
+      onCancel()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onCancel])
+
+  const closePlus = useCallback(() => setPlusOpen(false), [])
+  useDismiss(plusRef, plusOpen, closePlus)
+  useEffect(() => {
+    if (plusOpen) focusFirstItem(plusMenuRef.current)
+  }, [plusOpen])
 
   const addAttachments = (paths: string[]) => {
     setAttachments((current) => {
@@ -153,23 +131,19 @@ export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
 
   const removeAttachment = (path: string) => setAttachments((current) => current.filter((p) => p !== path))
 
+  // The cap is checked before anything is imported: an upload writes the
+  // file, makes an Input node and a history entry (SPEC §6: an upload from
+  // the chat becomes an Input).
   const uploadOsFiles = async (files: File[]) => {
-    // The cap is checked before anything is imported (fix round 1, Important
-    // 2): importing writes to disk, creates a canvas Input node and a history
-    // entry per file, so refusing after the fact — the way `addAttachments`
-    // does for a path that costs nothing to attach — would still have done
-    // all of that for a file the turn was never going to carry. The whole
-    // drop is refused, not sliced to what fits, so the files that *would*
-    // have fit are not imported as a side effect of the ones that would not.
     const capMessage = uploadCapMessage(attachments.length, files.length)
     if (capMessage) {
       pushToast({ kind: 'info', message: capMessage })
       return
     }
     setUploading(true)
-    const beforeIds = new Set(useCanvasStore.getState().nodes.map((n) => n.id))
+    const beforeIds = new Set(useCanvasStore.getState().nodes.map((node) => node.id))
     try {
-      const res = await api.importFiles(projectId, files, { x: 80, y: 80 })
+      const res = await api.importFiles(projectId, filesToUploads(files), { place: { x: 80, y: 80 } })
       replaceFromServer(res.project)
       addAttachments(newlyImportedPaths(beforeIds, res.project.canvas.nodes))
     } catch (failure) {
@@ -179,31 +153,82 @@ export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
     }
   }
 
+  const pick = (path: string) => {
+    if (mention) setText((current) => withoutMention(current, mention))
+    setMention(null)
+    addAttachments([path])
+    textareaRef.current?.focus()
+  }
+
+  // "Attach a project file…": the same list as `@`.
+  const startMention = () => {
+    const caret = textareaRef.current?.selectionStart ?? text.length
+    const before = text.slice(0, caret)
+    const glue = before === '' || /\s$/.test(before) ? '@' : ' @'
+    const at = before.length + glue.length
+    caretRef.current = at
+    setText(before + glue + text.slice(caret))
+    setMention({ start: at - 1, query: '' })
+    setActive(0)
+  }
+
   const send = () => {
     const trimmed = text.trim()
-    if (!trimmed || inputDisabled || sending) return
+    if (!trimmed || !canSend || busy || sending) return
     setSending(true)
     onSend(trimmed, attachments)
       .then(() => {
         setText('')
         setAttachments([])
+        setMention(null)
       })
       .catch(() => {
-        // The failure is already toasted by the caller — the draft (text and
-        // attachments) is kept exactly as typed, so retrying costs nothing.
+        // The caller shows the failure; the draft stays as it was.
       })
       .finally(() => setSending(false))
   }
 
+  const onChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const value = event.target.value
+    setText(value)
+    setMention(mentionAt(value, event.target.selectionStart ?? value.length))
+    setActive(0)
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // `isComposing` (fix round 1, Important 3): an IME (typing Japanese,
-    // Chinese, Korean, …) commits its candidate with an Enter that must land
-    // in the text, not send the turn — the composition is still open, so
-    // `key === 'Enter'` fires before the user ever meant to submit anything.
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    const composing = event.nativeEvent.isComposing
+    if (mention !== null) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActive((at) => Math.min(at + 1, Math.max(matches.length - 1, 0)))
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActive((at) => Math.max(at - 1, 0))
+        return
+      }
+      if (event.key === 'Enter' && !composing && matches[active]) {
+        event.preventDefault()
+        pick(matches[active])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMention(null)
+        return
+      }
+    }
+    // `isComposing`: an IME commits its text with an Enter that must not send.
+    if (event.key === 'Enter' && !event.shiftKey && !composing) {
       event.preventDefault()
       send()
     }
+  }
+
+  const choose = (action: () => void) => {
+    setPlusOpen(false)
+    action()
   }
 
   const onFilePicked = (event: ChangeEvent<HTMLInputElement>) => {
@@ -213,25 +238,24 @@ export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
   }
 
   const onDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (inputDisabled) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
   }
 
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
-    if (inputDisabled) return
     event.preventDefault()
     if (event.dataTransfer.files.length > 0) {
       void uploadOsFiles(Array.from(event.dataTransfer.files))
       return
     }
-    const unplaced = event.dataTransfer.getData(UNPLACED_DRAG_TYPE)
-    if (unplaced) addAttachments([unplaced])
+    const path = event.dataTransfer.getData(FILE_DRAG_TYPE)
+    if (path) addAttachments([path])
   }
 
   return (
     <form
-      className="assistant-composer"
+      ref={formRef}
+      className="wc-composer-wrap"
       onDragOver={onDragOver}
       onDrop={onDrop}
       onSubmit={(event) => {
@@ -239,64 +263,119 @@ export function Composer({ projectId, disabled, busy, onSend, onCancel }: {
         send()
       }}
     >
-      {attachments.length > 0 && (
-        <div className="composer-attachments">
-          {attachments.map((path) => (
-            <AttachmentChip key={path} path={path} onRemove={() => removeAttachment(path)} />
-          ))}
-        </div>
+      {mention && (
+        <ul id={listId} className="wc-menu wc-float wc-mention" role="listbox" aria-label="Project files">
+          {index === null && <li className="wc-menu-label">Loading…</li>}
+          {index !== null && matches.length === 0 && <li className="wc-menu-label">No file matches.</li>}
+          {matches.map((path, position) => {
+            const { folder, name } = splitPath(path)
+            return (
+              <li
+                key={path}
+                id={`${listId}-${position}`}
+                role="option"
+                aria-selected={position === active}
+                className="wc-menu-item"
+                title={path}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => pick(path)}
+              >
+                <span className="wc-mention-name">{name}</span>
+                <span className="wc-sub">{folder}</span>
+              </li>
+            )
+          })}
+        </ul>
       )}
-      <textarea
-        ref={textareaRef}
-        value={text}
-        placeholder={disabled ? 'Choose an Assistant model in Settings first' : 'Tell the Assistant what to build…'}
-        disabled={inputDisabled}
-        rows={1}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-      />
-      <div className="assistant-composer-actions">
-        <div className="assistant-composer-attach">
-          <input ref={fileInputRef} type="file" multiple hidden onChange={onFilePicked} aria-label="Upload a file" />
-          <button
-            type="button"
-            disabled={inputDisabled || uploading}
-            onClick={() => fileInputRef.current?.click()}
-            title="Upload a file from your computer"
-          >
-            Upload…
-          </button>
-          <button
-            type="button"
-            className={pickerOpen ? 'active' : ''}
-            disabled={inputDisabled}
-            aria-pressed={pickerOpen}
-            onClick={() => setPickerOpen((open) => !open)}
-            title="Attach a file already in this project"
-          >
-            Attach
-          </button>
-        </div>
-        {busy ? (
-          <button type="button" onClick={onCancel}>
-            Cancel
-          </button>
-        ) : (
-          <button type="submit" disabled={inputDisabled || sending || !text.trim()}>
-            Send
-          </button>
+      <div className="wc-composer">
+        {attachments.length > 0 && (
+          <div className="wc-attachments">
+            {attachments.map((path) => (
+              <AttachmentChip key={path} path={path} onRemove={() => removeAttachment(path)} />
+            ))}
+          </div>
         )}
-      </div>
-      {pickerOpen && (
-        <AttachPicker
-          projectId={projectId}
-          onPick={(path) => {
-            addAttachments([path])
-            setPickerOpen(false)
-          }}
-          onClose={() => setPickerOpen(false)}
+        <textarea
+          ref={textareaRef}
+          value={text}
+          rows={2}
+          placeholder="Ask the Assistant"
+          aria-label="Message to the Assistant"
+          aria-autocomplete="list"
+          aria-controls={mention ? listId : undefined}
+          aria-activedescendant={mention && matches[active] ? `${listId}-${active}` : undefined}
+          onChange={onChange}
+          onKeyDown={onKeyDown}
         />
-      )}
+        <div className="wc-composer-row">
+          <div className="wc-menu-anchor" ref={plusRef}>
+            <button
+              ref={plusButtonRef}
+              type="button"
+              className="wc-icon-btn"
+              aria-label="Add"
+              title="Attach a file, upload one, or open the memory"
+              aria-haspopup="menu"
+              aria-expanded={plusOpen}
+              onClick={() => setPlusOpen((value) => !value)}
+            >
+              <Plus className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+            </button>
+            {plusOpen && (
+              <div
+                ref={plusMenuRef}
+                className="wc-menu wc-float wc-menu-above"
+                role="menu"
+                aria-label="Add"
+                onKeyDown={(event) =>
+                  onMenuKeyDown(event, plusMenuRef.current, (restore) => {
+                    setPlusOpen(false)
+                    if (restore) plusButtonRef.current?.focus()
+                  })
+                }
+              >
+                <button type="button" role="menuitem" className="wc-menu-item" onClick={() => choose(startMention)}>
+                  Attach a project file…
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wc-menu-item"
+                  aria-disabled={uploading ? 'true' : undefined}
+                  title={uploading ? 'An upload runs now.' : undefined}
+                  onClick={() => {
+                    if (!uploading) choose(() => fileInputRef.current?.click())
+                  }}
+                >
+                  Upload from this computer…
+                </button>
+                <button type="button" role="menuitem" className="wc-menu-item" onClick={() => choose(onOpenMemory)}>
+                  Open memory
+                </button>
+              </div>
+            )}
+          </div>
+          <input ref={fileInputRef} type="file" multiple hidden onChange={onFilePicked} aria-label="Upload a file" />
+          <ModelPicker onManageModels={onManageModels} />
+          <span className="wc-spacer" />
+          <ContextMeter />
+          {busy ? (
+            <button type="button" className="wc-send stop" aria-label="Stop" title="Stop the turn (Esc)" onClick={onCancel}>
+              <Square className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="wc-send"
+              aria-label="Send"
+              title={canSend ? 'Send (Enter)' : 'Choose a model first'}
+              disabled={!canSend || sending || !text.trim()}
+            >
+              <ArrowUp className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+            </button>
+          )}
+        </div>
+      </div>
     </form>
   )
 }

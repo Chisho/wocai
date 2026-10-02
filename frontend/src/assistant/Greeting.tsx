@@ -1,6 +1,8 @@
+import type { SectionId } from '../settings/SettingsSheet'
+
 export function Greeting({ modelConfigured, onOpenSettings }: {
   modelConfigured: boolean
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   return (
     <div className="assistant-greeting">
@@ -11,7 +13,7 @@ export function Greeting({ modelConfigured, onOpenSettings }: {
       {!modelConfigured && (
         <p className="assistant-greeting-hint">
           No Assistant model is configured yet.{' '}
-          <button type="button" className="link" onClick={onOpenSettings}>Choose one in Settings</button>
+          <button type="button" className="link" onClick={() => onOpenSettings('assistant')}>Choose one in Settings</button>
         </p>
       )}
     </div>

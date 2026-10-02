@@ -37,7 +37,8 @@ async def test_a_file_is_placed_by_its_location(store, path, node_type):
     result = await store.apply(PlaceFile(project="demo", path=path, position=Position(x=5, y=5)), USER)
     node = read_canvas(root).node(result.node_id)
     assert node.type == node_type and node.path == path
-    assert path not in store.get_project("demo").unplaced
+    view = store.get_project("demo")
+    assert path not in view.not_on_canvas + view.not_declared
     assert store.history("demo").entries[-1].command == "PlaceFile"
 
 
@@ -79,7 +80,7 @@ async def test_placing_a_file_twice_is_refused_and_undo_removes_the_node(store):
 
 
 async def test_a_nested_file_under_files_can_be_placed_as_an_input(store):
-    """BUG-017: the tray lists files/ recursively, so a nested file must be placeable."""
+    """BUG-017: the Files panel lists files/ recursively, so a nested file must be placeable."""
     root = store.project_root("demo")
     (root / "files" / "batch").mkdir(parents=True)
     (root / "files" / "batch" / "a.txt").write_text("x", encoding="utf-8")

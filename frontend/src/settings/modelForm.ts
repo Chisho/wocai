@@ -23,6 +23,11 @@ export interface ModelDraft {
   /** The model's context window in tokens, as typed. Blank means none: the
    *  backend then uses its flat trigger for masking (Phase 8D, R12). */
   contextWindow: string
+  /** The three prices as typed, USD per million tokens (R3). All blank: no
+   *  prices; the cost then shows `—`. A blank cached price uses the input price. */
+  priceInput: string
+  priceCached: string
+  priceOutput: string
 }
 
 /** The smallest context window the server accepts. */
@@ -38,6 +43,9 @@ export const EMPTY_DRAFT: ModelDraft = {
   temperature: '',
   maxTokens: '',
   contextWindow: '',
+  priceInput: '',
+  priceCached: '',
+  priceOutput: '',
 }
 
 export function draftFromView(view: ModelView): ModelDraft {
@@ -55,6 +63,9 @@ export function draftFromView(view: ModelView): ModelDraft {
     temperature: String(view.temperature),
     maxTokens: String(view.max_tokens),
     contextWindow: view.context_window === null ? '' : String(view.context_window),
+    priceInput: view.prices ? String(view.prices.input) : '',
+    priceCached: view.prices?.cached_input == null ? '' : String(view.prices.cached_input),
+    priceOutput: view.prices ? String(view.prices.output) : '',
   }
 }
 
@@ -98,6 +109,12 @@ export function toModelPayload(draft: ModelDraft, mode: 'create' | 'edit'): Mode
   const contextWindow = draft.contextWindow.trim()
   if (contextWindow !== '') payload.context_window = Number(contextWindow)
   else if (mode === 'edit') payload.context_window = null
+
+  // The prices, by the same PATCH rule as the context window: absent keeps,
+  // null clears. All three blank on an edit is a clear.
+  const prices = pricesOf(draft)
+  if (prices) payload.prices = prices
+  else if (mode === 'edit') payload.prices = null
   return payload
 }
 
@@ -124,5 +141,38 @@ export function draftProblem(draft: ModelDraft, mode: 'create' | 'edit'): string
       return `Context window must be a whole number, at least ${MIN_CONTEXT_WINDOW}, or blank.`
     }
   }
+  const typed = [draft.priceInput, draft.priceCached, draft.priceOutput].map(parsePrice)
+  if (typed.some((price) => Number.isNaN(price))) return 'A price must be a number, 0 or more, or blank.'
+  const [input, cached, output] = typed
+  if ((input === null) !== (output === null) || (cached !== null && input === null)) {
+    return 'Give the input and the output price, or leave all three prices blank.'
+  }
   return null
+}
+
+/** A typed price: null when blank, NaN when it is not a number of 0 or more. */
+function parsePrice(text: string): number | null {
+  const trimmed = text.trim()
+  if (trimmed === '') return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) && value >= 0 ? value : Number.NaN
+}
+
+/** The prices to send, or null when all three fields are blank. Call it only
+ *  on a draft `draftProblem` accepts. */
+function pricesOf(draft: ModelDraft): NonNullable<ModelPayload['prices']> | null {
+  const input = parsePrice(draft.priceInput)
+  const output = parsePrice(draft.priceOutput)
+  if (input === null || output === null) return null
+  return { input, cached_input: parsePrice(draft.priceCached), output }
+}
+
+/** The host of a base URL (`api.z.ai`): where a model is served (R20). The
+ *  text itself when it is not a URL. */
+export function hostOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host
+  } catch {
+    return baseUrl
+  }
 }

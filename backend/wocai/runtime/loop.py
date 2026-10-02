@@ -16,7 +16,7 @@ from wocai.runtime.masking import (
     build_request_view,
     describe,
 )
-from wocai.runtime.tools import Toolset
+from wocai.runtime.tools import ScriptStreams, Toolset
 from wocai.store.runstate import Budget  # re-exported: `run_loop`'s signature uses it,
 # and `from wocai.runtime.loop import Budget` keeps working for every caller.
 
@@ -51,6 +51,10 @@ class LoopEvent(BaseModel):
     mask: Clearing | None = None
     """On a "mask" event only: the clearing made before this iteration's
     model call (Phase 8D)."""
+    streams: ScriptStreams | None = None
+    """On a "tool_result" event of a call that ran a script only (Phase 9,
+    R4): the two streams of the script, redacted by this loop, for run.log.
+    The model never gets them. The Assistant's observer does not use them."""
 
 
 Observer = Callable[[LoopEvent], Awaitable[None]]
@@ -97,9 +101,10 @@ async def run_loop(
     a key a human pasted into a project file); to the model's own reply text
     and to every one of its tool calls' arguments, before either is appended
     to `messages` or handed to `toolset.dispatch`; and to a tool result's
-    content and report, before either reaches `messages`, the returned
-    `LoopOutcome.report`/`reason`, or an emitted line. Nothing this function
-    hands back to the model, to `messages`, or to an observer skips it.
+    content, report and script streams, before any of them reaches
+    `messages`, the returned `LoopOutcome.report`/`reason`, or an emitted
+    line or event. Nothing this function hands back to the model, to
+    `messages`, or to an observer skips it.
 
     `text_ends_loop` is the one place agents and the Assistant differ inside
     the engine. A stage ends through finish_stage or fail_stage, so a reply
@@ -146,6 +151,7 @@ async def run_loop(
         reported: bool = True,
         cache_reported: bool = False,
         mask: Clearing | None = None,
+        streams: ScriptStreams | None = None,
     ) -> None:
         if observer is not None:
             await observer(
@@ -158,6 +164,7 @@ async def run_loop(
                     usage_reported=reported,
                     cache_reported=cache_reported,
                     mask=mask,
+                    streams=streams,
                 )
             )
 
@@ -276,6 +283,9 @@ async def run_loop(
             await emit(
                 "tool_result",
                 f"{call.name}: {'error' if result.is_error else 'ok'} — {content[:200]}",
+                # Redacted here too: an observer gets nothing that this
+                # function did not redact, whatever the toolset did.
+                streams=result.streams.redacted(redact) if result.streams is not None else None,
             )
 
             if result.terminal is not None:

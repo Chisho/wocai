@@ -42,7 +42,7 @@ async def test_getting_a_project_returns_the_derived_view(client):
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
         view = (await http.get("/api/projects/demo")).json()
-        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "unplaced": []}
+        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "not_on_canvas": [], "not_declared": []}
 
 
 async def test_creating_an_agent_returns_the_new_canvas_and_node_id(client):
@@ -131,32 +131,9 @@ async def test_an_unknown_project_is_a_404_envelope(client):
     assert response.json()["error"]["code"] == "not_found"
 
 
-async def test_dir_lists_a_folder_and_stays_inside_the_project(client):
-    http, app = client
-    async with http:
-        await http.post("/api/projects", json={"name": "demo"})
-        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
-        res = await http.get("/api/projects/demo/dir", params={"path": "agents/extractor"})
-        assert res.status_code == 200
-        assert "agents/extractor/workflow/" in res.json()["entries"]
-        # Final review, Minor 6: entries come from the normalized path, so a
-        # trailing slash or the root does not yield `agents/extractor//x`
-        # or `./x`.
-        res = await http.get("/api/projects/demo/dir", params={"path": "agents/extractor/"})
-        assert "agents/extractor/workflow/" in res.json()["entries"]
-        assert not any("//" in entry for entry in res.json()["entries"])
-        res = await http.get("/api/projects/demo/dir", params={"path": "."})
-        assert res.status_code == 200
-        assert "canvas.json" in res.json()["entries"] and "agents/" in res.json()["entries"]
-        res = await http.get("/api/projects/demo/dir", params={"path": "../"})
-        assert res.status_code == 400
-        res = await http.get("/api/projects/demo/dir", params={"path": "agents/extractor/soul.md"})
-        assert res.status_code == 404
-
-
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 39
+MUTATING_ROUTE_COUNT = 46
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -181,6 +158,7 @@ def test_every_mutating_route_carries_the_author_dependency():
         files,
         graph,
         history,
+        me,
         objects,
         projects,
         runs,
@@ -188,7 +166,7 @@ def test_every_mutating_route_carries_the_author_dependency():
 
     mutating = [
         route
-        for module in (projects, objects, files, graph, config, runs, assistant, history, environment)
+        for module in (projects, objects, files, graph, config, me, runs, assistant, history, environment)
         for route in module.router.routes
         if isinstance(route, APIRoute)
         and route.methods & {"POST", "PUT", "PATCH", "DELETE"}
@@ -295,6 +273,20 @@ async def test_every_route_is_reachable_through_http(client):
         )
         assert pinned.status_code == 200, pinned.text
 
+        assert (await http.get("/api/me/settings")).status_code == 200
+        assert (
+            await http.patch("/api/me/settings", json={"appearance": {"theme": "dark"}})
+        ).status_code == 200
+        assert (await http.put("/api/me/pins/walk")).json()["pins"] == ["walk"]
+        assert (await http.delete("/api/me/pins/walk")).json()["pins"] == []
+        assert (await http.put("/api/me/layouts/walk", json={"dockview": {}})).status_code == 204
+        assert (await http.get("/api/me/layouts/walk")).json() == {
+            "layout": {"dockview": {}, "palette": "collapsed"}
+        }
+        assert (await http.delete("/api/me/layouts/walk")).status_code == 204
+        assert (await http.put("/api/me/memory", json={"text": "# m\n"})).status_code == 200
+        assert (await http.get("/api/me/memory")).json() == {"text": "# m\n"}
+
         imported = await http.post(
             "/api/projects/walk/files",
             data={"x": "10", "y": "20"},
@@ -304,6 +296,23 @@ async def test_every_route_is_reachable_through_http(client):
         input_node_id = next(
             n["id"] for n in imported.json()["project"]["canvas"]["nodes"] if n["type"] == "input"
         )
+        moved = await http.post(
+            "/api/projects/walk/move", json={"path": "files/dropped.txt", "to": "files/moved.txt"}
+        )
+        assert moved.status_code == 200, moved.text
+        assert (
+            await http.post("/api/projects/walk/move", json={"path": "files/moved.txt", "to": "files/dropped.txt"})
+        ).status_code == 200
+        assert (await http.post("/api/projects", json={"name": "source"})).status_code == 200
+        await app.state.environments.wait_idle("source")
+        assert (
+            await http.put("/api/projects/source/file", params={"path": "files/s.txt"}, json={"text": "s"})
+        ).status_code == 200
+        imported_from = await http.post(
+            "/api/projects/walk/import",
+            json={"source": "source", "paths": ["files/s.txt"], "into": "files"},
+        )
+        assert imported_from.status_code == 200, imported_from.text
 
         read = await http.get("/api/projects/walk/file", params={"path": "files/dropped.txt"})
         assert read.status_code == 200 and read.json()["text"] == "hello"
@@ -565,23 +574,6 @@ async def test_a_bug_inside_a_handler_is_a_500_not_a_404_about_the_users_file(
         )
     assert response.status_code == 500
     assert "canvas.json" not in response.text
-
-
-async def test_the_app_memory_routes_round_trip_and_refuse_a_key(client):
-    http, app = client
-    async with http:
-        assert (await http.get("/api/config/memory")).json() == {"text": ""}
-        res = await http.put("/api/config/memory", json={"text": "# Assistant memory (app-wide)\n\n- 2026-09-18: hi\n"})
-        assert res.status_code == 200 and "hi" in res.json()["text"]
-        secret = "sk-api-memory-must-not-land"
-        await http.post(
-            "/api/config/models",
-            json={"label": "m", "base_url": "http://mock", "model": "fake-1", "api_key": secret},
-        )
-        refused = await http.put("/api/config/memory", json={"text": f"- 2026-09-18: the key is {secret}\n"})
-        assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_name"
-        assert secret not in refused.text
-        assert secret not in (await http.get("/api/config/memory")).json()["text"]
 
 
 # -- D8a: the stale-save guard and the raw-file route -----------------------

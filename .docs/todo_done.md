@@ -992,6 +992,31 @@ and WebSocket types come from the generated schema. One residual is
 BUG-032. Backend 874 passed, 1 skipped; frontend 425 passed; e2e 2 passed;
 the production image builds.
 
+### Phase 9 — Interface redesign (built 2026-10-01; the user's manual checks pending)
+
+#### TASK-074 — Phase 9 interface redesign: plan and build — *done 2026-10-01*
+
+Plan `.docs/plans/phase-9-interface-redesign.md` (rulings R1–R25, merge
+decisions D1–D11, 14 task files in `.docs/plans/phase-9-tasks/`), exit record
+`.docs/plans/phase-9-exit-test.md`, spec deltas CR-011 (open in
+`.docs/todo.md`, applied to SPEC). Generated design tokens with light, dark
+and automatic themes, six accents and four text sizes; the per-user config
+store and the `/me` routes (settings, pins, layouts, the app-wide memory in
+`config/users/local/`); the read routes (listing, index, range read) and the
+write commands (a wider `ImportFiles`, import from another project,
+`MoveFile`, `append_output`); script streams in `run.log`; the turn's model
+and context tokens; model prices; `project.status` on the user topic; and the
+interface on them: the Settings sheet, the shell with the Palette capsule, the
+Files panel (it replaces the unplaced-files tray), the Console and the Runs
+panel (they replace the run monitor), the Markdown viewer, the message box
+with its model picker, context meter and working spark, and the project picker
+with the project switcher. A code review followed each task; the security
+review of the whole branch found no Critical or High finding, and its fixes
+are in. Suites: backend 1544 passed, 1 skipped; frontend 1115 passed (86
+files); lint clean; e2e 6 passed. The checks on the user's machine are
+pending and are listed in the exit record. CR-010 E1–E10 are built; U1–U10
+wait for Phase 10.
+
 ### Phase 8 — Containers, environment, token economy (complete, exit-tested 2026-09-26 to 2026-09-28)
 
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*

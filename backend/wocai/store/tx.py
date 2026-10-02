@@ -167,6 +167,6 @@ class Tx:
     def record_external(
         self, relpath: str, before: str | None, after: str | None, captured: bool
     ) -> None:
-        """For the watcher (Task 3): a change that already happened on disk.
+        """For the watcher: a change that already happened on disk.
         Records the op without touching the file."""
         self.ops.append(FileOp(op="write", path=relpath, before=before, after=after, captured=captured))

@@ -1,15 +1,24 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel
 
-from wocai.api.deps import current_author, get_config, get_store
-from wocai.api.objects import MutationResponse, run
+from wocai.api.deps import current_author, get_config, get_runs, get_store
+from wocai.api.objects import MutationResponse, assert_no_live_run, respond, run
+from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position
-from wocai.store.commands import Author, DeleteFile, ImportedFile, ImportFiles, WriteFile
+from wocai.store.commands import Author, DeleteFile, ImportedFile, ImportFiles, MoveFile, WriteFile
+from wocai.store.commands.files import ImportCaps
 from wocai.store.config import ConfigStore
-from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath
-from wocai.store.store import FileContent, ProjectStore
+from wocai.store.paths import ASSISTANT_MEMORY, PathError, assert_import_target, normalize_relpath
+from wocai.store.store import (
+    RANGE_MAX_BYTES,
+    FileContent,
+    FileIndex,
+    FileRange,
+    FolderListing,
+    ProjectStore,
+)
 
 router = APIRouter()
 
@@ -48,10 +57,6 @@ class FileText(BaseModel):
     base_sha: str | None = None
 
 
-class DirListing(BaseModel):
-    entries: list[str]
-
-
 @router.get("/projects/{project_id}/file")
 async def read_file(
     project_id: str, path: str, store: ProjectStore = Depends(get_store)
@@ -59,12 +64,35 @@ async def read_file(
     return store.read_file(project_id, path)
 
 
-@router.get("/projects/{project_id}/dir")
-async def list_dir(project_id: str, path: str, store: ProjectStore = Depends(get_store)) -> DirListing:
-    """A folder's direct children, folders with a trailing slash — the run
-    folder's trail (scratch scripts, dumps, failed attempts) for the run
-    links. Confined by `list_dir` like every read."""
-    return DirListing(entries=store.list_dir(project_id, path))
+@router.get("/projects/{project_id}/listing")
+def list_folder(
+    project_id: str, path: str, store: ProjectStore = Depends(get_store)
+) -> FolderListing:
+    """One folder of the Files panel (SPEC §4). Only folders under files/,
+    agents/ and environment/; links, store-owned and temp names are not
+    listed. Plain `def`: the scan runs in the thread pool."""
+    return store.list_folder(project_id, path)
+
+
+@router.get("/projects/{project_id}/index")
+def file_index(project_id: str, root: str, store: ProjectStore = Depends(get_store)) -> FileIndex:
+    """Every file below `root` (files, agents or environment), sorted and
+    capped — the `@` list and the Files panel's search."""
+    return store.file_index(project_id, root)
+
+
+@router.get("/projects/{project_id}/file/range")
+def read_range(
+    project_id: str,
+    path: str,
+    offset: int = 0,
+    length: int = Query(RANGE_MAX_BYTES, ge=1, le=RANGE_MAX_BYTES),
+    store: ProjectStore = Depends(get_store),
+) -> FileRange:
+    """A part of a file as text: the Console's tail of run.log (R8), the
+    head of a text thumbnail (R10). A negative `offset` counts from the
+    end. The next read starts at the answer's `end`."""
+    return store.read_range(project_id, path, offset, length)
 
 
 @router.put("/projects/{project_id}/file")
@@ -112,8 +140,17 @@ async def delete_file(
         },
     },
 )
-def read_raw_file(project_id: str, path: str, store: ProjectStore = Depends(get_store)) -> Response:
+def read_raw_file(
+    project_id: str,
+    path: str,
+    v: str | None = None,
+    store: ProjectStore = Depends(get_store),
+) -> Response:
     """A raster image for a file window (D8a's raw-file route, SPEC §4, §11).
+
+    `v` is the file's `modified_at` from the listing (R10). With it the
+    browser may keep the image for five minutes — a new write gives a new
+    `v`, so a kept image is never a stale one; without it nothing is kept.
 
     Confined by `read_bytes` like every other read, and bounded by it too:
     the size cap lives in the store (`max_bytes`), which checks `stat()`
@@ -138,23 +175,91 @@ def read_raw_file(project_id: str, path: str, store: ProjectStore = Depends(get_
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox",
             "Cross-Origin-Resource-Policy": "same-site",
-            "Cache-Control": "no-store",
+            "Cache-Control": "private, max-age=300" if v is not None else "no-store",
         },
     )
+
+
+UPLOAD_CHUNK = 1_048_576
+"""Bytes read from one upload at a time, so the caps stop a large file
+before it is held whole."""
 
 
 @router.post("/projects/{project_id}/files")
 async def import_files(
     project_id: str,
-    x: float = Form(...),
-    y: float = Form(...),
+    into: str = Form("files"),
+    x: float | None = Form(None, allow_inf_nan=False),
+    y: float | None = Form(None, allow_inf_nan=False),
     uploads: list[UploadFile] = File(...),
     store: ProjectStore = Depends(get_store),
     author: Author = Depends(current_author),
 ) -> MutationResponse:
-    files = [
-        ImportedFile(name=upload.filename or "unnamed", content=await upload.read())
-        for upload in uploads
-    ]
-    cmd = ImportFiles(project=project_id, files=files, position=Position(x=x, y=y))
+    """Files from this computer (SPEC §4 Import, R9). A file name may be a
+    relative path, `folder/sub/name`, for a dropped folder. `x` and `y`
+    together are a drop on the canvas: one Input node per file. The target
+    folder is checked before a byte is read; the caps are counted while
+    each upload is read."""
+    if (x is None) != (y is None):
+        raise PathError(
+            "invalid_name", "A canvas drop sends both x and y; an import into a folder sends neither"
+        )
+    assert_import_target(normalize_relpath(into).as_posix())
+    caps = ImportCaps()
+    files: list[ImportedFile] = []
+    for upload in uploads:
+        name = upload.filename or "unnamed"
+        caps.next_file(name)
+        chunks: list[bytes] = []
+        while chunk := await upload.read(UPLOAD_CHUNK):
+            caps.add(name, len(chunk))
+            chunks.append(chunk)
+        files.append(ImportedFile(path=name, content=b"".join(chunks)))
+    place = Position(x=x, y=y) if x is not None and y is not None else None
+    cmd = ImportFiles(project=project_id, into=into, files=files, place=place)
     return await run(store, cmd, author, project_id)
+
+
+class ImportFromProjectBody(BaseModel):
+    source: str
+    """The id of the other project."""
+    paths: list[str]
+    """Paths in `source`: files under files/, an agent's workspace/ or a
+    run folder (not run.json)."""
+    into: str
+    """The target folder in this project."""
+
+
+@router.post("/projects/{project_id}/import")
+async def import_from_project(
+    project_id: str,
+    body: ImportFromProjectBody,
+    store: ProjectStore = Depends(get_store),
+    author: Author = Depends(current_author),
+) -> MutationResponse:
+    """Files of another project, copied flat into one folder (SPEC §4
+    Import, R9). The source does not change."""
+    result = await store.import_from_project(project_id, body.source, body.paths, body.into, author)
+    return respond(store, result, project_id)
+
+
+class MoveBody(BaseModel):
+    path: str
+    to: str
+
+
+@router.post("/projects/{project_id}/move")
+async def move_file(
+    project_id: str,
+    body: MoveBody,
+    store: ProjectStore = Depends(get_store),
+    runs: RunManager = Depends(get_runs),
+    author: Author = Depends(current_author),
+) -> MutationResponse:
+    """Rename or move one file (R12). Refused while a run of the agent whose
+    folder holds either path is live: the run may use the file."""
+    for path in (body.path, body.to):
+        parts = normalize_relpath(path).parts
+        if len(parts) >= 2 and parts[0] == "agents":
+            assert_no_live_run(runs, project_id, parts[1])
+    return await run(store, MoveFile(project=project_id, path=body.path, to=body.to), author, project_id)

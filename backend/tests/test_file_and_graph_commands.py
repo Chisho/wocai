@@ -42,8 +42,8 @@ async def test_importing_files_copies_them_and_creates_input_nodes(store):
     await store.apply(
         ImportFiles(
             project="demo",
-            files=[ImportedFile(name="a.txt", content=b"A"), ImportedFile(name="b.txt", content=b"B")],
-            position=ORIGIN,
+            files=[ImportedFile(path="a.txt", content=b"A"), ImportedFile(path="b.txt", content=b"B")],
+            place=ORIGIN,
         ),
         USER,
     )
@@ -57,8 +57,8 @@ async def test_imported_nodes_are_fanned_out_so_they_do_not_stack(store):
     await store.apply(
         ImportFiles(
             project="demo",
-            files=[ImportedFile(name="a.txt", content=b"A"), ImportedFile(name="b.txt", content=b"B")],
-            position=Position(x=100, y=100),
+            files=[ImportedFile(path="a.txt", content=b"A"), ImportedFile(path="b.txt", content=b"B")],
+            place=Position(x=100, y=100),
         ),
         USER,
     )
@@ -71,13 +71,13 @@ async def test_a_name_collision_on_import_gets_a_numeric_suffix(store):
         await store.apply(
             ImportFiles(
                 project="demo",
-                files=[ImportedFile(name="dup.txt", content=b"x")],
-                position=ORIGIN,
+                files=[ImportedFile(path="dup.txt", content=b"x")],
+                place=ORIGIN,
             ),
             USER,
         )
     names = sorted(p.name for p in (store.project_root("demo") / "files").iterdir())
-    assert names == ["dup-1.txt", "dup.txt"]
+    assert names == ["dup (2).txt", "dup.txt"]
 
 
 async def test_importing_a_file_whose_name_escapes_the_project_is_refused(store):
@@ -85,8 +85,8 @@ async def test_importing_a_file_whose_name_escapes_the_project_is_refused(store)
         await store.apply(
             ImportFiles(
                 project="demo",
-                files=[ImportedFile(name="../evil.txt", content=b"x")],
-                position=ORIGIN,
+                files=[ImportedFile(path="../evil.txt", content=b"x")],
+                place=ORIGIN,
             ),
             USER,
         )
@@ -174,7 +174,7 @@ async def test_moving_a_node_updates_only_its_position(store):
 
 async def test_connecting_a_legal_edge_records_it(store):
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     canvas = read_canvas(store.project_root("demo"))
@@ -229,7 +229,7 @@ async def test_a_chain_from_a_name_not_in_the_template_is_refused_by_name(store)
 async def test_an_output_cannot_be_the_target_of_data_in(store):
     source, _ = await with_template_and_reviewer(store)
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     input_id = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input").id
@@ -281,18 +281,18 @@ async def test_moving_a_stage_row_is_refused_with_a_named_reason(store):
 
 async def test_removing_a_node_leaves_the_file_on_disk_by_default(store):
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
     await store.apply(RemoveNode(project="demo", node=node.id), USER)
     assert (store.project_root("demo") / "files" / "a.txt").exists()
-    assert store.get_project("demo").unplaced == ["files/a.txt"]
+    assert store.get_project("demo").not_on_canvas == ["files/a.txt"]
 
 
 async def test_removing_a_node_can_delete_its_backing_file_too(store):
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
@@ -302,7 +302,7 @@ async def test_removing_a_node_can_delete_its_backing_file_too(store):
 
 async def test_removing_a_node_also_removes_its_edges(store):
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     canvas = read_canvas(store.project_root("demo"))
@@ -318,7 +318,7 @@ async def test_removing_a_node_also_removes_its_edges(store):
 async def test_repointing_a_node_updates_its_backing_path(store):
     await store.apply(WriteFile(project="demo", path="files/real.md", text="x"), USER)
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
@@ -331,7 +331,7 @@ async def test_repointing_onto_a_path_that_does_not_exist_is_allowed(store):
     vanished (SPEC §12). Requiring the new target to exist would add a failure
     mode to a recovery path, and the read model reports `missing` honestly."""
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
@@ -345,7 +345,7 @@ async def test_repointing_onto_a_store_owned_file_is_refused(store):
     """Without this, a node could alias canvas.json and read_file would serve
     the store's own registry back as ordinary node content."""
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
@@ -359,7 +359,7 @@ async def test_repointing_onto_a_path_that_swallows_another_node_is_refused(stor
     then remove that Input node with delete_backing — _drop_subtree's prefix
     matching would take the entire agent with it."""
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
@@ -371,19 +371,21 @@ async def test_repointing_onto_a_path_that_swallows_another_node_is_refused(stor
     assert (store.project_root("demo") / "agents" / "extractor" / "soul.md").is_file()
 
 
-async def test_importing_a_filename_containing_a_separator_is_refused(store):
-    """Upload filenames are attacker-controlled. Without a separator check this
-    built files/a/b.txt and died with an untyped FileNotFoundError."""
-    with pytest.raises(PathError) as exc:
-        await store.apply(
-            ImportFiles(
-                project="demo",
-                files=[ImportedFile(name="a/b.txt", content=b"x")],
-                position=ORIGIN,
-            ),
-            USER,
-        )
-    assert exc.value.code == "invalid_name"
+async def test_an_import_name_with_a_separator_is_a_dropped_folder(store):
+    """Phase 9 (R9): `a/b.txt` is a file in a dropped folder, kept as
+    files/a/b.txt. A traversal or a Windows separator is still refused."""
+    await store.apply(
+        ImportFiles(project="demo", files=[ImportedFile(path="a/b.txt", content=b"x")], place=ORIGIN),
+        USER,
+    )
+    assert (store.project_root("demo") / "files" / "a" / "b.txt").read_bytes() == b"x"
+    for bad in ("a/../b.txt", "a\b.txt"):
+        with pytest.raises(PathError) as exc:
+            await store.apply(
+                ImportFiles(project="demo", files=[ImportedFile(path=bad, content=b"x")], place=ORIGIN),
+                USER,
+            )
+        assert exc.value.code == "invalid_name"
 
 
 async def test_repointing_a_node_back_onto_its_own_path_is_allowed_when_it_owns_children(store):
@@ -413,7 +415,7 @@ async def test_repointing_a_node_outside_the_project_is_refused(store):
 async def test_connect_returns_the_edge_id_in_its_own_field(store):
     """BUG-013: an edge id is not a node id."""
     await store.apply(
-        ImportFiles(project="demo", files=[ImportedFile(name="a.txt", content=b"A")], position=ORIGIN),
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
     )
     canvas = read_canvas(store.project_root("demo"))

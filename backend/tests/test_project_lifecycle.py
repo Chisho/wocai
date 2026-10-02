@@ -39,13 +39,13 @@ async def test_creating_a_project_twice_conflicts(store):
 async def test_listing_projects_returns_them_sorted(store):
     await store.apply(CreateProject(name="beta"), USER)
     await store.apply(CreateProject(name="alpha"), USER)
-    assert [p.id for p in store.list_projects()] == ["alpha", "beta"]
+    assert store.project_ids() == ["alpha", "beta"]
 
 
 async def test_listing_ignores_stray_files_next_to_projects(store):
     await store.apply(CreateProject(name="alpha"), USER)
     (store.projects_root / "README.txt").write_text("hi", encoding="utf-8")
-    assert [p.id for p in store.list_projects()] == ["alpha"]
+    assert store.project_ids() == ["alpha"]
 
 
 async def test_renaming_a_project_renames_its_folder(store):

@@ -1,9 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 
 import { api } from '../api/client'
+import type { SectionId } from '../settings/SettingsSheet'
 import { liveTurn, orderedTurns, useAssistantStore } from '../store/assistantStore'
-import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
+import { useUserStore } from '../store/userStore'
 import { Composer } from './Composer'
 import { Greeting } from './Greeting'
 import { MemoryDrawer } from './MemoryDrawer'
@@ -21,20 +23,19 @@ import { TurnItem } from './TurnItem'
  */
 export function AssistantPanel({ projectId, onOpenSettings }: {
   projectId: string
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   const turns = useAssistantStore((s) => s.turns)
   const hasMore = useAssistantStore((s) => s.hasMore)
   const loadOlder = useAssistantStore((s) => s.loadOlder)
   const upsertTurn = useAssistantStore((s) => s.upsertTurn)
-  const settings = useAppStore((s) => s.settings)
+  const modelConfigured = useUserStore((s) => s.settings?.assistant_model != null)
   const pushToast = useToastStore((s) => s.push)
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
 
   const ordered = useMemo(() => orderedTurns(turns), [turns])
   const live = liveTurn(turns)
-  const modelConfigured = settings?.assistant_model != null
 
   // Pin-to-bottom (D10): a ref, not state — every incoming frame while a
   // turn runs would otherwise re-render the panel just to track this. Starts
@@ -102,21 +103,24 @@ export function AssistantPanel({ projectId, onOpenSettings }: {
   }
 
   return (
-    <section className="assistant" aria-label="Assistant">
-      {/* The dockview tab already names the panel; this row holds only
-          its controls. */}
-      <header className="assistant-bar">
-        <button
-          type="button"
-          className={memoryOpen ? 'active' : ''}
-          aria-pressed={memoryOpen}
-          title="What the Assistant remembers: this project, and app-wide"
-          onClick={() => setMemoryOpen((open) => !open)}
-        >
-          Memory
-        </button>
-      </header>
-      {memoryOpen && <MemoryDrawer projectId={projectId} />}
+    <section className="assistant" aria-label="Assistant" data-assistant-panel>
+      {memoryOpen && (
+        <div className="assistant-memory">
+          <div className="assistant-memory-head">
+            <span>Memory</span>
+            <button
+              type="button"
+              className="wc-icon-btn"
+              aria-label="Close the memory"
+              title="Close the memory"
+              onClick={() => setMemoryOpen(false)}
+            >
+              <X className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+            </button>
+          </div>
+          <MemoryDrawer projectId={projectId} />
+        </div>
+      )}
       {ordered.length === 0 ? (
         <Greeting modelConfigured={modelConfigured} onOpenSettings={onOpenSettings} />
       ) : (
@@ -134,7 +138,15 @@ export function AssistantPanel({ projectId, onOpenSettings }: {
           </ol>
         </>
       )}
-      <Composer projectId={projectId} disabled={!modelConfigured} busy={live !== undefined} onSend={send} onCancel={cancel} />
+      <Composer
+        projectId={projectId}
+        canSend={modelConfigured}
+        busy={live !== undefined}
+        onSend={send}
+        onCancel={cancel}
+        onOpenMemory={() => setMemoryOpen(true)}
+        onManageModels={() => onOpenSettings('models')}
+      />
     </section>
   )
 }

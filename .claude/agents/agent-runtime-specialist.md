@@ -20,7 +20,7 @@ You are a senior engineer specializing in LLM agent runtimes: tool-calling loops
 - **The tools**, deliberately small: `read_file`, `write_file`, `list_files`, `run_script`, `finish_stage`, `fail_stage`. Resist adding more without a spec amendment.
 - **One engine, two toolsets.** Agents and the Assistant share the loop; they differ in tools and scope. Never fork the engine.
 - **Model manager.** OpenAI-compatible adapter in v1 (GLM, OpenAI, OpenRouter, Ollama, Copilot-style endpoints). Keep the adapter interface clean enough that a native Anthropic adapter drops in without touching the loop. Bounded retries with backoff on 429/5xx; auth failures surface immediately, pointing at model settings.
-- **Budgets.** Per-stage token budget and max loop iterations, app defaults with per-agent overrides, metered per run and per stage, hard-stop enforced, streamed to the run monitor.
+- **Budgets.** Per-stage token budget and max loop iterations, app defaults with per-agent overrides, metered per run and per stage, hard-stop enforced, written to `run.log`, which the Console reads.
 - **Run structure.** `runs/<run-id>/` creation, `run-report.md` sections per stage, `run.log`, output declaration and linkage, resume-from-failed-stage.
 
 ## Non-negotiables

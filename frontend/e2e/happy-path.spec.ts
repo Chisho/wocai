@@ -1,7 +1,6 @@
 /**
  * SPEC §13's browser test, Phase 6 shape (D1/D2/D3/D8): drop input → drag an
- * agent out of the palette panel, through the dockview shell, onto the
- * canvas panel → wire agent → declare an output in its template through the
+ * agent out of the Palette capsule on the canvas → wire agent → declare an output in its template through the
  * inspector's OutputsEditor (never created from the canvas — D2) → run with
  * the fake LLM → the docked Output turns from a placeholder into a resolved
  * file → opening it shows the produced content in a floating file window
@@ -13,20 +12,13 @@
  * URL, and nothing else, is what backend/tests/test_model_adapter.py proves.
  * The repository's config/ and projects/ are never touched.
  *
- * D7 says a drag out of the palette "must survive dockview's drop overlay" —
- * `dragPaletteItemToCanvas` below is what actually drives that: `dragstart`
- * fires on the real `[data-testid=palette-*]` element (letting
- * `Palette.tsx`'s own handler write the `DataTransfer`), and
- * `dragenter`/`dragover`/`drop` fire on the React Flow pane inside the
- * canvas panel — a different dockview panel from the palette's
- * (`shell/Layout.tsx`), so the event genuinely crosses whatever markup
- * dockview puts between the two, rather than only bubbling within one
- * component's own DOM. It stops short of an OS-level native drag (Chromium
- * headless cannot reliably deliver one through Playwright's mouse API), and
- * only the browser's own protected-mode `getData()` restriction — which
- * applies to a real native drag session, not to a `DataTransfer` driven this
- * way — is left untested; see the exit-test record for what that leaves
- * open.
+ * The Palette is collapsed by default (Phase 9, Palette.md): its capsule sits
+ * in the canvas card's top-left corner. `dragCapsuleItemToCanvas` (in `helpers.ts`) fires
+ * `dragstart` on the capsule's real `[data-testid=palette-*]` button (so
+ * `palette.ts`'s own `startPaletteDrag` writes the `DataTransfer`) and
+ * `dragenter`/`dragover`/`drop` on the React Flow pane, sharing one
+ * `DataTransfer`. It stops short of an OS-level native drag (Chromium
+ * headless cannot deliver one through Playwright's mouse API).
  *
  * A second test below (SPEC §15 item 6's "the Assistant's replies survive a
  * reload") covers D10 against the same mock: a plain, tool-less reply
@@ -35,78 +27,12 @@
  * ends an Assistant turn immediately (`text_ends_loop=True`) and is
  * persisted as it happens, so it is still there after a full page reload.
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
-const BACKEND = 'http://127.0.0.1:8701'
+import { BACKEND, center, dragCapsuleItemToCanvas, dropFileOnCanvas, settledBox } from './helpers'
 
-// The default 1280 px viewport leaves the canvas 340 px between the palette,
-// the inspector and the Assistant dock — too narrow for three nodes side by
-// side.
+// The default 1280 px viewport leaves the canvas narrow between the Inspector and the Assistant: too narrow for three nodes side by side.
 test.use({ viewport: { width: 1920, height: 1080 } })
-
-/** For an OS file drop only (SPEC §4's "drop files from your computer"): there
- *  is no in-page source to drag from, so this is the one drag this file still
- *  synthesizes a whole `DataTransfer` for rather than driving it out of a
- *  real DOM element. */
-async function dropFileOnCanvas(page: Page, at: { x: number; y: number }, files: { name: string; text: string }[]) {
-  const dataTransfer = await page.evaluateHandle(
-    (files) => {
-      const dt = new DataTransfer()
-      for (const f of files) dt.items.add(new File([f.text], f.name, { type: 'text/plain' }))
-      return dt
-    },
-    files,
-  )
-  await page.dispatchEvent('[data-testid=canvas]', 'drop', { dataTransfer, clientX: at.x, clientY: at.y })
-}
-
-/**
- * A real drag out of the palette panel, onto the canvas panel, at the drop
- * point `at` — the fix this file owed the brief's "one drag from the palette
- * through dockview must survive dockview's drop overlay" (D7): the palette
- * and the canvas are two different dockview panels (`shell/Layout.tsx`'s
- * `components` map), so this is not just one element bubbling through its
- * own markup — the `dragstart` fires on the actual `[data-testid=palette-*]`
- * `<li>`, letting `Palette.tsx`'s own `onDragStart` populate the
- * `DataTransfer` (never written here directly), and `dragenter`/`dragover`/
- * `drop` all fire on the React Flow pane *inside the canvas panel's own DOM*
- * — the element actually under the drop point, once the event has crossed
- * whatever dockview elements sit between the two panels — sharing that same
- * `DataTransfer` handle throughout. `clientX`/`clientY` are metadata read by
- * `Canvas.tsx`'s own `onDrop` (`rf.screenToFlowPosition`); they need not
- * match the pane locator's own bounding box, the same way the previous
- * synthetic `dropOnCanvas` helper never required its blind dispatch target
- * to be at those coordinates either.
- */
-async function dragPaletteItemToCanvas(page: Page, paletteTestId: string, at: { x: number; y: number }) {
-  const dataTransfer = await page.evaluateHandle(() => new DataTransfer())
-  const eventInit = { dataTransfer, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y }
-  await page.getByTestId(paletteTestId).dispatchEvent('dragstart', eventInit)
-  const pane = page.locator('[data-testid=canvas] .react-flow__pane')
-  await pane.dispatchEvent('dragenter', eventInit)
-  await pane.dispatchEvent('dragover', eventInit)
-  await pane.dispatchEvent('drop', eventInit)
-}
-
-type Box = { x: number; y: number; width: number; height: number }
-
-/** The element's box once React Flow's viewport has stopped moving: the
- *  Controls' zoom is a d3 transition, so a box read right after a click can
- *  be one frame stale. */
-async function settledBox(page: Page, selector: string): Promise<Box> {
-  let previous = JSON.stringify(await page.locator(selector).boundingBox())
-  for (;;) {
-    await page.evaluate(() => new Promise(requestAnimationFrame))
-    const next = JSON.stringify(await page.locator(selector).boundingBox())
-    if (next === previous && next !== 'null') return JSON.parse(next) as Box
-    previous = next
-  }
-}
-
-async function center(page: Page, selector: string) {
-  const box = await settledBox(page, selector)
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-}
 
 test('the e2e backend names its own container for Open in VS Code', async ({ page }) => {
   // Phase 8A: the runtime the UI builds its links from is the e2e
@@ -127,6 +53,8 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   await page.getByPlaceholder('New project name').fill('e2e')
   await page.getByTestId('project-create').click()
   await expect(page.getByTestId('canvas')).toBeVisible()
+  // Phase 9: the Palette starts collapsed, as a capsule on the canvas.
+  await expect(page.getByRole('toolbar', { name: 'Palette' })).toBeVisible()
 
   // 0. Phase 8C: a new project starts its first sync. The Environment panel
   // (a tab of the bottom group) shows it end at Ready, with the one log it
@@ -147,16 +75,15 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   const input = page.locator('[data-node-type=input]')
   await expect(input).toContainText('data.csv')
 
-  // 2. Drag an agent out of the palette panel and onto empty canvas, right of
-  // the input — a real drag through the dockview shell (`dragPaletteItemToCanvas`):
-  // `dragstart` on the palette's own `<li>`, `dragenter`/`dragover`/`drop` on
-  // the React Flow pane inside the (separate) canvas panel. The canvas opens
+  // 2. Drag an agent out of the Palette capsule and onto empty canvas, right of
+  // the input (`dragCapsuleItemToCanvas`): `dragstart` on the capsule's own
+  // button, `dragenter`/`dragover`/`drop` on the React Flow pane. The canvas opens
   // on the first node at 100 % (`canvas/fitOnOpen.ts`), so zoom out first:
   // at that zoom the agent's compound card would not fit beside it once its
   // stage row and output row are added below.
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'zoom out' }).click()
   const inputBox = await settledBox(page, '[data-node-type=input]')
-  await dragPaletteItemToCanvas(page, 'palette-agent', { x: inputBox.x + inputBox.width + 120, y: inputBox.y })
+  await dragCapsuleItemToCanvas(page, 'palette-agent', { x: inputBox.x + inputBox.width + 120, y: inputBox.y })
   const agent = page.locator('[data-node-type=agent]')
   await expect(agent).toContainText('extractor')
 
@@ -169,10 +96,10 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   await page.mouse.up()
   await expect(page.locator('.react-flow__edge')).toHaveCount(1)
 
-  // 4. One stage: drag a palette Stage onto the agent node itself (the same
-  // real palette→canvas drag as step 2) — a workflow is never a node of its
+  // 4. One stage: drag the capsule's Stage onto the agent node itself (the same
+  // drag as step 2) — a workflow is never a node of its
   // own (D1); its stages are rows of the agent's own compound node.
-  await dragPaletteItemToCanvas(page, 'palette-stage', await center(page, '[data-node-type=agent]'))
+  await dragCapsuleItemToCanvas(page, 'palette-stage', await center(page, '[data-node-type=agent]'))
   await expect(agent).toContainText('10-extract')
 
   // 5. Choose the model and declare the output template (D2 — an Output is
@@ -203,10 +130,14 @@ test('drop input → wire agent → run → output node appears', async ({ page 
 
   // 8. The output row resolves — a real file, no longer a placeholder.
   await expect(output).not.toHaveClass(/wocai-node-placeholder/, { timeout: 30_000 })
-  // The run monitor lists the run and its final status (BUG-023 fixed: an
-  // HTTP response carrying a live snapshot can no longer overwrite a
-  // terminal one a run.changed frame already wrote).
-  await expect(page.locator('.run-monitor')).toContainText('finished', { timeout: 30_000 })
+  // The Runs panel lists the run and its end (BUG-023 fixed: an HTTP
+  // response with a live snapshot cannot overwrite a terminal one that a
+  // run.changed frame already wrote).
+  await page.locator('.dv-tab', { hasText: /^Runs$/ }).click()
+  await expect(page.getByTestId('runs-panel')).toContainText('Finished', { timeout: 30_000 })
+  // The Console shows the log of the same run.
+  await page.locator('.dv-tab', { hasText: /^Console$/ }).click()
+  await expect(page.getByTestId('console')).toContainText('10-extract', { timeout: 30_000 })
 
   // The run's record names the model entry it ran with: `e2e-fake`, the
   // mock-backed entry with the fake key. Where a call went and what key it
@@ -244,7 +175,7 @@ test("the Assistant's replies survive a reload", async ({ page }) => {
   await page.getByTestId('project-create').click()
   await expect(page.getByTestId('canvas')).toBeVisible()
 
-  await page.getByPlaceholder('Tell the Assistant what to build…').fill('Say hi')
+  await page.getByPlaceholder('Ask the Assistant').fill('Say hi')
   await page.getByRole('button', { name: 'Send' }).click()
 
   await expect(page.locator('.turn-user')).toContainText('Say hi')
@@ -253,7 +184,7 @@ test("the Assistant's replies survive a reload", async ({ page }) => {
   await expect(reply).toContainText('Hello from the e2e mock.')
 
   await page.reload()
-  const reopen = page.getByRole('button', { name: 'e2e-assistant' })
+  const reopen = page.getByRole('button', { name: 'e2e-assistant', exact: true })
   await expect(reopen).toBeVisible()
   await reopen.click()
   await expect(page.getByTestId('canvas')).toBeVisible()

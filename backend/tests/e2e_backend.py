@@ -26,7 +26,8 @@ from pathlib import Path
 import uvicorn
 
 from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry
+from tests.user_helpers import set_assistant_model
+from wocai.store.config import ConfigStore, ModelEntry
 
 MOCK_PORT = 8702
 APP_PORT = 8701
@@ -72,7 +73,7 @@ def prepare(projects: Path, config: Path) -> None:
     store.save_model(
         ModelEntry(label="e2e-fake", base_url=f"http://127.0.0.1:{MOCK_PORT}", model="fake-1", api_key=KEY)
     )
-    store.save_app_settings(AppSettings(assistant_model="e2e-fake"))
+    set_assistant_model(store, "e2e-fake")
 
 
 async def serve() -> None:

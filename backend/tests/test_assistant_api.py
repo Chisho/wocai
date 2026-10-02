@@ -5,11 +5,12 @@ import httpx
 import pytest
 
 from tests.fake_llm import ScriptedModel, say, tool
+from tests.user_helpers import set_assistant_model
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.author import Author
 from wocai.store.commands import RecordAssistantTurn
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.paths import PathError
 from wocai.store.transcript import TurnRecord
 
@@ -33,7 +34,7 @@ async def client(tmp_path: Path, monkeypatch):
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
     config.save_model(ModelEntry(label="fake-assistant", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    config.save_app_settings(AppSettings(assistant_model="fake-assistant"))
+    set_assistant_model(config, "fake-assistant")
     assistant = ScriptedModel([tool("add_node", type="agent", name="extractor"), say("Added it.")])
     app = create_app(model_manager=ManyModels(config, {"fake-assistant": assistant}))
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -82,7 +83,7 @@ async def test_a_second_turn_while_one_is_live_is_409(client, monkeypatch):
 
 async def test_no_assistant_model_is_409_model_not_configured(client):
     http, app, config = client
-    config.save_app_settings(AppSettings(assistant_model=None))
+    set_assistant_model(config, None)
     response = await http.post("/api/projects/demo/assistant/turns", json={"text": "x"})
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "model_not_configured"

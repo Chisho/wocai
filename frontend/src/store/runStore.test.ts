@@ -109,7 +109,7 @@ describe('runStore', () => {
     useRunStore.getState().applyRunEvent({
       type: 'canvas.changed',
       seq: 2,
-      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, unplaced: [] },
+      payload: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
       author: { kind: 'user', id: 'local' },
     })
     expect(Object.keys(useRunStore.getState().runs)).toEqual(['r1'])
@@ -141,6 +141,25 @@ describe('runStore', () => {
     useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'pending' })], 1)
     useRunStore.getState().upsertRun(run({ run_id: 'r1', status: 'running' }))
     expect(useRunStore.getState().runs.r1.status).toBe('running')
+  })
+
+  it('a runs read that is late never revives a finished run, and still drops a deleted one', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'running' }), run({ run_id: 'r2', status: 'finished' })], 1)
+    useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'failed' }), 2))
+    // The GET was answered before the last frame: it says r1 runs, and r2 is gone.
+    useRunStore.getState().resyncRuns([run({ run_id: 'r1', status: 'running' }), run({ run_id: 'r3', status: 'running' })])
+    const { runs, seq } = useRunStore.getState()
+    expect(runs.r1.status).toBe('failed')
+    expect(runs.r3.status).toBe('running')
+    expect(runs.r2).toBeUndefined()
+    expect(seq).toBe(0)
+  })
+
+  it('a runs read replaces a terminal run with another terminal state, and a live run with any state', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'failed' }), run({ run_id: 'r2', status: 'running' })], 1)
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1', status: 'finished' }), run({ run_id: 'r2', status: 'finished' })])
+    expect(useRunStore.getState().runs.r1.status).toBe('finished')
+    expect(useRunStore.getState().runs.r2.status).toBe('finished')
   })
 })
 

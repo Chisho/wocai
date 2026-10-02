@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from wocai.store.config import AppSettings, ConfigStore, Masking, ModelEntry
+from wocai.store.config import AppSettings, ConfigStore, Defaults, Masking, ModelEntry
 from wocai.store.paths import PathError
 
 SECRET = "sk-super-secret-value-1234"
@@ -163,15 +163,14 @@ def test_deleting_a_model_removes_it(config):
 
 def test_app_settings_have_working_defaults_before_any_file_exists(config):
     settings = config.app_settings()
-    assert settings.assistant_model is None
     assert settings.defaults.max_iterations is None  # no loop rail unless set
     assert settings.defaults.stage_token_budget is None
     assert settings.defaults.script_timeout_s > 0
 
 
 def test_app_settings_round_trip(config):
-    config.save_app_settings(AppSettings(assistant_model="glm"))
-    assert config.app_settings().assistant_model == "glm"
+    config.save_app_settings(AppSettings(defaults=Defaults(max_iterations=7)))
+    assert config.app_settings().defaults.max_iterations == 7
 
 
 def test_masking_defaults_before_any_file_exists(config):
@@ -185,7 +184,7 @@ def test_an_app_json_without_masking_loads_the_defaults(config, tmp_path):
     masking existed still reads, with the default rail values."""
     app_file = tmp_path / "config" / "app.json"
     app_file.write_text(
-        json.dumps({"version": 1, "assistant_model": None, "defaults": {"script_timeout_s": 200}}),
+        json.dumps({"version": 1, "defaults": {"script_timeout_s": 200}}),
         encoding="utf-8",
     )
     settings = config.app_settings()
@@ -236,40 +235,20 @@ def test_config_files_land_in_config_root_only(config, tmp_path):
     assert written == ["app.json", "models.json"]
 
 
-def test_memory_lives_beside_app_json_and_round_trips(config, tmp_path):
-    assert config.read_memory() == ""
-    config.append_memory("The user wants CSV outputs with a header row.")
-    text = config.read_memory()
-    assert text.startswith("# Assistant memory (app-wide)")
-    assert "- 20" in text and "CSV outputs" in text
-    assert (tmp_path / "config" / "assistant-memory.md").is_file()
-    removed = config.remove_memory("csv outputs")
-    assert removed is not None and removed.endswith(": The user wants CSV outputs with a header row.")
-    assert "CSV outputs" not in config.read_memory()
-    assert config.remove_memory("never there") is None
-    config.write_memory("# Assistant memory (app-wide)\n\n- 2026-09-18: hand-written\n")
-    assert "hand-written" in config.read_memory()
-
-
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
 def test_config_files_are_owner_only(config, tmp_path):
     """Security M-7: models.json may hold an inline key, so the umask must
     not leave it world-readable on a Linux host."""
     config.save_model(entry())
     config.save_app_settings(AppSettings())
-    config.write_memory("# m")
-    for name in ("models.json", "app.json", "assistant-memory.md"):
+    for name in ("models.json", "app.json"):
         assert (tmp_path / "config" / name).stat().st_mode & 0o777 == 0o600, name
 
 
-def test_a_memory_write_that_holds_a_configured_key_is_refused(config):
+def test_contains_secret_answers_with_a_bool_only(config):
     config.save_model(entry())
     assert config.contains_secret(f"the key is {SECRET} ok") is True
     assert config.contains_secret("nothing here") is False
-    with pytest.raises(PathError) as exc:
-        config.append_memory(f"remember {SECRET}")
-    assert exc.value.code == "invalid_name" and SECRET not in exc.value.message
-    assert config.read_memory() == ""
 
 
 @pytest.mark.parametrize("source", ["file", "hand-edited"])

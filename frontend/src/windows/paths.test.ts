@@ -1,20 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isEnvironmentLog, isImagePath, isRunFile, scriptAgent, splitPath } from './paths'
-
-describe('isRunFile', () => {
-  it('is true for a file anywhere inside a run folder', () => {
-    expect(isRunFile('agents/a/runs/r1/report.md')).toBe(true)
-    expect(isRunFile('agents/a/runs/r1/sub/nested.csv')).toBe(true)
-  })
-
-  it('is false for everything else', () => {
-    expect(isRunFile('files/a.csv')).toBe(false)
-    expect(isRunFile('agents/a/soul.md')).toBe(false)
-    expect(isRunFile('agents/a/workflow/10-x/rules.md')).toBe(false)
-    expect(isRunFile('agents/a/workspace/scratch.py')).toBe(false)
-  })
-})
+import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
 
 describe('isImagePath', () => {
   it('recognizes the four raster extensions, case-insensitively', () => {
@@ -62,5 +48,14 @@ describe('scriptAgent', () => {
     expect(scriptAgent('files/tool.py')).toBeNull()
     expect(scriptAgent('agents/a/soul.md')).toBeNull()
     expect(scriptAgent('agents/tool.py')).toBeNull()
+  })
+})
+
+describe('isMarkdownPath', () => {
+  it('is true for .md in any case, false for other files', () => {
+    expect(isMarkdownPath('agents/a/soul.md')).toBe(true)
+    expect(isMarkdownPath('files/README.MD')).toBe(true)
+    expect(isMarkdownPath('files/notes.mdx')).toBe(false)
+    expect(isMarkdownPath('files/md')).toBe(false)
   })
 })

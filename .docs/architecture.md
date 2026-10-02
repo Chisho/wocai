@@ -6,7 +6,7 @@ records the architecture as it stands and is updated as code lands; where the
 implementation does not exist yet, that is stated explicitly rather than
 invented.
 
-**Status (2026-09-27):** Phase 1 (Skeleton) complete and exit-tested — see
+**Status (2026-10-01):** Phase 1 (Skeleton) complete and exit-tested — see
 [`.docs/plans/phase-1-exit-test.md`](plans/phase-1-exit-test.md). Phase 2
 (Runtime) complete and exit-tested, automated half on 2026-09-03 and live half
 against z.ai / `glm-5.3-flash` on 2026-09-14 — see
@@ -41,8 +41,9 @@ attach`; a file of any other version is refused); runs never write the canvas
 in-memory run index serves output resolution and reads; the stage context
 tells the agent its declared deliverables. The frontend shell is now a
 dockview panel layout (palette, canvas, inspector, Assistant,
-a bottom group for runs/tray/history — resizable, movable, closable, reopened
-from a View menu, the layout remembered per browser) with floating file
+a bottom group — resizable, movable, closable, reopened from a View menu;
+since Phase 9 the layout is kept on the server for each user and project)
+with floating file
 windows (`react-rnd`) over the whole shell, a stale-save guard (`base_sha` →
 `409 write_conflict`, with Reload/Overwrite/Show-diff) and a `GET /raw` route
 for raster images. `store/commands.py` became the `store/commands/` package;
@@ -100,7 +101,8 @@ request so the provider's prompt cache can hit, `cached_tokens` and the hit
 rate are recorded and shown, and `runtime/masking.py` clears old read-only
 tool results from the request (a view; the stored list is not changed).
 
-**Open, and said plainly:** no open bug. Scripts are not sandboxed (SPEC
+**Open, and said plainly:** BUG-038 to BUG-040 in
+[`.docs/todo.md`](todo.md). Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
 TASK-062 (vision attachments) and TASK-064 (keyboard shortcuts and a
@@ -109,17 +111,37 @@ for the user: the "Open in VS Code" link into the container (Phase 8A),
 a live smoke test against a real model, and the look
 of a running agent under a live run.
 
-**Specified, not built:** Phase 9 (interface redesign) and Phase 10 (users)
-are in SPEC.md since 2026-10-01 (CR-010), with the visual reference in
-[`.docs/design-system/`](design-system/README.md). Nothing in this document
-describes them yet: it describes the code that exists. Each phase gets its
-plan first (TASK-074, TASK-075).
+**Phase 9 (interface redesign) is built (2026-10-01).** Plan
+[`.docs/plans/phase-9-interface-redesign.md`](plans/phase-9-interface-redesign.md)
+(14 tasks, rulings R1–R25, merge decisions D1–D11), exit record
+[`.docs/plans/phase-9-exit-test.md`](plans/phase-9-exit-test.md), spec
+deltas CR-011 (open until the user reviews them), visual reference
+[`.docs/design-system/`](design-system/README.md). The look is generated
+from `.docs/design-system/tokens.json` into `frontend/src/design/tokens.css`
+(`npm run gen:tokens`); `<html>` carries `data-theme`, `data-accent` and
+`data-text-size` (light, dark or automatic; six accents; four text sizes).
+The user's own settings (appearance, the Assistant's model, pins, the panel
+layouts, the app-wide Assistant memory) are in `config/users/<author id>/`,
+read through `/me/*` (`store/user_config.py`, `api/me.py`); the author id is
+`local` until Phase 10. The Files panel (folder tree, tiles, import from the
+computer and from another project, rename, delete) replaces the
+unplaced-files tray; the Console follows a run's `run.log`; the Runs panel
+replaces the run monitor; a Markdown file opens rendered; the Assistant has
+a message box with a model picker, a context meter and a working spark; the
+project picker and the project switcher show a live status line for each
+project (`project.status` on the user's WebSocket topic). Eight checks
+stay manual for the user (the exit record lists them).
+
+**Specified, not built:** Phase 10 (users: sign-in, a projects folder for
+each user, the author of every change) is in SPEC.md since 2026-10-01
+(CR-010). Nothing in this document describes it: it describes the code
+that exists. Its plan comes first (TASK-075).
 
 ---
 
 ## Directory Layout
 
-### Repository (as of Phase 8D)
+### Repository (as of Phase 9)
 
 `archive/` still holds its own subtree unchanged from before implementation
 (`CLAUDE.md`, `extractor/`, `docs/`, `work/`, `tools/` — read-only reference,
@@ -130,13 +152,14 @@ never modified).
 ├── Wocai/
 │   ├── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
 │                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26,
-│                            #   2026-09-27, 2026-09-28, 2026-10-01)
-│   └── USER-GUIDE.md        # the user documentation: prerequisites, the projects, the environment, backup
+│                            #   2026-09-27, 2026-09-28, 2026-10-01 twice)
+│   └── USER-GUIDE.md        # the user documentation: prerequisites, the projects, the new interface, the environment, backup
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/, skills/)
 ├── .docs/                   # architecture, todo, todo_done, conventions, plans/, design-system/
 │   ├── plans/                 # one implementation plan per build phase + each phase's exit-test record
-│   └── design-system/         # the visual reference of Phases 9–10: brand book, tokens, component guidelines
+│   └── design-system/         # the visual reference of Phases 9–10: brand book, tokens, component guidelines (the source of
+│                              #   frontend/src/design/tokens.css)
 ├── Dockerfile               # four stages: frontend-build (node), base, dev (bind-mounted source, --reload),
 │                            #   runtime (non-editable install of wocai + uv, the built UI at /app/static,
 │                            #   uid 1000, healthcheck, --timeout-graceful-shutdown 3); dev and runtime both install
@@ -157,7 +180,8 @@ never modified).
 │       └── squid.conf         # the proxy's ACL (Phase 8B): refuses the host, the app and private, loopback,
 │                              #   link-local and CGNAT addresses; allows CONNECT:443 and plain HTTP:80 to the rest
 ├── .dockerignore
-├── config/                  # bind-mounted /data/config — models.json, app.json, key files; mounted on the app
+├── config/                  # bind-mounted /data/config — models.json, app.json, key files, users/<author id>/
+│                            #   (Phase 9: settings.json, layouts/<project>.json, assistant-memory.md); mounted on the app
 │                            #   only — the worker has no `/data/config` mount (its own copy of
 │                            #   that folder, created by the image, stays empty) (Phase 8B)
 ├── projects/                # dev only: bind-mounted /data/projects, shared by the backend and worker-dev
@@ -173,7 +197,8 @@ never modified).
 │   │   │                    #   WOCAI_CONTAINER_NAME
 │   │   ├── main.py          # app factory, routers then the static mount, TrustedHost + Origin guards, error envelope,
 │   │   │                    #   event fan-out, the watcher's lifespan, the hub's close and RunManager.stop at shutdown
-│   │   ├── hub.py           # WebSocket connection registry, per-project seq, broadcast
+│   │   ├── hub.py           # WebSocket connection registry, per-topic seq, broadcast; a topic is a project id
+│   │   │                    #   or `user:<author id>` (user_topic, Phase 9)
 │   │   ├── api/
 │   │   │   ├── __init__.py    # router, /health
 │   │   │   ├── deps.py        # current_author() — the inert auth seam — plus settings/store/config/models/runs
@@ -183,11 +208,19 @@ never modified).
 │   │   │   ├── objects.py     # agent / stage / script routes (no output route — the template lives on
 │   │   │   │                  #   agent settings, api/config.py)
 │   │   │   ├── files.py       # GET /file (returns sha), PUT /file (optional base_sha -> 409 write_conflict),
-│   │   │   │                  #   delete, multipart import; GET /dir; GET /raw (sniffed raster images only)
+│   │   │   │                  #   delete; GET /listing (one folder, capped at 5,000), GET /index (every path of a
+│   │   │   │                  #   root), GET /file/range (a window of a file; its `end` is the next offset);
+│   │   │   │                  #   POST /files (upload, optional `into`), POST /import (from another project),
+│   │   │   │                  #   POST /move (rename); GET /raw (sniffed raster images; with `v`, a private
+│   │   │   │                  #   Cache-Control) — Phase 9
 │   │   │   ├── graph.py       # node move/repoint/delete, edge create/delete, POST /nodes (PlaceFile), POST /outputs/pin
 │   │   │   │                  #   (a thin template-pin edit, D2; the Output id rides in the body)
-│   │   │   ├── config.py      # model registry CRUD, connection test, app defaults, agent settings incl. the
-│   │   │   │                  #   output template (PATCH .../agents/{a}/settings), GET/PUT /config/memory
+│   │   │   ├── me.py          # the user's own settings (Phase 9, R1): GET/PATCH /me/settings (appearance,
+│   │   │   │                  #   Assistant model), PUT/DELETE /me/pins/{project}, GET/PUT/DELETE /me/layouts/{project},
+│   │   │   │                  #   GET/PUT /me/memory — all keyed by current_author().id
+│   │   │   ├── config.py      # model registry CRUD (prices, context window), connection test, app defaults, agent
+│   │   │   │                  #   settings incl. the output template (PATCH .../agents/{a}/settings, also
+│   │   │   │                  #   `append_output`)
 │   │   │   ├── runtime.py     # GET /runtime: the container name and the projects root (Phase 8A)
 │   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs; RunView
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
@@ -195,7 +228,8 @@ never modified).
 │   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C)
 │   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1)
 │   │   │   ├── static.py      # SpaStaticFiles + mount_frontend: the built UI from the image, mounted after the routers
-│   │   │   ├── ws.py          # /ws endpoint: project id and Origin checked before accept; ends on the hub's sentinel
+│   │   │   ├── ws.py          # /ws endpoint: project id and Origin checked before accept; with no `project` it
+│   │   │   │                  #   follows the user's own topic (`project.status`); ends on the hub's sentinel
 │   │   │   └── schema.py      # build_schema(): app.openapi() + the WS-only payload shapes; `python -m
 │   │   │                      #   wocai.api.schema > backend/openapi.json` (TASK-051 A3)
 │   │   ├── models/
@@ -229,7 +263,8 @@ never modified).
 │   │   │   │                  #   first user message (Phase 8D R1)
 │   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total, "N cached",
 │   │   │   │                  #   one masking line per clearing), a script run's
-│   │   │   │                  #   header and `## Script — <date>` section, and run.log lines — pure text
+│   │   │   │                  #   header and `## Script — <date>` section, and run.log lines — pure text;
+│   │   │   │                  #   stream_lines: the script's stdout/stderr as continuation lines (Phase 9, R4)
 │   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first
 │   │   │   └── runs.py        # RunManager: run folders, stage sequencing, the observer as the one spend accumulator,
 │   │   │                      #   rails resolved per stage and recorded, ended_by, resume (the route is the identity),
@@ -263,7 +298,8 @@ never modified).
 │   │   │   └── placement.py   # next_position: where a node the Assistant adds without one goes
 │   │   └── store/
 │   │       ├── __init__.py
-│   │       ├── paths.py       # path resolution + confinement, store-owned names — the security gate
+│   │       ├── paths.py       # path resolution + confinement, store-owned names (is_store_owned), assert_import_target and
+│   │       │                  #   assert_import_source — the security gate
 │   │       ├── confined.py    # every store read and write of a project path: descriptor-relative, O_NOFOLLOW
 │   │       │                  #   at each component, a link anywhere refused (security C1)
 │   │       ├── canvas.py      # canvas.json v2 models (input|agent|stage|script nodes, data_in|chain|attach
@@ -273,22 +309,28 @@ never modified).
 │   │       ├── scaffold.py    # project / agent / stage folder creation + stubs (a stage's "Done when" names the
 │   │       │                  #   output template's files); a project's default requirements.in
 │   │       ├── config.py      # ConfigStore: the /data/config model registry (a base_url with no query, fragment
-│   │       │                  #   or user-info; an optional context_window), app settings (optional rails,
-│   │       │                  #   Defaults.masking), the app-wide memory file, contains_secret; files written 0600
+│   │       │                  #   or user-info; an optional context_window; optional `prices`, R3), app settings
+│   │       │                  #   (optional rails, Defaults.masking), contains_secret; files written 0600
+│   │       ├── user_config.py # UserConfigStore (Phase 9, R1): `config/users/<author id>/` — settings.json (appearance,
+│   │       │                  #   the Assistant's model, pins), layouts/<project>.json (at most LAYOUT_MAX_BYTES), the
+│   │       │                  #   app-wide memory file; the id checked with validate_segment; files 0600; a project
+│   │       │                  #   rename moves the pins and layouts, a delete drops them; no history entry, not undoable
 │   │       ├── runstate.py    # RunState (kind: agent | script, required) / StageState / ScriptRecord (+ Budget,
 │   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES;
 │   │       │                  #   cache_reported, attempt_cache_reported, MaskRecord, masking_settings,
 │   │       │                  #   masking_trigger_tokens (Phase 8D)
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
-│   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step, transcript.md section formatting, parse_turn_line
+│   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step (+ model, context_tokens, Phase 9), transcript.md section formatting, parse_turn_line
 │   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
 │   │       ├── commands/      # Command types and their three handler tables; every handler writes through Tx
 │   │       │   ├── __init__.py    # re-exports every public name; importing it wires the tables
 │   │       │   ├── base.py        # Command/CommandResult, the three dispatch tables, Revert, shared helpers
 │   │       │   ├── agents.py      # agents, stages, scripts, the partial UpdateAgentSettings (model, budgets,
 │   │       │   │                  #   the output template incl. a narrow pin field) (api/objects.py, api/config.py)
-│   │       │   ├── canvas.py      # move/repoint/remove a node, place a file, connect/disconnect (api/graph.py)
-│   │       │   ├── files.py       # project lifecycle, plain file writes (WriteFile's optional base_sha), the
+│   │       │   ├── canvas.py      # move/repoint/remove a node, place a file, MoveFile (rename; a node on the path
+│   │       │   │                  #   follows), connect/disconnect (api/graph.py, api/files.py)
+│   │       │   ├── files.py       # project lifecycle, plain file writes (WriteFile's optional base_sha), ImportFiles (into a folder,
+│   │       │   │                  #   dropped folders, files of another project; Phase 9), the
 │   │       │   │                  #   Assistant's own trail
 │   │       │   ├── runs.py        # run folders, run state (WriteRunState refreshes the canvas on a terminal
 │   │       │   │                  #   status only), DeleteRun (RunManager, api/runs.py)
@@ -306,7 +348,8 @@ never modified).
 │   │                          #   the read model (derived Output nodes, resolved through the in-memory run
 │   │                          #   index; template_error), read_file(max_bytes), walk_dir, list_turns_page,
 │   │                          #   undo/redo/undo_turn/turn_range, per-project lock; read_environment,
-│   │                          #   kind-aware Outputs and tray (Phase 8C)
+│   │                          #   kind-aware Outputs (Phase 8C); not_on_canvas and not_declared, list_folder, file_index,
+│   │                          #   read_range, import_from_project (Phase 9)
 │   └── tests/
 │       ├── fake_llm.py, mock_openai.py            # the two test doubles; no test spends a token
 │       ├── run_fixtures.py                        # a finished (or failed) run folder built through the store,
@@ -333,6 +376,11 @@ never modified).
 │       ├── test_phase4_integration.py             # undo a whole turn; undo an edit made on disk
 │       ├── test_static.py, test_ws_shutdown.py, test_origin_guard.py     # Phase 5: the image's serving and guards
 │       ├── test_pin_output.py, test_assistant_memory.py    # test_pin_output now covers the template pin field
+│       ├── test_user_config.py, test_me_api.py, test_ws.py, test_project_status.py   # Phase 9: the per-user config
+│       │                                          #   store and the /me routes, the `user:` topic, project status
+│       ├── test_file_routes.py, test_store_views.py, test_import.py, test_move_file.py   # Phase 9: listing, index,
+│       │                                          #   range read, import (into, folders, from a project), MoveFile
+│       ├── user_helpers.py                        # the Assistant's model as a user setting, for tests and the e2e backend
 │       ├── test_mock_openai.py, test_e2e_backend.py
 │       ├── test_openapi_dump.py                   # backend/openapi.json matches a fresh api/schema.py dump (TASK-051 A3)
 │       ├── test_worker_runner.py, test_worker_app.py, test_worker_client.py   # Phase 8B: the moved subprocess
@@ -354,199 +402,128 @@ never modified).
 │       └── e2e_backend.py                         # the browser test's backend: a temp root + MockOpenAI(policy=)
 │                                                  #   + its own worker subprocess (Phase 8B)
 └── frontend/
-    ├── package.json     # + dockview-react, react-rnd, react-markdown, remark-gfm; dev: @testing-library/react,
-    │                    #   openapi-typescript (with a `typescript` override so npm ci resolves one copy)
+    ├── package.json                  # + dockview-react, react-rnd, react-markdown, remark-gfm, lucide-react; dev: @testing-library/react,
+    │                                 #   openapi-typescript (with a `typescript` override so npm ci resolves one copy); `gen:api`, `gen:tokens`
     ├── vite.config.ts (WOCAI_BACKEND), vitest.config.ts, playwright.config.ts, tsconfig*.json, index.html
+    ├── scripts/
+    │   └── gen-tokens.mjs                # .docs/design-system/tokens.json → src/design/tokens.css (`npm run gen:tokens`); the file is committed
     ├── e2e/
-    │   ├── happy-path.spec.ts  # a real DOM drag from the palette through dockview to React Flow creates an
-    │   │                       #   input and an agent; an output is declared through the inspector's
-    │   │                       #   OutputsEditor (never the API); wire, run with the mock; the docked output
-    │   │                       #   loses its placeholder state and opens in a file window. A second scenario:
-    │   │                       #   an Assistant reply survives a page reload (read back through GET /assistant/turns)
-    │   └── run.mjs             # npm run e2e: removes a lingering wocai-e2e container, runs Playwright
+    │   ├── happy-path.spec.ts            # a real DOM drag from the Palette capsule through dockview to React Flow creates an
+    │   │                                 #   input and an agent; an output is declared through the inspector's OutputsEditor (never
+    │   │                                 #   the API); wire, run with the mock; the docked output loses its placeholder state and opens
+    │   │                                 #   in a file window; the Console shows the run. A second scenario: an Assistant reply survives
+    │   │                                 #   a page reload (read back through GET /assistant/turns)
+    │   ├── redesign.spec.ts              # Phase 9: appearance applies at once and survives a reload; import from this computer and from
+    │   │                                 #   another project, place the file from the Files panel, run, follow the Console, read the
+    │   │                                 #   run report; a pinned project shows its status on the picker
+    │   ├── helpers.ts                    # shared by the specs: the canvas drags, createProject, leaveProject, scriptMockAgent
+    │   └── run.mjs                       # npm run e2e: removes a lingering wocai-e2e container, runs Playwright
     └── src/
-        ├── main.tsx, App.tsx    # App.tsx mounts Layout plus WindowLayer and Toasts outside it; Settings is a modal
-        │                        #   dialog above them (the shell and the window layer `inert` while it is open, focus
-        │                        #   returned to the opener — BUG-032); leaving the project or the tab asks when a
-        │                        #   window is dirty
-        ├── app.css              # the :root design-token system (D13, TASK-059) — no colour literal elsewhere; the
-        │                        #   type scale --text-xs…--text-xl (12 px floor, 14 px body)
-        ├── theme.test.ts        # every text/surface token pair actually in use meets WCAG AA (alpha-blended)
-        ├── colorLiterals.test.ts  # fails on a hex/rgb/hsl literal or a named CSS colour anywhere in src/ outside :root
-        ├── runPath.ts           # parseRunPath: the one place a project-relative path is parsed into
-        │                        #   (agent, run id, rest) inside a run folder (+ .test.ts)
+        ├── main.tsx, App.tsx             # App.tsx: the picker or the project shell (toolbar, Layout, WindowLayer, Toasts); Settings is a sheet
+        │                                 #   over a scrim (the shell and the window layer `inert` while it is open, focus returned to the
+        │                                 #   opener); the user's settings load before the shell mounts; leaving the project or the tab
+        │                                 #   asks when a window is dirty
+        ├── app.css                       # every rule reads tokens (`--surface-*`, `--text-*`, `--accent-*`, `--fs-*`); no colour literal
+        ├── theme.test.ts                 # every text/surface pair of brand.md meets WCAG AA in both themes with all six accents
+        ├── colorLiterals.test.ts         # fails on a hex/rgb/hsl literal or a named CSS colour anywhere in src/ outside design/tokens.css
+        ├── runPath.ts                    # parseRunPath: the one place a project-relative path is parsed into (agent, run id, rest) inside a
+        │                                 #   run folder (+ .test.ts)
+        ├── time.ts, useNow.ts            # formatWhen, formatDay, formatDuration; a clock hook that refreshes when it is switched on
+        ├── money.ts                      # costOf / formatCost / costLabel: the cost from a Usage and the model's prices, calculated when shown
+        ├── design/
+        │   ├── tokens.css                    # GENERATED by `npm run gen:tokens`; `tokens.test.ts` fails when it is stale
+        │   ├── appearance.ts                 # the three `<html>` attributes (data-theme, data-accent, data-text-size) and their defaults
+        │   └── SegmentedControl.tsx, roving.ts  # one segmented control (a radio group, one Tab stop) and the arrow-key arithmetic
         ├── api/
-        │   ├── generated.ts       # generated by `npm run gen:api` from backend/openapi.json — never hand-edited (A3)
-        │   ├── generated.test.ts  # regenerates it in memory and fails when the file on disk is stale
-        │   ├── wire.ts            # Wire<T>: strips the false optionality openapi-typescript's JSON-Schema
-        │   │                      #   reading adds to a field the backend always serializes
-        │   ├── types.ts        # aliases of the generated schemas (NodeView, MutationResponse, ProjectListView,
-        │   │                   #   DirListing, FileChangedPayload, …) plus the frontend-only WsEvent envelope
-        │   ├── runTypes.ts     # ModelView, ModelListView, AppSettings, RunView, RunListView, Usage, AgentSettingsView,
-        │   │                   #   OutputEntry
-        │   ├── assistantTypes.ts  # TurnView, TurnPage, TurnRangeView, MemoryText, Change, Step
-        │   ├── historyTypes.ts    # HistoryEntryView, HistoryPage, RevertResponse, HistoryChangedPayload, FileOpView,
-        │   │                      #   HistoryConflict
-        │   ├── client.ts       # REST calls; every path segment encoded (seg), every response typed by a generated
-        │   │                   #   schema; every non-2xx becomes one typed ApiError (D13a) (+ client.test.ts)
-        │   ├── errorMessage.ts # errorMessage: an ApiError's message plus its detail, for a toast or an inline
-        │   │                   #   message — the one place a failure becomes text (+ .test.ts)
-        │   └── ws.ts           # WebSocket client, backoff reconnect, resync trigger (+ ws.test.ts)
-        ├── vscode.ts           # vscodeUrl: the one place a container path becomes a Dev Containers link (+ .test.ts)
-        ├── vscode/
-        │   └── OpenInVsCode.tsx  # a link into the container (vscodeUrl), or a disabled label when
-        │                        #   runtime.container_name is null (Phase 8A)
+        │   ├── generated.ts                  # generated by `npm run gen:api` from backend/openapi.json — never hand-edited
+        │   ├── generated.test.ts             # regenerates it in memory and fails when the file on disk is stale
+        │   ├── wire.ts                       # Wire<T>: strips the false optionality openapi-typescript adds to a field the backend always serializes
+        │   ├── types.ts, runTypes.ts, assistantTypes.ts, historyTypes.ts, userTypes.ts  # aliases of the generated schemas (+ the frontend-only WsEvent envelope)
+        │   ├── client.ts                     # REST calls; every path segment encoded (seg), every response typed by a generated schema; every
+        │   │                                 #   non-2xx becomes one typed ApiError (+ client.test.ts)
+        │   ├── errorMessage.ts               # an ApiError's message plus its detail — the one place a failure becomes text
+        │   └── ws.ts                         # WebSocket client (project topic, or the user topic with no project), backoff reconnect, resync trigger
+        ├── vscode.ts, vscode/OpenInVsCode.tsx  # vscodeUrl: the one place a container path becomes a Dev Containers link; the link (or a
+        │                                 #   disabled label when runtime.container_name is null)
         ├── setup/
-        │   ├── Setup.tsx           # the first-run flow: model → test → Assistant model → first project
-        │   └── setup.ts            # needsSetup, setupStep (+ .test.ts)
+        │   └── Setup.tsx, setup.ts           # the first-run flow: model → test → the Assistant's model (the user's setting) → first project
         ├── store/
-        │   ├── canvasStore.ts     # Zustand: server state verbatim + drag positions + a per-path file.changed
-        │   │                      #   counter (fileChangeSeq: a reader re-renders only for its own path) (+ .test.ts)
-        │   ├── runStore.ts        # Zustand: runs by agent, newest first; spend/stage labels; hitRateLabel (the
-        │   │                      #   cache hit rate, or nothing when not known, Phase 8D); a response never
-        │   │                      #   overwrites a terminal run (+ .test.ts)
-        │   ├── appStore.ts        # Zustand: app settings, the model list and the runtime, loaded once, shared
-        │   │                      #   (+ .test.ts)
-        │   ├── assistantStore.ts  # Zustand: the live turn + finished (paged, persisted-message) turns, fed by
-        │   │                      #   assistant.changed (+ .test.ts)
-        │   ├── historyStore.ts    # Zustand: entries newest first, undo/redo heads, fed by history.changed (+ .test.ts)
-        │   ├── windowStore.ts     # Zustand: open file windows — position, size, z-order, minimized, maximized
-        │   │                      #   (restoreTo), dirty (hasDirtyWindow), one window per path; a new window
-        │   │                      #   cascades on the first free slot inside the area it is given (+ .test.ts)
-        │   ├── toastStore.ts      # Zustand: the app's one error/confirmation channel (D13a/B3) (+ .test.ts)
-        │   └── shellStore.ts      # Zustand: the script a Run button asked to start, and a panel to open (Phase 8C)
-        ├── projects/
-        │   └── ProjectPicker.tsx   # list / create / rename / delete projects
-        ├── settings/
-        │   ├── Settings.tsx        # model registry screen, app defaults (incl. the history caps and the Masking
-        │   │                       #   block, Phase 8D), Assistant model choice
-        │   ├── masking.ts          # the Masking block's draft and checks (+ masking.test.ts)
-        │   ├── ModelForm.tsx       # add/edit a model entry (+ the context window); the key field is write-only
-        │   └── modelForm.ts        # pure draft/validation logic (+ modelForm.test.ts)
+        │   ├── canvasStore.ts                # server state verbatim + drag positions + notOnCanvas / notDeclared + a per-path file.changed counter
+        │   ├── runStore.ts                   # runs by agent, newest first; spend/stage labels; hitRateLabel; a stored terminal run is never overwritten
+        │   ├── appStore.ts, userStore.ts     # app settings, models and the runtime; the user's settings (appearance applies at once, pins)
+        │   ├── projectsStore.ts              # the project list with status and changed_at, fed by project.status
+        │   ├── assistantStore.ts, historyStore.ts  # the live and the finished turns; the history entries and heads
+        │   ├── windowStore.ts                # open file windows (position, size, z-order, minimized, maximized, dirty, the Markdown view)
+        │   └── toastStore.ts, shellStore.ts  # the one error/confirmation channel; the Palette mode, the script a Run button asked to start, a panel to open
         ├── shell/
-        │   ├── Layout.tsx          # the dockview shell (D7): palette left, canvas centre (locked, not closable),
-        │   │                       #   inspector right, Assistant beside it, a bottom group (Runs, Unplaced
-        │   │                       #   files, History); persists to localStorage under `wocai.layout.v3`,
-        │   │                       #   falling back to the default on a corrupt, incompatible or canvas-less layout;
-        │   │                       #   default widths palette 200 / inspector 300 / Assistant 360
-        │   ├── layout.ts           # PanelId, panel labels/default positions, the persisted-layout shape and
-        │   │                       #   its guards, canvasMinimumWidth (480 px when the shell has room beside the
-        │   │                       #   open side panels, dockview's group floor otherwise) (+ .test.ts)
-        │   ├── ViewMenu.tsx        # reopens a closed panel or focuses an open one; never lists the canvas; a
-        │   │                       #   WAI-ARIA menu button (arrows, Home/End, Escape back to the button) (+ .test.tsx)
-        │   ├── loadState.ts        # LoadState<T>: loading / ready / failed for a "fetch once" pane (+ .test.ts)
-        │   ├── useLoad.ts          # the one "fetch once, render it" hook: the latest request wins, retry, set,
-        │   │                       #   a reloadOn key (+ .test.tsx)
-        │   ├── LoadFailed.tsx      # the terminal "Couldn't load" state with Retry
-        │   └── Toasts.tsx          # renders toastStore's queue
+        │   ├── Layout.tsx, dockLayout.ts, layout.ts  # the dockview shell: the default layout (Palette collapsed on the canvas, Inspector left, Assistant
+        │   │                                 #   right, Files and a Console group below), panel ids and labels, the canvas width floor
+        │   ├── useLayoutPersistence.ts       # the layout kept on the server for this user and project, saved 500 ms after the last change
+        │   ├── PanelTabs.tsx, ViewMenu.tsx   # a panel's tab; the View menu (open or focus a panel, Palette collapsed/expanded, Reset layout)
+        │   ├── shortcuts.ts                  # the keys a browser can keep: Cmd/Ctrl+E (Markdown), Shift+Cmd/Ctrl+O (all projects), with their Alt forms
+        │   ├── loadState.ts, useLoad.ts, LoadFailed.tsx  # loading / ready / failed for a "fetch once" pane, and its Retry
+        │   └── ConnectionState.tsx, Toasts.tsx  # the connection dot; renders toastStore's queue
+        ├── ui/
+        │   └── menu.ts, dialog.ts            # the keyboard of a menu (arrows, Escape) and of a dialog (Escape, Tab kept inside)
+        ├── settings/
+        │   ├── SettingsSheet.tsx             # the sheet: a sidebar of sections; Escape asks before it drops a memory draft
+        │   ├── AppearanceSection.tsx         # theme, six accent swatches, four text sizes; a change applies at once
+        │   ├── ModelsSection.tsx, ModelForm.tsx, modelForm.ts  # the model registry; a model's context window and prices; the key field is write-only
+        │   ├── AssistantSection.tsx          # the user's Assistant model and the app-wide memory
+        │   └── SharedSections.tsx, sharedSettings.ts, masking.ts  # Run defaults, Masking and History: one draft of config/app.json
+        ├── projects/
+        │   ├── ProjectPicker.tsx             # create; Pinned projects with a live status; All projects, newest change first; the empty account slot
+        │   └── ProjectSwitcher.tsx, status.ts  # the toolbar's project switcher (pins, All projects…); statusLine, statusTone
         ├── windows/
-        │   ├── WindowLayer.tsx     # every open file window, portalled onto document.body — over the whole
-        │   │                       #   shell (D8), not just the canvas panel
-        │   ├── FileWindow.tsx      # one window on react-rnd: drag by title bar, resize, focus-to-front (the top
-        │   │                       #   window marked), maximize/restore (button or double-click), Escape closes
-        │   │                       #   (a dirty one asks, focus on the confirm), kept in the viewport, the file
-        │   │                       #   name with its folder dimmed, the stale-save guard, read-only under runs/,
-        │   │                       #   an image rendered through GET /raw (+ .test.tsx)
-        │   ├── placement.ts        # where windows may sit, read from the live layout: they open over the canvas
-        │   │                       #   panel and maximize into the shell under the header
-        │   ├── useOpenWindow.ts    # every component's way to open a file window, at placement's open area
-        │   ├── FileEditor.tsx      # the CodeMirror 6 pane inside a window (.md / .py) — moved out of the
-        │   │                       #   inspector (D8)
-        │   ├── DiffView.tsx        # a CodeMirror MergeView: disk vs. the unsaved draft, for "Show diff"
-        │   ├── ConflictBar.tsx     # the 409 write_conflict banner inside the window: Reload / Overwrite / Show diff
-        │   ├── MinimizedFilesTray.tsx  # minimized windows as small boxes docked to the canvas panel's own
-        │   │                       #   top-left corner (rendered from canvas/Canvas.tsx, not portalled — it
-        │   │                       #   moves with that panel for free); restore, dirty dot, close-if-not-dirty,
-        │   │                       #   +N overflow past six (+ .test.tsx)
-        │   ├── paths.ts            # isRunFile / isImagePath: what a window opens read-only or as an image (+ .test.ts)
-        │   └── editorTheme.ts      # the one CodeMirror theme, reading app.css's :root tokens
+        │   ├── WindowLayer.tsx, useOpenWindow.ts, placement.ts  # every open file window, portalled over the whole shell; where windows may sit
+        │   ├── FileWindow.tsx                # one window on react-rnd: drag, resize, focus-to-front, maximize (Escape restores, then closes), the
+        │   │                                 #   stale-save guard, read-only under runs/, an image through GET /raw, a Markdown file rendered
+        │   ├── FileEditor.tsx, DiffView.tsx, ConflictBar.tsx, editorTheme.ts  # the CodeMirror 6 pane, the merge view, the 409 write_conflict bar, the one theme (reads tokens)
+        │   ├── MinimizedFilesTray.tsx        # minimized windows as small boxes docked to the canvas panel's top-left corner
+        │   └── paths.ts                      # splitPath, isImagePath: what a window opens read-only or as an image
+        ├── files/
+        │   ├── FileManager.tsx               # the Files panel: tree, bar (breadcrumb, search, filter, view, Import), tiles; the import drop
+        │   ├── FileTree.tsx, FileTiles.tsx, FileMenu.tsx  # the two-scope folder tree; tiles or list with thumbnails and marks; Open, Show on canvas,
+        │   │                                 #   Promote, Rename, Delete (off where a file keeps an agent working)
+        │   ├── FileImport.tsx                # Import > From another project: projects, files with check marks, the target folder
+        │   ├── fileScopes.ts, canvasLinks.ts  # the two scopes and the import rules (canImportInto, isImportSource); the node that shows a path
+        │   ├── filesStore.ts, useFolderListing.ts, useScopeIndex.ts  # the folder and view; the listing and the file index reads
+        │   └── transfer.ts, format.ts        # the caps of one import, a dropped folder walked, the drag type; sizes and counts
+        ├── console/
+        │   ├── Console.tsx                   # the live log of a run: run picker, All/Errors, Follow, Open run.log
+        │   └── parseRunLog.ts, useRunLogTail.ts  # run.log → lines (stage, tool, stdout, stderr, error, end); the debounced range-read tail (R8)
+        ├── markdown/
+        │   ├── Markdown.tsx, links.ts        # react-markdown + remark-gfm; raw HTML shown as text; urlTransform and link classification
+        │   └── MarkdownView.tsx, meta.ts     # the rendered view of a Markdown window and its meta line (who, size, when)
         ├── environment/
-        │   ├── EnvironmentPanel.tsx  # the state badge, the two files, Sync and Update, the live log, past logs
-        │   │                       #   (open, delete), Open in VS Code (Phase 8C) (+ .test.tsx)
-        │   └── environmentStore.ts # Zustand: the view per project, the live lines, fed by environment.* (+ .test.ts)
+        │   └── EnvironmentPanel.tsx, environmentStore.ts  # the state badge, the files, Sync and Update, the live log, past logs; the view per project
         ├── runs/
-        │   ├── RunMonitor.tsx      # the strip along the canvas: active runs, expandable rows, the `script` badge
-        │   ├── RunScriptDialog.tsx # the modal Run dialog: arguments on one line (splitArgs), then POST
-        │   │                       #   …/script-runs (Phase 8C) (+ .test.tsx)
-        │   ├── splitArgs.ts        # a shell-like split of the argument line (+ .test.ts)
-        │   ├── scriptRun.ts, ScriptDetail.tsx  # a script run's command line and its row detail
-        │   ├── StageTimelineView.tsx  # one row per stage: glyph, iterations/limit, spend/budget, the cache hit
-        │   │                       #   rate, "Masking: N clearings", duration, hard stop
-        │   ├── CacheRate.tsx       # "82% cached" beside a spend, or nothing (Phase 8D)
-        │   ├── stageTimeline.ts    # hardStop (chosen by ended_by), stageGlyph, stageDuration, the masking
-        │   │                       #   label (+ .test.ts)
-        │   ├── RunLinks.tsx        # report, log, the run folder's files (read-only), Open in VS Code
-        │   └── RunReport.tsx       # read run-report.md and run.log for one run
+        │   ├── RunsPanel.tsx, runActions.ts, runStatus.ts  # the runs of the project, newest first; Resume, Delete, Show in Files; the state dot and words
+        │   ├── RunScriptDialog.tsx, splitArgs.ts, scriptRun.ts, ScriptDetail.tsx  # the Run dialog for a script, the shell-like split, a script run's command line and detail
+        │   └── StageTimelineView.tsx, stageTimeline.ts, CacheRate.tsx, RunLinks.tsx  # one row per stage with spend, cache rate, masking and hard stop; report and log links
         ├── assistant/
-        │   ├── AssistantPanel.tsx  # the docked chat panel: turn list, live steps, composer, sticks to the
-        │   │                       #   newest turn unless scrolled up, "Load older" at the top (+ .test.tsx)
-        │   ├── Composer.tsx        # the message box + attachment picker; Enter sends (not mid-IME),
-        │   │                       #   Shift+Enter breaks a line, keeps the draft on a failed send
-        │   ├── TurnItem.tsx        # one turn: every persisted reply (Markdown), tool cards, attachment
-        │   │                       #   chips, changelog, usage, "Undo this turn…"
-        │   ├── Markdown.tsx        # react-markdown + remark-gfm, no raw HTML, the default urlTransform
-        │   ├── ToolCard.tsx        # a collapsed tool call + its result
-        │   ├── AttachmentChip.tsx  # an attached file; opens a file window; an image chip says the model
-        │   │                       #   sees the file name, not the image
-        │   ├── Greeting.tsx        # first-run empty state when no turn exists yet
-        │   ├── MemoryDrawer.tsx    # the two memory files: this project (through PUT /file), app-wide (PUT /config/memory)
-        │   ├── scroll.ts           # pure scroll-position math: stick-to-bottom, keep position across a
-        │   │                       #   prepended older page (+ .test.ts)
-        │   └── format.ts           # pure text formatting for steps and changelog (+ format.test.ts)
+        │   ├── AssistantPanel.tsx, TurnItem.tsx, ToolCard.tsx, AttachmentChip.tsx, Greeting.tsx  # the docked chat: turns, replies as Markdown, tool cards, attachments, first-run state
+        │   ├── Composer.tsx, mention.ts, ModelPicker.tsx, provider.ts  # the message box: text, @ file list, + menu, the model picker (provider = URL host), Send / Stop
+        │   ├── ContextMeter.tsx, meter.ts    # the share of the context window the last request used, with its tooltip
+        │   ├── WorkingIndicator.tsx, working.ts, TurnFooter.tsx  # the spark and its step line (Waiting, Working, Done); the footer with time, tokens, cost, Undo this turn
+        │   ├── MemoryDrawer.tsx              # the two memory files: this project (through PUT /file), the user's (PUT /me/memory)
+        │   └── scroll.ts, format.ts          # stick-to-bottom math; text formatting for steps and changelog
         ├── history/
-        │   ├── HistoryControls.tsx # Undo / Redo / History buttons, the Ctrl-Z family, expect pinned to the cursor
-        │   ├── HistoryPanel.tsx    # the list: summary, author badge (agent/run-id since BUG-028), undone
-        │   │                       #   struck through, non-reversible greyed
-        │   ├── ConflictDialog.tsx  # the 409 history_conflict dialog: what conflicts, "Undo the rest anyway?"
-        │   └── format.ts           # authorLabel, entryLabel (+ format.test.ts)
+        │   └── HistoryControls.tsx, HistoryPanel.tsx, ConflictDialog.tsx, format.ts  # Undo / Redo / History, the entries list, the 409 history_conflict dialog
         ├── canvas/
-        │   ├── Canvas.tsx          # React Flow surface, drop target, selection; renders windows/MinimizedFilesTray.tsx
-        │   │                       #   as a plain child, docked to this panel's own top-left corner, and
-        │   │                       #   UndrawableEdges above the flow
-        │   ├── UndrawableEdges.tsx # BUG-030: a banner listing every edge with no end left to draw on, each
-        │   │                       #   with a Delete through the normal disconnect path (+ .test.tsx)
-        │   ├── Palette.tsx         # the five canvas object types — Workflow renders inside its agent node,
-        │   │                       #   never its own row (D1) — drag-to-create
-        │   ├── UnplacedTray.tsx    # files on disk with no node — never a run's own declared file (D5); drag
-        │   │                       #   one onto the canvas → PlaceFile, or "promote to template" for a run file
-        │   ├── edgeRules.ts        # mirrors the server's LEGAL_EDGES: data_in, chain, attach (+ .test.ts)
-        │   ├── edgeAnchors.ts      # BROKEN_EDGE_HANDLE: an anchor for a chain edge whose Output left the
-        │   │                       #   template (+ .test.ts)
-        │   ├── positions.ts        # samePosition — skips the no-op PATCH on a click (+ .test.ts)
-        │   ├── stages.ts           # derives stage order from node paths (not canvas.json order) and each
-        │   │                       #   stage row's declared outputs (+ .test.ts)
-        │   ├── outputs.ts          # outputsOf / outputId / nameInRun / templateFromOutputNodes: docked Output
-        │   │                       #   rows in template order, and the run-file match behind pinning (+ .test.ts)
-        │   ├── unplaced.ts         # runFileEntry: an unplaced path inside a run folder → "promote to template" (+ .test.ts)
-        │   ├── fitOnOpen.ts        # the opening viewport, once per opened project, once dockview and React Flow
-        │   │                       #   have both settled: the whole graph at zoom 0.8–1, or its top-left corner
-        │   │                       #   at 0.8 when it does not fit (+ .test.ts)
+        │   ├── Canvas.tsx                    # React Flow surface, drop target (OS files, a Files-panel tile, a Palette object), selection
+        │   ├── Palette.tsx, PaletteCapsule.tsx, palette.ts  # the Palette in both modes (the capsule on the canvas, the expanded panel) and the objects it adds
+        │   ├── UndrawableEdges.tsx, edgeRules.ts, edgeAnchors.ts  # the banner for an edge with no end left; the legal edges; the anchor of a broken chain edge
+        │   ├── positions.ts, stages.ts, outputs.ts, fitOnOpen.ts  # no-op PATCH check; stage order and declared outputs; docked Output rows; the opening viewport
         │   └── nodes/
-        │       ├── AgentNode.tsx     # the compound agent node (D1): header (name, model, run state, Open in
-        │       │                     #   VS Code), ordered stage rows with their declared stage outputs, docked
-        │       │                     #   Output rows, or the template_error line (+ .test.tsx)
-        │       ├── ObjectNode.tsx    # Input and Script rendering + missing/placeholder/running/failed styling
-        │       └── MissingBadge.tsx
+        │       └── AgentNode.tsx, ObjectNode.tsx, MissingBadge.tsx  # the compound agent node (stage rows, docked Output rows); Input and Script nodes; the missing badge
         └── inspector/
-            ├── Inspector.tsx        # a summary: name, type, path, status, Open (file window), Open in VS
-            │                        #   Code, agent settings, OutputsEditor — or, for an agent whose agent.json
-            │                        #   is broken, the template_error and an "Open agent.json" (+ .test.tsx)
-            ├── AgentSettings.tsx    # model choice, budget overrides (one field per PATCH), Run button, this
-            │                        #   agent's runs (timeline + links)
-            ├── agentSettingsForm.ts # modelPatch / budgetsPatch: one partial PATCH body at a time, so an edit
-            │                        #   here never resends (and so clobbers) a template change made elsewhere (+ .test.ts)
-            ├── OutputsEditor.tsx    # the output template: ordered name + description + pin; add, remove,
-            │                        #   reorder; one PATCH per save; reseeds from the live template when
-            │                        #   clean, warns when dirty (+ .test.tsx)
-            ├── outputsForm.ts       # validateOutputs: mirrors the backend's name/uniqueness checks (covered
-            │                        #   by OutputsEditor.test.tsx)
-            ├── OutputPin.tsx        # pin an Output to one run (POST /outputs/pin, a thin template edit),
-            │                        #   or follow the latest successful run
-            └── displayPath.ts       # displayPathFor: an Output's header path and VS Code target is
-                                     #   resolved_path, never the agent.json that declares it (+ .test.ts)
+            ├── Inspector.tsx, AgentSettings.tsx, agentSettingsForm.ts  # a summary of the selected object; the model, budgets and Run button; one partial PATCH at a time
+            └── OutputsEditor.tsx, outputsForm.ts, OutputPin.tsx, displayPath.ts  # the output template editor and its checks; pinning an Output to a run; an Output's resolved path
 ```
 
-This is the real, as-built tree — not the plan's aspiration. It follows the
+This is the real, as-built tree — not the plan's aspiration (the frontend part lists every folder; a
+test file sits beside the file it tests). It follows the
 shape the component map below describes.
 
 ### A project on disk (the file-first contract — SPEC.md §3)
@@ -578,7 +555,8 @@ projects/<project>/
                            #   attempt_usage; a script run: `script` (ScriptRecord). App-managed
       run-report.md        # one `## Stage <nn> — <date>` section per ATTEMPT, appended, never rewritten;
                            #   a script run: one `## Script — <date>` section
-      run.log              # the loop trail: iterations, tool calls, tool results
+      run.log              # the loop trail: iterations, tool calls, tool results; a script's redacted stdout and
+                           #   stderr as `    stdout | …` / `    stderr | …` continuation lines (Phase 9, R4)
       stdout.txt, stderr.txt  # a script run only: the script's streams, capped, redacted
       <agent files>        # everything the agent (or the script) wrote — including failed attempts, kept on
                            #   purpose; an Output resolves to a file of an agent run, never of a script
@@ -640,10 +618,14 @@ installed from, and the Python version — a new base interpreter makes
 every venv stale). `/data/envs/cache/` is uv's cache. A venv is **not
 state**: it is derived from `requirements.txt`, rebuilt by Sync, not in any
 backup, and forgotten on a project rename or delete.
-`config/` holds `models.json`, `app.json`, `assistant-memory.md` (the
-Assistant's app-wide memory) and any key file a model entry names.
-**Config holds API keys; projects never do** — a project folder is portable,
-zippable and shareable.
+`config/` holds `models.json`, `app.json`, any key file a model entry names,
+and `users/<author id>/` (Phase 9, R1): `settings.json` (the appearance, the
+Assistant's model, the pins), `layouts/<project>.json` (the dockview layout
+and the Palette mode of one project) and `assistant-memory.md` (the
+Assistant's app-wide memory). The author id is `current_author().id`, `local`
+until Phase 10. A user's folder is config like the rest: no history entry,
+never in a project, not undoable. **Config holds API keys; projects never
+do** — a project folder is portable, zippable and shareable.
 
 **The Assistant's memory (TASK-048, CR-005 delta 15).** Two Markdown files,
 one dated bullet (`- YYYY-MM-DD: <fact>`) per remembered fact, both shown in
@@ -654,12 +636,12 @@ the store-owned `assistant/` folder a `WriteFile` may reach —
 (`paths.ASSISTANT_MEMORY`, never a prefix, never a symlink placed at that
 name), the mirror keeps it on the watcher's surface, so a `remember` is a
 captured entry authored by the turn (undone with it) and a VS Code edit is
-a `disk_edit` entry. `config/assistant-memory.md` is app memory, read and
-written by `ConfigStore` only (`read_memory`, `append_memory`,
-`remove_memory`, `write_memory`; `GET/PUT /config/memory`): never in a
-project, never in history, not undoable. `ConfigStore.contains_secret`
+a `disk_edit` entry. `config/users/<author id>/assistant-memory.md` is the user's app-wide
+memory, read and written by `UserConfigStore` only (`read_memory`,
+`append_memory`, `remove_memory`, `write_memory`; `GET/PUT /me/memory`):
+never in a project, never in history, not undoable. `ConfigStore.contains_secret`
 compares a text with every configured key and returns a bool; both tools,
-`PUT /config/memory` and `PUT /file` on the memory path refuse a text that
+`PUT /me/memory` and `PUT /file` on the memory path refuse a text that
 holds one with `invalid_name`, and `AssistantService.start` refuses the turn
 (before any record of it is written) while either file holds one — the
 read-side guard for a key that arrived through VS Code or a hand edit. A
@@ -730,12 +712,13 @@ with clear boundaries (Phase 8B).
 
 | Component | Responsibility | Tech | State |
 |---|---|---|---|
-| **Frontend** | a dockview panel shell (canvas, inspector, Assistant, settings, run monitor) plus floating file windows over it | React + TypeScript, React Flow, dockview-react, react-rnd, CodeMirror 6, Zustand, Vite | built |
+| **Frontend** | a dockview panel shell (canvas with the Palette, inspector, Assistant, Files, Console, Runs, Environment, History) plus floating file windows over it; the Settings sheet and the project picker | React + TypeScript, React Flow, dockview-react, react-rnd, CodeMirror 6, react-markdown, lucide-react, Zustand, Vite; tokens generated from `.docs/design-system/tokens.json` | built |
 | **API layer** | REST for all mutations/queries + WebSocket hub for live events (canvas, run, Assistant) | FastAPI, uvicorn | built |
 | **Project store** | project folders, `canvas.json`, path-safety validation, the run read model, the transcript store, the history log and blobs, undo/redo, the mirror and the file watcher. *The only component that touches disk.* | Python, watchfiles | built |
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant, different toolsets. | Python (async) | built |
 | **Assistant** | a builder's toolset on the same loop engine: canvas/authoring/run tools, turn service, changelog | Python (async) | built |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx | built |
+| **User config** | one user's settings, panel layouts and app-wide Assistant memory in `config/users/<author id>/`, behind the `/me` routes; the author id is `local` until Phase 10 | Python (`store/user_config.py`) | built |
 | **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; builds each project's venv with uv (Phase 8C); no `/data/config` mount (its own copy of that folder is empty), so no key | Python (`wocai.worker`), uvicorn, uv | built |
 | **Environment manager** | the app side of the project environment: the derived state, Sync/Update, the install a run start begins, the pins and logs through the store, `environment.*` events (Phase 8C) | Python (async) | built |
 | **Egress proxy** | the worker's only network exit; refuses the host, the app and private, loopback, link-local and CGNAT addresses | squid | built |
@@ -943,11 +926,13 @@ output template with one PATCH — never a node of their own (the CR-002 delta
 B "become Output nodes" wording is superseded: a stage output is not
 promoted to a canvas node until a human or the Assistant adds it to the
 template). Everything else a run produced stays on disk, is named in the
-report, and surfaces in the unplaced-files tray: `ProjectStore._unplaced`
-covers each agent's **latest** run of each kind (agent and script, R6), excluding `RUNTIME_OWNED` names, every
+report, and surfaces in the Files panel as a "Not declared" mark:
+`ProjectStore._not_declared` (the read model's `not_declared`) covers each agent's **latest** run of each kind (agent and script, R6), excluding `RUNTIME_OWNED` names, every
 template name and every name a stage already declared (D5) — a run file that
-is genuinely unclaimed offers "promote to template" instead of drag-to-place,
-since a run's own file has no node of its own.
+is genuinely unclaimed offers "Promote to output template" (one
+`UpdateAgentSettings` with `append_output`, Phase 9, R11), since a run's own
+file has no node of its own. `not_on_canvas` is the other mark: files under
+`files/` that no node shows.
 
 A docked Output resolves through its template entry's `pin` (D3): `ok` when
 the pinned run — or, with no pin, the newest **succeeded** run — holds a file
@@ -1066,7 +1051,7 @@ section. Status (R5): exit 0 `finished`; otherwise `failed`; a cancel
 `cancelled`. `resume` refuses a script run. The "one live agent run per
 agent" rule does not apply: script runs and an agent run of one agent run
 together. Outputs follow agent runs only, and a pin to a script run is
-refused (`store/commands/agents.py`). The tray lists the latest run of
+refused (`store/commands/agents.py`). `not_declared` lists the latest run of
 each kind per agent (R6).
 
 **History.** `requirements.in` and `requirements.txt` are on the mirror's
@@ -1206,8 +1191,8 @@ plus the Workflow rendered inside its agent, the house style inherited from
 Req_Extractor, the three edge types, the output template and how to declare
 one — keeping each stage's "Done when" naming exactly the template's file
 names, and leaving an agent's budgets unset unless the user asks — stage
-outputs, the unplaced-files tray, the working agreement, the configured
-models, then the two memory files — no id, no time, no canvas snapshot), then the
+outputs, the Files panel's two marks (`not_on_canvas`, `not_declared`), the working agreement, the configured
+models, then the two memory files (the user's app-wide file from `UserConfigStore`) — no id, no time, no canvas snapshot), then the
 kept window of earlier turns as plain text, then the current user message,
 which opens with the project snapshot from `get_canvas` and attachment
 names (Phase 8D R2, so the provider's prompt cache can hit on the system
@@ -1260,11 +1245,14 @@ tracks giving it vision). The frontend's `frontend/src/assistant/`
 `store/assistantStore.ts` render the docked chat panel — replies as Markdown,
 tool calls as collapsed cards, auto-scroll to the newest turn unless the user
 scrolled up, a "Load older" page fetch at the top — fed by `assistant.changed`
-over the same WebSocket canvas and run events use. `app.json`'s
-`assistant_model` field, already present since Phase 2, is what
-`Settings.tsx` sets and `AssistantService.start` reads; with none configured
-the chat panel says so and offers the Settings button rather than the route
-guessing a model.
+over the same WebSocket canvas and run events use. Since Phase 9 the
+Assistant's model is the user's setting (`UserSettings.assistant_model`,
+`PATCH /me/settings`; the message box's model picker, Setup and Settings →
+Assistant set it) and `AssistantService.start` reads it for the current
+author; with none chosen the chat panel says so and offers the Settings
+button rather than the route guessing a model. Each `TurnRecord` carries the
+`model` it ran on and the `context_tokens` of its last request, which the
+context meter reads.
 
 ### History (SPEC.md §7) — built, Phase 4
 
@@ -1363,8 +1351,9 @@ without touching the entries.
 **`PlaceFile`.** A node for a file that is already on disk, typed by location
 (`files/` → Input, a script home → Script, anything else refused); a path
 inside a run folder is refused (D5, Phase 6 — a run's own file has no node of
-its own, so the tray offers "promote to template" for it instead).
-`POST /projects/{id}/nodes` is what the unplaced tray's drag calls.
+its own, so the Files panel offers "Promote to output template" for it
+instead). `POST /projects/{id}/nodes` is what a Files-panel tile dropped on
+the canvas calls.
 
 **The API and the panel.** `api/history.py`: `GET /history` (entries newest
 first, capped at 200, each with a derived `state` and without the engine's
@@ -1427,7 +1416,10 @@ zero, and the token budget is not enforced against numbers nobody has.
 Since Phase 8D, `Usage.cached_tokens` and `ChatResponse.cache_reported`
 carry the provider's cached-token count (see "Prompt caching and masking"),
 and a `ModelEntry` has an optional `context_window` (at least 1024; a PATCH
-with an explicit `null` clears it) that sets the masking trigger.
+with an explicit `null` clears it) that sets the masking trigger. Since Phase 9
+it also has optional `prices` (USD per million tokens: input, cached input,
+output; finite and not negative): the frontend calculates a cost from them
+when it shows one, and nothing stores a cost.
 `Defaults.masking` (`enabled`, `trigger_ratio` 0.6 in (0, 0.95],
 `keep_recent` 5 ≥ 1, `min_clear_tokens` 20000 ≥ 0) is an `app.json`
 field with pydantic defaults, so an `app.json` without it loads them.
@@ -1452,7 +1444,7 @@ task that first raises it. Phase 1's codes: `path_outside_project` (400),
 Phase 3 added one: `turn_in_progress` (409) — a second turn was posted while
 the project's live turn (there is at most one per project) is still running;
 `model_not_configured` (409) is now also raised by `AssistantService.start`
-when `app.json`'s `assistant_model` is unset, the same code an agent run with
+when the user's `assistant_model` is unset, the same code an agent run with
 no model uses.
 
 Phase 4 added five, all 409: `nothing_to_undo` and `nothing_to_redo` (the
@@ -1512,6 +1504,15 @@ pressed it, not by the turn it reverses). A disk edit the watcher records
 raises `file.changed`, `canvas.changed` when a path appeared or vanished,
 and `history.changed`, authored `disk_edit`.
 
+Phase 9 added a second kind of topic. `/ws` with no `project` follows the
+user's own topic, `user:<author id>` (`hub.user_topic`; a client cannot name
+it, because `user:` is no project id), and carries **`project.status`** —
+`{project, status, changed_at}` — whenever a run, a turn or a resume changes
+what a project's status line says (`main.notify_project_status`, fed by
+`RunManager.held_run_keys` and `AssistantService.live_projects`). A failure
+of that side channel is logged and never fails the run or the turn. The
+project list (`GET /projects`) carries the same `status` and `changed_at`.
+
 Phase 8C added **`environment.changed`** (payload `EnvironmentView`, at a
 sync's start and at its end) and **`environment.line`**
 (payload `{line}`, one redacted uv log line of the live sync). Both are
@@ -1558,7 +1559,7 @@ These are the load-bearing rules. Full statements live in
    and cannot reach a project folder because config never goes through `apply`.
    The Assistant's memory files are text the model or the user writes, so
    `ConfigStore.contains_secret` guards every writer of them (the tools,
-   `PUT /file`, `PUT /config/memory`), the Assistant refuses to start while
+   `PUT /file`, `PUT /me/memory`), the Assistant refuses to start while
    a memory file holds a configured key, and a chat message holding one is
    refused before it is recorded. Config files are written mode 0600.
    Redaction (`ConfigStore.redactor()`, resolved once per run in
@@ -1586,7 +1587,8 @@ These are the load-bearing rules. Full statements live in
    script (BUG-001, fixed). Phase 2 extends the same rule to runs: `read_run`
    reports a stale `running` as `interrupted` at read time and never writes the
    correction back, and files a run produced but did not declare surface in the
-   unplaced tray rather than vanishing from the app while sitting on disk.
+   Files panel as "Not declared" rather than vanishing from the app while
+   sitting on disk.
 7. **Undoability follows the author, not the location** — enforced in code.
    `UNDOABLE_KINDS = {user, assistant, disk_edit}`; every write a run makes is
    authored `Author(kind="agent_run", id=<run-id>)` — not the user who
@@ -1648,6 +1650,26 @@ These are the load-bearing rules. Full statements live in
   before and during the copy so a huge file cannot exhaust memory. SVG and
   HTML are never served from the app's own origin through this route.
   Security-reviewed as part of TASK-056.
+- **API ↔ filesystem, import, move and listing (Phase 9).** An import
+  writes only into `assert_import_target`'s folders (`files/`, an agent's
+  `workspace/` and `workflow/`, and their sub-folders) and reads another
+  project only through `assert_import_source` (`files/`, `workspace/`, run
+  folders but no `run.json`); a link in a source is refused, and every name
+  and path is checked before the first write. The caps (100 MiB a file, 256
+  MiB and 1,000 files an import, 250 characters a name) apply while the
+  upload is read. `MoveFile` refuses a path that another node owns. Listing,
+  index and range read go through `confined`, never list store-owned names
+  (`paths.is_store_owned`), and a folder listing stops at 5,000 entries with
+  a `truncated` flag. A 422 body carries only `loc`, `msg` and `type`, and a
+  position must be finite. Known limits (SPEC §11): no limit on the upload
+  body before the caps (to fix before Phase 10), a check-then-rename race on
+  a move, import I/O on the event loop.
+- **User config (Phase 9).** `UserConfigStore` writes under
+  `config/users/<author id>/` with mode 0600, checks the id with
+  `validate_segment`, caps a layout at 65,536 bytes, and answers a corrupt
+  `settings.json` with `invalid_config`. The `user:<id>` WebSocket topic comes
+  from `current_author()` only. Phase 10 changes what `current_author()`
+  returns, and must check an email before it is a path segment.
 - **Runtime ↔ model provider** — outbound HTTPS from the backend only; keys
   never cross into the frontend.
 - **Runtime ↔ agent scripts (Phase 8B)** — the app never runs a script
@@ -1679,7 +1701,8 @@ code is written.
    inspector editor, Docker dev setup. *No LLM.*
 2. **Runtime** — *built 2026-09-03, exit-tested 2026-09-14*, to
    [`.docs/plans/phase-2-runtime.md`](plans/phase-2-runtime.md). Model manager,
-   agent loop, script executor, runs, run monitor. The exit test's automated
+   agent loop, script executor, runs, run monitor (replaced by the Runs panel
+   and the Console in Phase 9). The exit test's automated
    half passes — `backend/tests/test_phase2_integration.py` builds a project
    through the real API and drives a two-stage workflow through a crashing
    script to a finish, plus a resume, against a scripted model with real
@@ -1769,8 +1792,25 @@ code is written.
    2026-09-27. **8D** (token economy: the fixed-first context order,
    `cached_tokens` and the hit rate, masking of old tool results) is built
    to [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
-   (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23); its exit check
-   is pending.
+   (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23); exit-tested
+   2026-09-28.
+9. **Interface redesign** — *built 2026-10-01; its eight manual checks are
+   open*, to
+   [`.docs/plans/phase-9-interface-redesign.md`](plans/phase-9-interface-redesign.md)
+   (14 tasks, rulings R1–R25, merge decisions D1–D11; the spec deltas are
+   CR-011, open until the user reviews them). Generated design tokens with
+   light, dark and automatic themes, six accents and four text sizes; the
+   per-user config store and the `/me` routes; the read routes (listing,
+   index, range read) and the write commands (a wider `ImportFiles`, import
+   from another project, `MoveFile`, `append_output`); the script streams in
+   `run.log`; `TurnRecord.model` and `context_tokens`; model prices;
+   `project.status` on the user topic; and the interface built on them (the
+   Settings sheet, the shell and the Palette capsule, the Files panel, the
+   Console and the Runs panel, the Markdown viewer, the message box with its
+   model picker, context meter and working spark, the project picker and
+   switcher). A security review ran on the diff; its findings and fixes, and
+   the known limits it left, are in the exit record
+   [`.docs/plans/phase-9-exit-test.md`](plans/phase-9-exit-test.md).
 
 ## Testing strategy (SPEC.md §13)
 
@@ -1848,16 +1888,22 @@ code is written.
   The host bind mount (what the container's watcher tests cannot reach) is
   checked by hand, recorded in each phase's exit-test record.
 - **Frontend** — store, pure-logic and component tests under Vitest (the
-  latter with `@testing-library/react`, added Phase 6): 533 across 50 files (2026-09-27, Phase 8C). Backend:
-  1215 passed, 1 skipped on the same day.
+  latter with `@testing-library/react`, added Phase 6): 1115 across 86 files (2026-10-01, Phase 9). Backend:
+  1544 passed, 1 skipped on the same day.
   The Playwright happy path (`frontend/e2e/happy-path.spec.ts`, `npm run
   e2e`, Chromium) drags an input drop and an agent through the palette,
   dockview and React Flow, declares an output through the inspector's
   `OutputsEditor` (never the API — the output template is the only source of
   Outputs), wires it, chooses the model, runs under the mock, and
   double-clicks the docked Output once it resolves to open its file in a
-  floating window; a second scenario sends an Assistant message, reloads the
-  page and confirms the reply is still there — against
+  floating window (and the Console shows the run); a second scenario sends an
+  Assistant message, reloads the page and confirms the reply is still there.
+  `frontend/e2e/redesign.spec.ts` (Phase 9) adds three more: the appearance
+  applies at once and survives a reload; a file imported into one project and
+  then into another is placed on the canvas from the Files panel, run, followed
+  in the Console and read in the run report; a pinned project shows its status
+  on the picker. Shared helpers are in `frontend/e2e/helpers.ts`. All run
+  against
   `backend/tests/e2e_backend.py`, a second backend in the dev container on a
   temporary root with `MockOpenAI(policy=)` playing the agent. The only key
   string is `e2e-not-a-real-key`; `npm test` never runs it (CR-005 delta 10).

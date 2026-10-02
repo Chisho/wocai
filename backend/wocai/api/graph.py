@@ -47,12 +47,11 @@ async def patch_node(
     author: Author = Depends(current_author),
 ) -> MutationResponse:
     # Reject an ambiguous patch outright rather than silently preferring one
-    # field (Task 15's finding, accepted by the coordinator): the Assistant
-    # drives this same route in Phase 3, and an LLM caller over-supplying
-    # both fields is likely, not hypothetical. Silently preferring `path`
-    # would turn an intended *move* into a surprising, hard-to-debug
-    # *repoint* — fail closed instead, matching how the rest of this
-    # codebase treats ambiguous input.
+    # field: the Assistant drives this same route in Phase 3, and an LLM
+    # caller over-supplying both fields is likely, not hypothetical.
+    # Silently preferring `path` would turn an intended *move* into a
+    # surprising, hard-to-debug *repoint* — fail closed instead, matching
+    # how the rest of this codebase treats ambiguous input.
     if body.path is not None and body.position is not None:
         raise PathError(
             "invalid_name",

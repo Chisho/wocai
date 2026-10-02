@@ -1,19 +1,20 @@
 import { useCallback, useMemo, useState } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
-import type { AgentSettingsView, RunView } from '../api/runTypes'
+import type { AgentSettingsView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
 import { outputsOf, templateFromOutputNodes } from '../canvas/outputs'
 import { RunLinks } from '../runs/RunLinks'
+import { canResume, deleteRun, runCall } from '../runs/runActions'
 import { ScriptDetail } from '../runs/ScriptDetail'
+import type { SectionId } from '../settings/SettingsSheet'
 import { StageTimeline } from '../runs/StageTimelineView'
 import { LoadFailed } from '../shell/LoadFailed'
 import { useLoad } from '../shell/useLoad'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { runsForAgent, spendLabel, stageSummary, useRunStore } from '../store/runStore'
-import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 import { budgetsPatch, modelPatch } from './agentSettingsForm'
 import { OutputsEditor } from './OutputsEditor'
@@ -30,7 +31,7 @@ export function AgentSettings({
 }: {
   projectId: string
   agent: NodeView
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   // An agent node's path is always `agents/<slug>`; the run and settings
   // routes take the slug, the store keys runs by the full path.
@@ -42,7 +43,6 @@ export function AgentSettings({
   const models = useAppStore((s) => s.models)
   const defaults = useAppStore((s) => s.settings?.defaults ?? null)
   const pushToast = useToastStore((s) => s.push)
-  const openPanel = useShellStore((s) => s.openPanel)
   // Inline form validation only (D13a) — a budget typed below zero never
   // reaches the server, so it has no ApiError to show through the toast.
   const [validation, setValidation] = useState<string | null>(null)
@@ -126,30 +126,6 @@ export function AgentSettings({
     saveField(budgetsPatch(settings.budgets, key, value))
   }
 
-  const act = (call: Promise<RunView>) => {
-    call.then(upsertRun).catch((failure) => {
-      pushToast({ kind: 'error', message: errorMessage(failure) })
-      // Phase 8C: the environment could not be made ready for the run. Its
-      // state and its failed log are in the Environment panel.
-      if (failure instanceof ApiError && failure.code === 'environment_not_ready') openPanel('environment')
-    })
-  }
-
-  const removeRun = (runId: string) => {
-    // SPEC §7: files written by a run are records of something that happened
-    // and are not undoable — deleting a run is the explicit escape hatch, so
-    // it asks first, the way every other destructive canvas action does.
-    if (!window.confirm(`Delete run ${runId} and its whole folder? This cannot be undone.`)) return
-    api
-      .deleteRun(projectId, slug, runId)
-      .then((res) => {
-        replaceFromServer(res.project)
-        return api.listRuns(projectId)
-      })
-      .then((result) => useRunStore.getState().replaceRuns(result.runs))
-      .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
-  }
-
   if (state.status === 'failed') return <LoadFailed what="this agent's settings" onRetry={retry} />
   if (!settings) return <div className="inspector-loading">Loading agent settings…</div>
 
@@ -202,7 +178,7 @@ export function AgentSettings({
           type="button"
           className="primary"
           data-testid="run-button"
-          onClick={() => act(api.startRun(projectId, slug))}
+          onClick={() => runCall(api.startRun(projectId, slug))}
           disabled={!settings.model || live !== undefined}
         >
           Run
@@ -210,7 +186,7 @@ export function AgentSettings({
         {!settings.model && (
           <p className="settings-problem">
             This agent has no model, so it cannot run. Pick one above, or{' '}
-            <button type="button" className="link" onClick={onOpenSettings}>
+            <button type="button" className="link" onClick={() => onOpenSettings('models')}>
               add a model in Settings
             </button>
             .
@@ -242,20 +218,19 @@ export function AgentSettings({
             <RunLinks projectId={projectId} run={run} />
             <div className="run-item-actions">
               {(run.status === 'running' || run.status === 'pending') && (
-                <button type="button" onClick={() => act(api.cancelRun(projectId, slug, run.run_id))}>
+                <button type="button" onClick={() => runCall(api.cancelRun(projectId, slug, run.run_id))}>
                   Cancel
                 </button>
               )}
               {/* A script run has no stage to resume from: run it again. */}
-              {run.kind === 'agent' &&
-                (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted') && (
+              {canResume(run) && (
                 // SPEC §5: a re-run resumes from the failed stage; earlier
                 // stages' outputs are files that already exist.
-                <button type="button" onClick={() => act(api.resumeRun(projectId, slug, run.run_id))}>
+                <button type="button" onClick={() => runCall(api.resumeRun(projectId, slug, run.run_id))}>
                   Resume
                 </button>
               )}
-              <button type="button" onClick={() => removeRun(run.run_id)}>
+              <button type="button" onClick={() => deleteRun(projectId, run)}>
                 Delete
               </button>
             </div>

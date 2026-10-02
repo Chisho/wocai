@@ -73,8 +73,7 @@ function MinimizedFileBox({ win }: { win: FileWindowState }) {
  * files *from*). Rendered as a plain child of `Canvas.tsx`'s own `<main
  * className="canvas">` (`position: relative`), so it moves and resizes with
  * that dockview panel for free — no portal, no `ResizeObserver` needed.
- * Hidden entirely when nothing is minimized, the same "pay nothing for an
- * empty state" pattern `RunMonitor` uses.
+ * Hidden entirely when nothing is minimized: an empty state costs nothing.
  */
 export function MinimizedFilesTray() {
   const windows = useWindowStore((s) => s.windows)

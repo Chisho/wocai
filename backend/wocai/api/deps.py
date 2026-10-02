@@ -12,6 +12,7 @@ from wocai.settings import Settings
 from wocai.store.commands import Author
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 
 
 def current_author() -> Author:
@@ -32,6 +33,12 @@ def get_settings(request: Request) -> Settings:
 
 def get_config(request: Request) -> ConfigStore:
     return request.app.state.config
+
+
+def get_user_config(request: Request) -> UserConfigStore:
+    """The per-user config store (R1). A route keys it with `author.id`
+    from `current_author()`, never with an id the client sends."""
+    return request.app.state.user_config
 
 
 def get_models(request: Request) -> ModelManager:

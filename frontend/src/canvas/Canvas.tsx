@@ -16,18 +16,24 @@ import ReactFlow, {
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { MutationResponse, NodeType, NodeView } from '../api/types'
+import { currentTextSize } from '../design/appearance'
+import { scopeOf } from '../files/fileScopes'
+import { checkImportCaps, collectDroppedFiles, FILE_DRAG_TYPE, renamedMessage } from '../files/transfer'
 import { primaryFilePath } from '../inspector/displayPath'
 import { useCanvasStore } from '../store/canvasStore'
 import { liveAgentKey, useRunStore } from '../store/runStore'
+import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 import { MinimizedFilesTray } from '../windows/MinimizedFilesTray'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { resolveEdgeEndpoints, undrawableEdges } from './edgeAnchors'
 import { edgeTypeFor } from './edgeRules'
-import { FIT_VIEW_OPTIONS, openingViewport, shouldFitView } from './fitOnOpen'
+import { FIT_VIEW_OPTIONS, openMinZoom, openingViewport, shouldFitView } from './fitOnOpen'
 import { AgentNode, type AgentNodeData } from './nodes/AgentNode'
 import { ObjectNode, type ObjectNodeData } from './nodes/ObjectNode'
 import { outputsOf } from './outputs'
+import { CHILD_OFFSET } from './palette.ts'
+import { PaletteCapsule } from './PaletteCapsule'
 import { samePosition } from './positions'
 import { stagesOf } from './stages'
 import { UndrawableEdges } from './UndrawableEdges'
@@ -40,12 +46,6 @@ const NODE_TYPES: NodeTypes = { object: ObjectNode, agent: AgentNode }
 // the two generic call sites below (a node-delete confirmation, the drop
 // target hit test) ever read.
 type CanvasNodeData = ObjectNodeData | AgentNodeData
-
-// A Script dropped onto its Agent is offset from the agent's own position
-// rather than placed exactly where the cursor landed — the drop point has to
-// land on the agent for the app to know whose child it is, but a node created
-// precisely on top of another can't be wired without first dragging it clear.
-const CHILD_OFFSET = { x: 200, y: 60 }
 
 /**
  * Resolves a React Flow connection endpoint back to its domain NodeView.
@@ -77,6 +77,15 @@ function CanvasInner({ projectId }: { projectId: string }) {
   // into them animate (D13). A string keeps every other run.changed frame
   // from re-rendering the canvas.
   const liveAgents = useRunStore((s) => liveAgentKey(s.runs))
+
+  // "Show on canvas" from the Files panel: select the node and bring its
+  // top-level node into view. The tick makes a second request for the same
+  // node move the view again.
+  const reveal = useCanvasStore((s) => s.reveal)
+  useEffect(() => {
+    if (!reveal) return
+    rf.fitView({ nodes: [{ id: reveal.centerId }], duration: 200, maxZoom: 1.2, padding: 0.4 })
+  }, [reveal, rf])
 
   const flowNodes = useMemo<RFNode<CanvasNodeData>[]>(
     () =>
@@ -159,6 +168,19 @@ function CanvasInner({ projectId }: { projectId: string }) {
   const fitted = useRef(false)
   const [paneSize, setPaneSize] = useState({ width: 0, height: 0 })
   const nodesMeasured = useNodesInitialized()
+  const paletteMode = useShellStore((s) => s.paletteMode)
+  const setCanvasCenter = useShellStore((s) => s.setCanvasCenter)
+
+  // Where Enter in the Palette adds an object (R21): the pane's center, in
+  // flow coordinates at the moment it is asked.
+  useEffect(() => {
+    setCanvasCenter(() => {
+      const box = paneRef.current?.getBoundingClientRect()
+      if (!box) return { x: 0, y: 0 }
+      return rf.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    })
+    return () => setCanvasCenter(null)
+  }, [rf, setCanvasCenter])
 
   useEffect(() => {
     const pane = paneRef.current
@@ -175,7 +197,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
     const state = { fitted: fitted.current, ...paneSize, nodeCount: flowNodes.length, nodesMeasured }
     if (!shouldFitView(state)) return
     fitted.current = true
-    rf.setViewport(openingViewport(getNodesBounds(rf.getNodes()), paneSize))
+    rf.setViewport(openingViewport(getNodesBounds(rf.getNodes()), paneSize, openMinZoom(currentTextSize())))
   }, [paneSize, flowNodes.length, nodesMeasured, rf])
 
   const submit = useCallback(
@@ -325,21 +347,35 @@ function CanvasInner({ projectId }: { projectId: string }) {
       event.preventDefault()
       const position = rf.screenToFlowPosition({ x: event.clientX, y: event.clientY })
 
-      // OS files (dragged from Explorer/Finder, not the palette) each create
-      // an Input node and land in files/ (SPEC §4). This takes priority over
-      // the palette branch below: a real file drop never carries the
-      // palette's own `application/wocai-object` data, but checking file
-      // count first keeps the two paths obviously exclusive rather than
-      // relying on that absence.
+      // Files or folders from the desktop: they go into files/, and each
+      // file gets an Input node (SPEC §4, R9). `collectDroppedFiles` reads
+      // the drop before it waits, as the browser empties it after this event.
       if (event.dataTransfer.files.length > 0) {
-        submit(api.importFiles(projectId, Array.from(event.dataTransfer.files), position))
+        collectDroppedFiles(event.dataTransfer)
+          .then((uploads) => {
+            const refusal = checkImportCaps(uploads)
+            if (refusal) {
+              pushToast({ kind: 'error', message: refusal })
+              return
+            }
+            return api.importFiles(projectId, uploads, { place: position }).then((res) => {
+              replaceFromServer(res.project)
+              const renamed = renamedMessage(res.renamed)
+              if (renamed) pushToast({ kind: 'info', message: renamed })
+            })
+          })
+          .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
         return
       }
 
-      // An entry from the unplaced tray: a file already on disk gets its node.
-      const unplaced = event.dataTransfer.getData('application/wocai-unplaced')
-      if (unplaced) {
-        submit(api.placeFile(projectId, unplaced, position))
+      // A file from the Files panel: a file under files/ gets an Input node.
+      const filePath = event.dataTransfer.getData(FILE_DRAG_TYPE)
+      if (filePath) {
+        if (scopeOf(filePath) !== 'inputs') {
+          pushToast({ kind: 'error', message: 'Only a file under files/ can become an Input node.' })
+          return
+        }
+        submit(api.placeFile(projectId, filePath, position))
         return
       }
 
@@ -390,7 +426,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
       // created from the canvas at all (D2): its only source is the output
       // template, edited through the agent's settings.
     },
-    [rf, projectId, submit, pushToast],
+    [rf, projectId, submit, pushToast, replaceFromServer],
   )
 
   return (
@@ -416,9 +452,11 @@ function CanvasInner({ projectId }: { projectId: string }) {
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
         <Controls fitViewOptions={FIT_VIEW_OPTIONS} />
       </ReactFlow>
-      {/* A plain child of this panel (not a portal): it moves and resizes
-          with the canvas panel itself for free, docked to its top-left
-          corner over the React Flow pane (D8). */}
+      {/* The top-left corner is the collapsed Palette's (Palette.md). */}
+      {paletteMode === 'collapsed' && <PaletteCapsule projectId={projectId} />}
+      {/* A plain child of this panel (not a portal): it moves and resizes with
+          the canvas panel, docked to its bottom-left corner, right of the zoom
+          controls (D8). */}
       <MinimizedFilesTray />
       <UndrawableEdges projectId={projectId} edges={lostEdges} />
     </main>

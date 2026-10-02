@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { api } from './api/client'
 import type { AppSettings, ModelView } from './api/runTypes'
+import type { UserSettings } from './api/userTypes'
 import { useShellStore } from './store/shellStore'
+import { useUserStore } from './store/userStore'
 import { useWindowStore } from './store/windowStore'
 import { openArea } from './windows/placement'
 
@@ -40,6 +42,7 @@ vi.mock('@uiw/react-codemirror', () => ({
 // either; this smoke test does not exercise live updates.
 vi.mock('./api/ws', () => ({
   connectCanvasSocket: vi.fn(() => () => {}),
+  connectUserSocket: vi.fn(() => () => {}),
 }))
 
 const model: ModelView = {
@@ -51,11 +54,11 @@ const model: ModelView = {
   temperature: 0.2,
   max_tokens: 4096,
   context_window: null,
+  prices: null,
 }
 
 const settings: AppSettings = {
   version: 1,
-  assistant_model: 'zai',
   defaults: {
     stage_token_budget: 1,
     max_iterations: 1,
@@ -70,63 +73,105 @@ const settings: AppSettings = {
   },
 }
 
+const user: UserSettings = {
+  version: 1,
+  appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
+  assistant_model: 'zai',
+  pins: [],
+}
+
 function mockAppLoad() {
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+  vi.spyOn(api, 'getMySettings').mockResolvedValue(user)
   vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+  vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [] })
+  vi.spyOn(api, 'getLayout').mockResolvedValue({ layout: null })
+  vi.spyOn(api, 'putLayout').mockResolvedValue(undefined)
+  vi.spyOn(api, 'deleteLayout').mockResolvedValue(undefined)
 }
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  for (const name of ['data-theme', 'data-accent', 'data-text-size']) document.documentElement.removeAttribute(name)
 })
 
 describe('App', () => {
-  it('renders the canvas screen inside the dockview shell, with the canvas panel present', async () => {
-    mockAppLoad()
+  it('waits for the user settings before the canvas mounts, so its first fit reads the saved text size', async () => {
+    useUserStore.setState({ settings: null, loaded: false })
+    document.documentElement.removeAttribute('data-text-size')
+    vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+    vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    let answer: (value: UserSettings) => void = () => {}
+    vi.spyOn(api, 'getMySettings').mockImplementation(() => new Promise<UserSettings>((resolve) => (answer = resolve)))
 
     render(<App />)
+    // The picker has opened the project, but the settings have not come yet.
+    await act(async () => {})
+    expect(screen.queryByTestId('canvas')).toBeNull()
 
-    // The header's own controls survive the move to Layout (TASK-055's
-    // brief: "The header keeps its existing controls ... plus the View
-    // menu").
-    expect(await screen.findByText('demo')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'View' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Undo/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'History' })).toBeTruthy()
-
-    // The canvas panel itself, rendered by dockview as the shell's locked
-    // centre panel (`shell/Layout.tsx`).
+    answer({ ...user, appearance: { theme: 'auto', accent: 'blue', text_size: 'larger' } })
     await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
-
-    // Every other default panel is present too, each with its dockview tab.
-    expect(screen.getByRole('tab', { name: 'Palette' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Inspector' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Assistant' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Runs' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Unplaced files' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'History' })).toBeTruthy()
-
-    // The canvas's own tab carries no close button (SPEC §4: locked, not
-    // closable) — every other tab does.
-    const canvasTab = screen.getByRole('tab', { name: 'Canvas' })
-    expect(within(canvasTab).queryByRole('button')).toBeNull()
-    const paletteTab = screen.getByRole('tab', { name: 'Palette' })
-    expect(within(paletteTab).getByRole('button')).toBeTruthy()
+    expect(document.documentElement.getAttribute('data-text-size')).toBe('larger')
   })
 
-  it('the View menu reopens a closed panel in its default position', async () => {
-    mockAppLoad()
+  it('opens the canvas after a failed load of the user settings, with the defaults', async () => {
+    useUserStore.setState({ settings: null, loaded: false })
+    vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
+    vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    vi.spyOn(api, 'getMySettings').mockRejectedValue(new Error('down'))
 
     render(<App />)
+    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+  })
+
+  it('renders the default layout: the toolbar, the canvas card with the Palette capsule, the panels around it', async () => {
+    mockAppLoad()
+    render(<App />)
+
+    const project = await screen.findByTestId('project-switcher-button')
+    expect(project.textContent).toBe('demo')
+    for (const name of ['Projects', 'View', 'Settings', 'History']) expect(screen.getByRole('button', { name })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Undo/ })).toBeTruthy()
+
+    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+    expect(screen.getByRole('toolbar', { name: 'Palette' })).toBeTruthy()
+    for (const name of ['Inspector', 'Assistant', 'Files', 'Console', 'Runs', 'Environment', 'History']) {
+      expect(screen.getByRole('tab', { name })).toBeTruthy()
+    }
+    // The Palette is collapsed, and the canvas card has no tab of its own.
+    expect(screen.queryByRole('tab', { name: 'Palette' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Canvas' })).toBeNull()
+    expect(api.getLayout).toHaveBeenCalledWith('demo')
+  })
+
+  it('the View menu closes and opens a panel, expands the Palette, and resets the layout', async () => {
+    mockAppLoad()
+    render(<App />)
     await screen.findByTestId('canvas')
+    await screen.findByRole('tab', { name: 'Inspector' })
+    const view = () => fireEvent.click(screen.getByRole('button', { name: 'View' }))
 
-    const paletteTab = screen.getByRole('tab', { name: 'Palette' })
-    fireEvent.click(within(paletteTab).getByRole('button'))
-    await vi.waitFor(() => expect(screen.queryByRole('tab', { name: 'Palette' })).toBeNull())
+    view()
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Inspector' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Inspector' }))
+    await vi.waitFor(() => expect(screen.queryByRole('tab', { name: 'Inspector' })).toBeNull())
 
-    fireEvent.click(screen.getByRole('button', { name: 'View' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Palette' }))
+    view()
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Inspector' }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Inspector' }))
+    await vi.waitFor(() => expect(screen.getByRole('tab', { name: 'Inspector' })).toBeTruthy())
+
+    view()
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Palette' }))
     await vi.waitFor(() => expect(screen.getByRole('tab', { name: 'Palette' })).toBeTruthy())
+    expect(screen.queryByRole('toolbar', { name: 'Palette' })).toBeNull()
+
+    view()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset layout' }))
+    await vi.waitFor(() => expect(api.deleteLayout).toHaveBeenCalledWith('demo'))
+    await vi.waitFor(() => expect(screen.queryByRole('tab', { name: 'Palette' })).toBeNull())
+    expect(screen.getByRole('toolbar', { name: 'Palette' })).toBeTruthy()
   })
 
   it('opens Settings over the shell, leaving the file windows mounted (I-3)', async () => {
@@ -140,12 +185,12 @@ describe('App', () => {
     act(() => useWindowStore.getState().setDirty('notes.md', true))
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByRole('button', { name: '← Back' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Close settings' })).toBeTruthy()
     // Under the overlay, not unmounted: the window (and its draft) is still there.
     expect(screen.getByTestId('file-window-notes.md')).toBeTruthy()
     expect(screen.getByTestId('canvas')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '← Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
     expect(screen.getByTestId('file-window-notes.md')).toBeTruthy()
     expect(useWindowStore.getState().windows['notes.md'].dirty).toBe(true)
   })
@@ -169,7 +214,7 @@ describe('App', () => {
     expect(windows.hasAttribute('inert')).toBe(true)
     expect(document.activeElement).toBe(dialog)
 
-    fireEvent.click(screen.getByRole('button', { name: '← Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
     expect(shell.hasAttribute('inert')).toBe(false)
     expect(windows.hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(opener)
@@ -204,7 +249,7 @@ describe('App', () => {
     act(() => useWindowStore.getState().setDirty('notes.md', true))
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    fireEvent.click(screen.getByRole('button', { name: '← Projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('canvas')).toBeTruthy()
     expect(useWindowStore.getState().windows['notes.md']).toBeDefined()
@@ -215,7 +260,7 @@ describe('App', () => {
     expect(unload.defaultPrevented).toBe(true)
 
     confirm.mockReturnValue(true)
-    fireEvent.click(screen.getByRole('button', { name: '← Projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     // The mocked picker reopens `demo` at once; the switch dropped every window.
     await vi.waitFor(() => expect(useWindowStore.getState().windows).toEqual({}))
   })
@@ -225,7 +270,7 @@ describe('App', () => {
     render(<App />)
     await screen.findByTestId('canvas')
     const confirm = vi.spyOn(window, 'confirm')
-    fireEvent.click(screen.getByRole('button', { name: '← Projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     expect(confirm).not.toHaveBeenCalled()
     const unload = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(unload)

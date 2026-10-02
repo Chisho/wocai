@@ -86,8 +86,8 @@ async def world(tmp_path: Path):
     await store.apply(
         ImportFiles(
             project="demo",
-            files=[ImportedFile(name="input.csv", content=b"a,b\n1,2\n")],
-            position=Position(x=0, y=0),
+            files=[ImportedFile(path="input.csv", content=b"a,b\n1,2\n")],
+            place=Position(x=0, y=0),
         ),
         USER,
     )
@@ -1360,3 +1360,63 @@ async def test_a_worker_refusal_says_so_in_the_report(world):
     report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
     assert "The script worker refused the request." in report
     assert "was not available" not in report
+
+
+# -- Phase 9, R4: the streams of a script in run.log -------------------------
+
+EVENT_LINE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \[[a-z_]+\] ")
+
+
+async def test_a_crashing_scripts_streams_are_in_run_log_redacted_and_the_agent_recovers(world):
+    """R4 under the fake LLM. The agent's script crashes. Its traceback is in
+    run.log under the result line as `stderr |` lines, and the last line of
+    the traceback is the last of them. A key that the script prints is
+    `[redacted]` there. The agent fixes the script and the run finishes."""
+    store, config, _ = world
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    crash = (
+        f"print('token:', {_spelled(KEY)})\n"
+        "raise ValueError('deliberate crash for the run log')\n"
+    )
+    fixed = "print('fixed')\n"
+    model = ScriptedModel(
+        [
+            with_run_folder(lambda run: tool("write_file", path=f"{run}/job.py", text=crash)),
+            with_run_folder(lambda run: tool("run_script", path=f"{run}/job.py")),
+            with_run_folder(lambda run: tool("write_file", path=f"{run}/job.py", text=fixed)),
+            with_run_folder(lambda run: tool("run_script", path=f"{run}/job.py")),
+            finish([], "The first script crashed. I fixed it and ran it again."),
+            finish([], "stage 20 done"),
+        ]
+    )
+    runner = manager(store, config, model)
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert final.status == "finished"
+    assert model.saw_tool_result_containing("ValueError: deliberate crash for the run log")
+
+    log = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run.log").text
+    assert KEY not in log
+    lines = log.splitlines()
+    # Each line is an event line or a continuation line: the Console's format.
+    assert all(
+        EVENT_LINE.match(line) or line.startswith(("    stdout | ", "    stderr | "))
+        for line in lines
+    )
+
+    results = [
+        index for index, line in enumerate(lines)
+        if "[tool_result]" in line and " run_script: " in line
+    ]
+    assert len(results) == 2
+    crashed, rerun = results
+    assert "run_script: error" in lines[crashed]
+    assert lines[crashed + 1] == "    stdout | token: [redacted]"
+    assert lines[crashed + 2] == "    stderr | Traceback (most recent call last):"
+    stderr = [line for line in lines[crashed + 1 : rerun] if line.startswith("    stderr | ")]
+    assert stderr[-1] == "    stderr | ValueError: deliberate crash for the run log"
+    # The second run: one stdout line, no stderr line, then the next event.
+    assert lines[rerun + 1] == "    stdout | fixed"
+    assert EVENT_LINE.match(lines[rerun + 2])

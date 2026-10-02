@@ -1,6 +1,6 @@
 """Generic node and edge mutations — the graph commands behind
 `wocai/api/graph.py` (TASK-051 B1): moving, repointing and removing a node,
-placing an unplaced file, and connecting or disconnecting an edge.
+placing a file that has no node, and connecting or disconnecting an edge.
 
 A derived Output (`out:<agent node id>:<name>`) is no node of canvas.json:
 it is an entry of its agent's output template, so these commands refuse it
@@ -9,6 +9,7 @@ by name and point at the template instead."""
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+from typing import Literal
 
 from wocai.store import confined
 from wocai.store.canvas import (
@@ -25,7 +26,13 @@ from wocai.store.canvas import (
 from wocai.store.commands.agents import read_agent_settings
 from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree, _require_node
 from wocai.store.layout import WORKFLOW_DIR
-from wocai.store.paths import PathError, assert_writable, normalize_relpath, resolve_in_project
+from wocai.store.paths import (
+    PathError,
+    assert_import_target,
+    assert_writable,
+    normalize_relpath,
+    resolve_in_project,
+)
 from wocai.store.tx import Tx
 
 
@@ -48,12 +55,22 @@ class RemoveNode(Command):
 
 
 class PlaceFile(Command):
-    """A node for a file that exists with no node — the unplaced tray's drag
-    (CR-004 delta 13). The node type follows the location."""
+    """A node for a file that exists with no node — a drag from the Files
+    panel onto the canvas (CR-004 delta 13). The node type follows the
+    location."""
 
     project: str
     path: str
     position: Position
+
+
+class MoveFile(Command):
+    """Rename or move one file (R12). A node on the file follows it, in the
+    same entry. A folder is not moved (Phase 9)."""
+
+    project: str
+    path: str
+    to: str
 
 
 class Connect(Command):
@@ -159,17 +176,32 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
     return CommandResult(changed_paths=changed)
 
 
+def _node_type_for(path: str) -> Literal["input", "script"] | None:
+    """The node a file at `path` may have: an Input for a file at any depth
+    under files/ (BUG-017: the Files panel lists files/ recursively, so a
+    folder dropped in whole must be placeable file by file), a Script for a
+    .py in an agent's workspace or in a stage's scripts folder. None: the
+    file has no node of its own."""
+    parts = PurePosixPath(path).parts
+    if not parts:
+        return None
+    if parts[0] == "files" and len(parts) >= 2:
+        return "input"
+    if parts[-1].endswith(".py") and (
+        (len(parts) == 4 and parts[0] == "agents" and parts[2] == "workspace")
+        or (len(parts) == 6 and parts[0] == "agents" and parts[2] == WORKFLOW_DIR and parts[4] == "scripts")
+    ):
+        return "script"
+    return None
+
+
 def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
     path = normalize_relpath(cmd.path).as_posix()
     resolve_in_project(tx.root, path)
     if not confined.is_file(tx.root, path):
         raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
     parts = PurePosixPath(path).parts
-    if parts[0] == "files" and len(parts) >= 2:
-        # Any depth under files/ (BUG-017): the tray lists files/ recursively,
-        # so a folder dropped in whole must be placeable file by file.
-        node_type = "input"
-    elif len(parts) >= 4 and parts[0] == "agents" and parts[2] == "runs":
+    if len(parts) >= 4 and parts[0] == "agents" and parts[2] == "runs":
         # SPEC §2, §12: what a run produced reaches the canvas through the
         # agent's output template, never as a node of its own.
         raise PathError(
@@ -177,12 +209,8 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
             f"{cmd.path!r} is a file of a run and has no node of its own — promote it "
             "to the agent's output template instead.",
         )
-    elif parts[-1].endswith(".py") and (
-        (len(parts) == 4 and parts[0] == "agents" and parts[2] == "workspace")
-        or (len(parts) == 6 and parts[0] == "agents" and parts[2] == WORKFLOW_DIR and parts[4] == "scripts")
-    ):
-        node_type = "script"
-    else:
+    node_type = _node_type_for(path)
+    if node_type is None:
         raise PathError(
             "invalid_name",
             f"{cmd.path!r} is part of an agent or a stage and has no node of its own. "
@@ -194,6 +222,74 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
     node = Node(id=new_id("n"), type=node_type, path=path, position=cmd.position)
     canvas.nodes.append(node)
     return CommandResult(node_id=node.id)
+
+
+def _assert_renamable(path: str) -> None:
+    """A file may be renamed or moved only where files can be imported
+    (files/, an agent's workspace/ or workflow/). A run's files are records;
+    a stage's rules.md is the stage itself."""
+    parts = PurePosixPath(path).parts
+    if len(parts) >= 3 and parts[0] == "agents" and parts[2] == "runs":
+        raise PathError(
+            "invalid_name",
+            f"{path!r} is in a run folder: a run's files are records. Delete the run as a whole instead.",
+        )
+    # Case-folded: on a Windows bind mount `RULES.md` is the stage's rules.md.
+    if (
+        len(parts) == 5
+        and parts[0] == "agents"
+        and parts[2] == WORKFLOW_DIR
+        and parts[4].casefold() == "rules.md"
+    ):
+        raise PathError("invalid_name", f"{path!r} is the rules of a stage. Rename the stage instead.")
+    try:
+        assert_import_target(PurePosixPath(path).parent.as_posix())
+    except PathError:
+        raise PathError(
+            "invalid_name",
+            f"{path!r} is not in a folder where a file can be renamed: files/, "
+            "an agent's workspace/ or its workflow/.",
+        ) from None
+
+
+def _move_file(tx: Tx, canvas: Canvas, cmd: MoveFile) -> CommandResult:
+    path = normalize_relpath(cmd.path).as_posix()
+    to = normalize_relpath(cmd.to).as_posix()
+    if path == to:
+        raise PathError("invalid_name", f"{path!r} already has that name")
+    _assert_renamable(path)
+    _assert_renamable(to)
+    assert_writable(tx.root, path)
+    assert_writable(tx.root, to)
+    what = confined.kind(tx.root, path)
+    if what is None:
+        raise PathError("not_found", f"{path!r} is not a file in this project")
+    if what != "file":
+        thing = "folder" if what == "dir" else "link"
+        raise PathError("invalid_name", f"{path!r} is a {thing}; only a file can be renamed")
+    if confined.exists(tx.root, to):
+        raise PathError("name_conflict", f"{to!r} already exists")
+    parent = PurePosixPath(to).parent.as_posix()
+    if not confined.is_dir(tx.root, parent):
+        raise PathError("not_found", f"{parent!r} is not a folder in this project")
+    followers = [node for node in canvas.nodes if node.path == path]
+    # A node whose file is missing still owns its path: `exists` does not see
+    # it. Two nodes on one path would let RemoveNode(delete_backing=True) on
+    # the stale one delete the file of the moved one.
+    owner = next((node for node in canvas.nodes if node.path == to and node not in followers), None)
+    if owner is not None:
+        raise PathError("name_conflict", f"{to!r} is already the backing path of node {owner.id!r}")
+    for node in followers:
+        if node.type != _node_type_for(to):
+            raise PathError(
+                "invalid_name",
+                f"{path!r} is shown by a {node.type} node, which cannot show {to!r}. Choose a "
+                f"name where a {node.type} file can be, or remove the node first.",
+            )
+    tx.move(path, to)
+    for node in followers:
+        node.path = to
+    return CommandResult(changed_paths=[path, to])
 
 
 def _template_outputs(tx: Tx, canvas: Canvas, endpoint: str) -> frozenset[str]:
@@ -236,5 +332,6 @@ CANVAS_HANDLERS[MoveNode] = _move_node
 CANVAS_HANDLERS[RepointNode] = _repoint_node
 CANVAS_HANDLERS[RemoveNode] = _remove_node
 CANVAS_HANDLERS[PlaceFile] = _place_file
+CANVAS_HANDLERS[MoveFile] = _move_file
 CANVAS_HANDLERS[Connect] = _connect
 CANVAS_HANDLERS[Disconnect] = _disconnect

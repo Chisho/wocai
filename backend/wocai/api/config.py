@@ -3,14 +3,15 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
-from wocai.api.deps import current_author, get_config, get_models, get_store
+from wocai.api.deps import current_author, get_config, get_models, get_store, get_user_config
 from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.models.manager import ModelManager, TestConnectionResult
 from wocai.models.types import ModelError
 from wocai.store.commands import AgentSettings, Author, Budgets, OutputEntry, UpdateAgentSettings
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry, ModelView
+from wocai.store.config import AppSettings, ConfigStore, ModelEntry, ModelView, Prices
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 
 router = APIRouter()
 
@@ -22,8 +23,8 @@ class ModelRequest(BaseModel):
     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
     from an explicit null by `model_fields_set`, because a UI that renders the
     masked view and submits the form back must not blank the key it was never
-    shown. `context_window` follows the same rule (R12): absent keeps the
-    stored value, an explicit null clears it.
+    shown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same
+    rule: absent keeps the stored value, an explicit null clears it.
     """
 
     label: str | None = None
@@ -31,18 +32,22 @@ class ModelRequest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     api_key_file: str | None = None
-    temperature: float | None = None
+    temperature: float | None = Field(None, allow_inf_nan=False)
     max_tokens: int | None = None
     context_window: int | None = Field(None, ge=1024)
+    prices: Prices | None = None
 
 
 class AgentSettingsBody(BaseModel):
     """`agent.json` as the settings route reads and patches it. A PATCH sets
-    only the fields it carries; the rest of the file is left as it is."""
+    only the fields it carries; the rest of the file is left as it is.
+    `append_output` (R11) adds one entry at the end of the output template;
+    it is never sent with `outputs`, and a read gives it as null."""
 
     model: str | None = None
     budgets: Budgets = Budgets()
     outputs: list[OutputEntry] = []
+    append_output: OutputEntry | None = None
 
 
 class ModelListView(BaseModel):
@@ -78,6 +83,7 @@ async def create_model(
         api_key=body.api_key,
         api_key_file=body.api_key_file,
         context_window=body.context_window,
+        prices=body.prices,
         **optional,
     )
     config.save_model(entry)
@@ -111,10 +117,14 @@ async def update_model(
         updated = updated.model_copy(
             update={"api_key": body.api_key, "api_key_file": body.api_key_file}
         )
-    if "context_window" in sent:
-        # Copied whole, null included (R12): the field is present with an
-        # explicit null clears it, the way the key field already does above.
-        updated = updated.model_copy(update={"context_window": body.context_window})
+    nullable = {
+        field: getattr(body, field) for field in ("context_window", "prices") if field in sent
+    }
+    if nullable:
+        # Copied whole, null included (R12, R3): a field that is present
+        # with an explicit null clears the stored value, the way the key
+        # field already does above.
+        updated = updated.model_copy(update=nullable)
     config.save_model(updated)
     return config.view(label)
 
@@ -124,16 +134,18 @@ async def delete_model(
     label: str,
     replacement: str | None = None,
     config: ConfigStore = Depends(get_config),
+    user_config: UserConfigStore = Depends(get_user_config),
     store: ProjectStore = Depends(get_store),
     author: Author = Depends(current_author),
 ) -> Response:
     config.entry(label)  # 404 before anything else if it does not exist
-    settings = config.app_settings()
-    users = store.agents_using_model(label)
-    assistant_uses_it = settings.assistant_model == label
+    agents = store.agents_using_model(label)
+    assistant_users = user_config.users_of_model(label)
 
-    if (users or assistant_uses_it) and replacement is None:
-        detail = ", ".join([*users, *(["the Assistant's model"] if assistant_uses_it else [])])
+    if (agents or assistant_users) and replacement is None:
+        detail = ", ".join(
+            [*agents, *(f"the Assistant's model of {user}" for user in assistant_users)]
+        )
         raise PathError(
             "model_in_use", f"{label!r} is still in use — choose a replacement model"
         ).with_detail(detail)
@@ -142,16 +154,19 @@ async def delete_model(
         if replacement == label:
             raise PathError("invalid_name", "The replacement must be a different model")
         config.entry(replacement)  # 404 if the replacement is not real
-        for user in users:
-            project_id, agent = user.split("/", 1)
+        for agent in agents:
+            project_id, slug = agent.split("/", 1)
             # Only the model: the budgets and the output template stay as
             # the file holds them.
             await store.apply(
-                UpdateAgentSettings(project=project_id, agent=agent, model=replacement),
+                UpdateAgentSettings(project=project_id, agent=slug, model=replacement),
                 author,
             )
-        if assistant_uses_it:
-            config.save_app_settings(settings.model_copy(update={"assistant_model": replacement}))
+        for user in assistant_users:
+            # R2, RF5: each user's Assistant moves to the replacement, as
+            # each agent does.
+            current = user_config.settings(user)
+            user_config.save_settings(user, current.model_copy(update={"assistant_model": replacement}))
 
     config.delete_model(label)
     return Response(status_code=204)
@@ -183,29 +198,8 @@ async def write_app_settings(
     config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> AppSettings:
-    if body.assistant_model is not None:
-        config.entry(body.assistant_model)  # 404 rather than a dangling reference
     config.save_app_settings(body)
     return config.app_settings()
-
-
-class MemoryText(BaseModel):
-    text: str
-
-
-@router.get("/config/memory")
-async def read_memory(config: ConfigStore = Depends(get_config)) -> MemoryText:
-    return MemoryText(text=config.read_memory())
-
-
-@router.put("/config/memory")
-async def write_memory(
-    body: MemoryText,
-    config: ConfigStore = Depends(get_config),
-    author: Author = Depends(current_author),
-) -> MemoryText:
-    config.write_memory(body.text)
-    return MemoryText(text=config.read_memory())
 
 
 @router.get("/projects/{project_id}/agents/{agent}/settings")

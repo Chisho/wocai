@@ -11,7 +11,7 @@ The Files panel: the project's files as large tiles, as in the asset browser of 
 - Store-owned files (`canvas.json`, `history/`, `assistant/` except `memory.md`) do not show.
 - Search and the "Not on canvas" filter stay inside the current scope. The breadcrumb starts at the scope's folder.
 - Bar: the breadcrumb (the current folder in 600), search, the "All / Not on canvas" filter, Grid / List, and Import (a menu, see FileImport).
-- Tiles: a 4:3 thumbnail on `surface-3` (`radius-control`), the name in `secondary` (two lines at most), and the size or item count in `caption`. Folders are a large folder icon in `accent-text`, with no thumbnail card.
+- Tiles: a 4:3 thumbnail on `surface-3` (`radius-control`), the name in `secondary` (two lines at most), and the size or item count in `caption`. Folders are a large folder icon in `text-secondary`, with no thumbnail card.
 
 ## Thumbnails
 Images show the image. Documents show a page; spreadsheets and CSV files show a grid; Python and Markdown show their first lines in the syntax colors. A small extension chip (PDF, CSV, PY) sits in the lower left.
@@ -21,7 +21,7 @@ Images show the image. Documents show a page; spreadsheets and CSV files show a 
 - A file under `files/` with no node on the canvas has an 8 px `type-input` dot in the upper right, with the tooltip "Not on canvas". The "Not on canvas" filter shows only these files. With the "Not declared" mark of the Workflow scope, this replaces the unplaced-files tray.
 
 ## Actions
-- Drag a tile onto the canvas to make an Input node. Drag a script onto a stage to attach it.
+- Drag a tile of a file under `files/` onto the canvas to make an Input node. A tile is not dropped onto a stage.
 - Double-click opens the file in a file window; a folder opens in the panel.
 - Shift and Cmd/Ctrl select more than one tile. The context menu: Open, Open in VS Code, Show on canvas, Rename, Delete. A delete is undoable, as every user edit.
 - Run folders are records: their files open read-only, and a run is deleted as a whole from the Runs list.

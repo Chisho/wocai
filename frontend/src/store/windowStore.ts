@@ -33,6 +33,9 @@ export interface FileWindowState {
   dirty: boolean
 }
 
+/** How a Markdown file's window shows it (MarkdownViewer.md). */
+export type MarkdownMode = 'rendered' | 'raw'
+
 /** The size a window asks for (D8: "large"); less when the area it opens
  *  in is smaller, but never under `MIN_OPEN_SIZE`. */
 const DEFAULT_SIZE: WindowSize = { width: 760, height: 620 }
@@ -128,6 +131,10 @@ interface WindowStoreState {
    *  already-open path can never create a second entry. */
   windows: Record<string, FileWindowState>
   nextZ: number
+  /** The last view of each Markdown file this session (R22); a path that is
+   *  not here opens rendered. Kept when its window closes. */
+  markdownView: Record<string, MarkdownMode>
+  setMarkdownView: (path: string, view: MarkdownMode) => void
   /** Opens `path` inside `at` (the canvas panel, `placement.openArea`), or
    *  brings its existing window to the front and un-minimizes it if one is
    *  already open. */
@@ -150,13 +157,20 @@ interface WindowStoreState {
    *  doesn't affect any window triggers no re-render. */
   clampAll: (viewport: Viewport, maximizedArea: Rect) => void
   /** Session state only (D8): dropped wholesale on a project switch, never
-   *  persisted — a reload or a different project starts with no windows. */
+   *  persisted — a reload or a different project starts with no windows. The
+   *  Markdown views go too: a path names a file of one project only. */
   reset: () => void
 }
 
 export const useWindowStore = create<WindowStoreState>((set) => ({
   windows: {},
   nextZ: 1,
+  markdownView: {},
+
+  setMarkdownView: (path, view) =>
+    set((state) =>
+      state.markdownView[path] === view ? state : { markdownView: { ...state.markdownView, [path]: view } },
+    ),
 
   open: (path, at) =>
     set((state) => {
@@ -259,7 +273,7 @@ export const useWindowStore = create<WindowStoreState>((set) => ({
       return changed ? { windows } : state
     }),
 
-  reset: () => set({ windows: {}, nextZ: 1 }),
+  reset: () => set({ windows: {}, nextZ: 1, markdownView: {} }),
 }))
 
 /** The window that has focus: the highest `z` among those not minimized, or

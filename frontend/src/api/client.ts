@@ -1,8 +1,12 @@
 import type {
-  DirListing,
   EdgeType,
   EnvironmentView,
   FileContent,
+  FileIndex,
+  FileRange,
+  FolderListing,
+  ImportFromProjectBody,
+  ImportUpload,
   MutationResponse,
   ProjectIdView,
   ProjectListView,
@@ -22,6 +26,7 @@ import type {
 } from './runTypes'
 import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
 import type { HistoryPage, RevertResponse } from './historyTypes'
+import type { LayoutView, ProjectLayout, UserSettings, UserSettingsPatch } from './userTypes'
 
 /**
  * The one shape every failed call surfaces (D13a/B3, TASK-051b): a non-2xx
@@ -119,6 +124,9 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
  */
 const seg = encodeURIComponent
 
+/** The most bytes one range read gives (the server's `RANGE_MAX_BYTES`). */
+export const RANGE_MAX_BYTES = 262_144
+
 /**
  * A raster image's bytes (D8's raw-file route): the one call in this module
  * whose success response is not JSON, so it cannot reuse `request<T>`. The
@@ -177,12 +185,6 @@ export const api = {
   getRuntime: () => request<RuntimeView>('/api/runtime'),
   saveAppSettings: (settings: AppSettings) =>
     request<AppSettings>('/api/config/app', { method: 'PUT', body: JSON.stringify(settings) }),
-  // The Assistant's app-wide memory (TASK-048): one Markdown file in the
-  // config folder, never in a project, not undoable. The project-scoped
-  // file is an ordinary project file, read and written with readFile/writeFile.
-  getMemory: () => request<MemoryText>('/api/config/memory'),
-  saveMemory: (text: string) =>
-    request<MemoryText>('/api/config/memory', { method: 'PUT', body: JSON.stringify({ text }) }),
 
   createAgent: (p: string, name: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents`, json({ name, position })),
@@ -216,13 +218,41 @@ export const api = {
   // file over its size cap (413) — both surface as an `ApiError` the window
   // shows inline rather than through the toast (D13a).
   readRaw: (p: string, path: string) => requestBlob(`/api/projects/${seg(p)}/raw?path=${encodeURIComponent(path)}`),
-  importFiles: (p: string, files: File[], position: XY) => {
+  /** The URL of a raster image for an `<img>` (R10). `version` is the
+   *  file's `modified_at`: a new version is a new URL, so the browser keeps
+   *  a thumbnail for 5 minutes and never shows an old one. */
+  rawUrl: (p: string, path: string, version: string) =>
+    `/api/projects/${seg(p)}/raw?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`,
+  listFolder: (p: string, path: string) =>
+    request<FolderListing>(`/api/projects/${seg(p)}/listing?path=${encodeURIComponent(path)}`),
+  /** `root` is `files`, `agents` or `environment`. */
+  fileIndex: (p: string, root: string) => request<FileIndex>(`/api/projects/${seg(p)}/index?root=${encodeURIComponent(root)}`),
+  /** A negative `offset` reads the last `-offset` bytes. */
+  readRange: (p: string, path: string, offset: number, length: number = RANGE_MAX_BYTES) =>
+    request<FileRange>(`/api/projects/${seg(p)}/file/range?path=${encodeURIComponent(path)}&offset=${offset}&length=${length}`),
+  /**
+   * Files from this computer (R9). `into` is the target folder (`files` by
+   * default). `place` is a canvas drop: the server makes one Input node for
+   * each file, from that point. An import from the Files panel sends no
+   * `place` and makes no node. Each upload's file name carries its path in
+   * the target folder, so a dropped folder keeps its structure.
+   */
+  importFiles: (p: string, uploads: ImportUpload[], options: { into?: string; place?: XY } = {}) => {
     const form = new FormData()
-    form.append('x', String(position.x))
-    form.append('y', String(position.y))
-    files.forEach((file) => form.append('uploads', file))
+    form.append('into', options.into ?? 'files')
+    if (options.place) {
+      form.append('x', String(options.place.x))
+      form.append('y', String(options.place.y))
+    }
+    uploads.forEach(({ file, path }) => form.append('uploads', file, path))
     return request<MutationResponse>(`/api/projects/${seg(p)}/files`, { method: 'POST', body: form })
   },
+  importFromProject: (p: string, body: ImportFromProjectBody) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/import`, json(body)),
+  moveFile: (p: string, path: string, to: string) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/move`, json({ path, to })),
+  deleteFile: (p: string, path: string) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/file?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
 
   placeFile: (p: string, path: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/nodes`, json({ path, position })),
@@ -313,11 +343,28 @@ export const api = {
   disconnect: (p: string, edge: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/edges/${seg(edge)}`, { method: 'DELETE' }),
 
-  listDir: (p: string, path: string) =>
-    request<DirListing>(`/api/projects/${seg(p)}/dir?path=${encodeURIComponent(path)}`),
   // The Output id rides in the body, not the path: it holds its template
   // name, and a nested name (`out/report.md`) has a `/` no path segment can
   // carry (I-1, Phase 6 review).
   pinOutput: (p: string, node: string, runId: string | null) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/outputs/pin`, json({ node_id: node, run_id: runId })),
+
+  // The signed-in user's own settings (Phase 9, R1): kept in
+  // `config/users/<author id>/` on the server, never in a project and never
+  // in history. The author id is `local` until Phase 10.
+  getMySettings: () => request<UserSettings>('/api/me/settings'),
+  patchMySettings: (patch: UserSettingsPatch) =>
+    request<UserSettings>('/api/me/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+  pinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'PUT' }),
+  unpinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'DELETE' }),
+  getLayout: (project: string) => request<LayoutView>(`/api/me/layouts/${seg(project)}`),
+  putLayout: (project: string, layout: ProjectLayout) =>
+    request<void>(`/api/me/layouts/${seg(project)}`, { method: 'PUT', body: JSON.stringify(layout) }),
+  deleteLayout: (project: string) => request<void>(`/api/me/layouts/${seg(project)}`, { method: 'DELETE' }),
+  // The user's app-wide Assistant memory: one Markdown file in the user's
+  // config folder, not undoable. A project's own memory is an ordinary
+  // project file (`assistant/memory.md`), read and written with readFile/writeFile.
+  getMyMemory: () => request<MemoryText>('/api/me/memory'),
+  putMyMemory: (text: string) =>
+    request<MemoryText>('/api/me/memory', { method: 'PUT', body: JSON.stringify({ text }) }),
 }

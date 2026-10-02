@@ -27,6 +27,39 @@ READ_MAX_BYTES = 50_000_000
 SCRIPT_OUTPUT_IN_RESULT = 8_000
 
 
+class ScriptStreams(BaseModel):
+    """The two streams of one script that ran, whole, for run.log (Phase 9,
+    R4). The model does not get these: it gets the excerpt in
+    `ToolResult.content`. Each stream ends with the notes of the worker, as
+    `redact_stream` keeps them."""
+
+    stdout: str
+    stderr: str
+    stdout_truncated: bool
+    """True when the output cap of the worker cut stdout."""
+    stderr_truncated: bool
+    """True when the output cap of the worker cut stderr."""
+
+    @classmethod
+    def from_result(cls, result: ScriptResult) -> ScriptStreams:
+        return cls(
+            stdout=result.stdout,
+            stderr=result.stderr,
+            stdout_truncated=result.stdout_truncated,
+            stderr_truncated=result.stderr_truncated,
+        )
+
+    def redacted(self, redact: Callable[[str], str]) -> ScriptStreams:
+        """Each stream redacted whole, before any cut (`redact_stream`).
+        Redacting a redacted stream again changes nothing."""
+        return self.model_copy(
+            update={
+                "stdout": redact_stream(self.stdout, self.stdout_truncated, redact),
+                "stderr": redact_stream(self.stderr, self.stderr_truncated, redact),
+            }
+        )
+
+
 class ToolResult(BaseModel):
     content: str
     """What the model sees. Errors are phrased as instructions, not verdicts."""
@@ -34,6 +67,10 @@ class ToolResult(BaseModel):
     terminal: Literal["finish", "fail"] | None = None
     outputs: list[str] = Field(default_factory=list)
     report: str | None = None
+    streams: ScriptStreams | None = None
+    """For run.log only, never for the model (Phase 9, R4): the redacted
+    streams of the script that this call ran. None for every other tool,
+    and for a run_script call that ran no script (a refusal)."""
 
 
 class Toolset(Protocol):
@@ -427,25 +464,36 @@ class AgentToolset:
         result = await self._executor.run(
             project_root=self._scope.project_root, script=script, cwd=cwd, args=args, limits=self._limits
         )
+        # Redacted one time, whole, here: the excerpt that the model gets and
+        # the streams that run.log gets come from the same redacted text.
+        streams = ScriptStreams.from_result(result).redacted(self._redact)
 
         if result.timed_out:
-            return _error(
-                f"{path} was killed after the time limit. Make it finish faster, or "
-                f"do the work in smaller pieces.\n{_streams(result, self._redact)}"
+            return ToolResult(
+                content=(
+                    f"{path} was killed after the time limit. Make it finish faster, or "
+                    f"do the work in smaller pieces.\n{_streams(streams)}"
+                ),
+                is_error=True,
+                streams=streams,
             )
         if result.killed:
             # The script itself exited; a helper it started held the output
             # open and was killed with the group (security I-2). Said plainly,
             # or the agent "fixes" a script that finished in a moment.
-            return _error(
-                f"{path} finished with exit code {result.exit_code}, but a process it "
-                "started was still running and was killed. A script must not leave "
-                f"processes behind — wait for every helper before it exits.\n{_streams(result, self._redact)}"
+            return ToolResult(
+                content=(
+                    f"{path} finished with exit code {result.exit_code}, but a process it "
+                    "started was still running and was killed. A script must not leave "
+                    f"processes behind — wait for every helper before it exits.\n{_streams(streams)}"
+                ),
+                is_error=True,
+                streams=streams,
             )
-        summary = f"{path} finished with exit code {result.exit_code}.\n{_streams(result, self._redact)}"
+        summary = f"{path} finished with exit code {result.exit_code}.\n{_streams(streams)}"
         # A non-zero exit is a TOOL RESULT, not a run failure (SPEC §5). The
         # traceback is in stderr and the agent gets another iteration.
-        return ToolResult(content=summary, is_error=result.exit_code != 0)
+        return ToolResult(content=summary, is_error=result.exit_code != 0, streams=streams)
 
     async def _tool_finish_stage(self, arguments: dict) -> ToolResult:
         outputs = arguments.get("outputs")
@@ -531,18 +579,15 @@ def _error(message: str) -> ToolResult:
     return ToolResult(content=message, is_error=True)
 
 
-def _streams(result: ScriptResult, redact: Callable[[str], str]) -> str:
+def _streams(streams: ScriptStreams) -> str:
+    """The excerpt of each stream that the model gets: the start of the
+    redacted stream, at most SCRIPT_OUTPUT_IN_RESULT characters."""
     parts = []
-    if result.stdout:
-        parts.append(f"stdout:\n{_stream(result.stdout, result.stdout_truncated, redact)}")
-    if result.stderr:
-        parts.append(f"stderr:\n{_stream(result.stderr, result.stderr_truncated, redact)}")
+    if streams.stdout:
+        parts.append(f"stdout:\n{streams.stdout[:SCRIPT_OUTPUT_IN_RESULT]}")
+    if streams.stderr:
+        parts.append(f"stderr:\n{streams.stderr[:SCRIPT_OUTPUT_IN_RESULT]}")
     return "\n".join(parts) if parts else "(no output)"
-
-
-def _stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
-    """One stream, redacted before it is cut."""
-    return redact_stream(text, truncated, redact)[:SCRIPT_OUTPUT_IN_RESULT]
 
 
 def redact_stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:

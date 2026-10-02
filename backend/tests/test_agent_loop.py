@@ -11,7 +11,7 @@ from wocai.models.openai_compat import OpenAICompatAdapter
 from wocai.models.types import Message, ModelError, ToolSpec
 from wocai.runtime.loop import Budget, run_loop
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.tools import AgentToolset, ToolResult
+from wocai.runtime.tools import AgentToolset, ScriptStreams, ToolResult
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
 from wocai.store.store import ProjectStore
@@ -467,6 +467,46 @@ async def test_every_tool_result_and_emitted_line_is_redacted():
     # The dispatched call itself carried the redacted arguments, not the raw
     # ones — a tool never receives what the model must never keep saying.
     assert tools.dispatched_arguments["leak"] == '{"path": "[redacted]"}'
+
+
+async def test_the_streams_of_a_result_reach_the_observer_redacted_and_never_the_model():
+    """R4: the loop gives a result's streams to the observer only. It
+    redacts them itself, whatever the toolset did, and never puts them
+    into `messages`."""
+    model = ScriptedModel([tool("run_script", path="x.py"), finish([], "done")])
+    tools = RecordingToolset(
+        {
+            "run_script": ToolResult(
+                content="x.py finished with exit code 0.",
+                streams=ScriptStreams(
+                    stdout=f"key {KEY}\n",
+                    stderr="",
+                    stdout_truncated=False,
+                    stderr_truncated=False,
+                ),
+            ),
+            "finish_stage": ToolResult(content="ok", terminal="finish", outputs=[], report="done"),
+        }
+    )
+    events = []
+
+    async def observer(event) -> None:
+        events.append(event)
+
+    messages = list(START)
+    await run_loop(
+        adapter=model,
+        messages=messages,
+        toolset=tools,
+        redact=lambda text: text.replace(KEY, "[redacted]"),
+        budget=plain_budget(),
+        observer=observer,
+    )
+
+    carrying = [event for event in events if event.streams is not None]
+    assert [event.kind for event in carrying] == ["tool_result"]
+    assert carrying[0].streams.stdout == "key [redacted]\n"
+    assert all("key " not in (message.content or "") for message in messages)
 
 
 async def test_a_finished_stages_report_is_redacted_too():

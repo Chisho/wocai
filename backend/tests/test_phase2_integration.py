@@ -165,14 +165,16 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
     assert "passed a list to write()" in report  # the agent's own account, verbatim
     assert "iterations" in report
 
-    # 6. run.log recorded the loop.
+    # 6. run.log recorded the loop, and the crash's traceback under its
+    #    result line (R4).
     log = (run_folder / "run.log").read_text()
     assert "[tool_call]" in log and "[iteration]" in log
+    assert "    stderr | TypeError: write() argument must be str, not list" in log.splitlines()
 
     # 7. The canvas tells the truth, and the run never wrote it. The docked
     #    Output resolved to this run's file. The other DECLARED output is a
     #    stage output — on the run's stage state, not a node. The build script
-    #    the agent wrote along the way is in the unplaced tray, so nothing that
+    #    the agent wrote along the way is in Not declared in the Files panel, so nothing that
     #    happened is hidden.
     assert (tmp_path / "projects/smoke/canvas.json").read_bytes() == canvas_before
     view = (await http.get("/api/projects/smoke")).json()
@@ -181,8 +183,8 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
     assert nodes[output_id]["status"] == "ok"
     assert [n["type"] for n in view["canvas"]["nodes"]].count("output") == 1
     assert final["stages"][0]["outputs"] == [f"agents/extractor/runs/{run_id}/10-items.csv"]
-    assert f"agents/extractor/runs/{run_id}/10-items.csv" not in view["unplaced"]
-    assert f"agents/extractor/runs/{run_id}/build.py" in view["unplaced"]
+    assert f"agents/extractor/runs/{run_id}/10-items.csv" not in view["not_declared"]
+    assert f"agents/extractor/runs/{run_id}/build.py" in view["not_declared"]
 
     # 8. No secret anywhere in the project folder (SPEC §3, §8).
     for path in (tmp_path / "projects").rglob("*"):

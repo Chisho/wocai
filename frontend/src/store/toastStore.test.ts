@@ -37,6 +37,31 @@ describe('toastStore', () => {
     expect(useToastStore.getState().toasts).toHaveLength(0)
   })
 
+  it('keeps an error until it is closed', () => {
+    useToastStore.getState().push({ kind: 'error', message: 'a' })
+    vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS * 10)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+    const [{ id }] = useToastStore.getState().toasts
+    useToastStore.getState().hold(id)
+    useToastStore.getState().release(id)
+    vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS * 10)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+  })
+
+  it('stops the timer while the pointer is over the toast and starts it again after', () => {
+    useToastStore.getState().push({ kind: 'info', message: 'a' })
+    const [{ id }] = useToastStore.getState().toasts
+    vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS - 1)
+    useToastStore.getState().hold(id)
+    vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS * 10)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+    useToastStore.getState().release(id)
+    vi.advanceTimersByTime(TOAST_AUTO_DISMISS_MS - 1)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+
   it('dismissing an id twice (a manual click after the timer already fired) is a no-op', () => {
     useToastStore.getState().push({ kind: 'info', message: 'a' })
     const [{ id }] = useToastStore.getState().toasts

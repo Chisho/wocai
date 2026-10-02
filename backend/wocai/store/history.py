@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Canvas, Edge, Node, new_id
-from wocai.store.paths import PathError, relpath_for_model
+from wocai.store.paths import PathError, normalize_relpath, relpath_for_model
 
 HISTORY_DIR = "history"
 LOG_FILE = "log.jsonl"
@@ -185,7 +185,7 @@ class BlobStore:
 
 
 class LogFile:
-    """history/log.jsonl: one entry per line, append-only. Pruning (Task 5)
+    """history/log.jsonl: one entry per line, append-only. Pruning
     is the one rewrite, tmp + replace like canvas.json."""
 
     RELPATH = f"{HISTORY_DIR}/{LOG_FILE}"
@@ -404,7 +404,29 @@ def canvas_diff(before: Canvas, after: Canvas) -> list[CanvasOp]:
     return ops
 
 
-_SETTINGS_WORDS = {"budgets": "budgets", "model": "model", "outputs": "output template"}
+_SETTINGS_WORDS = {
+    "append_output": "output template",
+    "budgets": "budgets",
+    "model": "model",
+    "outputs": "output template",
+}
+
+IMPORT_NAMES_SHOWN = 5
+"""The most names an import's summary lists; the rest are counted."""
+
+
+def _import_summary(cmd, result) -> str:
+    """The summary `imported a, b into files/x`, plus ` from project <source>`. A dropped
+    folder is named once, by its top name, as it was written."""
+    into = normalize_relpath(cmd.into).as_posix()
+    tops = list(
+        dict.fromkeys(PurePosixPath(path).relative_to(into).parts[0] for path in result.changed_paths)
+    )
+    named = ", ".join(tops[:IMPORT_NAMES_SHOWN])
+    if len(tops) > IMPORT_NAMES_SHOWN:
+        named += f" and {len(tops) - IMPORT_NAMES_SHOWN} more"
+    text = f"imported {named} into {into}"
+    return f"{text} from project {cmd.source}" if cmd.source else text
 
 
 def describe(command_name: str, cmd, result) -> str:
@@ -420,7 +442,7 @@ def describe(command_name: str, cmd, result) -> str:
         "ReorderStages": lambda: f"reordered {g('agent')}'s stages",
         "DeleteStage": lambda: f"deleted stage {g('folder')} of {g('agent')}",
         "CreateScript": lambda: f"added script '{g('name')}' in {g('owner')}",
-        "ImportFiles": lambda: "imported " + ", ".join(f.name for f in g("files", [])),
+        "ImportFiles": lambda: _import_summary(cmd, result),
         "WriteFile": lambda: f"wrote {g('path')}",
         "DeleteFile": lambda: f"deleted {g('path')}",
         "AppendFile": lambda: f"appended to {g('path')}",
@@ -438,6 +460,7 @@ def describe(command_name: str, cmd, result) -> str:
         "Connect": lambda: f"wired {g('source')} → {g('target')} ({g('type')})",
         "Disconnect": lambda: f"removed connection {g('edge')}",
         "PlaceFile": lambda: f"placed {g('path')} on the canvas",
+        "MoveFile": lambda: f"renamed {g('path')} to {g('to')}",
         "ReconcileDiskChange": lambda: "changed on disk: " + ", ".join(result.changed_paths),
         "Revert": lambda: ("redid " if g("redo") else "undid ") + f"{len(g('entries', []))} change(s)",
     }

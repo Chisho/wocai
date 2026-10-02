@@ -7,16 +7,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from wocai.api import router
 from wocai.api import ws
+from wocai.api.deps import current_author
 from wocai.api.guard import OriginGuard
+from wocai.api.projects import ProjectStatusPayload
 from wocai.api.runs import run_view
 from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
-from wocai.hub import EventHub
+from wocai.hub import EventHub, user_topic
 from wocai.models.manager import ModelManager
 from wocai.runtime.environment import SYSTEM_AUTHOR, EnvironmentManager, EnvironmentView
 from wocai.runtime.runs import RunManager
@@ -25,6 +28,7 @@ from wocai.settings import load_settings
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
+from wocai.store.user_config import UserConfigStore
 from wocai.store.watcher import ProjectWatcher
 
 log = logging.getLogger(__name__)
@@ -81,6 +85,13 @@ _STATUS_FOR_CODE = {
     "environment_not_ready": 409,
     "worker_unavailable": 503,
     "arguments_too_large": 400,
+    # Phase 9.
+    "invalid_config": 409,
+    "layout_too_large": 413,
+    "import_target": 400,
+    "import_source": 400,
+    "import_too_large": 413,
+    "import_too_many": 413,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -103,6 +114,11 @@ def _envelope(code: str, message: str, detail: str | None = None) -> JSONRespons
     )
 
 
+STATUS_AUTHOR = {"kind": "agent_run", "id": "project-status"}
+"""The author of a `project.status` frame: the system's report of what a
+project does, as a run's progress is — no person wrote it."""
+
+
 def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     """Build the app.
 
@@ -114,6 +130,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     settings = load_settings()
     hub = EventHub()
     config = ConfigStore(config_root=settings.config_root)
+    user_config = UserConfigStore(config)
     defaults = config.app_settings().defaults
     store = ProjectStore(projects_root=settings.projects_root, defaults=defaults)
     models = model_manager or ModelManager(config=config)
@@ -159,6 +176,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             run_view(state).model_dump(),
             {"kind": "agent_run", "id": state.run_id},
         )
+        await notify_project_status(app, project_id)
 
     # The environment events carry no user: a sync's view and its log lines
     # are the system's report, as a run's progress is. The pins a Sync
@@ -202,6 +220,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         poll_ms=settings.watch_poll_ms,
     )
 
+    turn_status: dict[str, str] = {}
+
     async def on_turn_change(project_id: str, view) -> None:
         # Whole TurnView, replace-not-reconcile — the run.changed discipline.
         await hub.broadcast(
@@ -210,10 +230,15 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             view.model_dump(),
             {"kind": "assistant", "id": view.turn_id},
         )
+        # A turn's start and its end change the project's status line (R14);
+        # the events between them do not.
+        if turn_status.get(project_id) != view.status:
+            turn_status[project_id] = view.status
+            await notify_project_status(app, project_id)
 
     assistant = AssistantService(
-        store=store, config=config, runs=runs, environments=environments, models=models,
-        emit=on_turn_change,
+        store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+        models=models, emit=on_turn_change,
     )
 
     @asynccontextmanager
@@ -250,6 +275,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.store = store
     app.state.hub = hub
     app.state.config = config
+    app.state.user_config = user_config
     app.state.models = models
     app.state.runs = runs
     app.state.environments = environments
@@ -261,7 +287,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     # Security I-1. The last middleware added is the outermost, so the Host
     # check runs first: a DNS-rebound name is refused before anything reads
     # the request, and a foreign page's POST or socket is refused next. The
-    # socket side of the Origin rule is in `ws.canvas_socket`, beside
+    # socket side of the Origin rule is in `ws.event_socket`, beside
     # `validate_project_id`, so it can close with 1008 instead of a 403 the
     # browser cannot show.
     app.add_middleware(
@@ -276,6 +302,21 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     @app.exception_handler(PathError)
     async def handle_path_error(request: Request, exc: PathError) -> JSONResponse:
         return _envelope(exc.code, exc.message, exc.detail)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        """FastAPI's own 422, with one change: each error keeps `loc`, `msg`
+        and `type`, and never the `input` or the `ctx`. The input is what the
+        client sent: a mis-shaped `api_key` would come back in the response
+        (security L2), and `Infinity` or `NaN` is a number that no JSON
+        response can write. The error still names the field (`loc`)."""
+        detail = [
+            {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+            for error in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.exception_handler(OSError)
     async def handle_os_error(request: Request, exc: OSError) -> JSONResponse:
@@ -294,6 +335,30 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         return _envelope(code, f"{_name(exc.filename, settings.projects_root)}: {exc.strerror}")
 
     return app
+
+
+async def notify_project_status(app: FastAPI, project_id: str) -> None:
+    """Send one project's status (R14) to the user topic: after each
+    `run.changed`, and when an Assistant turn starts or ends. Phase 9 has
+    one user; `current_author()` names them, and Phase 10 changes only what
+    it returns. The status is a report, never a condition: this runs inside
+    a run's and a turn's own notify, so any failure to read it — a project
+    renamed or deleted since the event, a disk error — is logged and sends
+    nothing, and the run or the turn goes on."""
+    state = app.state
+    try:
+        summary = state.store.project_summary(
+            project_id, state.runs.held_run_keys(), state.assistant.live_projects()
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("project.status for %s failed", project_id)
+        return
+    payload = ProjectStatusPayload(
+        project=project_id, status=summary.status, changed_at=summary.changed_at
+    )
+    await state.hub.broadcast(
+        user_topic(current_author().id), "project.status", payload.model_dump(), STATUS_AUTHOR
+    )
 
 
 def _report_watcher_end(task: asyncio.Task) -> None:

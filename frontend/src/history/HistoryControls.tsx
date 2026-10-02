@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { History as HistoryIcon, Redo2, Undo2 } from 'lucide-react'
 
 import { api } from '../api/client'
 import type { ApiError } from '../api/client'
@@ -95,22 +96,26 @@ export function HistoryControls({
     <>
       <button
         type="button"
+        className="wc-icon-btn"
         disabled={!cursor.undo || busy}
+        aria-label={cursor.undo ? `Undo: ${entryLabel(cursor.undo)}` : 'Undo'}
         title={cursor.undo ? `Undo: ${entryLabel(cursor.undo)}` : 'Nothing to undo'}
         onClick={() => revert('undo')}
       >
-        ↶ Undo
+        <Undo2 aria-hidden="true" />
       </button>
       <button
         type="button"
+        className="wc-icon-btn"
         disabled={!cursor.redo || busy}
+        aria-label={cursor.redo ? `Redo: ${entryLabel(cursor.redo)}` : 'Redo'}
         title={cursor.redo ? `Redo: ${entryLabel(cursor.redo)}` : 'Nothing to redo'}
         onClick={() => revert('redo')}
       >
-        ↷ Redo
+        <Redo2 aria-hidden="true" />
       </button>
-      <button type="button" onClick={onOpenHistory}>
-        History
+      <button type="button" className="wc-icon-btn" aria-label="History" title="History" onClick={onOpenHistory}>
+        <HistoryIcon aria-hidden="true" />
       </button>
       {conflicts && (
         <ConflictDialog

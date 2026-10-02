@@ -113,6 +113,21 @@ def test_turn_section_gives_the_cached_share_only_when_reported():
     assert "cached" not in turn_section(record(usage=usage), number=1)
 
 
+def test_model_and_context_tokens_are_none_when_not_set():
+    assert record().model is None
+    assert record().context_tokens is None
+
+
+async def test_a_turn_keeps_its_model_and_context_tokens(store):
+    await store.apply(
+        RecordAssistantTurn(project="demo", record=record(model="glm", context_tokens=1400)),
+        ASSISTANT,
+    )
+    [turn] = store.list_turns("demo")
+    assert turn.model == "glm"
+    assert turn.context_tokens == 1400
+
+
 def test_attachments_defaults_to_empty_so_an_older_record_still_loads():
     """No compatibility path (D11) — a field default, exercised through the
     same `TurnRecord` every record uses, on a JSON line that simply predates

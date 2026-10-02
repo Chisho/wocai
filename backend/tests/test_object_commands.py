@@ -503,7 +503,7 @@ async def test_creating_a_script_in_a_store_owned_folder_is_refused(store):
 )
 async def test_a_script_node_path_is_normalized_not_concatenated(store, owner, expected):
     """String concatenation kept whatever the caller sent, so owner "./x" wrote
-    a node path no set comparison in _unplaced and no prefix match in
+    a node path no set comparison in _not_on_canvas and no prefix match in
     _repath_nodes could ever line up with a real disk path."""
     await make_agent(store)
     await store.apply(

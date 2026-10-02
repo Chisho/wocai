@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { EMPTY_DRAFT, draftFromView, draftProblem, toModelPayload } from './modelForm'
+import { EMPTY_DRAFT, draftFromView, draftProblem, hostOf, toModelPayload } from './modelForm'
 import type { ModelDraft } from './modelForm'
 import type { ModelView } from '../api/runTypes'
 
@@ -13,6 +13,7 @@ const STORED: ModelView = {
   temperature: 0.2,
   max_tokens: 4096,
   context_window: null,
+  prices: null,
 }
 
 const draft = (overrides: Partial<ModelDraft> = {}): ModelDraft => ({
@@ -155,5 +156,39 @@ describe('draftProblem', () => {
   it('rejects sampling values that are not numbers', () => {
     expect(draftProblem(draft({ key: 'sk-x', temperature: 'warm' }), 'create')).toMatch(/Temperature/)
     expect(draftProblem(draft({ key: 'sk-x', maxTokens: '2.5' }), 'create')).toMatch(/whole number/)
+  })
+})
+
+describe('the prices', () => {
+  const priced = { ...STORED, prices: { input: 0.3, cached_input: null, output: 1.2 } }
+
+  it('round-trips stored prices; a missing cached price shows blank', () => {
+    const d = draftFromView(priced)
+    expect([d.priceInput, d.priceCached, d.priceOutput]).toEqual(['0.3', '', '1.2'])
+    expect(toModelPayload(d, 'edit').prices).toEqual({ input: 0.3, cached_input: null, output: 1.2 })
+  })
+
+  it('omits prices on create when all three are blank, and sends null on edit', () => {
+    expect('prices' in toModelPayload(draft(), 'create')).toBe(false)
+    expect(toModelPayload(draft(), 'edit').prices).toBeNull()
+  })
+
+  it('accepts 0, refuses a negative number or text', () => {
+    expect(draftProblem(draft({ key: 'k', priceInput: '0', priceOutput: '0' }), 'create')).toBeNull()
+    expect(draftProblem(draft({ key: 'k', priceInput: '-1', priceOutput: '1' }), 'create')).toMatch(/A price must be a number/)
+    expect(draftProblem(draft({ key: 'k', priceInput: 'cheap', priceOutput: '1' }), 'create')).toMatch(/A price must be a number/)
+  })
+
+  it('needs the input and the output price together; a cached price alone is refused', () => {
+    expect(draftProblem(draft({ key: 'k', priceInput: '1' }), 'create')).toMatch(/Give the input and the output price/)
+    expect(draftProblem(draft({ key: 'k', priceCached: '1' }), 'create')).toMatch(/Give the input and the output price/)
+  })
+})
+
+describe('hostOf', () => {
+  it('gives the host of a base URL, and the text itself when it is not a URL', () => {
+    expect(hostOf('https://api.z.ai/api/coding/paas/v4')).toBe('api.z.ai')
+    expect(hostOf('http://localhost:8711/v1')).toBe('localhost:8711')
+    expect(hostOf('not a url')).toBe('not a url')
   })
 })

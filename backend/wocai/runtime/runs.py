@@ -12,12 +12,19 @@ from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_
 from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.masking import MaskingSettings, trigger_tokens
 from wocai.runtime.environment import EnvironmentManager
-from wocai.runtime.report import log_line, report_header, script_header, script_section, stage_section
+from wocai.runtime.report import (
+    log_line,
+    report_header,
+    script_header,
+    script_section,
+    stage_section,
+    stream_lines,
+)
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.tools import (
     CLEARABLE,
     AgentToolset,
-    redact_stream,
+    ScriptStreams,
     refuse_oversized_arguments,
     refuse_secret_arguments,
 )
@@ -94,6 +101,14 @@ def _clearings(stage: StageState) -> list[MaskRecord]:
     return [record for record in stage.masking if record.attempt == stage.attempts]
 
 
+def _stream_block(streams: ScriptStreams) -> str:
+    """The continuation lines of one script's streams in run.log (Phase 9,
+    R4): stdout first, then stderr. The streams are redacted already."""
+    return stream_lines("stdout", streams.stdout, streams.stdout_truncated) + stream_lines(
+        "stderr", streams.stderr, streams.stderr_truncated
+    )
+
+
 class RunManager:
     """Turns a graph into a run and drives it (SPEC §5).
 
@@ -162,6 +177,14 @@ class RunManager:
         """
         prefix = f"{project}/{agent}/" if agent else f"{project}/"
         return {"/".join(key.split("/")[1:]) for key in self._tasks if key.startswith(prefix)}
+
+    def held_run_keys(self) -> set[str]:
+        """Every run this manager holds, in every project, as
+        `project/agent/run-id`: from the moment its id is minted to the end
+        of its task (Phase 9, R14). The project status reads a run in this
+        set as live, so a run is `running` from its first `run.changed` on —
+        `start` writes that frame before the task is in `_tasks`."""
+        return set(self._kinds)
 
     def active_run_for(self, project: str, agent: str) -> str | None:
         """The live agent run of this agent. A script run is not one."""
@@ -326,7 +349,7 @@ class RunManager:
                 author,
             )
             # run.json before the script starts: a run folder with none reads
-            # as an agent run to the unplaced-files tray.
+            # as an agent run in the Not declared list.
             await self._persist(state, author)
         except BaseException:
             self._release(project, agent, "script", run_id)
@@ -350,12 +373,16 @@ class RunManager:
         # fixes a bad input or a bad connection and then re-runs from the
         # failed stage, which only works if the graph is read again here.
         wiring, model_label = self._preflight(project, agent)
+        # Held from here, as a start holds its minted id: `_prepare_resume`
+        # writes the `running` record and its `run.changed` before `_spawn`,
+        # and the project status reads a run not in `_kinds` as interrupted.
+        self._kinds[f"{project}/{agent}/{run_id}"] = "agent"
         try:
             state = await self._prepare_resume(
                 state, project, agent, run_id, index, wiring, model_label, author
             )
         except BaseException:
-            self._release(project, agent, "agent", None)
+            self._release(project, agent, "agent", run_id)
             raise
         self._spawn(state, author, lambda: self._drive(state, wiring, author, index))
         return state
@@ -914,17 +941,18 @@ class RunManager:
                 if event.usage is not None
                 else ""
             )
+            text = log_line(
+                _now(),
+                event.kind,
+                f"{stage.folder} #{event.iteration} {event.detail}{spend}",
+            )
+            if event.streams is not None:
+                # The script's own output, under the line of its result (R4).
+                # One append: a reader of run.log never sees the result line
+                # without the lines that continue it.
+                text += _stream_block(event.streams)
             await self._append(
-                state.project,
-                state.agent,
-                state.run_id,
-                RUN_LOG_FILE,
-                log_line(
-                    _now(),
-                    event.kind,
-                    f"{stage.folder} #{event.iteration} {event.detail}{spend}",
-                ),
-                author,
+                state.project, state.agent, state.run_id, RUN_LOG_FILE, text, author
             )
             if event.kind == "iteration" and event.usage is not None:
                 # The one accumulator (BUG-012): run.json and run.changed
@@ -1004,17 +1032,18 @@ class RunManager:
         # Whole streams, not the tool result's excerpt: stdout.txt and
         # stderr.txt are the record. Written, not appended, so each holds
         # the stream only, even if the script made a file of that name.
-        for name, text, truncated in (
-            ("stdout.txt", result.stdout, result.stdout_truncated),
-            ("stderr.txt", result.stderr, result.stderr_truncated),
-        ):
+        streams = ScriptStreams.from_result(result).redacted(redact)
+        for name, text in (("stdout.txt", streams.stdout), ("stderr.txt", streams.stderr)):
             await self._store.apply(
-                WriteFile(
-                    project=state.project,
-                    path=f"{folder}/{name}",
-                    text=redact_stream(text, truncated, redact),
-                ),
+                WriteFile(project=state.project, path=f"{folder}/{name}", text=text),
                 author,
+            )
+        # The end of each stream in run.log too, under the [script] line (R4).
+        # The worker does not stream, so they come one time, at the end.
+        block = _stream_block(streams)
+        if block:
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_LOG_FILE, block, author
             )
         record.exit_code = result.exit_code
         record.duration_s = result.duration_s

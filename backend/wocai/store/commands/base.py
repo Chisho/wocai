@@ -63,6 +63,10 @@ class CommandResult(BaseModel):
     """Paths and ids a Revert left alone: changed since (under force), a
     folder that still holds files, or canvas.json when the reverted edit
     changed its formatting only (BUG-026)."""
+    renamed: dict[str, str] = Field(default_factory=dict)
+    """An import's written path → the path it asked for, for each file whose
+    name was taken (R9: `notes (2).md`). Keyed by the written path: two
+    files of one import can ask for the same name (RF1)."""
 
 
 # Handlers that act on the projects root and have no canvas of their own.

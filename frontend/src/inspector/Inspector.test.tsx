@@ -25,7 +25,12 @@ const agent: NodeView = {
   template_error: null,
 }
 
-const settings = { model: null, budgets: { stage_token_budget: null, max_iterations: null }, outputs: [] }
+const settings = {
+  model: null,
+  budgets: { stage_token_budget: null, max_iterations: null },
+  outputs: [],
+  append_output: null,
+}
 
 function select(node: NodeView) {
   useCanvasStore.setState({ projectId: 'demo', nodes: [node], edges: [], selectedNodeId: node.id })
@@ -92,7 +97,7 @@ describe('Inspector', () => {
     const openPanel = vi.fn()
     useShellStore.setState({ opener: openPanel })
     useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null }],
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null }],
     })
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
     vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [] })
@@ -108,7 +113,7 @@ describe('Inspector', () => {
 
   it('lists script runs too, with a script badge, Delete and no Resume; a live one does not block Run', async () => {
     useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null }],
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null }],
     })
     const base: RunView = {
       project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status: 'failed',
