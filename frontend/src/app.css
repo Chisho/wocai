@@ -682,12 +682,6 @@ input[type='checkbox'] {
   color: var(--text-secondary);
 }
 
-.wc-menu-item .wc-key {
-  margin-left: auto;
-  font-size: var(--fs-caption);
-  color: var(--text-tertiary);
-}
-
 .wc-menu-item .wc-check {
   display: inline-grid;
   place-items: center;
@@ -709,7 +703,6 @@ input[type='checkbox'] {
 }
 
 .wc-menu-item:focus-visible .lucide,
-.wc-menu-item:focus-visible .wc-key,
 .wc-menu-item:focus-visible .wc-sub,
 .wc-menu-item:focus-visible .wc-check {
   color: var(--text-on-accent);
