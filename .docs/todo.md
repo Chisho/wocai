@@ -365,6 +365,9 @@ the default layout) and the canvas takes the space. A lead to check first:
 Task 8 review noted that closing a side panel does not run
 `applyConstraints` again, so the freed width goes to the neighbor group. Fix
 with a test that collapses the Palette and checks the Inspector width.
+Reproduced on 2026-10-02 (Chrome, 1600 × 900, Larger text): the Inspector
+was 246 px wide; with the Palette expanded, 245 px; after the collapse,
+550 px, and the canvas shrank from 853 px to 549 px.
 
 ### BUG-040 — An Assistant turn stops with no reply and no working indicator — **High**
 
@@ -380,9 +383,48 @@ state rule (`assistant/working.ts`, `WorkingIndicator.tsx`) for a turn that
 waits on `wait_for_run` or `run_script`, and the turn footer for a turn
 that ends with no reply text. Fix with a fake-LLM test of the case found.
 
+### BUG-041 — The file list of "Import from another project" shows only empty lines — **High**
+
+Found in the manual checks on 2026-10-02 (Chrome). Import → From another
+project → choose a project: the right side shows a grid of thin lines, with
+no file names, no thumbnails and no check marks. The files are there (466
+entries for `first-project`), and an import made by script works, so only
+the look is broken. Cause: each file is a `<button class="wc-asset">`
+(`files/FileImport.tsx`), and the global `button` rule in `app.css` gives it
+a fixed height of 28 px, so the thumbnail and the name are squeezed to
+about 3 px. Also, `.wc-check-badge` has no rule in `app.css` (the design
+system's `components.css` has one). Fix: let `.wc-asset` set
+`height: auto` (or not inherit the global button size) and add the
+`.wc-check-badge` rules from `components.css`; add a test that the sheet
+shows the file names. Also check the sheet's layout with many files.
+
+### BUG-042 — Three keyboard focus gaps — **Low**
+
+Found in the manual checks on 2026-10-02 (keyboard only, Tab through the
+project screen):
+
+1. The title of a panel group with one panel ("Files", "Assistant") is a
+   dockview tab that takes focus (`tabindex=0`) and shows no focus ring.
+2. The Assistant's text field shows its focus as a lighter border of the
+   message box, not as the accent focus ring that every other control uses.
+3. A file window opened from a link in a Markdown window does not take the
+   focus: the first Escape closes the window under it, not the new window
+   on top.
+
+Every other control on the screen (toolbar, Palette capsule, canvas
+controls, Files tree, search, filters, Import, tiles, Console tabs, the +
+menu and the model picker) showed the accent focus ring.
+
+### BUG-043 — The current folder name is cut in the Files panel at large text sizes — **Low**
+
+Found in the manual checks on 2026-10-02 (text size Larger, 1600 px wide):
+in the Files panel, the folder name before the search field shows as "fil"
+for `files`. Give the name a minimum width or put it on its own line when
+the panel is narrow.
+
 Other bugs are fixed or closed — see `.docs/todo_done.md`.
 
-*Tally: 40 total (3 open, 37 done)*
+*Tally: 43 total (6 open, 37 done)*
 
 ---
 

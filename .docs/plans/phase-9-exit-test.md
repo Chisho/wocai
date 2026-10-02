@@ -257,3 +257,24 @@ each result here.
    traceback shows as stderr lines; the Runs panel shows the cost when the model
    has prices.
 8. **The upload size (M1)** is not tested live; it is fixed before Phase 10.
+
+### Results of 2026-10-02
+
+Run by Claude through the `chrome-devtools` MCP server (Chrome, 1600 × 900)
+against the user's production app on `localhost:8700`, after the user's
+`docker compose up -d --build`. A test project `exit-9-check` was made for
+the checks; the user's own projects were only read (`first-project` was the
+source of one import).
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Move the memory file | Not needed: the user had no `config/assistant-memory.md`. |
+| 2 | Upgrade, Assistant model | Pass: the app came up healthy; `/me/settings` holds `assistant_model: zai` and the pin of `first-project`. |
+| 3 | Look | Pass, in part: Light, Dark and Automatic apply at once; Automatic follows the OS theme both ways (emulated light → `#ececef`, dark → `#1c1c1e`); Purple and Larger apply and are kept after a reload; the picker, the Settings sheet and the project screen look right in dark. Not checked: "reduce motion" and "reduce transparency" (the tool cannot emulate them), the CodeMirror search panel and merge view. Found: BUG-043. |
+| 4 | Shortcut probe | Not done: the tool sends keys into the page, so it cannot show whether the browser keeps a key. Ctrl+E reaches the page and toggles the Markdown view. The probe in the user's own Chrome and Firefox is still open. |
+| 5 | Keyboard only | Pass, with BUG-042: every control shows the accent focus ring except the one-panel group titles and the Assistant's text field; a link-opened window does not take the focus. |
+| 6 | Files panel | Pass, with BUG-041: import of four files from the computer (image, `.py`, `.md`, `.csv`) with thumbnails and the "Not on canvas" mark; a second `notes.md` became `notes (2).md` with a message; Undo removed it; the Markdown window opened rendered, raw HTML showed as text, Ctrl+E switched views, a link opened `data.csv`, Escape closed the windows. Import from another project works (only `files/`, `workspace/` and run files offered, no `run.json`), but its file list shows empty lines (BUG-041). Not done: a real OS folder drop (the tool can upload files, not drop a folder). |
+| 7 | Live agent run | Waits for the user's approval of the token spend. |
+
+Also confirmed: BUG-039 (the Inspector grows from 246 px to 550 px when the
+Palette collapses).
