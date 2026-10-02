@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 
 import type { ProjectSummary } from '../api/types'
-import { ALL_PROJECTS_KEY, matchesKey } from '../shell/shortcuts'
 import { useProjectsStore } from '../store/projectsStore'
 import { useUserStore } from '../store/userStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
@@ -16,13 +15,10 @@ import { statusLine, statusTextTone, statusTone } from './status'
  */
 export function ProjectSwitcher({
   projectId,
-  shortcut,
   onOpen,
   onAllProjects,
 }: {
   projectId: string
-  /** False while Settings or a dialog covers the shell. */
-  shortcut: boolean
   onOpen: (id: string) => void
   onAllProjects: () => void
 }) {
@@ -38,18 +34,6 @@ export function ProjectSwitcher({
   useEffect(() => {
     if (open) focusFirstItem(menuRef.current)
   }, [open])
-
-  useEffect(() => {
-    if (!shortcut) return
-    const onKey = (event: KeyboardEvent) => {
-      if (!matchesKey(event, ALL_PROJECTS_KEY)) return
-      event.preventDefault()
-      setOpen(false)
-      onAllProjects()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [shortcut, onAllProjects])
 
   const pinned = useMemo(
     () => (pins ?? []).map((id) => projects.find((project) => project.id === id)).filter((project): project is ProjectSummary => project !== undefined),
@@ -121,7 +105,6 @@ export function ProjectSwitcher({
           <div className="wc-menu-sep" role="separator" />
           <button type="button" role="menuitem" className="wc-menu-item" onClick={() => choose(onAllProjects)}>
             All projects…
-            <span className="wc-key">{ALL_PROJECTS_KEY.label}</span>
           </button>
         </div>
       )}

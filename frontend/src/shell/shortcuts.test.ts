@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { ALL_PROJECTS_KEY, MARKDOWN_TOGGLE_KEY, matchesKey, shortcutLabel, type ShortcutKey } from './shortcuts'
+import { MARKDOWN_TOGGLE_KEY, matchesKey, shortcutLabel, type ShortcutKey } from './shortcuts'
 
 const PRIMARY_E: ShortcutKey = { modifier: 'primary', key: 'e', shift: false, label: 'Ctrl+E' }
-const ALT_SHIFT_O: ShortcutKey = { modifier: 'alt', key: 'o', shift: true, label: 'Alt+Shift+O' }
+const ALT_SHIFT_E: ShortcutKey = { modifier: 'alt', key: 'e', shift: true, label: 'Alt+Shift+E' }
 
 const press = (over: Partial<{ code: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }>) => ({
   code: 'KeyE',
@@ -24,10 +24,10 @@ describe('matchesKey', () => {
     expect(matchesKey(press({}), PRIMARY_E, false)).toBe(false)
   })
 
-  it('reads the physical key, so the Alt form matches on macOS too (Alt+O types a dead key there)', () => {
-    expect(matchesKey(press({ code: 'KeyO', altKey: true, shiftKey: true }), ALT_SHIFT_O, true)).toBe(true)
-    expect(matchesKey(press({ code: 'KeyO', altKey: true, shiftKey: true }), ALT_SHIFT_O, false)).toBe(true)
-    expect(matchesKey(press({ code: 'KeyO', ctrlKey: true, shiftKey: true }), ALT_SHIFT_O, false)).toBe(false)
+  it('reads the physical key, so the Alt form matches on macOS too (Alt+E types a dead key there)', () => {
+    expect(matchesKey(press({ altKey: true, shiftKey: true }), ALT_SHIFT_E, true)).toBe(true)
+    expect(matchesKey(press({ altKey: true, shiftKey: true }), ALT_SHIFT_E, false)).toBe(true)
+    expect(matchesKey(press({ ctrlKey: true, shiftKey: true }), ALT_SHIFT_E, false)).toBe(false)
   })
 })
 
@@ -35,19 +35,17 @@ describe('shortcutLabel', () => {
   it('writes a shortcut as the platform does', () => {
     expect(shortcutLabel('primary', 'e', false, true)).toBe('⌘E')
     expect(shortcutLabel('primary', 'e', false, false)).toBe('Ctrl+E')
-    expect(shortcutLabel('primary', 'o', true, true)).toBe('⇧⌘O')
-    expect(shortcutLabel('primary', 'o', true, false)).toBe('Ctrl+Shift+O')
-    expect(shortcutLabel('alt', 'o', true, true)).toBe('⌥⇧O')
-    expect(shortcutLabel('alt', 'o', true, false)).toBe('Alt+Shift+O')
+    expect(shortcutLabel('primary', 'e', true, false)).toBe('Ctrl+Shift+E')
+    expect(shortcutLabel('alt', 'e', true, true)).toBe('⌥⇧E')
+    expect(shortcutLabel('alt', 'e', true, false)).toBe('Alt+Shift+E')
   })
 })
 
-describe('the R19 keys', () => {
-  it('are E and Shift+O, with Cmd/Ctrl or with Alt, each labelled for this platform', () => {
-    expect(MARKDOWN_TOGGLE_KEY).toMatchObject({ key: 'e', shift: false })
-    expect(ALL_PROJECTS_KEY).toMatchObject({ key: 'o', shift: true })
-    for (const shortcut of [MARKDOWN_TOGGLE_KEY, ALL_PROJECTS_KEY]) {
-      expect(shortcut.label).toBe(shortcutLabel(shortcut.modifier, shortcut.key, shortcut.shift))
-    }
+describe('the R19 key', () => {
+  it('is Cmd/Ctrl+E, labelled for this platform', () => {
+    expect(MARKDOWN_TOGGLE_KEY).toMatchObject({ modifier: 'primary', key: 'e', shift: false })
+    expect(MARKDOWN_TOGGLE_KEY.label).toBe(
+      shortcutLabel(MARKDOWN_TOGGLE_KEY.modifier, MARKDOWN_TOGGLE_KEY.key, MARKDOWN_TOGGLE_KEY.shift),
+    )
   })
 })

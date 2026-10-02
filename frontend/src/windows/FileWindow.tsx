@@ -363,6 +363,25 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     }
   }, [view])
 
+  // The toggle key is caught at the document, not at this window's own
+  // element: with the keyboard focus outside it, the browser would take the
+  // key (Chrome opens its address bar on Ctrl+E). Every Markdown window
+  // listens; only the one on top acts, and none acts while a dialog above
+  // the windows makes this layer `inert`.
+  useEffect(() => {
+    if (!markdown) return
+    const onKey = (event: KeyboardEvent) => {
+      // An editor that used the key itself has already called preventDefault.
+      if (event.defaultPrevented || !matchesKey(event, MARKDOWN_TOGGLE_KEY)) return
+      const state = useWindowStore.getState()
+      if (topWindowPath(state) !== path || wrapperRef.current?.closest('[inert]')) return
+      event.preventDefault()
+      state.setMarkdownView(path, (state.markdownView[path] ?? 'rendered') === 'raw' ? 'rendered' : 'raw')
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [markdown, path])
+
   if (!win) return null
 
   const closeWindow = () => {
@@ -407,11 +426,6 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
         // An editor that used the key itself (closing its search panel or a
         // completion list) has already called preventDefault.
         if (event.defaultPrevented) return
-        if (markdown && matchesKey(event, MARKDOWN_TOGGLE_KEY)) {
-          event.preventDefault()
-          toggleView()
-          return
-        }
         if (event.key !== 'Escape') return
         event.preventDefault()
         if (confirmClose) cancelClose()

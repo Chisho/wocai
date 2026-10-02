@@ -18,10 +18,10 @@ function setPins(pins: string[]) {
   })
 }
 
-function renderSwitcher(shortcut = true) {
+function renderSwitcher() {
   const onOpen = vi.fn()
   const onAllProjects = vi.fn()
-  render(<ProjectSwitcher projectId="alpha" shortcut={shortcut} onOpen={onOpen} onAllProjects={onAllProjects} />)
+  render(<ProjectSwitcher projectId="alpha" onOpen={onOpen} onAllProjects={onAllProjects} />)
   return { onOpen, onAllProjects, button: screen.getByTestId('project-switcher-button') }
 }
 
@@ -79,19 +79,11 @@ describe('ProjectSwitcher', () => {
     expect(onOpen).toHaveBeenCalledWith('beta')
   })
 
-  it('"All projects…" and its shortcut go to the project picker', () => {
+  it('"All projects…" goes to the project picker', () => {
     const { button, onAllProjects } = renderSwitcher()
     fireEvent.click(button)
     fireEvent.click(screen.getByRole('menuitem', { name: /All projects…/ }))
     expect(onAllProjects).toHaveBeenCalledTimes(1)
-    fireEvent.keyDown(document, { key: 'O', code: 'KeyO', shiftKey: true, ctrlKey: true })
-    expect(onAllProjects).toHaveBeenCalledTimes(2)
-  })
-
-  it('the shortcut does nothing while Settings or a dialog covers the shell', () => {
-    const { onAllProjects } = renderSwitcher(false)
-    fireEvent.keyDown(document, { key: 'O', code: 'KeyO', shiftKey: true, ctrlKey: true })
-    expect(onAllProjects).not.toHaveBeenCalled()
   })
 
   it('says how to pin when nothing is pinned', () => {

@@ -239,12 +239,7 @@ export function App() {
             Projects
           </button>
           <span className="toolbar-sep" aria-hidden="true" />
-          <ProjectSwitcher
-            projectId={projectId}
-            shortcut={!showSettings && !scriptDialogOpen}
-            onOpen={switchProject}
-            onAllProjects={leaveProject}
-          />
+          <ProjectSwitcher projectId={projectId} onOpen={switchProject} onAllProjects={leaveProject} />
           <span className="toolbar-spacer" />
           <ConnectionState connection={connection} />
           <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />

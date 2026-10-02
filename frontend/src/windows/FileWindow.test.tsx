@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -682,6 +682,89 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     fireEvent.keyDown(screen.getByTestId('editor-textarea'), { key: 'e', code: 'KeyE', ctrlKey: true })
     expect(useWindowStore.getState().markdownView[RULES]).toBe('rendered')
     expect(screen.getByRole('heading', { level: 1, name: 'Extract' })).toBeTruthy()
+  })
+
+  describe('the toggle key at the document (R19 probe)', () => {
+    const OTHER = 'agents/a/workflow/20-check/rules.md'
+    const CTRL_E = { key: 'e', code: 'KeyE', ctrlKey: true }
+
+    // A Markdown window takes focus (and so the top place) when its content
+    // loads, so the test waits for both and then puts `topPath` on top.
+    async function openBoth(topPath: string) {
+      vi.spyOn(api, 'readFile').mockImplementation((_project, path) =>
+        Promise.resolve(fileContent({ path, text: path.endsWith('.md') ? `# ${path}` : 'print(1)' })),
+      )
+      useWindowStore.getState().open(OTHER, openArea())
+      useWindowStore.getState().open(topPath, openArea())
+      render(
+        <>
+          <FileWindow projectId="demo" path={OTHER} />
+          <FileWindow projectId="demo" path={topPath} />
+        </>,
+      )
+      await screen.findByRole('heading', { level: 1, name: OTHER })
+      await screen.findByTestId(`file-window-${topPath}`)
+      await vi.waitFor(() => expect(api.readFile).toHaveBeenCalledTimes(2))
+      act(() => useWindowStore.getState().focus(topPath))
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    }
+
+    it('with the focus on the page body, toggles the active Markdown window and takes the key', async () => {
+      openRules()
+      await screen.findByRole('heading', { level: 1, name: 'Extract' })
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      expect(document.activeElement).toBe(document.body)
+      const notPrevented = fireEvent.keyDown(document.body, CTRL_E)
+      expect(notPrevented).toBe(false)
+      expect(useWindowStore.getState().markdownView[RULES]).toBe('raw')
+    })
+
+    it('with two Markdown windows, only the active one toggles', async () => {
+      await openBoth(RULES)
+      fireEvent.keyDown(document.body, CTRL_E)
+      expect(useWindowStore.getState().markdownView[RULES]).toBe('raw')
+      expect(useWindowStore.getState().markdownView[OTHER]).toBeUndefined()
+    })
+
+    it('with a window that is not Markdown active, does nothing and leaves the key', async () => {
+      const SCRIPT = 'agents/a/workspace/run.py'
+      await openBoth(SCRIPT)
+      const before = useWindowStore.getState().markdownView
+      const notPrevented = fireEvent.keyDown(document.body, CTRL_E)
+      expect(notPrevented).toBe(true)
+      expect(useWindowStore.getState().markdownView).toBe(before)
+    })
+
+    it('with the window minimized, does nothing and leaves the key', async () => {
+      openRules()
+      await screen.findByRole('heading', { level: 1, name: 'Extract' })
+      act(() => useWindowStore.getState().minimize(RULES))
+      const notPrevented = fireEvent.keyDown(document.body, CTRL_E)
+      expect(notPrevented).toBe(true)
+      expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()
+    })
+
+    it('with a dialog over the windows (the layer is inert), does nothing', async () => {
+      openRules()
+      await screen.findByRole('heading', { level: 1, name: 'Extract' })
+      screen.getByTestId(`file-window-${RULES}`).parentElement?.setAttribute('inert', '')
+      const notPrevented = fireEvent.keyDown(document.body, CTRL_E)
+      expect(notPrevented).toBe(true)
+      expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()
+    })
+
+    it('leaves the key to an editor that used it already', async () => {
+      openRules()
+      await screen.findByRole('heading', { level: 1, name: 'Extract' })
+      const handled = (event: Event) => event.preventDefault()
+      document.body.addEventListener('keydown', handled)
+      try {
+        fireEvent.keyDown(document.body, CTRL_E)
+      } finally {
+        document.body.removeEventListener('keydown', handled)
+      }
+      expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()
+    })
   })
 
   it('the rendered view shows the raw edits that are not saved yet', async () => {
