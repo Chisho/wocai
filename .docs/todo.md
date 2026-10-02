@@ -353,10 +353,36 @@ so the user sees an error that names no reason. Fix: treat a blank field as
 `HistorySection`), keep Save off until every field holds a number, and add a
 test for each section.
 
-Found by the Task 7 review of Phase 9. Other bugs are fixed or closed — see
-`.docs/todo_done.md`.
+Found by the Task 7 review of Phase 9.
 
-*Tally: 38 total (1 open, 37 done)*
+### BUG-039 — The Inspector becomes very wide when the Palette collapses — **Medium**
+
+Found by the user on 2026-10-02, in the Phase 9 build. When the expanded
+Palette is collapsed back to the capsule, the Inspector panel grows to about
+half the window width. Expected: the Inspector keeps its width (248 px in
+the default layout) and the canvas takes the space. A lead to check first:
+`shell/Layout.tsx` closes the Palette panel when the mode changes, and the
+Task 8 review noted that closing a side panel does not run
+`applyConstraints` again, so the freed width goes to the neighbor group. Fix
+with a test that collapses the Palette and checks the Inspector width.
+
+### BUG-040 — An Assistant turn stops with no reply and no working indicator — **High**
+
+Found by the user on 2026-10-02, in the Phase 9 build, with a live model.
+The Assistant said that it ran a flow (a run or a script), and then nothing
+happened: no working spark, no step line, no reply and no failure in the
+turn footer. A reply came only when the user asked if it had stopped. It is
+not known if the turn ended without a reply, or if it continued with no
+indicator. First step: read that project's `assistant/transcript.jsonl`
+(the turn's status and `messages`) and `assistant/assistant.log` (the last
+loop events) to find which case it is. Then check the working indicator's
+state rule (`assistant/working.ts`, `WorkingIndicator.tsx`) for a turn that
+waits on `wait_for_run` or `run_script`, and the turn footer for a turn
+that ends with no reply text. Fix with a fake-LLM test of the case found.
+
+Other bugs are fixed or closed — see `.docs/todo_done.md`.
+
+*Tally: 40 total (3 open, 37 done)*
 
 ---
 
