@@ -113,7 +113,7 @@ files; the Assistant's message box with a model picker, a context meter and
 a working spark; model prices and the cost; pinned projects with a live
 status and a project switcher. The automated suites pass, and the checks on
 the user's machine ran on 2026-10-02 (the results, and what stays open — a
-real folder drop, "reduce motion", Firefox — are in the exit record); they
+Firefox, a live look at "reduce motion" — are in the exit record); they
 found BUG-039 to BUG-044, and the shortcut ruling X13 (Cmd/Ctrl+E caught
 while a Markdown window is active; no All projects shortcut).
 Phase 10 (users: sign-in with an email allow list and a one-time code, a
