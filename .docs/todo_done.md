@@ -1028,6 +1028,24 @@ missing tests into TASK-080 (Pass 4). Four items were already fixed in
 Phase 9 and were dropped (the old `Settings.tsx` reload, `SettingsSheet.md`
 on History, the `fail` kind of the Console parser, `_json_safe`). Nothing
 was built under this ID.
+
+#### TASK-077 — Pass 1 after Phase 9: what is broken — *done 2026-10-15*
+
+The first follow-up pass. Built by the agent-runtime-specialist (the loop)
+and the frontend-developer (the rest), each part reviewed, with fix rounds:
+`6e8259a`, `750e5df`, `96afc03`, `8194761`, `8abb8f6` (SPEC `f951722`).
+Suites on the final commit: backend 1565 passed, 1 skipped; frontend 1151;
+lint clean; build; e2e 7 (one new: 120 import tiles do not overlap).
+
+- BUG-040 and CR-013: a reply cut at the output limit is never a final
+  answer; its tool calls are not run; the loop asks once to continue; a
+  second cut in a row fails the stage or the turn as a model error that
+  names `max_tokens`; no empty reply entry is kept; a finished turn with no
+  reply says so; Test connection reports a cut reply as a failure.
+- BUG-041, BUG-039, BUG-038: see the BUG section.
+- A layout read that fails (a network or server error) opens the default
+  layout but saves nothing until a read succeeds; a toast says so once; a
+  late read never crosses to another project.
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -1755,6 +1773,40 @@ total; `run.json` adds `attempt_iterations`/`attempt_usage`. No loop
 detection: the run showed none. A live repeat of the run is left to the
 user.
 
+### BUG-038 — A blank number field in Settings saves 0 — *fixed 2026-10-15*
+
+A blank rail is "not set": only `stage_token_budget` and `max_iterations`
+may be blank (no limit, saved as null); every other rail needs a whole
+number in the server's range (`settings/rails.ts`), a non-number entry is a
+problem too, Save stays off while a field has a problem, and the message
+names the field (TASK-077, `750e5df`, `96afc03`).
+
+### BUG-039 — The Inspector becomes very wide when the Palette collapses — *fixed 2026-10-15*
+
+Cause: dockview gave the Palette's width to its neighbors when the panel
+closed. `closePalette` (`shell/dockLayout.ts`) keeps the Inspector's and
+the Assistant's widths and gives the space back to the canvas; a test runs
+the real dockview API (TASK-077, `750e5df`). Moving the Palette next to
+another panel by hand is not covered.
+
+### BUG-040 — An Assistant turn stops with no reply and no working indicator — *fixed 2026-10-15*
+
+Cause (found in `first-project`'s transcript and log): the tenth reply of a
+turn was cut at 4096 completion tokens, the `max_tokens` of the model entry
+`zai`, with no text and no complete tool call; the loop did not read
+`finish_reason` and ended the turn as finished with an empty reply. Fixed
+by CR-013 (TASK-077, `6e8259a`, `8194761`, `8abb8f6`). The model's
+reasoning most likely counts against `max_tokens` (TASK-082).
+
+### BUG-041 — The file list of "Import from another project" shows only empty lines — *fixed 2026-10-15*
+
+Cause: the global `button` rule's `min-height` and the grid stretch held
+each tile button at 28 px. `button.wc-asset` now has `height: auto` and
+`min-height: auto` (a `min-height` of 0 made the tiles of a long list
+overlap; the review found it in Chrome); an e2e test lays out 120 tiles
+(TASK-077, `750e5df`, `96afc03`). The `.wc-check-badge` rules were already
+there.
+
 ## CR — Change Requests
 
 ### BUG-028 — `during_runs` carries bare run ids, unique only within an agent — *fixed 2026-09-23*
@@ -1771,6 +1823,13 @@ the label shows both.
 Fixed in TASK-055: `during_runs` holds `agent/run-id` strings from
 `RunManager.live_run_ids`; the run store and the delete-run check use the
 same qualified ids; the history panel's label names the agent and the run.
+
+### CR-013 — A model reply cut at its output limit — *closed 2026-10-15, built*
+
+Approved by the user on 2026-10-15 (SPEC §5, the second amendment of that
+day). Built in TASK-077: a cut reply is never a final answer, its tool
+calls are not run, the loop asks once to continue, and a second cut in a
+row is a model error that names `max_tokens`.
 
 ### CR-005 — Phase 5 spec deltas — **ruled 2026-09-18 by the controller under the user's delegation; closed**
 

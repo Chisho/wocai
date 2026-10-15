@@ -101,7 +101,7 @@ request so the provider's prompt cache can hit, `cached_tokens` and the hit
 rate are recorded and shown, and `runtime/masking.py` clears old read-only
 tool results from the request (a view; the stored list is not changed).
 
-**Open, and said plainly:** BUG-038 to BUG-044 in
+**Open, and said plainly:** BUG-042 to BUG-044 in
 [`.docs/todo.md`](todo.md). Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
@@ -1100,12 +1100,28 @@ streaming from the provider, so no `stream()` method was added to the adapter.
 Two deliberate changes to Phase 2 code made this reuse possible, recorded here
 rather than left implicit: `run_loop` gained the `text_ends_loop` flag above
 (an agent stage ends only through `finish_stage`/`fail_stage`, so a bare reply
-is nudged; an Assistant turn has no terminal tool and ends on a plain reply),
+is nudged; an Assistant turn has no terminal tool and ends on a plain,
+complete reply),
 and `RunManager` gained `wait` (block until a run ends or a timeout passes,
 what the Assistant's `wait_for_run` tool calls) alongside the live-run guard
 `assert_no_live_run`, moved from the API route layer onto `RunManager` itself
 so `AssistantToolset` can share the exact same guard without importing
 `api/`. Neither changes what a Phase 2 agent run does.
+
+**A reply cut at the output limit** (CR-013, 2026-10-15; the cause of
+BUG-040). `run_loop` reads the response's `finish_reason`. A `length` reply
+is never a final answer and its tool calls are not dispatched: only its
+(redacted) text stays in `messages` (no assistant message when it has no
+text), a `cut` event goes to `run.log` / `assistant.log`, and one fixed
+`CUT_NOTICE` user message asks the model to continue in shorter steps. A
+second cut in a row ends the loop with `LoopOutcome.status = "model_error"`
+and a reason that names the adapter's `label` and `max_tokens` (both read
+from the `ModelAdapter`); a stage then fails with `ended_by = "model_error"`
+and an Assistant turn fails. A complete reply resets the count. The cut
+call's usage is counted once, in the observer, as every call is. The
+adapter's `_parse` lets an empty `length` reply through (any other empty
+reply is still `bad_response`), and Test connection reports a `length`
+reply as `ok=False` with a message that says to raise `max_tokens`.
 
 ### Prompt caching and masking (SPEC.md §5) — built, Phase 8D
 

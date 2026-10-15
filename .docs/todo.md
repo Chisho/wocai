@@ -177,20 +177,6 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
-#### TASK-077 — Pass 1: what is broken — **High**
-
-The defects that a user meets in normal work. Each with a test.
-
-- BUG-041: the file list of "Import from another project" (High).
-- BUG-040: an Assistant turn that stops with no reply (High). First read
-  the transcript and the log of the project where the user saw it.
-- BUG-039: the Inspector grows when the Palette collapses (Medium).
-- BUG-038: a blank number field in Settings saves 0 (Medium).
-- A layout that cannot be read for a moment (a network error) opens the
-  default layout, and the next change saves the default over the good
-  layout. Save nothing until a read succeeds; open the default only for a
-  layout that is missing or not valid.
-
 #### TASK-078 — Pass 2: the Assistant puts files on the canvas (CR-012) — **High**
 
 SPEC §6 since 2026-10-15. `add_node` with `type: "input"` and a `path` of a
@@ -283,6 +269,45 @@ Work for the user, no code. Then Phase 9 closes.
   effects off; the running stage and the spark do not move).
 - Then: CR-010 E1–E10 and CR-011 closed, the exit record final, Phase 9
   marked complete in `.claude/CLAUDE.md`.
+
+#### TASK-082 — Keep the model's reasoning in the tool loop (z.ai) — **Medium**
+
+Found by the research of the z.ai docs on 2026-10-15 (read through a
+summarizing fetch, so check the exact words before the plan). Not in a pass
+yet; the user chooses where it goes.
+
+- GLM-5.3 and GLM-5.3-Flash always think: `thinking` cannot be disabled
+  (sending `disabled` is an error). The reasoning comes back in
+  `message.reasoning_content`, next to `content`
+  (https://docs.z.ai/guides/capabilities/thinking,
+  https://docs.z.ai/guides/vlm/glm-5.3-flash).
+- In a tool-calling loop, the docs say to send `reasoning_content` back
+  unchanged and in order with each assistant tool-call message; dropping or
+  editing it can lower the quality and the prompt-cache hits
+  (https://docs.z.ai/guides/capabilities/thinking-mode). The Coding Plan
+  endpoint keeps earlier reasoning by default (`clear_thinking: false`).
+- Wocai's adapter drops `reasoning_content`: `Message` (`models/types.py`)
+  has no field for it, so the next request never carries it.
+- `reasoning_effort` (`max` by default, `high`, `low`) is supported on
+  GLM-5.2 and later; a lower value spends fewer output tokens.
+- The docs do not say if reasoning tokens count against `max_tokens`; the
+  BUG-040 reply (4096 completion tokens, no text, no tool call) suggests that
+  they do. `max_tokens` is the output only, 1 to 131,072; the default is
+  65,536 on one page and not given on the API page
+  (https://docs.z.ai/guides/overview/concept-param,
+  https://docs.z.ai/api-reference/llm/chat-completion). The docs recommend at
+  least 1,024.
+- Other `finish_reason` values: `stop`, `tool_calls`, `length`, `sensitive`,
+  `model_context_window_exceeded`, `network_error`. CR-013 handles `length`;
+  the others are not handled specially yet.
+- Context windows: GLM-5.3, 5.3-Flash and 5.2: 1M tokens; GLM-5.1, 5, 4.7,
+  4.6: 200K (https://docs.z.ai/guides/overview/overview).
+
+Proposed work (a plan first, with a live check against z.ai): keep
+`reasoning_content` on an assistant message and send it back unchanged in
+the request (and keep it out of the redaction-free paths: it is model text,
+so redact it like `content`); an optional `reasoning_effort` on a model
+entry; a named failure for `sensitive` and `model_context_window_exceeded`.
 
 ### Phase 10 — Users — **specified, not started**
 
@@ -380,67 +405,11 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 81 total (13 open, 68 done)*
+*Tally: 82 total (13 open, 69 done)*
 
 ---
 
 ## BUG — Defects
-
-### BUG-038 — A blank number field in Settings saves 0 — **Medium**
-
-In Settings → History and Run defaults, `Number('')` is 0, so a blank
-field is sent as 0 instead of being refused. The server accepts 0 for the
-script memory cap (0 means "no cap"), so a blank script memory cap turns
-the memory rail off. The server refuses 0 for the other fields with a 422,
-so the user sees an error that names no reason. Fix: treat a blank field as
-"not set" in `SharedSections.tsx` (`RunDefaultsSection` and
-`HistorySection`), keep Save off until every field holds a number, and add a
-test for each section.
-
-Found by the Task 7 review of Phase 9.
-
-### BUG-039 — The Inspector becomes very wide when the Palette collapses — **Medium**
-
-Found by the user on 2026-10-02, in the Phase 9 build. When the expanded
-Palette is collapsed back to the capsule, the Inspector panel grows to about
-half the window width. Expected: the Inspector keeps its width (248 px in
-the default layout) and the canvas takes the space. A lead to check first:
-`shell/Layout.tsx` closes the Palette panel when the mode changes, and the
-Task 8 review noted that closing a side panel does not run
-`applyConstraints` again, so the freed width goes to the neighbor group. Fix
-with a test that collapses the Palette and checks the Inspector width.
-Reproduced on 2026-10-02 (Chrome, 1600 × 900, Larger text): the Inspector
-was 246 px wide; with the Palette expanded, 245 px; after the collapse,
-550 px, and the canvas shrank from 853 px to 549 px.
-
-### BUG-040 — An Assistant turn stops with no reply and no working indicator — **High**
-
-Found by the user on 2026-10-02, in the Phase 9 build, with a live model.
-The Assistant said that it ran a flow (a run or a script), and then nothing
-happened: no working spark, no step line, no reply and no failure in the
-turn footer. A reply came only when the user asked if it had stopped. It is
-not known if the turn ended without a reply, or if it continued with no
-indicator. First step: read that project's `assistant/transcript.jsonl`
-(the turn's status and `messages`) and `assistant/assistant.log` (the last
-loop events) to find which case it is. Then check the working indicator's
-state rule (`assistant/working.ts`, `WorkingIndicator.tsx`) for a turn that
-waits on `wait_for_run` or `run_script`, and the turn footer for a turn
-that ends with no reply text. Fix with a fake-LLM test of the case found.
-
-### BUG-041 — The file list of "Import from another project" shows only empty lines — **High**
-
-Found in the manual checks on 2026-10-02 (Chrome). Import → From another
-project → choose a project: the right side shows a grid of thin lines, with
-no file names, no thumbnails and no check marks. The files are there (466
-entries for `first-project`), and an import made by script works, so only
-the look is broken. Cause: each file is a `<button class="wc-asset">`
-(`files/FileImport.tsx`), and the global `button` rule in `app.css` gives it
-a fixed height of 28 px, so the thumbnail and the name are squeezed to
-about 3 px. Also, `.wc-check-badge` has no rule in `app.css` (the design
-system's `components.css` has one). Fix: let `.wc-asset` set
-`height: auto` (or not inherit the global button size) and add the
-`.wc-check-badge` rules from `components.css`; add a test that the sheet
-shows the file names. Also check the sheet's layout with many files.
 
 ### BUG-042 — Three keyboard focus gaps — **Low**
 
@@ -476,7 +445,7 @@ the four text sizes.
 
 Other bugs are fixed or closed — see `.docs/todo_done.md`.
 
-*Tally: 44 total (7 open, 37 done)*
+*Tally: 44 total (3 open, 41 done)*
 
 ---
 
@@ -716,20 +685,7 @@ path)` runs the same command as the user's drag from the Files panel; it
 never makes, copies or uploads a file. Applied to SPEC on 2026-10-15; built
 in TASK-078 (Pass 2).
 
-### CR-013 — A model reply cut at its output limit — **High**
-
-Found in BUG-040 on 2026-10-15: an Assistant turn's tenth reply was cut at
-4096 completion tokens (the `max_tokens` of the model entry `zai`), with no
-text and no complete tool call. The tool loop does not read the provider's
-`finish_reason`, so it took the cut reply for a final answer and ended the
-turn as finished with an empty reply. The user approved the SPEC change
-(§5, the amendment of 2026-10-15): a cut reply is never a final answer and
-its tool calls are not run; the loop asks once to continue in shorter
-steps; a second cut in a row fails the stage or the turn as a model error
-that names `max_tokens`; a turn with no reply text says so. Applied to SPEC
-on 2026-10-15; built in TASK-077 (Pass 1).
-
-*Tally: 13 total (5 open, 8 done)*
+*Tally: 13 total (4 open, 9 done)*
 
 ---
 
