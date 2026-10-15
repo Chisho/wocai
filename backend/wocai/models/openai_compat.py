@@ -11,6 +11,15 @@ RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 AUTH_STATUS = {401, 403}
 # Enough of a failing provider's body to diagnose, not enough to fill a log.
 BODY_EXCERPT = 300
+# `finish_reason` values for which a reply with no words and no tool call is
+# expected (SPEC §5): the output limit, the provider's content rules, a
+# request larger than the context, a failed network call.
+EMPTY_REPLY_REASONS = {
+    "length",
+    "sensitive",
+    "model_context_window_exceeded",
+    "network_error",
+}
 
 
 class OpenAICompatAdapter:
@@ -31,6 +40,8 @@ class OpenAICompatAdapter:
         temperature: float,
         max_tokens: int,
         client: httpx.AsyncClient,
+        send_reasoning: bool = False,
+        reasoning_effort: str | None = None,
         max_attempts: int = 4,
         backoff_base: float = 0.5,
         request_timeout: float = 120.0,
@@ -42,6 +53,8 @@ class OpenAICompatAdapter:
         self._api_key = api_key
         self._temperature = temperature
         self._max_tokens = max_tokens
+        self._send_reasoning = send_reasoning
+        self._reasoning_effort = reasoning_effort
         self._client = client
         self._max_attempts = max_attempts
         self._backoff_base = backoff_base
@@ -55,10 +68,12 @@ class OpenAICompatAdapter:
     async def complete(self, messages: list[Message], tools: list[ToolSpec]) -> ChatResponse:
         payload: dict = {
             "model": self._model,
-            "messages": [_to_wire(message) for message in messages],
+            "messages": [_to_wire(message, self._send_reasoning) for message in messages],
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
         }
+        if self._reasoning_effort is not None:
+            payload["reasoning_effort"] = self._reasoning_effort
         if tools:
             payload["tools"] = [
                 {
@@ -115,7 +130,15 @@ class OpenAICompatAdapter:
                         f"{_excerpt(response, self._api_key)}",
                     )
                 else:
-                    return _parse(self.label, response)
+                    parsed = _parse(self.label, response)
+                    if parsed.finish_reason != "network_error":
+                        return parsed
+                    # The provider says its own network failed for this call
+                    # (SPEC §5): asked again like a server error. The reply
+                    # carries no usage that counts.
+                    last = ModelError(
+                        "server", f"{self.label} reported a network error (finish_reason network_error)"
+                    )
 
             if attempt < self._max_attempts:
                 await self._sleep(self._backoff_base * 2 ** (attempt - 1))
@@ -150,10 +173,12 @@ def _excerpt(response: httpx.Response, api_key: str) -> str:
     return response.text.replace(api_key, "[redacted]")[:BODY_EXCERPT]
 
 
-def _to_wire(message: Message) -> dict:
+def _to_wire(message: Message, send_reasoning: bool) -> dict:
     wire: dict = {"role": message.role}
     if message.content is not None:
         wire["content"] = message.content
+    if send_reasoning and message.role == "assistant" and message.reasoning is not None:
+        wire["reasoning_content"] = message.reasoning
     if message.tool_calls:
         wire["tool_calls"] = [
             {
@@ -200,19 +225,27 @@ def _parse(label: str, response: httpx.Response) -> ChatResponse:
             )
         )
     content = raw.get("content")
+    reasoning = raw.get("reasoning_content")
     finish_reason = choices[0].get("finish_reason")
-    if content is None and not calls and finish_reason != "length":
+    if content is None and not calls and finish_reason not in EMPTY_REPLY_REASONS:
         # Neither words nor an action: there is nothing the loop can do with
-        # this, and pretending otherwise sends an empty turn round again. A
-        # reply cut at the output limit is the exception: it is empty for a
-        # known cause, and the loop asks the model to go on (CR-013).
+        # this, and pretending otherwise sends an empty turn round again.
+        # Reasoning alone is not an answer. A reply that the provider ended
+        # for a named cause is the exception: it is empty for a known cause,
+        # and the loop (or the retry loop) acts on that cause (CR-013,
+        # CR-014).
         raise ModelError("bad_response", f"{label} returned neither content nor a tool call")
 
     reported = isinstance(body.get("usage"), dict)
     usage_body = body.get("usage") or {}
     cached = _cached(usage_body)
     return ChatResponse(
-        message=Message(role="assistant", content=content, tool_calls=calls),
+        message=Message(
+            role="assistant",
+            content=content,
+            tool_calls=calls,
+            reasoning=reasoning if isinstance(reasoning, str) else None,
+        ),
         usage=Usage(
             prompt_tokens=int(usage_body.get("prompt_tokens") or 0),
             completion_tokens=int(usage_body.get("completion_tokens") or 0),

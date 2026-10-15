@@ -14,6 +14,9 @@ APP_FILE = "app.json"
 MEMORY_HEADING_APP = "# Assistant memory (app-wide)"
 MEMORY_FACT_CAP = 500
 MIN_API_KEY_LENGTH = 16
+REASONING_EFFORT_PATTERN = r"^[a-z]{1,16}$"
+"""One short lowercase word (SPEC §8). The value is sent to the provider as
+it is, so the pattern keeps anything else out of the request."""
 """A key this short redacts far too eagerly (Phase 8B fix round 1, F3): a
 one-character placeholder like the test fixtures used to use would turn
 `redact()` into "replace every occurrence of that character" over every
@@ -84,6 +87,12 @@ class ModelEntry(BaseModel):
     this number."""
     prices: Prices | None = None
     """Optional (R3). With no prices, the cost shows "—"."""
+    send_reasoning: bool = False
+    """Send the model's reasoning back in each request (SPEC §5, §8; CR-014).
+    Off: the field `reasoning_content` is never sent."""
+    reasoning_effort: str | None = Field(None, pattern=REASONING_EFFORT_PATTERN)
+    """One short lowercase word, sent to the provider as it is. None: nothing
+    is sent."""
 
 
 class ModelView(BaseModel):
@@ -104,6 +113,8 @@ class ModelView(BaseModel):
     max_tokens: int
     context_window: int | None
     prices: Prices | None
+    send_reasoning: bool
+    reasoning_effort: str | None
 
 
 class Masking(BaseModel):
@@ -233,6 +244,15 @@ class ConfigStore:
                 return entry.context_window
         return None
 
+    def send_reasoning(self, label: str) -> bool:
+        """Whether the entry `label` sends the model's reasoning back, or
+        False when the entry no longer exists. Read for the masking size
+        estimate, like `context_window`; the adapter has its own copy."""
+        for entry in self._read_models().models:
+            if entry.label == label:
+                return entry.send_reasoning
+        return False
+
     def view(self, label: str) -> ModelView:
         return _view(self.entry(label))
 
@@ -354,6 +374,8 @@ def _view(entry: ModelEntry) -> ModelView:
         max_tokens=entry.max_tokens,
         context_window=entry.context_window,
         prices=entry.prices,
+        send_reasoning=entry.send_reasoning,
+        reasoning_effort=entry.reasoning_effort,
     )
 
 

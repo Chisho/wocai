@@ -14,6 +14,8 @@ const STORED: ModelView = {
   max_tokens: 4096,
   context_window: null,
   prices: null,
+  send_reasoning: false,
+  reasoning_effort: null,
 }
 
 const draft = (overrides: Partial<ModelDraft> = {}): ModelDraft => ({

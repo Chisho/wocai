@@ -36,6 +36,27 @@ NUDGE = (
 )
 
 
+def _provider_stop(finish_reason: str | None, label: str, context_window: int | None) -> str | None:
+    """The reason a stage or a turn ends at once because of the provider's
+    `finish_reason`, or None (SPEC §5, CR-014)."""
+    if finish_reason == "sensitive":
+        return (
+            "The provider stopped the model's reply because of its content rules "
+            f"(model '{label}')."
+        )
+    if finish_reason == "model_context_window_exceeded":
+        window = (
+            f"context_window {context_window}"
+            if context_window is not None
+            else "no context_window is set"
+        )
+        return (
+            f"The request is larger than the context of model '{label}' ({window}). "
+            "Lower the Masking trigger in Settings, or set the model's context_window."
+        )
+    return None
+
+
 class LoopEvent(BaseModel):
     kind: Literal["iteration", "tool_call", "tool_result", "nudge", "cut", "end", "mask"]
     iteration: int
@@ -89,6 +110,8 @@ async def run_loop(
     masking: MaskingSettings | None = None,
     trigger_tokens: int = FLAT_TRIGGER_TOKENS,
     clearable: Mapping[str, StubKind] = MappingProxyType({}),
+    context_window: int | None = None,
+    send_reasoning: bool = False,
 ) -> LoopOutcome:
     """The shared engine (SPEC §5, §6). One model call is one iteration.
 
@@ -130,7 +153,18 @@ async def run_loop(
     sends the full list.
 
     A reply with `finish_reason == "length"` is asked to continue once; a
-    second one in a row ends the loop as `model_error`.
+    second one in a row ends the loop as `model_error`. A reply that the
+    provider stopped for its content rules (`sensitive`), and a request larger
+    than the model's context (`model_context_window_exceeded`), end the loop
+    at once as `model_error` (CR-014). `context_window` is the entry's value
+    (None: not set); it only goes into the text of the second reason.
+
+    The model's reasoning (`Message.reasoning`) is redacted like the reply
+    text before the message is appended. It stays in `messages` and nowhere
+    else: no event carries it. `send_reasoning` says whether the adapter
+    sends it back; it only changes the masking size estimate. Both
+    `context_window` and `send_reasoning` come from the model entry, as
+    `trigger_tokens` does.
     """
     usage = Usage()
     usage_known = True
@@ -234,6 +268,7 @@ async def run_loop(
                 sent_upto=sent_upto,
                 trigger=trigger_tokens,
                 clearable=clearable,
+                send_reasoning=send_reasoning,
             )
             if clearing is not None:
                 await emit(
@@ -252,15 +287,36 @@ async def run_loop(
         # replayed forever. Redacted before it is appended, and before a
         # tool call's arguments are dispatched, not after.
         raw_content = response.message.content
+        raw_reasoning = response.message.reasoning
         message = response.message.model_copy(
             update={
                 "content": redact(raw_content) if raw_content is not None else None,
+                "reasoning": redact(raw_reasoning) if raw_reasoning is not None else None,
                 "tool_calls": [
                     call.model_copy(update={"arguments": redact(call.arguments)})
                     for call in response.message.tool_calls
                 ],
             }
         )
+        stopped = _provider_stop(response.finish_reason, adapter.label, context_window)
+        if stopped is not None:
+            # Nothing of this reply stays in the conversation or is shown as
+            # a reply: the spend is counted, the cause is named (SPEC §5).
+            await emit(
+                "iteration",
+                f"{adapter.label} replied",
+                response.usage,
+                reported=response.usage_reported,
+                cache_reported=response.cache_reported,
+            )
+            await emit("end", stopped)
+            return LoopOutcome(
+                status="model_error",
+                usage=usage,
+                usage_known=usage_known,
+                iterations=iterations,
+                reason=stopped,
+            )
         cut = response.finish_reason == "length"
         if cut:
             # A reply cut at the output limit is never a final answer, and its
@@ -269,7 +325,9 @@ async def run_loop(
             # needs a result for every tool call it is shown, so a cut reply
             # keeps none, and a cut reply with no words keeps no message.
             if message.content:
-                messages.append(Message(role="assistant", content=message.content))
+                messages.append(
+                    Message(role="assistant", content=message.content, reasoning=message.reasoning)
+                )
         else:
             messages.append(message)
         await emit(

@@ -34,6 +34,25 @@ def cut_text(content: str | None, *, prompt: int = 11, completion: int = 4096) -
     }
 
 
+def with_reasoning(reply: tuple[int, dict], reasoning: str) -> tuple[int, dict]:
+    """The same reply with `reasoning_content` on its message (CR-014)."""
+    status, payload = reply
+    message = {**payload["choices"][0]["message"], "reasoning_content": reasoning}
+    choice = {**payload["choices"][0], "message": message}
+    return status, {**payload, "choices": [choice]}
+
+
+def stopped_reply(finish_reason: str, *, completion: int = 0) -> tuple[int, dict]:
+    """A reply with no words and no tool call that the provider ended for a
+    named cause: `sensitive`, `model_context_window_exceeded`, `network_error`."""
+    return 200, {
+        "choices": [
+            {"message": {"role": "assistant", "content": None}, "finish_reason": finish_reason}
+        ],
+        "usage": {"prompt_tokens": 11, "completion_tokens": completion},
+    }
+
+
 def ok_text_cached(content: str, cached: int, *, prompt: int = 11, completion: int = 7) -> tuple[int, dict]:
     """A reply reporting cache use z.AI's way: `prompt_tokens_details.cached_tokens`."""
     return 200, {

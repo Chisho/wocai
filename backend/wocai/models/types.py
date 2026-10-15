@@ -44,6 +44,11 @@ class Message(BaseModel):
     content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
+    reasoning: str | None = None
+    """The model's reasoning, as the provider returned it in
+    `reasoning_content` (SPEC §5). Model text: the loop redacts it like
+    `content`. It is kept only in the in-memory list of a stage attempt or a
+    turn, and sent back only when the model entry has `send_reasoning`."""
 
 
 class Usage(BaseModel):

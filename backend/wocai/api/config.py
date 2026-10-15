@@ -8,7 +8,14 @@ from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.models.manager import ModelManager, TestConnectionResult
 from wocai.models.types import ModelError
 from wocai.store.commands import AgentSettings, Author, Budgets, OutputEntry, UpdateAgentSettings
-from wocai.store.config import AppSettings, ConfigStore, ModelEntry, ModelView, Prices
+from wocai.store.config import (
+    REASONING_EFFORT_PATTERN,
+    AppSettings,
+    ConfigStore,
+    ModelEntry,
+    ModelView,
+    Prices,
+)
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
@@ -23,8 +30,10 @@ class ModelRequest(BaseModel):
     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
     from an explicit null by `model_fields_set`, because a UI that renders the
     masked view and submits the form back must not blank the key it was never
-    shown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same
-    rule: absent keeps the stored value, an explicit null clears it.
+    shown. `context_window` (R12), `prices` (Phase 9, R3) and
+    `reasoning_effort` (CR-014) follow the same rule: absent keeps the stored
+    value, an explicit null clears it. `send_reasoning` is a plain flag:
+    absent keeps it (null is the same as absent).
     """
 
     label: str | None = None
@@ -36,6 +45,8 @@ class ModelRequest(BaseModel):
     max_tokens: int | None = None
     context_window: int | None = Field(None, ge=1024)
     prices: Prices | None = None
+    send_reasoning: bool | None = None
+    reasoning_effort: str | None = Field(None, pattern=REASONING_EFFORT_PATTERN)
 
 
 class AgentSettingsBody(BaseModel):
@@ -73,6 +84,7 @@ async def create_model(
         for key, value in (
             ("temperature", body.temperature),
             ("max_tokens", body.max_tokens),
+            ("send_reasoning", body.send_reasoning),
         )
         if value is not None
     }
@@ -84,6 +96,7 @@ async def create_model(
         api_key_file=body.api_key_file,
         context_window=body.context_window,
         prices=body.prices,
+        reasoning_effort=body.reasoning_effort,
         **optional,
     )
     config.save_model(entry)
@@ -107,7 +120,7 @@ async def update_model(
     updated = existing.model_copy(
         update={
             field: getattr(body, field)
-            for field in ("base_url", "model", "temperature", "max_tokens")
+            for field in ("base_url", "model", "temperature", "max_tokens", "send_reasoning")
             if field in sent and getattr(body, field) is not None
         }
     )
@@ -118,10 +131,12 @@ async def update_model(
             update={"api_key": body.api_key, "api_key_file": body.api_key_file}
         )
     nullable = {
-        field: getattr(body, field) for field in ("context_window", "prices") if field in sent
+        field: getattr(body, field)
+        for field in ("context_window", "prices", "reasoning_effort")
+        if field in sent
     }
     if nullable:
-        # Copied whole, null included (R12, R3): a field that is present
+        # Copied whole, null included (R12, R3, CR-014): a field that is present
         # with an explicit null clears the stored value, the way the key
         # field already does above.
         updated = updated.model_copy(update=nullable)

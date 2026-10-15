@@ -88,6 +88,24 @@ def cut(response: ChatResponse) -> ChatResponse:
     return response.model_copy(update={"finish_reason": "length"})
 
 
+def reasoned(response: ChatResponse, reasoning: str) -> ChatResponse:
+    """The same reply with the model's reasoning on it (`reasoning_content`,
+    CR-014)."""
+    return response.model_copy(
+        update={"message": response.message.model_copy(update={"reasoning": reasoning})}
+    )
+
+
+def stopped(finish_reason: str, *, text: str | None = None, prompt: int = 10, completion: int = 5) -> ChatResponse:
+    """A reply the provider ended for a named cause (CR-014): `sensitive` or
+    `model_context_window_exceeded`. It has no tool call and, by default, no words."""
+    return ChatResponse(
+        message=Message(role="assistant", content=text),
+        usage=Usage(prompt_tokens=prompt, completion_tokens=completion),
+        finish_reason=finish_reason,
+    )
+
+
 def finish(outputs: list[str], report: str) -> ChatResponse:
     return tool("finish_stage", outputs=outputs, report=report)
 

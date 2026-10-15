@@ -1467,8 +1467,10 @@ export interface components {
          *     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
          *     from an explicit null by `model_fields_set`, because a UI that renders the
          *     masked view and submits the form back must not blank the key it was never
-         *     shown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same
-         *     rule: absent keeps the stored value, an explicit null clears it.
+         *     shown. `context_window` (R12), `prices` (Phase 9, R3) and
+         *     `reasoning_effort` (CR-014) follow the same rule: absent keeps the stored
+         *     value, an explicit null clears it. `send_reasoning` is a plain flag:
+         *     absent keeps it (null is the same as absent).
          */
         ModelRequest: {
             /** Api Key */
@@ -1486,6 +1488,10 @@ export interface components {
             /** Model */
             model?: string | null;
             prices?: components["schemas"]["Prices"] | null;
+            /** Reasoning Effort */
+            reasoning_effort?: string | null;
+            /** Send Reasoning */
+            send_reasoning?: boolean | null;
             /** Temperature */
             temperature?: number | null;
         };
@@ -1514,6 +1520,10 @@ export interface components {
             /** Model */
             model: string;
             prices: components["schemas"]["Prices"] | null;
+            /** Reasoning Effort */
+            reasoning_effort: string | null;
+            /** Send Reasoning */
+            send_reasoning: boolean;
             /** Temperature */
             temperature: number;
         };

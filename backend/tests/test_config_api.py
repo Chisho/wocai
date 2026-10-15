@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.mock_openai import MockOpenAI, cut_text, ok_text
+from tests.mock_openai import MockOpenAI, cut_text, ok_text, with_reasoning
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore
@@ -667,3 +667,66 @@ async def test_append_output_through_the_settings_route(app_and_mock):
     assert again.status_code == 409 and again.json()["error"]["code"] == "name_conflict"
     assert both.status_code == 400 and both.json()["error"]["code"] == "invalid_name"
     assert history["entries"][0]["summary"] == "changed extractor's output template"  # newest first
+
+
+# -- send_reasoning and reasoning_effort (CR-014) --------------------------------
+
+
+async def test_a_new_model_sends_no_reasoning_and_no_effort_by_default(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post("/api/config/models", json=model_body())
+    assert created.status_code == 200, created.text
+    assert created.json()["send_reasoning"] is False
+    assert created.json()["reasoning_effort"] is None
+
+
+async def test_the_reasoning_fields_round_trip(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        created = await http.post(
+            "/api/config/models", json=model_body(send_reasoning=True, reasoning_effort="high")
+        )
+        listed = await http.get("/api/config/models")
+    assert created.json()["send_reasoning"] is True and created.json()["reasoning_effort"] == "high"
+    assert listed.json()["models"][0]["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize("value", ["High", "hi gh", "high1", "", "x" * 17, "high\n", "a-b"])
+async def test_a_bad_reasoning_effort_is_a_422_naming_the_field(app_and_mock, value):
+    http, _, _ = app_and_mock
+    async with http:
+        refused_post = await http.post("/api/config/models", json=model_body(reasoning_effort=value))
+        await http.post("/api/config/models", json=model_body())
+        refused_patch = await http.patch("/api/config/models/glm", json={"reasoning_effort": value})
+        listed = await http.get("/api/config/models")
+    for refused in (refused_post, refused_patch):
+        assert refused.status_code == 422
+        assert any(detail["loc"][-1] == "reasoning_effort" for detail in refused.json()["detail"])
+    assert listed.json()["models"][0]["reasoning_effort"] is None
+
+
+async def test_a_patch_keeps_the_reasoning_fields_when_absent_and_null_clears_the_effort(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        await http.post(
+            "/api/config/models", json=model_body(send_reasoning=True, reasoning_effort="max")
+        )
+        kept = await http.patch("/api/config/models/glm", json={"temperature": 0.5})
+        assert kept.json()["send_reasoning"] is True and kept.json()["reasoning_effort"] == "max"
+        off = await http.patch("/api/config/models/glm", json={"send_reasoning": False})
+        assert off.json()["send_reasoning"] is False and off.json()["reasoning_effort"] == "max"
+        cleared = await http.patch("/api/config/models/glm", json={"reasoning_effort": None})
+    assert cleared.json()["reasoning_effort"] is None
+    assert cleared.json()["send_reasoning"] is False
+
+
+async def test_the_test_route_works_with_a_reasoning_reply(app_and_mock):
+    http, mock, _ = app_and_mock
+    mock.push(with_reasoning(ok_text("ok"), "The user wants one word."))
+    async with http:
+        await http.post("/api/config/models", json=model_body(reasoning_effort="low"))
+        tested = await http.post("/api/config/models/glm/test")
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["ok"] is True and tested.json()["sample"] == "ok"
+    assert mock.requests[0]["body"]["reasoning_effort"] == "low"

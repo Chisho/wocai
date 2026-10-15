@@ -34,6 +34,8 @@ const MODEL: ModelView = {
   max_tokens: 4096,
   context_window: 128000,
   prices: null,
+  send_reasoning: false,
+  reasoning_effort: null,
 }
 
 const OTHER: ModelView = { ...MODEL, label: 'other', model: 'glm-other' }

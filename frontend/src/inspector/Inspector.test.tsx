@@ -97,7 +97,7 @@ describe('Inspector', () => {
     const openPanel = vi.fn()
     useShellStore.setState({ opener: openPanel })
     useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null }],
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }],
     })
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
     vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [] })
@@ -113,7 +113,7 @@ describe('Inspector', () => {
 
   it('lists script runs too, with a script badge, Delete and no Resume; a live one does not block Run', async () => {
     useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null }],
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }],
     })
     const base: RunView = {
       project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status: 'failed',

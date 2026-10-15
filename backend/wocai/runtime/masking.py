@@ -76,23 +76,31 @@ def describe(count: int, estimated_tokens: int) -> str:
     return f"cleared {count} {noun}, about {estimated_tokens} tokens"
 
 
-def _chars(messages: list[Message]) -> int:
+def _chars(messages: list[Message], send_reasoning: bool) -> int:
     """The characters of messages, for the chars ÷ 4 estimate.
 
     For each message: the length of its content, plus the length of the name
-    and of the argument text of each of its tool calls. Roles, ids and the
+    and of the argument text of each of its tool calls, plus the length of
+    its reasoning when the request sends it (CR-014). Roles, ids and the
     wire format are not counted. This is the only count of characters in
     this module."""
     total = 0
     for message in messages:
         total += len(message.content or "")
+        if send_reasoning:
+            total += len(message.reasoning or "")
         for call in message.tool_calls:
             total += len(call.name) + len(call.arguments)
     return total
 
 
 def estimate(
-    view: list[Message], tools: list[ToolSpec], *, last_prompt_tokens: int, sent_upto: int
+    view: list[Message],
+    tools: list[ToolSpec],
+    *,
+    last_prompt_tokens: int,
+    sent_upto: int,
+    send_reasoning: bool = False,
 ) -> int:
     """The estimated size, in tokens, of the request that sends `view` (R5).
 
@@ -102,11 +110,15 @@ def estimate(
 
     With a reported count: that count plus chars ÷ 4 of the messages added
     since. Without one: chars ÷ 4 of the whole view and of the JSON of the
-    tool specs."""
+    tool specs.
+
+    `send_reasoning`: the request carries each reply's reasoning, so its
+    characters count (CR-014). Masking never clears or edits a reply's
+    reasoning: only old tool results, so the cached prefix stays stable."""
     if last_prompt_tokens > 0:
-        return last_prompt_tokens + _chars(view[sent_upto:]) // 4
+        return last_prompt_tokens + _chars(view[sent_upto:], send_reasoning) // 4
     tools_chars = len(json.dumps([tool.model_dump() for tool in tools]))
-    return (_chars(view) + tools_chars) // 4
+    return (_chars(view, send_reasoning) + tools_chars) // 4
 
 
 SAVED_PATH_FIELDS = ("stdout_path", "stderr_path", "log_path")
@@ -185,6 +197,7 @@ def build_request_view(
     sent_upto: int,
     trigger: int,
     clearable: Mapping[str, StubKind],
+    send_reasoning: bool = False,
 ) -> tuple[list[Message], MaskState, Clearing | None]:
     """The view to send, the new state, and the clearing made now (or None).
 
@@ -200,12 +213,20 @@ def build_request_view(
     tool results of the list; for a "saved_output" tool, its content names
     at least one saved file (D23); its content is longer than its stub. When the estimate of the
     current view is above `trigger` and the saving of all eligible results
-    is at least `min_clear_tokens`, all of them are cleared in this step."""
+    is at least `min_clear_tokens`, all of them are cleared in this step.
+    `send_reasoning` only changes the estimate (it counts the reasoning of
+    the replies); no reasoning is ever cleared."""
     if not settings.enabled:
         return list(messages), state, None
 
     view = _apply(messages, state.cleared)
-    size = estimate(view, tools, last_prompt_tokens=last_prompt_tokens, sent_upto=sent_upto)
+    size = estimate(
+        view,
+        tools,
+        last_prompt_tokens=last_prompt_tokens,
+        sent_upto=sent_upto,
+        send_reasoning=send_reasoning,
+    )
     if size <= trigger:
         return view, state, None
 

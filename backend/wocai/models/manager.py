@@ -53,6 +53,8 @@ class ModelManager:
             temperature=entry.temperature,
             max_tokens=entry.max_tokens,
             client=self._client,
+            send_reasoning=entry.send_reasoning,
+            reasoning_effort=entry.reasoning_effort,
         )
 
     async def test_connection(self, label: str) -> TestConnectionResult:

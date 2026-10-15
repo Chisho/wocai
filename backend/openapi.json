@@ -1182,7 +1182,7 @@
         "type": "object"
       },
       "ModelRequest": {
-        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` (R12) and `prices` (Phase 9, R3) follow the same\nrule: absent keeps the stored value, an explicit null clears it.",
+        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` (R12), `prices` (Phase 9, R3) and\n`reasoning_effort` (CR-014) follow the same rule: absent keeps the stored\nvalue, an explicit null clears it. `send_reasoning` is a plain flag:\nabsent keeps it (null is the same as absent).",
         "properties": {
           "api_key": {
             "anyOf": [
@@ -1272,6 +1272,29 @@
               }
             ]
           },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]{1,16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "send_reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Reasoning"
+          },
           "temperature": {
             "anyOf": [
               {
@@ -1342,6 +1365,21 @@
               }
             ]
           },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "send_reasoning": {
+            "title": "Send Reasoning",
+            "type": "boolean"
+          },
           "temperature": {
             "title": "Temperature",
             "type": "number"
@@ -1356,7 +1394,9 @@
           "temperature",
           "max_tokens",
           "context_window",
-          "prices"
+          "prices",
+          "send_reasoning",
+          "reasoning_effort"
         ],
         "title": "ModelView",
         "type": "object"

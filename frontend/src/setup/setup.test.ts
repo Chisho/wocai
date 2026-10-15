@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ModelView } from '../api/runTypes'
 import { decideSetup, needsSetup, setupStep } from './setup'
 
-const model: ModelView = { label: 'zai', base_url: 'https://x', model: 'glm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 4096, context_window: null, prices: null }
+const model: ModelView = { label: 'zai', base_url: 'https://x', model: 'glm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 4096, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }
 
 describe('needsSetup', () => {
   it('is true with no model, true with a model but no Assistant model of this user, false otherwise', () => {
