@@ -70,6 +70,20 @@ describe('Composer', () => {
     expect(screen.queryByRole('listbox', { name: 'Project files' })).toBeNull()
   })
 
+  it('a caret that moves to another @word puts the selection back on the first match', async () => {
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: '@p and @d', selectionStart: 9 } })
+    await screen.findByRole('option', { name: /data\.csv/ })
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' })
+    expect(screen.getByRole('option', { name: /data\.csv/ }).getAttribute('aria-selected')).toBe('true')
+    // The second row was selected; the first word has one match only.
+    textarea.setSelectionRange(2, 2)
+    fireEvent.select(textarea)
+    const options = await screen.findAllByRole('option')
+    expect(options[0].getAttribute('aria-selected')).toBe('true')
+    expect(options.slice(1).every((option) => option.getAttribute('aria-selected') === 'false')).toBe(true)
+  })
+
   it('the key-up of Esc does not open the list again', async () => {
     const { textarea } = renderComposer()
     fireEvent.change(textarea, { target: { value: '@', selectionStart: 1 } })

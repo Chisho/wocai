@@ -16,7 +16,7 @@ import { topWindowPath, useWindowStore, type MarkdownMode } from '../store/windo
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
 import { FileEditor } from './FileEditor'
-import { focusWindow } from './focusWindow'
+import { focusWindow, forgetWindowFocus, windowPaneReady } from './focusWindow'
 import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
 import { shellArea } from './placement'
 
@@ -340,6 +340,11 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   // nothing, until one has loaded (not while loading, not for a binary file).
   const [textLoaded, setTextLoaded] = useState(false)
   const canToggle = markdown && textLoaded
+  // A window that a link opened takes the focus into its pane once the text is there.
+  useEffect(() => {
+    if (textLoaded) windowPaneReady(path)
+  }, [textLoaded, path])
+  useEffect(() => () => forgetWindowFocus(path), [path])
   // The unsaved text of the raw editor, taken at the toggle to the rendered
   // view. The editor keeps the draft in `draftRef`; a key sets no state.
   const [renderedDraft, setRenderedDraft] = useState('')

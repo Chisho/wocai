@@ -2094,15 +2094,15 @@ input[type='checkbox'] {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  flex: 0 100 auto;
 }
 
 /* The folders above the current one give way first, cut with an ellipsis. The
    current folder (the last crumb) keeps its whole name, unless it is wider
-   than the whole bar: then its name ends with an ellipsis too (the bar's
-   tooltip holds the whole path). */
+   than the whole bar: then (`max-width`) its name ends with an ellipsis too
+   (the bar's tooltip holds the whole path). */
 .wc-crumb:last-child {
-  flex: 0 1 auto;
+  flex: none;
+  max-width: 100%;
 }
 
 .wc-crumb-link {

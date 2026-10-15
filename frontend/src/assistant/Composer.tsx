@@ -209,6 +209,8 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
   const recheckMention = (event: SyntheticEvent<HTMLTextAreaElement>) => {
     const { value, selectionStart } = event.currentTarget
     const next = mentionAt(value, selectionStart ?? value.length)
+    // Another `@word` (or another part of the same one): the first match.
+    if (mention && next && (mention.start !== next.start || mention.query !== next.query)) setActive(0)
     setMention((current) => {
       if (current === null || next === null) return null
       return current.start === next.start && current.query === next.query ? current : next

@@ -71,23 +71,66 @@ describe('Markdown', () => {
   })
 })
 
+/** The element with this id inside `root` (no selector is built from an id). */
+function byId(root: ParentNode, id: string): HTMLElement {
+  const found = Array.from(root.querySelectorAll<HTMLElement>('[id]')).find((element) => element.id === id)
+  if (!found) throw new Error(`no element with the id ${id}`)
+  return found
+}
+
+/** A text's heading ids, without the prefix of the text. */
+function headingIdsOf(root: HTMLElement): string[] {
+  const prefix = (root.querySelector('.wc-md') as HTMLElement).dataset.headingPrefix ?? ''
+  return Array.from(root.querySelectorAll('h1, h2, h3')).map((heading) => (heading.id ? heading.id.slice(prefix.length) : ''))
+}
+
+/** A scroll region at the top of the page, and the top of each element in it. */
+function placeAt(scroller: HTMLElement, tops: Record<string, [HTMLElement, number]>) {
+  scroller.getBoundingClientRect = () => ({ top: 20 }) as DOMRect
+  for (const [element, top] of Object.values(tops)) element.getBoundingClientRect = () => ({ top }) as DOMRect
+}
+
 describe('Markdown anchors', () => {
-  it('slugify: lowercase, spaces to -, no punctuation', () => {
+  it('slugify: lowercase, spaces to -, no punctuation, marks and NFC kept', () => {
     expect(slugify('The Scope, in 3 Steps!')).toBe('the-scope-in-3-steps')
     expect(slugify('Über: café')).toBe('über-café')
     expect(slugify('???')).toBe('')
+    // A combining mark stays, and the same text in NFD gives the same id.
+    expect(slugify('cafe' + String.fromCharCode(0x301) + ' au lait')).toBe('caf' + String.fromCharCode(0xe9) + '-au-lait')
+    expect(slugify('हिन्दी')).toBe('हिन्दी')
   })
 
   it('every heading has an id; a repeated heading gets -1, -2', () => {
     const { container } = render(<Markdown text={'# Intro\n\n## Intro\n\n### Intro\n\n## Intro 1\n\n## ???'} />)
-    const ids = Array.from(container.querySelectorAll('h1, h2, h3')).map((heading) => heading.id)
-    expect(ids).toEqual(['intro', 'intro-1', 'intro-2', 'intro-1-1', ''])
+    expect(headingIdsOf(container)).toEqual(['intro', 'intro-1', 'intro-2', 'intro-1-1', ''])
   })
 
   it('the text of the Markdown cannot set an id', () => {
     const { container } = render(<Markdown text={'<h1 id="x">a</h1>\n\n# b'} />)
     expect(container.querySelector('#x')).toBeNull()
-    expect(container.querySelector('h1')?.id).toBe('b')
+    expect(headingIdsOf(container)).toEqual(['b'])
+  })
+
+  it('two texts on one page share no heading id, and each anchor scrolls its own text', () => {
+    const { container } = render(
+      <>
+        <div className="wc-md-scroll" data-testid="first">
+          <Markdown text={'[go](#summary)\n\n## Summary'} />
+        </div>
+        <div className="wc-md-scroll" data-testid="second">
+          <Markdown text={'[go](#summary)\n\n## Summary'} />
+        </div>
+      </>,
+    )
+    const ids = Array.from(container.querySelectorAll('h2')).map((heading) => heading.id)
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+    for (const [name, top] of [['first', 300], ['second', 500]] as const) {
+      const scroller = screen.getByTestId(name)
+      placeAt(scroller, { h: [scroller.querySelector('h2') as HTMLElement, top] })
+      fireEvent.click(scroller.querySelector('a') as HTMLElement)
+      expect(scroller.scrollTop).toBe(top - 20)
+    }
   })
 
   it('a #anchor link scrolls the scroll region to the heading, and the address stays', () => {
@@ -98,9 +141,7 @@ describe('Markdown anchors', () => {
       </div>,
     )
     const scroller = screen.getByTestId('scroller')
-    const heading = container.querySelector('#the-end') as HTMLElement
-    scroller.getBoundingClientRect = () => ({ top: 20 }) as DOMRect
-    heading.getBoundingClientRect = () => ({ top: 320 }) as DOMRect
+    placeAt(scroller, { h: [container.querySelectorAll('h1')[1] as HTMLElement, 320] })
     scroller.scrollTop = 5
     const notPrevented = fireEvent.click(screen.getByRole('link', { name: 'go' }))
     expect(notPrevented).toBe(false)
@@ -109,18 +150,36 @@ describe('Markdown anchors', () => {
   })
 
   it('an anchor finds a heading by a case-insensitive match, and one with no heading does nothing', () => {
-    const { container } = render(
+    render(
       <div className="wc-md-scroll" data-testid="scroller">
         <Markdown text={'[a](#THE-END) [b](#nowhere)\n\n# The End'} />
       </div>,
     )
     const scroller = screen.getByTestId('scroller')
-    scroller.getBoundingClientRect = () => ({ top: 0 }) as DOMRect
-    ;(container.querySelector('#the-end') as HTMLElement).getBoundingClientRect = () => ({ top: 50 }) as DOMRect
+    placeAt(scroller, { h: [scroller.querySelector('h1') as HTMLElement, 70] })
     fireEvent.click(screen.getByRole('link', { name: 'b' }))
     expect(scroller.scrollTop).toBe(0)
     fireEvent.click(screen.getByRole('link', { name: 'a' }))
     expect(scroller.scrollTop).toBe(50)
+  })
+
+  it('a footnote: its reference scrolls to the note, the back-reference to the reference, and the section keeps its label', () => {
+    const { container } = render(
+      <div className="wc-md-scroll" data-testid="scroller">
+        <Markdown text={'A claim[^1].\n\n# Heading\n\n[^1]: The source.'} />
+      </div>,
+    )
+    const scroller = screen.getByTestId('scroller')
+    const note = byId(container, 'user-content-fn-1')
+    const reference = byId(container, 'user-content-fnref-1')
+    placeAt(scroller, { note: [note, 420], reference: [reference, 60] })
+    // The heading of the section keeps the id the parser gave it.
+    expect(container.querySelector('section h2')?.id).toBe('footnote-label')
+
+    fireEvent.click(reference)
+    expect(scroller.scrollTop).toBe(400)
+    fireEvent.click(note.querySelector('a') as HTMLElement)
+    expect(scroller.scrollTop).toBe(440)
   })
 })
 

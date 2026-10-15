@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,6 +12,7 @@ import { useFilesStore } from '../files/filesStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
 import { useShellStore } from '../store/shellStore'
+import { useToastStore } from '../store/toastStore'
 import { useWindowStore } from '../store/windowStore'
 import { FileEditor } from './FileEditor'
 import { FileWindow } from './FileWindow'
@@ -808,24 +809,58 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
   describe('a link to a project path', () => {
     const CHECK = 'agents/a/workflow/20-check/check.py'
 
-    function openWithLink(target: string) {
-      vi.spyOn(api, 'readFile').mockImplementation(async (_project, path) =>
-        fileContent({ path, text: path === RULES ? `Then [the link](${target}).` : 'print(1)' }),
-      )
+    function openWithLink(target: string, gate: Promise<void> = Promise.resolve()) {
+      vi.spyOn(api, 'readFile').mockImplementation(async (_project, path) => {
+        if (path !== RULES) await gate
+        return fileContent({ path, text: path === RULES ? `Then [the link](${target}).` : 'print(1)' })
+      })
       useWindowStore.getState().open(RULES, openArea())
       render(<WindowLayer projectId="demo" />)
     }
 
-    it('a file opens in a window that takes the focus, so the first Escape closes it', async () => {
+    it('a file opens in a window that takes the focus, into its pane once loaded, so the first Escape closes it', async () => {
       vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'not_found', 'not a folder'))
-      openWithLink('../20-check/check.py')
+      let open: () => void = () => {}
+      openWithLink('../20-check/check.py', new Promise<void>((resolve) => (open = resolve)))
       fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
       await vi.waitFor(() => expect(useWindowStore.getState().windows[CHECK]).toBeDefined())
       const created = await screen.findByTestId(`file-window-${CHECK}`)
-      await vi.waitFor(() => expect(created.contains(document.activeElement)).toBe(true))
+      // The text is not there yet: the window itself holds the focus.
+      await vi.waitFor(() => expect(document.activeElement).toBe(created))
+      open()
+      // The pane takes the focus when the text is there, not only the window.
+      const editor = await within(created).findByTestId('editor-textarea')
+      await vi.waitFor(() => expect(document.activeElement).toBe(editor))
       fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
       expect(useWindowStore.getState().windows[CHECK]).toBeUndefined()
       expect(useWindowStore.getState().windows[RULES]).toBeDefined()
+    })
+
+    it('a 400 (a folder outside the three scopes) is a file link: its window shows the error', async () => {
+      vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(400, 'invalid_path', 'not in a scope'))
+      openWithLink('../20-check/check.py')
+      fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
+      await vi.waitFor(() => expect(useWindowStore.getState().windows[CHECK]).toBeDefined())
+    })
+
+    it('a failure that says nothing about the target (5xx, network) shows a toast and opens nothing', async () => {
+      vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(503, 'unavailable', 'the server is busy'))
+      useToastStore.setState({ toasts: [] })
+      openWithLink('../20-check/check.py')
+      fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
+      await vi.waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1))
+      expect(Object.keys(useWindowStore.getState().windows)).toEqual([RULES])
+    })
+
+    it('an answer that comes after a project switch is dropped', async () => {
+      let answer: () => void = () => {}
+      vi.spyOn(api, 'listFolder').mockReturnValue(new Promise((_resolve, reject) => (answer = () => reject(new ApiError(404, 'not_found', 'x')))))
+      openWithLink('../20-check/check.py')
+      fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
+      useCanvasStore.setState({ projectId: 'other' })
+      answer()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(Object.keys(useWindowStore.getState().windows)).toEqual([RULES])
     })
 
     it('a folder opens in the Files panel, shows the panel, and opens no window', async () => {
