@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 
 import type { ModelPayload, ModelView } from '../api/runTypes'
 import {
@@ -23,6 +23,7 @@ export function ModelForm({
 }) {
   const [draft, setDraft] = useState<ModelDraft>(initial ? draftFromView(initial) : EMPTY_DRAFT)
   const [busy, setBusy] = useState(false)
+  const hintId = useId()
   const set = (patch: Partial<ModelDraft>) => setDraft({ ...draft, ...patch })
   const problem = draftProblem(draft, mode)
 
@@ -188,12 +189,13 @@ export function ModelForm({
         <input
           type="checkbox"
           checked={draft.sendReasoning}
+          aria-describedby={`${hintId}-send-reasoning`}
           onChange={(event) => set({ sendReasoning: event.target.checked })}
         />
         <span>Send the model's reasoning back</span>
       </label>
-      <p className="settings-hint">
-        Turn this on for a provider that asks for it, such as z.ai's GLM-5.3. Leave it off for a provider
+      <p id={`${hintId}-send-reasoning`} className="settings-hint">
+        Turn this on if the provider asks for it, such as z.ai's GLM-5.3. Leave it off for a provider
         that refuses unknown fields.
       </p>
 
@@ -202,10 +204,11 @@ export function ModelForm({
         <input
           value={draft.reasoningEffort}
           onChange={(event) => set({ reasoningEffort: event.target.value })}
-          placeholder="none"
+          aria-describedby={`${hintId}-reasoning-effort`}
         />
-        <small className="settings-hint">
-          Optional. One word the provider knows, for example low, high or max for z.ai. Empty sends nothing.
+        <small id={`${hintId}-reasoning-effort`} className="settings-hint">
+          Optional. One word the provider knows, for example low, high or max for z.ai. If you leave this
+          empty, Wocai sends nothing.
         </small>
       </label>
 

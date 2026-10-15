@@ -71,6 +71,23 @@ describe('ModelForm, the reasoning fields (CR-014)', () => {
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ send_reasoning: true, reasoning_effort: 'high' })
   })
 
+  it('describes the checkbox and the effort field with their hints', () => {
+    renderEdit()
+    const described = (input: HTMLElement) =>
+      (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent)
+    expect(described(field(/^Send the model's reasoning back/)).join('')).toMatch(/Turn this on if the provider asks for it/)
+    expect(described(field(/^Reasoning effort/)).join('')).toMatch(/If you leave this empty, Wocai sends nothing/)
+    expect(field(/^Reasoning effort/).placeholder).toBe('')
+  })
+
+  it('sends send_reasoning false when the stored box is unchecked', async () => {
+    const { onSubmit, submit } = renderEdit({ ...STORED, send_reasoning: true })
+    fireEvent.click(field(/^Send the model's reasoning back/))
+    submit()
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].send_reasoning).toBe(false)
+  })
+
   it('shows the stored values and clears the effort with a null when blank', async () => {
     const { onSubmit, submit } = renderEdit({ ...STORED, send_reasoning: true, reasoning_effort: 'max' })
     expect(field(/^Send the model's reasoning back/).checked).toBe(true)
