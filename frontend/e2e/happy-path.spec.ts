@@ -15,7 +15,7 @@
  * The Palette is collapsed by default (Phase 9, Palette.md): its capsule sits
  * in the canvas card's top-left corner. `dragCapsuleItemToCanvas` (in `helpers.ts`) fires
  * `dragstart` on the capsule's real `[data-testid=palette-*]` button (so
- * `palette.ts`'s own `startPaletteDrag` writes the `DataTransfer`) and
+ * `paletteItems.ts`'s own `startPaletteDrag` writes the `DataTransfer`) and
  * `dragenter`/`dragover`/`drop` on the React Flow pane, sharing one
  * `DataTransfer`. It stops short of an OS-level native drag (Chromium
  * headless cannot deliver one through Playwright's mouse API).

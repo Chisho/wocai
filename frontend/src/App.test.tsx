@@ -111,9 +111,11 @@ describe('App', () => {
     // The picker has opened the project, but the settings have not come yet.
     await act(async () => {})
     expect(screen.queryByTestId('canvas')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Loading your settings…')
 
     answer({ ...user, appearance: { theme: 'auto', accent: 'blue', text_size: 'larger' } })
     await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+    expect(screen.queryByText('Loading your settings…')).toBeNull()
     expect(document.documentElement.getAttribute('data-text-size')).toBe('larger')
   })
 

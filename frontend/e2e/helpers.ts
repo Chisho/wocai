@@ -25,7 +25,7 @@ export async function dropFileOnCanvas(page: Page, at: { x: number; y: number },
 
 /**
  * A drag out of the collapsed Palette's capsule, onto the canvas at `at`:
- * `dragstart` fires on the capsule's own button, so `palette.ts` writes the
+ * `dragstart` fires on the capsule's own button, so `paletteItems.ts` writes the
  * `DataTransfer`; `dragenter`/`dragover`/`drop` fire on the React Flow pane.
  * `clientX`/`clientY` are what `Canvas.tsx`'s `onDrop` reads.
  */

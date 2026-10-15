@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
 import type { ProjectStatus, ProjectSummary, WsEvent } from '../api/types'
-import { byNewestChange, useProjectsStore } from './projectsStore'
+import { byNewestChange, pinnedProjects, useProjectsStore } from './projectsStore'
 
 const idle: ProjectStatus = {
   kind: 'idle', run_kind: null, agent: null, stage: null, stage_index: null, stage_count: null,
@@ -52,5 +52,18 @@ describe('projectsStore', () => {
   it('puts the newest change first, and a project with no change last', () => {
     const list = [summary('old', '2026-09-01T00:00:00Z'), summary('none'), summary('new', '2026-10-01T00:00:00Z')]
     expect([...list].sort(byNewestChange).map((p) => p.id)).toEqual(['new', 'old', 'none'])
+  })
+})
+
+describe('pinnedProjects', () => {
+  const all = [summary('a'), summary('b'), summary('c')]
+
+  it('keeps the order of the pins', () => {
+    expect(pinnedProjects(all, ['c', 'a']).map((p) => p.id)).toEqual(['c', 'a'])
+  })
+
+  it('leaves out a pin with no project, and answers an empty list when there are no pins', () => {
+    expect(pinnedProjects(all, ['gone', 'b']).map((p) => p.id)).toEqual(['b'])
+    expect(pinnedProjects(all, undefined)).toEqual([])
   })
 })

@@ -11,6 +11,12 @@ export function byNewestChange(a: ProjectSummary, b: ProjectSummary): number {
   return a.changed_at < b.changed_at ? 1 : -1
 }
 
+/** The projects the user pinned, in the order of the pins. A pin with no
+ *  project (a project that is gone) is left out. */
+export function pinnedProjects(projects: readonly ProjectSummary[], pins: readonly string[] | undefined): ProjectSummary[] {
+  return (pins ?? []).flatMap((id) => projects.find((project) => project.id === id) ?? [])
+}
+
 interface ProjectsState {
   projects: ProjectSummary[]
   /** True once a list came from the server. */

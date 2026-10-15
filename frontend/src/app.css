@@ -326,7 +326,9 @@ input[type='checkbox'] {
   left: 0;
 }
 
-/* Button (Button.md): secondary by default; primary, plain, danger; lg on sheets. */
+/* Button (Button.md): secondary by default; primary, plain, danger; lg on sheets.
+   The font, the border, the radius and the primary look come from the `button`
+   rules above; this class sets the size and the states. */
 .wc-btn {
   display: inline-flex;
   align-items: center;
@@ -334,12 +336,8 @@ input[type='checkbox'] {
   height: var(--size-control);
   min-height: 0;
   padding: 0 var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-body);
   line-height: 1;
   white-space: nowrap;
   cursor: default;
@@ -354,23 +352,13 @@ input[type='checkbox'] {
 }
 
 .wc-btn:hover:not(:disabled) {
-  background: var(--surface-3);
   border-color: var(--hairline-strong);
-  color: var(--text-primary);
 }
 
 .wc-btn:active:not(:disabled) {
   background: var(--surface-4);
 }
 
-.wc-btn.primary {
-  background: var(--accent-fill);
-  border-color: transparent;
-  color: var(--text-on-accent);
-  font-weight: 600;
-}
-
-.wc-btn.primary:hover:not(:disabled),
 .wc-btn.primary:active:not(:disabled) {
   background: var(--accent-fill-hover);
   border-color: transparent;
@@ -448,42 +436,19 @@ input[type='checkbox'] {
   height: var(--size-icon);
 }
 
-/* Text field (TextField.md), and the select button for model choices. */
+/* Text field (TextField.md), and the select button for model choices. The
+   look, the hover and the focus ring come from the `input` rules above; this
+   class sets the size. */
 .wc-field {
-  box-sizing: border-box;
   height: var(--size-control);
   min-height: 0;
   min-width: 0;
   padding: 0 var(--space-4);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--fs-body);
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 .wc-field.lg {
   height: var(--size-control-large);
-}
-
-.wc-field::placeholder {
-  color: var(--text-tertiary);
-}
-
-.wc-field:hover:not(:disabled) {
-  border-color: var(--text-tertiary);
-}
-
-.wc-field:focus-visible {
-  outline: var(--focus-width) solid var(--accent-ring);
-  outline-offset: 0;
-  border-color: transparent;
-}
-
-.wc-field:disabled {
-  opacity: var(--opacity-disabled);
 }
 
 .wc-field[aria-invalid='true'] {
@@ -2453,6 +2418,14 @@ button.wc-asset {
   background: var(--surface-0);
 }
 
+/* The line a project shows while the user settings load. */
+.app-loading {
+  margin: var(--space-8) auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-secondary);
+  text-align: center;
+}
+
 /* -- Project picker and switcher (SPEC §4, ProjectPicker.md,
       ProjectSwitcher.md) ------------------------------------------------------- */
 .wc-picker-top { display: flex; align-items: center; gap: var(--space-3); height: var(--size-toolbar); padding: 0 var(--space-4); }
@@ -2465,14 +2438,18 @@ button.wc-asset {
 .wc-picker-card { background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-panel); padding: var(--space-2) 0; }
 .wc-picker-label { margin: 0; padding: var(--space-3) var(--space-5) var(--space-1); font-size: var(--fs-caption); font-weight: 400; color: var(--text-tertiary); }
 .wc-project-open { font: inherit; font-size: var(--fs-body); font-weight: 600; border: 0; padding: 0; background: transparent; color: var(--text-primary); text-align: left; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wc-project-open:hover { color: var(--accent-text); }
+/* `button` has its own hover color: this selector must be stronger than it. */
+button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 .wc-project-status { max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
 .wc-project-status.running { color: var(--accent-text); }
 .wc-project-status.failed { color: var(--status-danger); }
-.wc-project-row .wc-row-actions { display: inline-flex; gap: var(--space-1); opacity: 0; }
-.wc-project-row:hover .wc-row-actions,
-.wc-project-row:focus-within .wc-row-actions { opacity: 1; }
-@media (hover: none) { .wc-project-row .wc-row-actions { opacity: 1; } }
+/* The actions of a project row stay in the layout and in the tab order: they
+   hide with opacity, not with the display of `.wc-list-row .wc-row-actions`.
+   The selectors are stronger than the base rule, so the order does not matter. */
+.wc-list-row.wc-project-row .wc-row-actions { display: inline-flex; opacity: 0; }
+.wc-list-row.wc-project-row:hover .wc-row-actions,
+.wc-list-row.wc-project-row:focus-within .wc-row-actions { opacity: 1; }
+@media (hover: none) { .wc-list-row.wc-project-row .wc-row-actions { opacity: 1; } }
 .wc-pin-btn[aria-pressed='true'] { color: var(--accent-text); }
 .wc-pin-btn[aria-pressed='true'] .wc-icon { fill: var(--accent-tint); }
 .wc-project-btn { font: inherit; font-size: var(--fs-body); font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-2); height: var(--size-control); padding: 0 var(--space-3) 0 var(--space-4); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-primary); transition: background var(--duration-fast) var(--ease-standard); }
@@ -2789,8 +2766,6 @@ button.wc-asset {
   padding: var(--space-5);
 }
 
-/* Focused by script when it opens (BUG-032), as the dialog itself; its own
-   controls keep their focus rings. */
 .settings-hint {
   font-size: var(--fs-secondary);
   color: var(--text-secondary);

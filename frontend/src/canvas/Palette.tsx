@@ -1,7 +1,7 @@
 import { PanelLeftClose } from 'lucide-react'
 
 import { useShellStore } from '../store/shellStore'
-import { PALETTE_ITEMS, startPaletteDrag, usePaletteActions } from './palette.ts'
+import { PALETTE_ITEMS, startPaletteDrag, usePaletteActions } from './paletteItems'
 
 /**
  * The Palette, expanded (Palette.md): the panel left of the canvas, one row

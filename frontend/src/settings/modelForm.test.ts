@@ -177,8 +177,20 @@ describe('the prices', () => {
 
   it('accepts 0, refuses a negative number or text', () => {
     expect(draftProblem(draft({ key: 'k', priceInput: '0', priceOutput: '0' }), 'create')).toBeNull()
-    expect(draftProblem(draft({ key: 'k', priceInput: '-1', priceOutput: '1' }), 'create')).toMatch(/A price must be a number/)
-    expect(draftProblem(draft({ key: 'k', priceInput: 'cheap', priceOutput: '1' }), 'create')).toMatch(/A price must be a number/)
+    expect(draftProblem(draft({ key: 'k', priceInput: '-1', priceOutput: '1' }), 'create')).toMatch(/price must be a number/)
+    expect(draftProblem(draft({ key: 'k', priceInput: 'cheap', priceOutput: '1' }), 'create')).toMatch(/price must be a number/)
+  })
+
+  it('names the field and the typed value in the message', () => {
+    expect(draftProblem(draft({ key: 'k', priceInput: 'cheap', priceOutput: '1' }), 'create')).toBe(
+      'The input price must be a number of 0 or more, or blank. You typed "cheap".',
+    )
+    expect(draftProblem(draft({ key: 'k', priceInput: '1', priceCached: '-2', priceOutput: '1' }), 'create')).toBe(
+      'The cached input price must be a number of 0 or more, or blank. You typed "-2".',
+    )
+    expect(draftProblem(draft({ key: 'k', priceInput: '1', priceOutput: ' x ' }), 'create')).toBe(
+      'The output price must be a number of 0 or more, or blank. You typed "x".',
+    )
   })
 
   it('needs the input and the output price together; a cached price alone is refused', () => {

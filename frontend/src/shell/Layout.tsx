@@ -4,9 +4,7 @@ import 'dockview-react/dist/styles/dockview.css'
 
 import { AssistantPanel } from '../assistant/AssistantPanel'
 import { Canvas } from '../canvas/Canvas'
-// Explicit extension: `canvas/` holds `Palette.tsx` (the panel) and `palette.ts`
-// (the logic both modes share), names that differ only in casing.
-import { Palette } from '../canvas/Palette.tsx'
+import { Palette } from '../canvas/Palette'
 import { Console } from '../console/Console'
 import { EnvironmentPanel } from '../environment/EnvironmentPanel'
 import { FileManager } from '../files/FileManager'

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 
+// The lint rule `react/purity` refuses `Date.now()` in the render body, and
+// the update of `now` below is made there on purpose (the new time must be in
+// the first frame). The rule does not follow a call through this function.
 const readClock = () => Date.now()
 
 /** The time now, read again each `intervalMs` while `active`. One timer for

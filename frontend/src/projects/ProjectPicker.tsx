@@ -3,8 +3,7 @@ import { Folder, Pencil, Pin, Settings, Trash2 } from 'lucide-react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
-import type { ProjectSummary } from '../api/types'
-import { byNewestChange, useProjectsStore } from '../store/projectsStore'
+import { byNewestChange, pinnedProjects, useProjectsStore } from '../store/projectsStore'
 import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
 import { formatWhen } from '../time'
@@ -38,10 +37,7 @@ export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string)
     load().catch(fail)
   }, [load, fail])
 
-  const pinned = useMemo(
-    () => (pins ?? []).map((id) => projects.find((project) => project.id === id)).filter((project): project is ProjectSummary => project !== undefined),
-    [pins, projects],
-  )
+  const pinned = useMemo(() => pinnedProjects(projects, pins), [pins, projects])
   const others = useMemo(() => projects.filter((project) => !(pins ?? []).includes(project.id)).sort(byNewestChange), [pins, projects])
 
   const create = async () => {

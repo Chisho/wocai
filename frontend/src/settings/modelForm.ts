@@ -160,8 +160,17 @@ export function draftProblem(draft: ModelDraft, mode: 'create' | 'edit'): string
       return `Context window must be a whole number, at least ${MIN_CONTEXT_WINDOW}, or blank.`
     }
   }
-  const typed = [draft.priceInput, draft.priceCached, draft.priceOutput].map(parsePrice)
-  if (typed.some((price) => Number.isNaN(price))) return 'A price must be a number, 0 or more, or blank.'
+  const fields = [
+    ['input price', draft.priceInput],
+    ['cached input price', draft.priceCached],
+    ['output price', draft.priceOutput],
+  ] as const
+  const typed = fields.map(([, text]) => parsePrice(text))
+  const bad = typed.findIndex((price) => Number.isNaN(price))
+  if (bad !== -1) {
+    const [name, text] = fields[bad]
+    return `The ${name} must be a number of 0 or more, or blank. You typed "${text.trim()}".`
+  }
   const [input, cached, output] = typed
   if ((input === null) !== (output === null) || (cached !== null && input === null)) {
     return 'Give the input and the output price, or leave all three prices blank.'

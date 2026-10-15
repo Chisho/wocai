@@ -228,7 +228,16 @@ export function App() {
   // The canvas fits its first view at the text size on <html> (`currentTextSize`),
   // so the user's saved appearance must be there before it mounts. A failed
   // load also ends the wait; the defaults then stay.
-  if (!userLoaded) return <Toasts />
+  if (!userLoaded) {
+    return (
+      <>
+        <p className="app-loading" role="status">
+          Loading your settings…
+        </p>
+        <Toasts />
+      </>
+    )
+  }
 
   return (
     <>

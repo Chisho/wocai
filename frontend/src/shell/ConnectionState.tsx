@@ -12,7 +12,7 @@ const WORDS: Readonly<Record<Connection, string | null>> = {
 export function ConnectionState({ connection }: { connection: Connection }) {
   const word = WORDS[connection]
   return (
-    <span className={`conn conn-${connection}`} role="status" title={word ?? 'Connected'}>
+    <span className="conn" role="status" title={word ?? 'Connected'}>
       <span className={`wc-dot ${connection === 'open' ? 'success' : 'warning'}`} aria-hidden="true" />
       {word ?? <span className="visually-hidden">Connected</span>}
     </span>

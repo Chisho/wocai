@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 
-import type { ProjectSummary } from '../api/types'
-import { useProjectsStore } from '../store/projectsStore'
+import { pinnedProjects, useProjectsStore } from '../store/projectsStore'
 import { useUserStore } from '../store/userStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
 import { useNow } from '../useNow'
@@ -35,10 +34,7 @@ export function ProjectSwitcher({
     if (open) focusFirstItem(menuRef.current)
   }, [open])
 
-  const pinned = useMemo(
-    () => (pins ?? []).map((id) => projects.find((project) => project.id === id)).filter((project): project is ProjectSummary => project !== undefined),
-    [pins, projects],
-  )
+  const pinned = useMemo(() => pinnedProjects(projects, pins), [pins, projects])
 
   const choose = (action: () => void) => {
     setOpen(false)

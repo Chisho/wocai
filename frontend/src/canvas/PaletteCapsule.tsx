@@ -3,7 +3,7 @@ import { PanelLeftOpen } from 'lucide-react'
 
 import { nextIndex } from '../design/roving'
 import { useShellStore } from '../store/shellStore'
-import { PALETTE_ITEMS, startPaletteDrag, usePaletteActions } from './palette.ts'
+import { PALETTE_ITEMS, startPaletteDrag, usePaletteActions } from './paletteItems'
 
 /**
  * The Palette, collapsed (Palette.md): a capsule in the canvas's top-left

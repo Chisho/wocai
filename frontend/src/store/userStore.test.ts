@@ -75,6 +75,46 @@ describe('userStore', () => {
     expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['The settings were not saved.'])
   })
 
+  it('ignores the answer of an older patch that arrives after the answer of the latest one', async () => {
+    useUserStore.setState({ settings: USER })
+    const first = { theme: 'light', accent: 'green', text_size: 'small' } as const
+    const second = { theme: 'dark', accent: 'pink', text_size: 'large' } as const
+    const answers: Array<(value: UserSettings) => void> = []
+    vi.spyOn(api, 'patchMySettings').mockImplementation(() => new Promise<UserSettings>((resolve) => answers.push(resolve)))
+    const one = useUserStore.getState().patch({ appearance: first })
+    const two = useUserStore.getState().patch({ appearance: second })
+    answers[1]({ ...USER, appearance: second })
+    await two
+    answers[0]({ ...USER, appearance: first })
+    await one
+    expect(useUserStore.getState().settings?.appearance).toEqual(second)
+    expect(root.getAttribute('data-accent')).toBe('pink')
+    expect(root.getAttribute('data-text-size')).toBe('large')
+  })
+
+  it('an older patch that fails late does not put an old appearance over the latest one, but still says why', async () => {
+    useUserStore.setState({ settings: USER })
+    const second = { theme: 'dark', accent: 'pink', text_size: 'large' } as const
+    const rejects: Array<(reason: unknown) => void> = []
+    const answers: Array<(value: UserSettings) => void> = []
+    vi.spyOn(api, 'patchMySettings').mockImplementation(
+      () =>
+        new Promise<UserSettings>((resolve, reject) => {
+          answers.push(resolve)
+          rejects.push(reject)
+        }),
+    )
+    const one = useUserStore.getState().patch({ appearance: { theme: 'light', accent: 'green', text_size: 'small' } })
+    const two = useUserStore.getState().patch({ appearance: second })
+    answers[1]({ ...USER, appearance: second })
+    await two
+    rejects[0](new ApiError(500, 'internal', 'The settings were not saved.'))
+    await one
+    expect(useUserStore.getState().settings?.appearance).toEqual(second)
+    expect(root.getAttribute('data-accent')).toBe('pink')
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['The settings were not saved.'])
+  })
+
   it('sends only the Assistant model when that is what changes, and keeps the answer', async () => {
     useUserStore.setState({ settings: USER })
     const patch = vi.spyOn(api, 'patchMySettings').mockResolvedValue({ ...USER, assistant_model: null })

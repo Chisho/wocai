@@ -8,5 +8,5 @@ import type { IDockviewPanelHeaderProps } from 'dockview-react'
  * panel closes from the View menu, so a tab has no close button.
  */
 export function PanelTab({ api }: IDockviewPanelHeaderProps) {
-  return <span className="panel-tab">{api.title}</span>
+  return <span>{api.title}</span>
 }

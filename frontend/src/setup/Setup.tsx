@@ -32,7 +32,7 @@ function Step({
   return (
     <li className={`setup-step setup-step-${state}`} aria-current={state === 'current' ? 'step' : undefined}>
       <span className="setup-step-num" aria-hidden="true">
-        {state === 'done' ? <Check strokeWidth={1.5} /> : number}
+        {state === 'done' ? <Check /> : number}
       </span>
       <h2 className="setup-step-title">
         {title}

@@ -32,7 +32,7 @@ import { FIT_VIEW_OPTIONS, openMinZoom, openingViewport, shouldFitView } from '.
 import { AgentNode, type AgentNodeData } from './nodes/AgentNode'
 import { ObjectNode, type ObjectNodeData } from './nodes/ObjectNode'
 import { outputsOf } from './outputs'
-import { CHILD_OFFSET } from './palette.ts'
+import { CHILD_OFFSET } from './paletteItems'
 import { PaletteCapsule } from './PaletteCapsule'
 import { samePosition } from './positions'
 import { stagesOf } from './stages'

@@ -23,6 +23,9 @@ interface UserState {
   unpin: (project: string) => Promise<void>
 }
 
+/** The number of the newest `patch`; only its answer changes the settings. */
+let latestPatch = 0
+
 const fail = (failure: unknown) => useToastStore.getState().push({ kind: 'error', message: errorMessage(failure) })
 
 export const useUserStore = create<UserState>((set, get) => ({
@@ -42,6 +45,7 @@ export const useUserStore = create<UserState>((set, get) => ({
   },
 
   patch: async (p) => {
+    const mine = ++latestPatch
     const before = get().settings
     if (p.appearance && before) {
       applyAppearance(p.appearance)
@@ -49,10 +53,13 @@ export const useUserStore = create<UserState>((set, get) => ({
     }
     try {
       const settings = await api.patchMySettings(p)
+      // Answers can arrive in another order than the patches left. An older
+      // answer must not put its settings over the newer ones.
+      if (mine !== latestPatch) return
       set({ settings })
       applyAppearance(settings.appearance)
     } catch (failure) {
-      if (before) {
+      if (before && mine === latestPatch) {
         set({ settings: before })
         applyAppearance(before.appearance)
       }
