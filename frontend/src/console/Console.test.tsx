@@ -7,6 +7,7 @@ import { useCanvasStore } from '../store/canvasStore'
 import { useRunStore } from '../store/runStore'
 import { useWindowStore } from '../store/windowStore'
 import { Console } from './Console'
+import { TAIL_MAX_LINES } from './useRunLogTail'
 
 const T = '2026-10-01T10:00:00Z'
 
@@ -57,6 +58,17 @@ afterEach(() => {
 })
 
 describe('Console', () => {
+  it('keeps a capped tail of a very long log, and says earlier lines are in run.log even under "Errors"', async () => {
+    const quiet = Array.from({ length: TAIL_MAX_LINES + 10 }, (_, i) => `    stdout | line ${i}`)
+    logs['agents/a/runs/r1/run.log'] = [...quiet, '    stderr | ValueError: bad', ''].join('\n')
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })])
+    render(<Console projectId="demo" />)
+    await screen.findByText('ValueError: bad')
+    fireEvent.click(screen.getByRole('radio', { name: 'Errors' }))
+    expect(screen.getByText('ValueError: bad')).toBeTruthy()
+    expect(screen.getByText('Earlier lines are in run.log.')).toBeTruthy()
+  })
+
   it('shows the running run first, with its stage headings and tool calls', async () => {
     logs['agents/a/runs/r2/run.log'] = `${T} [tool_call] 10-extract #1 read_file {"path": "files/a.csv"}\n`
     useRunStore.getState().replaceRuns([

@@ -603,7 +603,8 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
-.wc-list-row .wc-meta {
+.wc-list-row .wc-meta,
+.wc-run-detail .wc-meta {
   font-size: var(--fs-caption);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
@@ -2056,7 +2057,9 @@ input[type='checkbox'] {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  flex: 1;
+  /* At least 14 characters wide, at any text size: a narrower bar wraps the
+     search and the buttons to the next line, and the name stays whole. */
+  flex: 1 0 14ch;
   min-width: 0;
   font-size: var(--fs-secondary);
   color: var(--text-secondary);
@@ -2889,8 +2892,9 @@ button.wc-asset {
 .wc-console-bar .wc-select { width: auto; max-width: 260px; font-size: var(--fs-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wc-console-note { margin: 0; padding: var(--space-3) var(--space-5); font-size: var(--fs-secondary); color: var(--text-secondary); background: var(--surface-2); border-bottom: 1px solid var(--hairline); }
 .wc-console { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: var(--space-3) 0; background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-secondary); line-height: 1.6; }
-.wc-line { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-4); padding: 0 var(--space-5); white-space: pre-wrap; overflow-wrap: anywhere; }
-.wc-line .t { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+/* The time column holds HH:MM:SS (8 characters) at every text size. */
+.wc-line { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: var(--space-4); padding: 0 var(--space-5); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wc-line .t { color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wc-line.stage { color: var(--text-primary); font-weight: 600; margin-top: var(--space-2); }
 .wc-line.tool .m { color: var(--accent-text); }
 .wc-line.out .m { color: var(--text-secondary); }
@@ -2905,7 +2909,28 @@ button.wc-asset {
 /* -- Runs panel (SPEC §4) --------------------------------------------------- */
 .wc-runs { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
 .wc-runs-list { flex: 1; min-height: 0; overflow: auto; }
-.wc-runs-list .wc-list-row:focus-visible { outline: var(--focus-width) solid var(--accent-ring); outline-offset: -2px; }
+/* A run row: the select button fills the row, and the row takes the selected
+   fill from it (aria-current). */
+.wc-run-select,
+.wc-run-select:hover:not(:disabled) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-secondary);
+  text-align: left;
+}
+.wc-runs-list .wc-list-row:has(> .wc-run-select[aria-current='true']) { background: var(--surface-4); }
+.wc-run-select:focus-visible { outline: var(--focus-width) solid var(--accent-ring); outline-offset: -2px; }
 .wc-run-word { font-size: var(--fs-caption); font-weight: 600; color: var(--text-secondary); }
 .wc-run-word.running,
 .wc-run-word.pending { color: var(--accent-text); }

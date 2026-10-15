@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { fileChangeSeq, folderChangeSeq, useCanvasStore } from './canvasStore'
+import { childChangeSeq, fileChangeSeq, folderChangeSeq, useCanvasStore } from './canvasStore'
 import type { NodeView, ProjectView } from '../api/types'
 
 const node = (id: string, x = 0, y = 0): NodeView => ({
@@ -205,6 +205,25 @@ describe('canvasStore — Phase 9', () => {
     const before = run()
     useCanvasStore.getState().applyEvent(fileChanged(1, 'agents/a/runs/r1'))
     expect(run()).toBeGreaterThan(before)
+  })
+
+  it('moves the counter of a folder only for a path directly in it', () => {
+    const files = () => childChangeSeq('files')(useCanvasStore.getState())
+    const notes = () => childChangeSeq('files/notes')(useCanvasStore.getState())
+    useCanvasStore.getState().applyEvent(fileChanged(1, 'files/notes/a.md'))
+    expect(notes()).toBeGreaterThan(0)
+    expect(files()).toBe(0)
+    useCanvasStore.getState().applyEvent(fileChanged(2, 'files/notes'))
+    expect(files()).toBeGreaterThan(0)
+  })
+
+  it('clears the reveal once the canvas has used it', () => {
+    useCanvasStore.getState().replaceFromServer(view([node('n1')]))
+    useCanvasStore.getState().revealNode('n1')
+    expect(useCanvasStore.getState().reveal).toMatchObject({ nodeId: 'n1', centerId: 'n1' })
+    useCanvasStore.getState().clearReveal()
+    expect(useCanvasStore.getState().reveal).toBeNull()
+    expect(useCanvasStore.getState().selectedNodeId).toBe('n1')
   })
 
   it('reveals a stage on the canvas through its agent, and selects the stage', () => {

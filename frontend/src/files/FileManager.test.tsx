@@ -38,7 +38,7 @@ const mutation = (renamed: Record<string, string> = {}): MutationResponse => ({
   renamed,
 })
 
-const tile = (name: string) => screen.getByText(name).closest('[role="option"]') as HTMLElement
+const tile = (name: string) => screen.getByText(name, { selector: '.wc-asset-name, .wc-name' }).closest('[role="option"]') as HTMLElement
 
 beforeEach(() => {
   vi.spyOn(api, 'listFolder').mockImplementation(async (_p, path) => {
@@ -100,7 +100,7 @@ describe('FileManager', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Not on canvas' }))
     expect(screen.getByRole('radio', { name: 'Not on canvas' }).getAttribute('aria-checked')).toBe('true')
     act(() => useFilesStore.getState().openFolder('agents'))
-    expect(await screen.findByText('a')).toBeTruthy()
+    expect(await screen.findByTestId('file-tile-agents/a')).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'All' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('radio', { name: 'Not declared' }).getAttribute('aria-checked')).toBe('false')
   })
@@ -190,6 +190,99 @@ describe('FileManager', () => {
     render(<FileManager projectId="demo" />)
     await waitFor(() => expect(useFilesStore.getState().folder).toBe('agents/a/runs'))
     expect(await screen.findByRole('option', { name: /r1/ })).toBeTruthy()
+  })
+
+  it('puts the focus back on the Import button when the import sheet closes', async () => {
+    vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [] })
+    render(<FileManager projectId="demo" />)
+    await screen.findByText('data.csv')
+    const importButton = screen.getByRole('button', { name: 'Import' })
+    fireEvent.click(importButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'From another project…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(importButton)
+  })
+
+  describe('after a delete', () => {
+    const remove = async (name: string) => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.spyOn(api, 'deleteFile').mockImplementation(async (_p, path) => {
+        listings.files = listings.files.filter((candidate) => candidate.path !== path)
+        useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 1, payload: { path }, author: { kind: 'user', id: 'local' } })
+        return mutation()
+      })
+      fireEvent.contextMenu(tile(name))
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }))
+    }
+
+    afterEach(() => {
+      listings.files = [entry('files/data.csv'), entry('files/placed.txt'), entry('files/notes', 'dir')]
+    })
+
+    it('the focus goes to the next tile', async () => {
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('placed.txt')
+      await remove('placed.txt')
+      await waitFor(() => expect(screen.queryByTestId('file-tile-files/placed.txt')).toBeNull())
+      await waitFor(() => expect(document.activeElement).toBe(tile('notes')))
+    })
+
+    it('the focus goes to the previous tile when the last one is gone', async () => {
+      listings.files = [entry('files/data.csv'), entry('files/placed.txt'), entry('files/last.txt')]
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('last.txt')
+      await remove('last.txt')
+      await waitFor(() => expect(screen.queryByText('last.txt')).toBeNull())
+      await waitFor(() => expect(document.activeElement).toBe(tile('placed.txt')))
+    })
+
+    it('the focus goes to the empty folder note when no tile is left', async () => {
+      listings.files = [entry('files/data.csv')]
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      await remove('data.csv')
+      const note = await screen.findByText('This folder is empty.')
+      await waitFor(() => expect(document.activeElement).toBe(note))
+    })
+  })
+
+  describe('the folder tree', () => {
+    const readsOf = (path: string) => vi.mocked(api.listFolder).mock.calls.filter((call) => call[1] === path).length
+    const treeButton = (title: string) => within(screen.getByRole('navigation', { name: 'Folders' })).queryByTitle(title)
+
+    it('reads the current folder once for the tiles and the tree', async () => {
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      await waitFor(() => expect(treeButton('files/notes')).not.toBeNull())
+      expect(readsOf('files')).toBe(1)
+    })
+
+    it('reads again only the current folder after a change in it, not the folders above', async () => {
+      useFilesStore.setState({ folder: 'agents/a/runs/r1' })
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('report.md')
+      await waitFor(() => expect(treeButton('agents/a/runs/r1')).not.toBeNull())
+      const above = ['agents', 'agents/a', 'agents/a/runs'].map(readsOf)
+      const before = readsOf('agents/a/runs/r1')
+      act(() =>
+        useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 1, payload: { path: 'agents/a/runs/r1/report.md' }, author: { kind: 'agent_run', id: 'r1' } }),
+      )
+      await waitFor(() => expect(readsOf('agents/a/runs/r1')).toBe(before + 1))
+      expect(['agents', 'agents/a', 'agents/a/runs'].map(readsOf)).toEqual(above)
+    })
+
+    it('Close on an ancestor of the current folder closes it, until the folder changes', async () => {
+      useFilesStore.setState({ folder: 'files/notes' })
+      render(<FileManager projectId="demo" />)
+      await waitFor(() => expect(treeButton('files/notes')).not.toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Close the folder files' }))
+      expect(treeButton('files/notes')).toBeNull()
+      // A change of the folder opens the way to it again.
+      act(() => useFilesStore.getState().openFolder('files'))
+      act(() => useFilesStore.getState().openFolder('files/notes'))
+      await waitFor(() => expect(treeButton('files/notes')).not.toBeNull())
+    })
   })
 
   it('names the view buttons for a screen reader', async () => {

@@ -165,6 +165,30 @@ describe('SettingsSheet, an unsaved memory draft', () => {
     expect((screen.getByPlaceholderText('(nothing yet)') as HTMLTextAreaElement).value).toBe('- a new fact')
   })
 
+  it('Cancel puts the focus back on the control that opened the question', async () => {
+    await renderWithDraft()
+    const closeButton = screen.getByRole('button', { name: 'Close settings' })
+    closeButton.focus()
+    fireEvent.click(closeButton)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(closeButton)
+
+    const models = screen.getByRole('button', { name: 'Models' })
+    models.focus()
+    fireEvent.click(models)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(models)
+  })
+
+  it('Escape in the question puts the focus back on the control that was active', async () => {
+    const { memory } = await renderWithDraft()
+    memory.focus()
+    fireEvent.keyDown(memory, { key: 'Escape' })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+    expect(document.activeElement).toBe(memory)
+  })
+
   it('Discard closes the sheet', async () => {
     const { onClose } = await renderWithDraft()
     fireEvent.keyDown(screen.getByRole('heading', { level: 1 }), { key: 'Escape' })

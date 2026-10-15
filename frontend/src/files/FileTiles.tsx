@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { File as FileIcon, FileCode, FileSpreadsheet, FileText, Folder, Image as ImageIcon } from 'lucide-react'
 
 import { api } from '../api/client'
 import type { ListingEntry } from '../api/types'
+import { ROVING_ATTR, useRovingList } from '../design/useRovingList'
 import { formatWhen } from '../time'
 import { isImagePath, splitPath } from '../windows/paths'
 import { extensionOf, formatSize, itemsLabel } from './format'
@@ -36,7 +37,20 @@ export interface TileHandlers {
   onMenu: (entry: ListingEntry, x: number, y: number, opener: HTMLElement) => void
 }
 
-/** The current folder (or the search results) as tiles or as a list. */
+/** What the Files panel asks of the tiles: where the focus goes when a
+ *  tile is gone. */
+export interface TilesHandle {
+  /** Focus the tile of `path`; false when there is none. */
+  focusTile: (path: string) => boolean
+  /** Focus the tile that holds the Tab stop. */
+  focusList: () => boolean
+}
+
+/**
+ * The current folder (or the search results) as tiles or as a list: a
+ * multi-select listbox and one Tab stop (the arrow keys, Home and End move
+ * the focus; Enter opens, Space selects).
+ */
 export function FileTiles({
   projectId,
   entries,
@@ -45,6 +59,7 @@ export function FileTiles({
   selected,
   showFolder,
   handlers,
+  ref,
 }: {
   projectId: string
   entries: ListingEntry[]
@@ -54,13 +69,19 @@ export function FileTiles({
   /** Search results come from many folders: the meta line names the folder. */
   showFolder: boolean
   handlers: TileHandlers
+  ref?: Ref<TilesHandle>
 }) {
   const now = new Date()
+  const roving = useRovingList(
+    entries.map((entry) => entry.path),
+    (path) => selected.has(path),
+  )
+  useImperativeHandle(ref, () => ({ focusTile: roving.focusKey, focusList: roving.focusStop }))
   if (view === 'list') {
     return (
-      <ul className="wc-list wc-files-list" role="listbox" aria-label="Files" aria-multiselectable="true">
+      <ul className="wc-list wc-files-list" role="listbox" aria-label="Files" aria-multiselectable="true" {...roving.listProps}>
         {entries.map((entry) => (
-          <li key={entry.path} {...itemProps(entry, selected, handlers)} className="wc-list-row">
+          <li key={entry.path} {...itemProps(entry, selected, handlers, roving.tabIndexOf(entry.path))} className="wc-list-row">
             <EntryIcon entry={entry} />
             <span className="wc-name">{entry.name}</span>
             <Mark path={entry.path} marks={marks} />
@@ -72,9 +93,9 @@ export function FileTiles({
     )
   }
   return (
-    <div className="wc-tiles" role="listbox" aria-label="Files" aria-multiselectable="true">
+    <div className="wc-tiles" role="listbox" aria-label="Files" aria-multiselectable="true" {...roving.listProps}>
       {entries.map((entry) => (
-        <div key={entry.path} {...itemProps(entry, selected, handlers)} className="wc-asset">
+        <div key={entry.path} {...itemProps(entry, selected, handlers, roving.tabIndexOf(entry.path))} className="wc-asset">
           <Thumb projectId={projectId} entry={entry}>
             <Mark path={entry.path} marks={marks} />
           </Thumb>
@@ -91,7 +112,7 @@ function sizeOf(entry: ListingEntry): string {
   return entry.size === null ? '' : formatSize(entry.size)
 }
 
-function itemProps(entry: ListingEntry, selected: ReadonlySet<string>, handlers: TileHandlers) {
+function itemProps(entry: ListingEntry, selected: ReadonlySet<string>, handlers: TileHandlers, tabIndex: 0 | -1) {
   const openMenuAt = (element: HTMLElement) => {
     const box = element.getBoundingClientRect()
     handlers.onMenu(entry, box.left + 8, box.bottom, element)
@@ -100,7 +121,8 @@ function itemProps(entry: ListingEntry, selected: ReadonlySet<string>, handlers:
     role: 'option',
     'aria-selected': selected.has(entry.path),
     'data-testid': `file-tile-${entry.path}`,
-    tabIndex: 0,
+    tabIndex,
+    [ROVING_ATTR]: entry.path,
     title: entry.path,
     draggable: entry.kind === 'file',
     onDragStart: (event: DragEvent<HTMLElement>) => {

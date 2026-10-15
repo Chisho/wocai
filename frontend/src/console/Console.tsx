@@ -85,7 +85,7 @@ export function Console({ projectId }: { projectId: string }) {
 
   const run = shown ? runs[shown.runId] : undefined
   const deleted = shown !== null && run === undefined
-  const { text, gone } = useRunLogTail(projectId, shown ? `${shown.folder}/run.log` : null)
+  const { text, gone, cut } = useRunLogTail(projectId, shown ? `${shown.folder}/run.log` : null)
   const lines = useMemo(() => parseRunLog(text), [text])
   const [errorsOnly, setErrorsOnly] = useState(false)
   const filtered = useMemo(() => (errorsOnly ? lines.filter(isErrorLine) : lines), [lines, errorsOnly])
@@ -171,7 +171,7 @@ export function Console({ projectId }: { projectId: string }) {
         </p>
       )}
       <div className="wc-console" ref={scrollRef} onScroll={onScroll} role="log" aria-label="Run log">
-        {filtered.length > CONSOLE_LINE_LIMIT && (
+        {(filtered.length > CONSOLE_LINE_LIMIT || cut) && (
           <div className="wc-line note">
             <span className="t" />
             <span className="m">Earlier lines are in run.log.</span>

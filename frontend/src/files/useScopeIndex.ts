@@ -52,7 +52,8 @@ export interface ScopeIndex {
  * Every file of a scope, for the search of the Files panel: the server's
  * file index of each root of the scope (at most 5,000 paths each). Read only
  * while `enabled` (a search is typed), and read again after a change in the
- * project while the search stays. A failed read is a toast and `failed`.
+ * project while the search stays. A failed read is `failed` and one toast for
+ * a run of failures; a retry shows the loading state until it ends.
  */
 export function useScopeIndex(projectId: string, scope: Scope, enabled: boolean): ScopeIndex {
   const tick = useCanvasStore((s) => (enabled ? s.fileTick : 0))
@@ -60,6 +61,8 @@ export function useScopeIndex(projectId: string, scope: Scope, enabled: boolean)
   const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
   const lastKey = useRef<string | null>(null)
+  // The key whose last read failed and was told to the user.
+  const toldFailure = useRef<string | null>(null)
   const key = `${projectId}\n${scope}`
 
   useEffect(() => {
@@ -70,11 +73,14 @@ export function useScopeIndex(projectId: string, scope: Scope, enabled: boolean)
     const timer = setTimeout(() => {
       readRootIndexes(projectId, scopeRoots[scope]).then(
         (index) => {
-          if (!cancelled) setResult({ key, ...index, failed: false })
+          if (cancelled) return
+          toldFailure.current = null
+          setResult({ key, ...index, failed: false })
         },
         (failure: unknown) => {
           if (cancelled) return
-          pushToast({ kind: 'error', message: errorMessage(failure) })
+          if (toldFailure.current !== key) pushToast({ kind: 'error', message: errorMessage(failure) })
+          toldFailure.current = key
           setResult({ key, paths: null, truncated: false, failed: true })
         },
       )
@@ -90,6 +96,10 @@ export function useScopeIndex(projectId: string, scope: Scope, enabled: boolean)
     paths: current?.paths ?? null,
     truncated: current?.truncated ?? false,
     failed: current?.failed ?? false,
-    reload: () => setRetry((value) => value + 1),
+    reload: () => {
+      toldFailure.current = null
+      setResult(null)
+      setRetry((value) => value + 1)
+    },
   }
 }

@@ -7,12 +7,29 @@ import { splitPath } from '../windows/paths'
 /** A burst of writes makes one read (R8). */
 export const TAIL_DEBOUNCE_MS = 250
 const MAX_ROUNDS = 64
+/** The kept text holds at most this many lines: four times the 2,000 lines
+ *  the Console shows (`CONSOLE_LINE_LIMIT`). The margin is for the Errors
+ *  filter, which looks further back for its lines. A run of any length
+ *  parses a text of this size every 250 ms, not all of its log. */
+export const TAIL_MAX_LINES = 8_000
 const encoder = new TextEncoder()
 
 interface Shown {
   path: string | null
   text: string
   gone: boolean
+  /** Lines before the kept text were dropped. */
+  cut: boolean
+}
+
+/** The last `max` lines of `text` (whole lines, each ends with a line
+ *  break), and whether it dropped any. */
+function keepLastLines(text: string, max: number): { text: string; cut: boolean } {
+  let start = text.length
+  for (let lines = 0; lines < max && start > 0; lines += 1) {
+    start = start < 2 ? 0 : text.lastIndexOf('\n', start - 2) + 1
+  }
+  return start > 0 ? { text: text.slice(start), cut: true } : { text, cut: false }
 }
 
 interface Job {
@@ -63,10 +80,10 @@ async function readNew(projectId: string, path: string, from: number | null) {
  * the changes in those 250 ms go into the same read. A 404 sets `gone` and
  * keeps the text that was shown. No new file, event or server state.
  */
-export function useRunLogTail(projectId: string, path: string | null): { text: string; gone: boolean } {
+export function useRunLogTail(projectId: string, path: string | null): { text: string; gone: boolean; cut: boolean } {
   const fileSeq = useCanvasStore(fileChangeSeq(path))
   const folderSeq = useCanvasStore(fileChangeSeq(path === null ? null : splitPath(path).folder))
-  const [shown, setShown] = useState<Shown>({ path: null, text: '', gone: false })
+  const [shown, setShown] = useState<Shown>({ path: null, text: '', gone: false, cut: false })
   const job = useRef<Job>({ generation: 0, offset: null, timer: null, reading: false, again: false })
 
   const schedule = useCallback(
@@ -87,16 +104,18 @@ export function useRunLogTail(projectId: string, path: string | null): { text: s
             (result) => {
               if (generation !== current.generation) return
               current.offset = result.offset
-              setShown((before) => ({
-                path,
-                gone: false,
-                text: result.replace || before.path !== path ? result.text : before.text + result.text,
-              }))
+              setShown((before) => {
+                const fresh = result.replace || before.path !== path
+                const kept = keepLastLines(fresh ? result.text : before.text + result.text, TAIL_MAX_LINES)
+                return { path, gone: false, text: kept.text, cut: kept.cut || (!fresh && before.cut) }
+              })
             },
             (failure: unknown) => {
               if (generation !== current.generation) return
               if (failure instanceof ApiError && failure.status === 404) {
-                setShown((before) => ({ path, gone: true, text: before.path === path ? before.text : '' }))
+                setShown((before) =>
+                  before.path === path ? { ...before, gone: true } : { path, gone: true, text: '', cut: false },
+                )
               }
               // Another failure keeps what is shown; the next change reads again.
             },
@@ -136,6 +155,6 @@ export function useRunLogTail(projectId: string, path: string | null): { text: s
     schedule(TAIL_DEBOUNCE_MS)
   }, [schedule, fileSeq, folderSeq])
 
-  if (path === null || shown.path !== path) return { text: '', gone: false }
-  return { text: shown.text, gone: shown.gone }
+  if (path === null || shown.path !== path) return { text: '', gone: false, cut: false }
+  return { text: shown.text, gone: shown.gone, cut: shown.cut }
 }

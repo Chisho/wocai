@@ -2,23 +2,42 @@ import { useState } from 'react'
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
 
 import { SCOPE_LABELS, scopeRoots } from './fileScopes'
-import { useFolderListing } from './useFolderListing'
+import { useFolderListing, type FolderState } from './useFolderListing'
+
+/** `open` and every folder above `folder`. */
+function withAncestors(open: ReadonlySet<string>, folder: string): ReadonlySet<string> {
+  const next = new Set(open)
+  for (let slash = folder.indexOf('/'); slash > 0; slash = folder.indexOf('/', slash + 1)) next.add(folder.slice(0, slash))
+  return next
+}
 
 /**
  * The folder tree on the left of the Files panel (FileManager.md): the
  * Inputs scope, a separator, the Workflow scope. A folder shows its
- * sub-folders when it is open, or when the current folder is in it.
+ * sub-folders when it is open. The way to the current folder opens when the
+ * current folder changes; after that, the user's Close wins. The current
+ * folder is read by the panel, which hands its listing over: it is read
+ * once. A node of the tree reads again only when a direct child changed.
  */
 export function FileTree({
   projectId,
   folder,
+  current,
   onOpenFolder,
 }: {
   projectId: string
   folder: string
+  /** The listing of `folder`, read by the panel. */
+  current: FolderState
   onOpenFolder: (folder: string) => void
 }) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(['files', 'agents']))
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => withAncestors(new Set(['files', 'agents']), folder))
+  const [openedFor, setOpenedFor] = useState(folder)
+  // Adjusted during render, React's pattern for state that follows a prop.
+  if (openedFor !== folder) {
+    setOpenedFor(folder)
+    setOpen(withAncestors(open, folder))
+  }
   const toggle = (path: string) =>
     setOpen((current) => {
       const next = new Set(current)
@@ -26,7 +45,6 @@ export function FileTree({
       else next.add(path)
       return next
     })
-  const isOpen = (path: string) => open.has(path) || folder.startsWith(`${path}/`)
   const node = (path: string) => (
     <TreeNode
       key={path}
@@ -34,7 +52,8 @@ export function FileTree({
       path={path}
       depth={0}
       current={folder}
-      isOpen={isOpen}
+      currentListing={current}
+      isOpen={(candidate) => open.has(candidate)}
       onToggle={toggle}
       onOpenFolder={onOpenFolder}
     />
@@ -55,6 +74,7 @@ interface TreeProps {
   path: string
   depth: number
   current: string
+  currentListing: FolderState
   isOpen: (path: string) => boolean
   onToggle: (path: string) => void
   onOpenFolder: (folder: string) => void
@@ -88,9 +108,17 @@ function TreeNode(props: TreeProps) {
   )
 }
 
+/** The children of the current folder come from the panel's own read. */
 function TreeChildren(props: TreeProps) {
-  const { listing } = useFolderListing(props.projectId, props.path)
-  const folders = listing?.entries.filter((entry) => entry.kind === 'dir') ?? []
+  return props.path === props.current ? <Children {...props} listing={props.currentListing} /> : <OwnChildren {...props} />
+}
+
+function OwnChildren(props: TreeProps) {
+  return <Children {...props} listing={useFolderListing(props.projectId, props.path, 'children')} />
+}
+
+function Children(props: TreeProps & { listing: FolderState }) {
+  const folders = props.listing.listing?.entries.filter((entry) => entry.kind === 'dir') ?? []
   if (folders.length === 0) return null
   return (
     <ul>

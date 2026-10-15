@@ -46,7 +46,10 @@ const scriptRun: RunView = {
 const model = (prices: ModelView['prices']): ModelView =>
   ({ label: 'm', base_url: 'https://x', model: 'm', key_set: true, key_file: null, temperature: 0, max_tokens: 1, context_window: null, prices }) as ModelView
 
-const row = (name: string) => screen.getAllByRole('option').find((option) => option.textContent?.includes(name)) as HTMLElement
+const rows = () => within(screen.getByRole('list', { name: 'Runs' })).getAllByRole('listitem')
+const row = (name: string) => rows().find((item) => item.textContent?.includes(name)) as HTMLElement
+/** The button that selects the run of a row. */
+const pick = (item: HTMLElement) => item.querySelector('button[data-roving]') as HTMLButtonElement
 
 beforeEach(() => {
   useRunStore.getState().resetRuns()
@@ -62,10 +65,10 @@ describe('RunsPanel', () => {
   it('lists every run newest first, with a script badge on a script run', () => {
     useRunStore.getState().replaceRuns([base, scriptRun])
     render(<RunsPanel projectId="demo" />)
-    const options = screen.getAllByRole('option')
-    expect(options[0].textContent).toContain('script')
-    expect(options[0].textContent).toContain('tool.py')
-    expect(options[1].textContent).not.toContain('script')
+    const items = rows()
+    expect(items[0].textContent).toContain('script')
+    expect(items[0].textContent).toContain('tool.py')
+    expect(items[1].textContent).not.toContain('script')
   })
 
   it('shows the cost from the prices of the model, and a dash without prices', () => {
@@ -109,7 +112,7 @@ describe('RunsPanel', () => {
       },
     ])
     render(<RunsPanel projectId="demo" />)
-    fireEvent.click(screen.getAllByRole('option')[1])
+    fireEvent.click(pick(rows()[1]))
     expect(within(screen.getByTestId('stage-timeline')).getByText('10-extract')).toBeTruthy()
   })
 
@@ -149,6 +152,71 @@ describe('RunsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(remove).toHaveBeenCalledWith('demo', 'a', 'r1')
     await waitFor(() => expect(useRunStore.getState().runs).toEqual({}))
+  })
+
+  it('is a list of rows with buttons: no listbox, and no button inside an option', () => {
+    useRunStore.getState().replaceRuns([base, scriptRun])
+    render(<RunsPanel projectId="demo" />)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+    expect(rows()).toHaveLength(2)
+  })
+
+  it('marks the selected run, the newest at first', () => {
+    useRunStore.getState().replaceRuns([base, scriptRun])
+    render(<RunsPanel projectId="demo" />)
+    expect(pick(rows()[0]).getAttribute('aria-current')).toBe('true')
+    expect(pick(rows()[1]).getAttribute('aria-current')).toBeNull()
+    fireEvent.click(pick(rows()[1]))
+    expect(pick(rows()[1]).getAttribute('aria-current')).toBe('true')
+  })
+
+  describe('keyboard', () => {
+    const three = () => {
+      const second = { ...base, run_id: 'r2', created_at: '2026-09-27T09:00:00Z' }
+      const third = { ...base, run_id: 'r3', created_at: '2026-09-27T08:00:00Z' }
+      useRunStore.getState().replaceRuns([base, second, third])
+    }
+    const tabStops = () =>
+      Array.from(screen.getByRole('list', { name: 'Runs' }).querySelectorAll<HTMLElement>('button')).filter((button) => button.tabIndex === 0)
+
+    it('is one Tab stop: the selected run, and no Delete button', () => {
+      three()
+      render(<RunsPanel projectId="demo" />)
+      expect(tabStops()).toEqual([pick(rows()[0])])
+      fireEvent.click(pick(rows()[2]))
+      expect(tabStops()).toEqual([pick(rows()[2])])
+    })
+
+    it('moves the focus with the arrow keys, Home and End, and the Tab stop follows it', () => {
+      three()
+      render(<RunsPanel projectId="demo" />)
+      pick(rows()[0]).focus()
+      fireEvent.keyDown(pick(rows()[0]), { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(pick(rows()[1]))
+      expect(tabStops()).toEqual([pick(rows()[1])])
+      fireEvent.keyDown(pick(rows()[1]), { key: 'End' })
+      expect(document.activeElement).toBe(pick(rows()[2]))
+      fireEvent.keyDown(pick(rows()[2]), { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(pick(rows()[2]))
+      fireEvent.keyDown(pick(rows()[2]), { key: 'Home' })
+      expect(document.activeElement).toBe(pick(rows()[0]))
+    })
+
+    it('the Delete key on a run asks and deletes that run', () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const remove = vi.spyOn(api, 'deleteRun').mockResolvedValue({
+        project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+        edge_id: null,
+        node_id: null,
+        renamed: {},
+      })
+      vi.spyOn(api, 'listRuns').mockResolvedValue({ runs: [] })
+      three()
+      render(<RunsPanel projectId="demo" />)
+      fireEvent.keyDown(pick(rows()[1]), { key: 'Delete' })
+      expect(remove).toHaveBeenCalledWith('demo', 'a', 'r2')
+    })
   })
 
   it('has Delete on each run: its row asks, deletes that run, and is off while the run is live', async () => {

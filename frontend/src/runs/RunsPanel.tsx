@@ -3,6 +3,7 @@ import { useMemo, useState, type KeyboardEvent } from 'react'
 
 import { api } from '../api/client'
 import type { RunView } from '../api/runTypes'
+import { ROVING_ATTR, useRovingList } from '../design/useRovingList'
 import { costLabel, pricesFor } from '../money'
 import { useAppStore } from '../store/appStore'
 import { spendLabel, stageSummary, useRunStore } from '../store/runStore'
@@ -31,6 +32,10 @@ export function RunsPanel({ projectId }: { projectId: string }) {
   const ordered = useMemo(() => Object.values(runs).sort(newestFirst), [runs])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = (selectedId !== null ? runs[selectedId] : undefined) ?? ordered[0]
+  const roving = useRovingList(
+    ordered.map((run) => run.run_id),
+    (runId) => runId === selected?.run_id,
+  )
   // No timer: the next run.changed frame renders the times again.
   // eslint-disable-next-line react/purity -- read once per render, not stored
   const now = Date.now()
@@ -43,47 +48,49 @@ export function RunsPanel({ projectId }: { projectId: string }) {
     )
   }
 
-  const onRowKey = (event: KeyboardEvent<HTMLLIElement>, runId: string) => {
-    // A key on the Delete button of the row is the button's own.
-    if (event.target !== event.currentTarget) return
-    if (event.key !== 'Enter' && event.key !== ' ') return
+  // The Delete key on a run is the keyboard path to the row's Delete button,
+  // which is not a Tab stop of its own: the list is one Tab stop.
+  const onRowKey = (event: KeyboardEvent<HTMLButtonElement>, run: RunView) => {
+    if (event.key !== 'Delete' || isLiveRun(run)) return
     event.preventDefault()
-    setSelectedId(runId)
+    deleteRun(projectId, run)
   }
 
   return (
     <section className="wc-runs" aria-label="Runs" data-testid="runs-panel">
-      <ul className="wc-list wc-runs-list" role="listbox" aria-label="Runs">
+      {/* A list of rows, not a listbox: a row holds a select button and a
+          Delete button, and an option may hold no button. */}
+      <ul className="wc-list wc-runs-list" aria-label="Runs" {...roving.listProps}>
         {ordered.map((run) => (
-          <li
-            key={run.run_id}
-            role="option"
-            aria-selected={run.run_id === selected?.run_id}
-            tabIndex={0}
-            className="wc-list-row"
-            onClick={() => setSelectedId(run.run_id)}
-            onKeyDown={(event) => onRowKey(event, run.run_id)}
-          >
-            <span className={`wc-dot ${runTone(run.status)}`} aria-hidden="true" />
-            <span className="wc-name">{run.agent}</span>
-            {run.kind === 'script' && <span className="wc-badge">script</span>}
-            <span className={`wc-run-word ${run.status}`}>{runWord(run.status)}</span>
-            <span className="wc-meta wc-run-where">{run.script ? splitPath(run.script.path).name : stageSummary(run)}</span>
-            <span className="wc-meta" title="The cost, from the prices of the model">
-              {costLabel(run.usage, run.usage_known, pricesFor(models, run.model.label))}
-            </span>
-            <span className="wc-meta">{formatWhen(run.created_at, new Date(now))}</span>
+          <li key={run.run_id} className="wc-list-row">
+            <button
+              type="button"
+              className="wc-run-select"
+              {...{ [ROVING_ATTR]: run.run_id }}
+              tabIndex={roving.tabIndexOf(run.run_id)}
+              aria-current={run.run_id === selected?.run_id ? 'true' : undefined}
+              onClick={() => setSelectedId(run.run_id)}
+              onKeyDown={(event) => onRowKey(event, run)}
+            >
+              <span className={`wc-dot ${runTone(run.status)}`} aria-hidden="true" />
+              <span className="wc-name">{run.agent}</span>
+              {run.kind === 'script' && <span className="wc-badge">script</span>}
+              <span className={`wc-run-word ${run.status}`}>{runWord(run.status)}</span>
+              <span className="wc-meta wc-run-where">{run.script ? splitPath(run.script.path).name : stageSummary(run)}</span>
+              <span className="wc-meta" title="The cost, from the prices of the model">
+                {costLabel(run.usage, run.usage_known, pricesFor(models, run.model.label))}
+              </span>
+              <span className="wc-meta">{formatWhen(run.created_at, new Date(now))}</span>
+            </button>
             <span className="wc-row-actions">
               <button
                 type="button"
                 className="wc-icon-btn"
+                tabIndex={-1}
                 aria-label={`Delete run ${run.run_id}`}
                 disabled={isLiveRun(run)}
-                title={isLiveRun(run) ? 'Cancel the run before you delete it.' : 'Delete the run and its folder'}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  deleteRun(projectId, run)
-                }}
+                title={isLiveRun(run) ? 'Cancel the run before you delete it.' : 'Delete the run and its folder (or press Delete on the run)'}
+                onClick={() => deleteRun(projectId, run)}
               >
                 <Trash2 className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
               </button>

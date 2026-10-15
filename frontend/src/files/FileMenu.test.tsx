@@ -56,7 +56,7 @@ afterEach(() => {
 describe('FileMenu', () => {
   it('promotes a file that nothing declared: it sends append_output (R11)', () => {
     const spy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue(mutation)
-    render(<FileMenu projectId="demo" target={target('agents/a/runs/r1/out/report.md')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('agents/a/runs/r1/out/report.md')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Promote to output template' }))
     expect(spy).toHaveBeenCalledWith('demo', 'a', {
       append_output: { name: 'out/report.md', description: '', pin: null },
@@ -64,7 +64,7 @@ describe('FileMenu', () => {
   })
 
   it('offers no promote for a file that is declared', () => {
-    render(<FileMenu projectId="demo" target={target('agents/a/runs/r1/final.md')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('agents/a/runs/r1/final.md')} onClose={() => {}} onDeleted={() => {}} />)
     expect(screen.queryByRole('menuitem', { name: 'Promote to output template' })).toBeNull()
   })
 
@@ -72,7 +72,7 @@ describe('FileMenu', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const remove = vi.spyOn(api, 'removeNode').mockResolvedValue(mutation)
     const deleteFile = vi.spyOn(api, 'deleteFile')
-    render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
     expect(window.confirm).toHaveBeenCalledWith('Delete data.csv? Its Input node goes too. You can undo this.')
     expect(remove).toHaveBeenCalledWith('demo', 'n1', true)
@@ -83,7 +83,7 @@ describe('FileMenu', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const remove = vi.spyOn(api, 'removeNode').mockResolvedValue(mutation)
     const deleteFile = vi.spyOn(api, 'deleteFile')
-    render(<FileMenu projectId="demo" target={target('agents/a/workspace/tool.py')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('agents/a/workspace/tool.py')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
     expect(window.confirm).toHaveBeenCalledWith('Delete tool.py? Its Script node goes too. You can undo this.')
     expect(remove).toHaveBeenCalledTimes(1)
@@ -94,7 +94,7 @@ describe('FileMenu', () => {
   it('deletes a file with no node through the file route', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const deleteFile = vi.spyOn(api, 'deleteFile').mockResolvedValue(mutation)
-    render(<FileMenu projectId="demo" target={target('files/other.txt')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('files/other.txt')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
     expect(deleteFile).toHaveBeenCalledWith('demo', 'files/other.txt')
   })
@@ -102,14 +102,14 @@ describe('FileMenu', () => {
   it('renames a file in its folder', () => {
     vi.spyOn(window, 'prompt').mockReturnValue('new.csv')
     const move = vi.spyOn(api, 'moveFile').mockResolvedValue(mutation)
-    render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename…' }))
     expect(move).toHaveBeenCalledWith('demo', 'files/data.csv', 'files/new.csv')
   })
 
   it('renames only where an import can go, and never a stage rules.md (F19)', () => {
     const rename = (path: string) => {
-      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} />)
+      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} onDeleted={() => {}} />)
       const item = screen.getByRole('menuitem', { name: 'Rename…' })
       const state = { disabled: item.getAttribute('aria-disabled'), reason: item.getAttribute('title') }
       view.unmount()
@@ -129,7 +129,7 @@ describe('FileMenu', () => {
 
   it('turns Delete off, with its reason, for the fixed names and the environment files', () => {
     const remove = (path: string) => {
-      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} />)
+      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} onDeleted={() => {}} />)
       const item = screen.getByRole('menuitem', { name: 'Delete' })
       const state = { disabled: item.getAttribute('aria-disabled'), reason: item.getAttribute('title') }
       view.unmount()
@@ -149,24 +149,24 @@ describe('FileMenu', () => {
 
   it('keeps Delete for an ordinary file under files/ and under workspace/', () => {
     for (const path of ['files/other.txt', 'agents/a/workspace/scratch.py']) {
-      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} />)
+      const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} onDeleted={() => {}} />)
       expect(screen.getByRole('menuitem', { name: 'Delete' }).getAttribute('aria-disabled')).toBeNull()
       view.unmount()
     }
   })
 
   it('shows the node of a file on the canvas, and is disabled when no node shows it', () => {
-    const { unmount } = render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} />)
+    const { unmount } = render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show on canvas' }))
     expect(useCanvasStore.getState().reveal).toMatchObject({ nodeId: 'n1', centerId: 'n1' })
     unmount()
-    render(<FileMenu projectId="demo" target={target('files/other.txt')} onClose={() => {}} />)
+    render(<FileMenu projectId="demo" target={target('files/other.txt')} onClose={() => {}} onDeleted={() => {}} />)
     expect(screen.getByRole('menuitem', { name: 'Show on canvas' }).getAttribute('aria-disabled')).toBe('true')
   })
 
   it('closes on Escape and asks to give focus back', () => {
     const onClose = vi.fn()
-    render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={onClose} />)
+    render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={onClose} onDeleted={() => {}} />)
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     expect(onClose).toHaveBeenCalledWith(true)
   })

@@ -41,6 +41,9 @@ export function SettingsSheet({
   const [memoryDirty, setMemoryDirty] = useState(false)
   const [leaving, setLeaving] = useState<Leaving | null>(null)
   const cancelButton = useRef<HTMLButtonElement>(null)
+  // The control that had the focus when the question opened: Cancel gives
+  // the focus back to it.
+  const asker = useRef<Element | null>(null)
   // One draft of the shared document for the three shared sections, kept
   // while the user moves between sections.
   const shared = useSharedSettings()
@@ -51,9 +54,14 @@ export function SettingsSheet({
     else setSection(target)
   }
 
+  const ask = (target: Leaving) => {
+    asker.current = document.activeElement
+    setLeaving(target)
+  }
+
   const requestLeave = (target: Leaving) => {
     if (target === section) return
-    if (memoryDirty) setLeaving(target)
+    if (memoryDirty) ask(target)
     else leave(target)
   }
 
@@ -65,20 +73,27 @@ export function SettingsSheet({
       if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
       if (leaving !== null) setLeaving(null)
-      else if (memoryDirty) setLeaving('close')
+      else if (memoryDirty) ask('close')
       else onClose()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [leaving, memoryDirty, onClose])
 
-  // The safe choice has the focus: Enter must not throw a draft away.
+  // The safe choice has the focus: Enter must not throw a draft away. When
+  // the question closes with Cancel, the focus goes back to its asker.
   useEffect(() => {
-    if (leaving !== null) cancelButton.current?.focus()
+    if (leaving !== null) {
+      cancelButton.current?.focus()
+    } else if (asker.current instanceof HTMLElement) {
+      asker.current.focus()
+      asker.current = null
+    }
   }, [leaving])
 
   const discard = () => {
     const target = leaving
+    asker.current = null
     setLeaving(null)
     if (target !== null) leave(target)
   }

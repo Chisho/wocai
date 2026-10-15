@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type RefObject } from 'react'
 import { ChevronRight, LayoutGrid, List, Search, Upload } from 'lucide-react'
 
 import { api } from '../api/client'
@@ -16,7 +16,7 @@ import { FileImport } from './FileImport'
 import { FileMenu, type MenuTarget } from './FileMenu'
 import { canImportInto, crumbs, isScopeRoot, MARK_LABELS, SCOPE_LABELS, scopeOf } from './fileScopes'
 import { useFilesStore } from './filesStore'
-import { FileTiles, type Marks } from './FileTiles'
+import { FileTiles, type Marks, type TilesHandle } from './FileTiles'
 import { FileTree } from './FileTree'
 import { checkImportCaps, collectDroppedFiles, filesToUploads, importedMessage } from './transfer'
 import { LISTING_TRUNCATED_NOTE, useFolderListing } from './useFolderListing'
@@ -60,6 +60,11 @@ export function FileManager({ projectId }: { projectId: string }) {
   const [dropCount, setDropCount] = useState<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const menuOpener = useRef<HTMLElement | null>(null)
+  const importButton = useRef<HTMLButtonElement>(null)
+  const tiles = useRef<TilesHandle>(null)
+  const emptyNote = useRef<HTMLParagraphElement>(null)
+  // A tile was deleted: where the focus goes once the listing no longer has it.
+  const afterDelete = useRef<{ folder: string; path: string; neighbors: string[] } | null>(null)
 
   const listing = useFolderListing(projectId, folder)
   const searching = query.trim() !== ''
@@ -90,6 +95,28 @@ export function FileManager({ projectId }: { projectId: string }) {
     if (listing.missing) return []
     return listing.listing?.entries ?? null
   }, [searching, index.paths, query, filter, marked, listing.missing, listing.listing])
+
+  // The focus of a deleted tile goes to the next tile, else the previous one,
+  // else the list (or the note that the folder is empty).
+  useEffect(() => {
+    const pending = afterDelete.current
+    if (!pending || entries === null) return
+    if (pending.folder !== folder) {
+      afterDelete.current = null
+      return
+    }
+    if (entries.some((candidate) => candidate.path === pending.path)) return
+    afterDelete.current = null
+    if (entries.length === 0) emptyNote.current?.focus()
+    else if (!pending.neighbors.some((path) => tiles.current?.focusTile(path))) tiles.current?.focusList()
+  }, [entries, folder])
+
+  const onDeleted = (path: string) => {
+    const at = entries?.findIndex((candidate) => candidate.path === path) ?? -1
+    if (at < 0 || !entries) return
+    const neighbors = [entries[at + 1], entries[at - 1]].filter((candidate) => candidate !== undefined).map((candidate) => candidate.path)
+    afterDelete.current = { folder, path, neighbors }
+  }
 
   const importUploads = (uploads: ImportUpload[]) => {
     const refusal = checkImportCaps(uploads)
@@ -172,6 +199,19 @@ export function FileManager({ projectId }: { projectId: string }) {
     if (restoreFocus) menuOpener.current?.focus()
   }, [])
 
+  // The sheet is gone first, then the focus goes back: its own effects must
+  // not take the focus again.
+  const importFocus = useRef(false)
+  const closeSheet = () => {
+    importFocus.current = true
+    setSheetOpen(false)
+  }
+  useEffect(() => {
+    if (sheetOpen || !importFocus.current) return
+    importFocus.current = false
+    importButton.current?.focus()
+  }, [sheetOpen])
+
   const emptyText = searching
     ? 'No file matches.'
     : filter === 'marked'
@@ -182,7 +222,7 @@ export function FileManager({ projectId }: { projectId: string }) {
 
   return (
     <section className="wc-files" aria-label="Files" data-testid="files-panel">
-      <FileTree projectId={projectId} folder={folder} onOpenFolder={openFolder} />
+      <FileTree projectId={projectId} folder={folder} current={listing} onOpenFolder={openFolder} />
       <div className="wc-files-main" onDragEnter={onDragOver} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
         <div className="wc-files-bar">
           <nav className="wc-crumbs" aria-label="Folder">
@@ -228,7 +268,7 @@ export function FileManager({ projectId }: { projectId: string }) {
             ]}
             onChange={setView}
           />
-          <ImportButton disabled={!importable} onComputer={() => fileInputRef.current?.click()} onProject={() => setSheetOpen(true)} />
+          <ImportButton buttonRef={importButton} disabled={!importable} onComputer={() => fileInputRef.current?.click()} onProject={() => setSheetOpen(true)} />
           <OpenInVsCode projectId={projectId} relpath={folder} kind="folder" label="Open in VS Code" />
           <input ref={fileInputRef} type="file" multiple hidden aria-label="Import files from this computer" onChange={onPicked} />
         </div>
@@ -241,7 +281,9 @@ export function FileManager({ projectId }: { projectId: string }) {
             <p className="wc-files-empty">Loading…</p>
           )
         ) : entries.length === 0 ? (
-          <p className="wc-files-empty">{emptyText}</p>
+          <p className="wc-files-empty" ref={emptyNote} tabIndex={-1}>
+            {emptyText}
+          </p>
         ) : (
           <FileTiles
             projectId={projectId}
@@ -251,6 +293,7 @@ export function FileManager({ projectId }: { projectId: string }) {
             selected={selected}
             showFolder={searching || filter === 'marked'}
             handlers={handlers}
+            ref={tiles}
           />
         )}
         {searching && index.truncated && (
@@ -267,17 +310,27 @@ export function FileManager({ projectId }: { projectId: string }) {
           </div>
         )}
       </div>
-      {menu && <FileMenu projectId={projectId} target={menu} onClose={closeMenu} />}
-      {sheetOpen && <FileImport projectId={projectId} folder={folder} onClose={() => setSheetOpen(false)} />}
+      {menu && <FileMenu projectId={projectId} target={menu} onClose={closeMenu} onDeleted={onDeleted} />}
+      {sheetOpen && <FileImport projectId={projectId} folder={folder} onClose={closeSheet} />}
     </section>
   )
 }
 
-function ImportButton({ disabled, onComputer, onProject }: { disabled: boolean; onComputer: () => void; onProject: () => void }) {
+function ImportButton({
+  buttonRef,
+  disabled,
+  onComputer,
+  onProject,
+}: {
+  /** The panel keeps the button: it gets the focus back when the sheet closes. */
+  buttonRef: RefObject<HTMLButtonElement | null>
+  disabled: boolean
+  onComputer: () => void
+  onProject: () => void
+}) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
   const close = useCallback(() => setOpen(false), [])
   useDismiss(rootRef, open, close)
   useEffect(() => {

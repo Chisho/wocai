@@ -36,10 +36,18 @@ interface CanvasState {
    * counters of the folders above it too.
    */
   dirChanges: Record<string, number>
+  /**
+   * A counter for each folder, moved only by a `file.changed` frame for a
+   * path directly in it. The folder tree reads the sub-folders of a folder
+   * (`childChangeSeq`), and a write deeper down does not read it again.
+   */
+  childChanges: Record<string, number>
   fileTick: number
   /** The last "Show on canvas": the node to select, and the top-level node
-   *  to bring into view (an agent for a stage or an Output row). */
-  reveal: { nodeId: string; centerId: string; tick: number } | null
+   *  to bring into view (an agent for a stage or an Output row). The canvas
+   *  clears it when it has moved the view, so a new canvas does not do it
+   *  again. */
+  reveal: { nodeId: string; centerId: string } | null
   reset: () => void
   replaceFromServer: (view: ProjectView, seq?: number) => void
   resync: (view: ProjectView) => void
@@ -48,6 +56,7 @@ interface CanvasState {
   setConnection: (connection: Connection) => void
   select: (id: string | null) => void
   revealNode: (id: string) => void
+  clearReveal: () => void
 }
 
 const EMPTY = {
@@ -62,6 +71,7 @@ const EMPTY = {
   selectedNodeId: null as string | null,
   fileChanges: {} as Record<string, number>,
   dirChanges: {} as Record<string, number>,
+  childChanges: {} as Record<string, number>,
   fileTick: 0,
   reveal: null as CanvasState['reveal'],
 }
@@ -132,8 +142,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       set((state) => {
         const tick = state.fileTick + 1
         const dirChanges = { ...state.dirChanges }
-        for (const folder of foldersAbove(path)) dirChanges[folder] = tick
-        return { seq: event.seq, fileTick: tick, fileChanges: { ...state.fileChanges, [path]: tick }, dirChanges }
+        const above = foldersAbove(path)
+        for (const folder of above) dirChanges[folder] = tick
+        return {
+          seq: event.seq,
+          fileTick: tick,
+          fileChanges: { ...state.fileChanges, [path]: tick },
+          dirChanges,
+          childChanges: { ...state.childChanges, [above[0]]: tick },
+        }
       })
     } else {
       set({ seq: event.seq })
@@ -154,9 +171,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       const row = (node.type === 'stage' || node.type === 'output') && node.parent
       return {
         selectedNodeId: id,
-        reveal: { nodeId: id, centerId: row ? (node.parent as string) : id, tick: (state.reveal?.tick ?? 0) + 1 },
+        reveal: { nodeId: id, centerId: row ? (node.parent as string) : id },
       }
     }),
+
+  clearReveal: () => set({ reveal: null }),
 }))
 
 /** The selector a file reader uses: `path`'s change counter, 0 if no
@@ -166,6 +185,13 @@ export const fileChangeSeq =
   (path: string | null) =>
   (state: CanvasState): number =>
     path === null ? 0 : (state.fileChanges[path] ?? 0)
+
+/** The selector of a folder tree node: a number that moves when a path
+ *  directly in `folder` changed (not one deeper). */
+export const childChangeSeq =
+  (folder: string) =>
+  (state: CanvasState): number =>
+    state.childChanges[folder] ?? 0
 
 /**
  * The selector of the Files panel: a number that moves when something in

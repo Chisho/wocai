@@ -64,11 +64,14 @@ export function FileMenu({
   projectId,
   target,
   onClose,
+  onDeleted,
 }: {
   projectId: string
   target: MenuTarget
   /** `true` when focus must go back to the item that opened the menu. */
   onClose: (restoreFocus: boolean) => void
+  /** The server deleted the file: the panel moves the focus off its tile. */
+  onDeleted: (path: string) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const nodes = useCanvasStore((s) => s.nodes)
@@ -97,10 +100,13 @@ export function FileMenu({
     ? vscodeUrl({ containerName: runtime.container_name, projectsRoot: runtime.projects_root }, projectId, path, kind === 'dir' ? 'folder' : 'file')
     : null
 
-  const submit = (call: Promise<MutationResponse>) => {
+  const submit = (call: Promise<MutationResponse>, onDone?: () => void) => {
     onClose(false)
     call
-      .then((res) => replaceFromServer(res.project))
+      .then((res) => {
+        replaceFromServer(res.project)
+        onDone?.()
+      })
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
   }
 
@@ -126,7 +132,7 @@ export function FileMenu({
       ? `Delete ${name}? Its ${fileNode.type === 'input' ? 'Input' : 'Script'} node goes too. You can undo this.`
       : `Delete ${name}? You can undo this.`
     if (!window.confirm(question)) return
-    submit(fileNode ? api.removeNode(projectId, fileNode.id, true) : api.deleteFile(projectId, path))
+    submit(fileNode ? api.removeNode(projectId, fileNode.id, true) : api.deleteFile(projectId, path), () => onDeleted(path))
   }
 
   const promote = () => {

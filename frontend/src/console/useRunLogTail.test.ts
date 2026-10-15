@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api, RANGE_MAX_BYTES } from '../api/client'
 import { useCanvasStore } from '../store/canvasStore'
-import { useRunLogTail } from './useRunLogTail'
+import { TAIL_MAX_LINES, useRunLogTail } from './useRunLogTail'
 
 const LOG = 'agents/a/runs/r1/run.log'
 const disk: { text: string | null } = { text: null }
@@ -47,7 +47,7 @@ describe('useRunLogTail (R8)', () => {
     const { result } = renderHook(() => useRunLogTail('demo', LOG))
     await flush()
     expect(api.readRange).toHaveBeenCalledWith('demo', LOG, -RANGE_MAX_BYTES)
-    expect(result.current).toEqual({ text: 'a\nb\n', gone: false })
+    expect(result.current).toEqual({ text: 'a\nb\n', gone: false, cut: false })
   })
 
   it('reads from the last offset 250 ms after a change', async () => {
@@ -100,12 +100,36 @@ describe('useRunLogTail (R8)', () => {
     disk.text = null
     change('agents/a/runs/r1')
     await flush(250)
-    expect(result.current).toEqual({ text: 'a\n', gone: true })
+    expect(result.current).toEqual({ text: 'a\n', gone: true, cut: false })
   })
 
   it('gives nothing for no path', () => {
     const { result } = renderHook(() => useRunLogTail('demo', null))
-    expect(result.current).toEqual({ text: '', gone: false })
+    expect(result.current).toEqual({ text: '', gone: false, cut: false })
     expect(api.readRange).not.toHaveBeenCalled()
+  })
+
+  it('keeps only the last lines of a very long log, and says it cut', async () => {
+    const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `l${from + i}\n`).join('')
+    disk.text = lines(0, TAIL_MAX_LINES + 500)
+    const { result } = renderHook(() => useRunLogTail('demo', LOG))
+    await flush()
+    expect(result.current.cut).toBe(true)
+    expect(result.current.text.startsWith('l500\n')).toBe(true)
+    expect(result.current.text.split('\n')).toHaveLength(TAIL_MAX_LINES + 1)
+
+    disk.text += lines(TAIL_MAX_LINES + 500, TAIL_MAX_LINES + 700)
+    change()
+    await flush(250)
+    expect(result.current.text.startsWith('l700\n')).toBe(true)
+    expect(result.current.text.endsWith(`l${TAIL_MAX_LINES + 699}\n`)).toBe(true)
+    expect(result.current.text.split('\n')).toHaveLength(TAIL_MAX_LINES + 1)
+  })
+
+  it('does not say it cut a log that fits', async () => {
+    disk.text = 'a\nb\n'
+    const { result } = renderHook(() => useRunLogTail('demo', LOG))
+    await flush()
+    expect(result.current.cut).toBe(false)
   })
 })

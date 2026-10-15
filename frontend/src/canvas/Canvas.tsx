@@ -79,13 +79,16 @@ function CanvasInner({ projectId }: { projectId: string }) {
   const liveAgents = useRunStore((s) => liveAgentKey(s.runs))
 
   // "Show on canvas" from the Files panel: select the node and bring its
-  // top-level node into view. The tick makes a second request for the same
-  // node move the view again.
+  // top-level node into view. The request is cleared when it is used: a
+  // second request for the same node moves the view again, and a canvas
+  // that mounts later does not.
   const reveal = useCanvasStore((s) => s.reveal)
+  const clearReveal = useCanvasStore((s) => s.clearReveal)
   useEffect(() => {
     if (!reveal) return
     rf.fitView({ nodes: [{ id: reveal.centerId }], duration: 200, maxZoom: 1.2, padding: 0.4 })
-  }, [reveal, rf])
+    clearReveal()
+  }, [reveal, rf, clearReveal])
 
   const flowNodes = useMemo<RFNode<CanvasNodeData>[]>(
     () =>
