@@ -75,6 +75,11 @@ describe('WorkingIndicator (R7)', () => {
     expect(screen.getByText('20 s · 2.1k tokens')).toBeTruthy()
   })
 
+  it('never shows a negative time when the clock is behind the start of the turn', () => {
+    render(<WorkingIndicator turn={turn([], { created_at: '2026-10-01T10:05:00Z' })} />)
+    expect(screen.getByText('0 s · Esc to stop')).toBeTruthy()
+  })
+
   it('under reduced motion the line still changes; screen readers hear the verb, not the timer', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {} }))
     const { rerender } = render(<WorkingIndicator turn={turn([])} />)

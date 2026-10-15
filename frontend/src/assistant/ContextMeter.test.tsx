@@ -70,6 +70,15 @@ describe('ContextMeter (D4)', () => {
     expect(meter.getAttribute('title')).toContain('50,000 of 100,000 tokens in the last request (model small)')
   })
 
+  it('keeps the last turn that has a count while the next turn has none yet', () => {
+    useAssistantStore.setState({
+      turns: { t1: lastTurn('big'), t2: { ...lastTurn('big'), turn_id: 't2', status: 'running', context_tokens: null } },
+      seq: 2,
+    })
+    render(<ContextMeter />)
+    expect(screen.getByRole('img').textContent).toBe('25%')
+  })
+
   it('does not name the model when it is the chosen one', () => {
     useAssistantStore.setState({ turns: { t1: lastTurn('big') }, seq: 1 })
     render(<ContextMeter />)

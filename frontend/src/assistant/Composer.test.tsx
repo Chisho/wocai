@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
+import { INDEX_TRUNCATED_NOTE } from '../files/useScopeIndex'
 import { useAppStore } from '../store/appStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useUserStore } from '../store/userStore'
@@ -55,6 +56,75 @@ describe('Composer', () => {
     expect(screen.getByRole('button', { name: 'Remove plan.md' })).toBeTruthy()
     expect(textarea.value).toBe('use ')
     expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('a caret that moves out of the @word closes the list; a caret that stays keeps it', async () => {
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: 'use @pl', selectionStart: 7 } })
+    await screen.findByRole('option', { name: /plan\.md/ })
+    textarea.setSelectionRange(7, 7)
+    fireEvent.keyUp(textarea, { key: 'ArrowRight' })
+    expect(screen.getByRole('listbox', { name: 'Project files' })).toBeTruthy()
+    textarea.setSelectionRange(2, 2)
+    fireEvent.select(textarea)
+    expect(screen.queryByRole('listbox', { name: 'Project files' })).toBeNull()
+  })
+
+  it('the key-up of Esc does not open the list again', async () => {
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: '@', selectionStart: 1 } })
+    await screen.findByRole('listbox', { name: 'Project files' })
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    fireEvent.keyUp(textarea, { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: 'Project files' })).toBeNull()
+  })
+
+  it('a blur closes the list, unless the focus goes into the list', async () => {
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: '@', selectionStart: 1 } })
+    const list = await screen.findByRole('listbox', { name: 'Project files' })
+    fireEvent.blur(textarea, { relatedTarget: list })
+    expect(screen.getByRole('listbox', { name: 'Project files' })).toBeTruthy()
+    fireEvent.blur(textarea, { relatedTarget: screen.getByRole('button', { name: 'Outside' }) })
+    expect(screen.queryByRole('listbox', { name: 'Project files' })).toBeNull()
+  })
+
+  it('a pick puts the caret where the @word was', async () => {
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: 'use @pl more', selectionStart: 7 } })
+    fireEvent.click(await screen.findByRole('option', { name: /plan\.md/ }))
+    expect(textarea.value).toBe('use  more')
+    expect(textarea.selectionStart).toBe(4)
+    expect(textarea.selectionEnd).toBe(4)
+  })
+
+  it('shows a failed index and a cut index in the list, and the notes are not options', async () => {
+    vi.mocked(api.fileIndex).mockRejectedValue(new ApiError(500, 'boom', 'the disk is gone'))
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: '@', selectionStart: 1 } })
+    expect(await screen.findByText("Couldn't load the file list.")).toBeTruthy()
+    expect(screen.queryByText('No file matches.')).toBeNull()
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+
+    vi.mocked(api.fileIndex).mockImplementation(async (_p, root) => ({ root, truncated: true, paths: [`${root}/plan.md`] }))
+    fireEvent.change(textarea, { target: { value: '@p', selectionStart: 2 } })
+    expect(await screen.findByText(INDEX_TRUNCATED_NOTE)).toBeTruthy()
+    const list = screen.getByRole('listbox', { name: 'Project files' })
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+    for (const row of Array.from(list.querySelectorAll('li:not([role="option"])'))) {
+      expect(row.getAttribute('role')).toBe('presentation')
+    }
+  })
+
+  it('a list that opens again does not show the old index', async () => {
+    const { textarea } = renderComposer()
+    fireEvent.change(textarea, { target: { value: '@', selectionStart: 1 } })
+    await screen.findByRole('option', { name: /plan\.md/ })
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    vi.mocked(api.fileIndex).mockReturnValue(new Promise(() => {}))
+    fireEvent.change(textarea, { target: { value: '@p', selectionStart: 2 } })
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(screen.queryByRole('option')).toBeNull()
   })
 
   it('the + menu opens the same file list, and the memory', async () => {

@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import type { TurnView } from '../api/assistantTypes'
 import { Markdown } from '../markdown/Markdown'
+import { useOpenLink } from '../markdown/useOpenLink'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AttachmentChip } from './AttachmentChip'
 import { stepLabel } from './format'
@@ -24,6 +25,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
   const open = live || showSteps
 
   const openWindow = useOpenWindow()
+  const openLink = useOpenLink(projectId)
   const replies = turn.messages.filter((text) => text.trim() !== '')
 
   return (
@@ -65,7 +67,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
           A blank entry (a loop event with nothing to say) renders nothing. */}
       {replies.map((text, index) => (
         <div key={index} className="turn-reply">
-          <Markdown text={text} onOpenProjectFile={openWindow} />
+          <Markdown text={text} onOpenProjectFile={openLink} />
         </div>
       ))}
 

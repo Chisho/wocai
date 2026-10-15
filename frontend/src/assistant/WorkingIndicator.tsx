@@ -25,7 +25,8 @@ export function Spark({ done = false }: { done?: boolean }) {
 /**
  * The working indicator at the end of a running turn (SPEC §6,
  * WorkingIndicator.md): the spark, the line of the current step, and the
- * elapsed time with the tokens. Screen readers hear the line when the step
+ * elapsed time with the tokens (never below 0: a clock that is behind the
+ * server's would give a negative time). Screen readers hear the line when the step
  * changes, not the timer.
  */
 export function WorkingIndicator({ turn }: { turn: TurnView }) {
@@ -45,7 +46,7 @@ export function WorkingIndicator({ turn }: { turn: TurnView }) {
         )}
       </span>
       <span className="wc-elapsed">
-        {`${formatDuration(now - Date.parse(turn.created_at))} · ${tokens > 0 ? `${formatTokens(tokens)} tokens` : 'Esc to stop'}`}
+        {`${formatDuration(Math.max(0, now - Date.parse(turn.created_at)))} · ${tokens > 0 ? `${formatTokens(tokens)} tokens` : 'Esc to stop'}`}
       </span>
     </div>
   )

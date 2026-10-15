@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api } from '../api/client'
 import type { HistoryEntryView } from '../api/historyTypes'
 import type { FileContent, MutationResponse } from '../api/types'
+import { useFilesStore } from '../files/filesStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
 import { useShellStore } from '../store/shellStore'
@@ -804,10 +805,58 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
-  it('a link to another project file opens it in a window', async () => {
-    openRules('Then [the check](../20-check/rules.md).')
-    fireEvent.click(await screen.findByRole('button', { name: 'the check' }))
-    expect(useWindowStore.getState().windows['agents/a/workflow/20-check/rules.md']).toBeDefined()
+  describe('a link to a project path', () => {
+    const CHECK = 'agents/a/workflow/20-check/check.py'
+
+    function openWithLink(target: string) {
+      vi.spyOn(api, 'readFile').mockImplementation(async (_project, path) =>
+        fileContent({ path, text: path === RULES ? `Then [the link](${target}).` : 'print(1)' }),
+      )
+      useWindowStore.getState().open(RULES, openArea())
+      render(<WindowLayer projectId="demo" />)
+    }
+
+    it('a file opens in a window that takes the focus, so the first Escape closes it', async () => {
+      vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'not_found', 'not a folder'))
+      openWithLink('../20-check/check.py')
+      fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
+      await vi.waitFor(() => expect(useWindowStore.getState().windows[CHECK]).toBeDefined())
+      const created = await screen.findByTestId(`file-window-${CHECK}`)
+      await vi.waitFor(() => expect(created.contains(document.activeElement)).toBe(true))
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+      expect(useWindowStore.getState().windows[CHECK]).toBeUndefined()
+      expect(useWindowStore.getState().windows[RULES]).toBeDefined()
+    })
+
+    it('a folder opens in the Files panel, shows the panel, and opens no window', async () => {
+      vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'agents/a/runs', entries: [], truncated: false })
+      const openPanel = vi.fn()
+      useShellStore.setState({ opener: openPanel })
+      openWithLink('/agents/a/runs/')
+      fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
+      await vi.waitFor(() => expect(useFilesStore.getState().folder).toBe('agents/a/runs'))
+      expect(openPanel).toHaveBeenCalledWith('files')
+      expect(api.listFolder).toHaveBeenCalledWith('demo', 'agents/a/runs')
+      expect(Object.keys(useWindowStore.getState().windows)).toEqual([RULES])
+      useShellStore.setState({ opener: null })
+      useFilesStore.getState().reset()
+    })
+  })
+
+  it('the view toggle waits for a text body: no button and no key while loading or for a binary file', async () => {
+    let finish: (content: FileContent) => void = () => {}
+    vi.spyOn(api, 'readFile').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    useWindowStore.getState().open(RULES, openArea())
+    render(<FileWindow projectId="demo" path={RULES} />)
+    expect(screen.queryByRole('button', TOGGLE)).toBeNull()
+    const notPrevented = fireEvent.keyDown(document.body, { key: 'e', code: 'KeyE', ctrlKey: true })
+    expect(notPrevented).toBe(true)
+    expect(useWindowStore.getState().markdownView[RULES]).toBeUndefined()
+
+    await act(async () => finish(fileContent({ path: RULES, text: null, binary: true })))
+    expect(await screen.findByText('binary file — open in VS Code')).toBeTruthy()
+    expect(screen.queryByRole('button', TOGGLE)).toBeNull()
+    expect(fireEvent.keyDown(document.body, { key: 'e', code: 'KeyE', ctrlKey: true })).toBe(true)
   })
 
   it('names who wrote the file, from the history', async () => {

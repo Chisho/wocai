@@ -63,10 +63,10 @@ export function FileManager({ projectId }: { projectId: string }) {
   const importButton = useRef<HTMLButtonElement>(null)
   const tiles = useRef<TilesHandle>(null)
   const emptyNote = useRef<HTMLParagraphElement>(null)
-  // A tile was deleted: where the focus goes once the listing no longer has it.
   const panel = useRef<HTMLElement>(null)
   // The tiles next to the one whose menu is open, read when the menu opens.
   const menuNeighbors = useRef<{ path: string; neighbors: string[] } | null>(null)
+  // A tile was deleted: where the focus goes once the listing no longer has it.
   const afterDelete = useRef<{ folder: string; path: string; neighbors: string[] } | null>(null)
 
   const listing = useFolderListing(projectId, folder)

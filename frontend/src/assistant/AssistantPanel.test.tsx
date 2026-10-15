@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
 import type { UserSettings } from '../api/userTypes'
 import type { MutationResponse } from '../api/types'
@@ -83,11 +83,12 @@ describe('AssistantPanel', () => {
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
-  it('opens a project file a reply links to in a file window', () => {
+  it('opens a project file a reply links to in a file window', async () => {
+    vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'not_found', 'not a folder'))
     seedTurns([turn({ turn_id: 't1', messages: ['See [the report](files/report.md).'] })], 1)
     render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'the report' }))
-    expect(useWindowStore.getState().windows['files/report.md']).toBeDefined()
+    await vi.waitFor(() => expect(useWindowStore.getState().windows['files/report.md']).toBeDefined())
   })
 
   // Fix round 1, Important 1: an <img> left as one auto-fetches the instant

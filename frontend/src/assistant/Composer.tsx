@@ -7,13 +7,16 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type FocusEvent,
   type KeyboardEvent,
+  type SyntheticEvent,
 } from 'react'
 import { ArrowUp, Plus, Square } from 'lucide-react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import { FILE_DRAG_TYPE, filesToUploads } from '../files/transfer'
+import { INDEX_TRUNCATED_NOTE, readRootIndexes, type RootsIndex } from '../files/useScopeIndex'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
@@ -51,7 +54,7 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
   const [sending, setSending] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [mention, setMention] = useState<Mention | null>(null)
-  const [index, setIndex] = useState<string[] | null>(null)
+  const [index, setIndex] = useState<RootsIndex | 'failed' | null>(null)
   const [active, setActive] = useState(0)
   const [plusOpen, setPlusOpen] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
@@ -61,6 +64,7 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
   const plusMenuRef = useRef<HTMLDivElement>(null)
   const plusButtonRef = useRef<HTMLButtonElement>(null)
   const caretRef = useRef<number | null>(null)
+  const listRef = useRef<HTMLUListElement>(null)
   const listId = useId()
 
   // The field grows with its text; the CSS stops it at ten lines, then it
@@ -78,26 +82,26 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
   }, [text])
 
   // The `@` list reads the file index of files/ and agents/ each time it
-  // opens (the index holds no store-owned file).
+  // opens (the index holds no store-owned file). A list that closes drops the
+  // index, so the next one never shows an old answer.
   const listOpen = mention !== null
   useEffect(() => {
     if (!listOpen) return
     let cancelled = false
-    Promise.all(
-      ['files', 'agents'].map((root) =>
-        api.fileIndex(projectId, root).then(
-          (result) => result.paths,
-          () => [] as string[],
-        ),
-      ),
-    ).then((lists) => {
-      if (!cancelled) setIndex(lists.flat())
-    })
+    readRootIndexes(projectId, ['files', 'agents']).then(
+      (loaded) => {
+        if (!cancelled) setIndex(loaded)
+      },
+      () => {
+        if (!cancelled) setIndex('failed')
+      },
+    )
     return () => {
       cancelled = true
+      setIndex(null)
     }
   }, [listOpen, projectId])
-  const matches = mention && index ? matchFiles(index, mention.query) : []
+  const matches = mention && index && index !== 'failed' ? matchFiles(index.paths, mention.query) : []
 
   // Esc stops the turn, but only when focus is in the Assistant panel (R19).
   // A menu or the `@` list that used the key first marks it as handled.
@@ -154,7 +158,11 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
   }
 
   const pick = (path: string) => {
-    if (mention) setText((current) => withoutMention(current, mention))
+    if (mention) {
+      setText((current) => withoutMention(current, mention))
+      // The caret stays where the `@word` was.
+      caretRef.current = mention.start
+    }
     setMention(null)
     addAttachments([path])
     textareaRef.current?.focus()
@@ -193,6 +201,25 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
     setText(value)
     setMention(mentionAt(value, event.target.selectionStart ?? value.length))
     setActive(0)
+  }
+
+  // A caret that moves (the arrow keys, a click) can leave the `@word`, or
+  // enter another one. An open list follows the caret; a closed list stays
+  // closed (the key-up of Esc must not open it again).
+  const recheckMention = (event: SyntheticEvent<HTMLTextAreaElement>) => {
+    const { value, selectionStart } = event.currentTarget
+    const next = mentionAt(value, selectionStart ?? value.length)
+    setMention((current) => {
+      if (current === null || next === null) return null
+      return current.start === next.start && current.query === next.query ? current : next
+    })
+  }
+
+  // The list closes when the focus leaves the field, but not when it moves
+  // into the list itself.
+  const onBlur = (event: FocusEvent<HTMLTextAreaElement>) => {
+    if (event.relatedTarget instanceof Node && listRef.current?.contains(event.relatedTarget)) return
+    setMention(null)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -264,9 +291,31 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
       }}
     >
       {mention && (
-        <ul id={listId} className="wc-menu wc-float wc-mention" role="listbox" aria-label="Project files">
-          {index === null && <li className="wc-menu-label">Loading…</li>}
-          {index !== null && matches.length === 0 && <li className="wc-menu-label">No file matches.</li>}
+        <ul
+          ref={listRef}
+          id={listId}
+          className="wc-menu wc-float wc-mention"
+          role="listbox"
+          aria-label="Project files"
+          // A click in the list (a row, its scroll bar) keeps the focus in the field.
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {/* The rows that are not options say what the list holds. */}
+          {index === null && (
+            <li role="presentation" className="wc-menu-label">
+              Loading…
+            </li>
+          )}
+          {index === 'failed' && (
+            <li role="presentation" className="wc-menu-label">
+              Couldn&apos;t load the file list.
+            </li>
+          )}
+          {index !== null && index !== 'failed' && matches.length === 0 && (
+            <li role="presentation" className="wc-menu-label">
+              No file matches.
+            </li>
+          )}
           {matches.map((path, position) => {
             const { folder, name } = splitPath(path)
             return (
@@ -277,7 +326,6 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
                 aria-selected={position === active}
                 className="wc-menu-item"
                 title={path}
-                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => pick(path)}
               >
                 <span className="wc-mention-name">{name}</span>
@@ -285,6 +333,11 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
               </li>
             )
           })}
+          {index !== null && index !== 'failed' && index.truncated && (
+            <li role="presentation" className="wc-menu-label">
+              {INDEX_TRUNCATED_NOTE}
+            </li>
+          )}
         </ul>
       )}
       <div className="wc-composer">
@@ -306,6 +359,9 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
           aria-activedescendant={mention && matches[active] ? `${listId}-${active}` : undefined}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          onKeyUp={recheckMention}
+          onSelect={recheckMention}
+          onBlur={onBlur}
         />
         <div className="wc-composer-row">
           <div className="wc-menu-anchor" ref={plusRef}>

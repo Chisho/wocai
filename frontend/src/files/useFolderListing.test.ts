@@ -43,7 +43,7 @@ describe('useFolderListing', () => {
     await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(2))
   })
 
-  it('"deep" reads again for a path at any depth', async () => {
+  it('reads again for a path at any depth', async () => {
     const list = vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: [], truncated: false })
     const { result } = renderHook(() => useFolderListing('demo', 'files'))
     await waitFor(() => expect(result.current.listing).not.toBeNull())

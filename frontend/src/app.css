@@ -964,6 +964,11 @@ input[type='checkbox'] {
   color: var(--text-primary);
 }
 
+/* The title keeps its place: its padding is taken from the strip's own. */
+.shell .dv-groupview > .dv-tabs-and-actions-container:has(> .dv-tabs-container > .dv-tab:only-child) {
+  padding-left: calc(var(--space-5) - var(--space-2));
+}
+
 /* A group with one panel shows its title, not a control with one segment. */
 .shell .dv-groupview > .dv-tabs-and-actions-container .dv-tabs-container:has(> .dv-tab:only-child) {
   padding: 0;
@@ -971,7 +976,8 @@ input[type='checkbox'] {
 }
 
 .shell .dv-groupview > .dv-tabs-and-actions-container .dv-tabs-container > .dv-tab.dv-active-tab:only-child {
-  padding: 0;
+  /* Room inside the tab for its focus ring (the tab strip cuts what is outside). */
+  padding: 0 var(--space-2);
   background: transparent;
   box-shadow: none;
   font-size: var(--fs-body);
@@ -980,6 +986,7 @@ input[type='checkbox'] {
 
 .shell .dv-tab:focus-visible::after,
 .shell .dv-tab:has(:focus-visible)::after {
+  border-radius: inherit;
   outline: var(--focus-width) solid var(--accent-ring) !important;
 }
 
@@ -2068,6 +2075,9 @@ input[type='checkbox'] {
 }
 
 .wc-crumbs b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -2084,13 +2094,15 @@ input[type='checkbox'] {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  flex: 0 100 auto;
 }
 
-/* The current folder (the last crumb) keeps its whole name; the folders
-   above it give way first, cut with an ellipsis (the bar's tooltip holds the
-   whole path). */
+/* The folders above the current one give way first, cut with an ellipsis. The
+   current folder (the last crumb) keeps its whole name, unless it is wider
+   than the whole bar: then its name ends with an ellipsis too (the bar's
+   tooltip holds the whole path). */
 .wc-crumb:last-child {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .wc-crumb-link {
@@ -4160,6 +4172,12 @@ button.wc-capsule-name:hover {
 
 .file-window-wrapper {
   pointer-events: auto;
+}
+
+/* The wrapper takes focus by script (a window opened from a link); the
+   accent border of the window on top is its sign. */
+.file-window-wrapper:focus {
+  outline: none;
 }
 
 .file-window {

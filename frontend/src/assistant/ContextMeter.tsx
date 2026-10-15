@@ -11,12 +11,13 @@ const CIRCLE = 2 * Math.PI * RADIUS
 
 /**
  * The context meter of the message box (Composer.md). The tokens are those of
- * the last turn, so the window is the window of the model that turn used, not
+ * the last turn that has some (a new turn has none until its first request
+ * answers, and the meter keeps showing the turn before it), so the window is the window of the model that turn used, not
  * of the model chosen now; the tooltip names that model when the two differ.
  * The tooltip also gives the cache hit rate and the cost of the last turn.
  */
 export function ContextMeter() {
-  const turn = useAssistantStore((s) => orderedTurns(s.turns).at(-1))
+  const turn = useAssistantStore((s) => orderedTurns(s.turns).findLast((candidate) => candidate.context_tokens !== null))
   const chosen = useUserStore((s) => s.settings?.assistant_model ?? null)
   const models = useAppStore((s) => s.models)
   const contextWindow = models.find((model) => model.label === turn?.model)?.context_window ?? null

@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
+import { headingIds, scrollToAnchor } from './anchors'
 import { classifyLink, safeUrl } from './links'
 
 function MarkdownLink({
@@ -23,7 +24,21 @@ function MarkdownLink({
       </a>
     )
   }
-  if (target.kind === 'anchor') return <a href={target.href}>{children}</a>
+  if (target.kind === 'anchor') {
+    const anchor = target.href
+    return (
+      <a
+        href={anchor}
+        onClick={(event) => {
+          // The click scrolls inside the window; the address stays.
+          event.preventDefault()
+          scrollToAnchor(event.currentTarget, anchor)
+        }}
+      >
+        {children}
+      </a>
+    )
+  }
   if (target.kind === 'project' && onOpenProjectFile) {
     const path = target.path
     return (
@@ -40,9 +55,11 @@ function MarkdownLink({
  * MarkdownViewer.md): one `.wc-md` style set, so a report reads the same in
  * both. The text is untrusted: there is no `rehype-raw`, so HTML shows as
  * text and never runs; `safeUrl` keeps only http, https, mailto and relative
- * links. A web link opens in a new tab with no opener. A relative link is
- * resolved against `basePath` (the folder of the file) and opens the project
- * file through `onOpenProjectFile`. An image never loads by itself (no
+ * links. Each heading has an id made by our own renderer (`headingIds`), and a
+ * `#anchor` link scrolls the window to its heading (the address stays). A web
+ * link opens in a new tab with no opener. A relative link is resolved against
+ * `basePath` (the folder of the file) and opens the project file or folder
+ * through `onOpenProjectFile`. An image never loads by itself (no
  * request leaves the page with no click): it is a link to the image.
  */
 export function Markdown({
@@ -76,7 +93,7 @@ export function Markdown({
 
   return (
     <div className="wc-md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeUrl} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[headingIds]} urlTransform={safeUrl} components={components}>
         {text}
       </ReactMarkdown>
     </div>

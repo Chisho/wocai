@@ -16,6 +16,7 @@ import { topWindowPath, useWindowStore, type MarkdownMode } from '../store/windo
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
 import { FileEditor } from './FileEditor'
+import { focusWindow } from './focusWindow'
 import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
 import { shellArea } from './placement'
 
@@ -68,6 +69,8 @@ function ImagePane({ projectId, path }: { projectId: string; path: string }) {
  * live `file.changed` raises while the draft is dirty. `dirtyRef`/`draftRef`
  * are owned by the enclosing `FileWindow`: this writes them on every
  * keystroke so the window's own close button can ask before discarding.
+ * `onTextReady` tells the window whether a text body has loaded (the
+ * Markdown toggle shows only then).
  */
 function FileWindowBody({
   projectId,
@@ -75,6 +78,8 @@ function FileWindowBody({
   dirtyRef,
   draftRef,
   view,
+  renderedDraft,
+  onTextReady,
 }: {
   projectId: string
   path: string
@@ -82,6 +87,10 @@ function FileWindowBody({
   draftRef: MutableRefObject<string>
   /** For a Markdown file, the view that shows; null for any other file. */
   view: MarkdownMode | null
+  /** The unsaved text that the rendered view shows: the window takes it from
+   *  `draftRef` at the toggle. Used only while the draft is unsaved. */
+  renderedDraft: string
+  onTextReady: (ready: boolean) => void
 }) {
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const setDirty = useWindowStore((s) => s.setDirty)
@@ -107,10 +116,11 @@ function FileWindowBody({
   // still (briefly) dirty, and flashes the ConflictBar over a save that
   // actually succeeded.
   const savingRef = useRef(false)
-  // A Markdown file also keeps its unsaved draft as state: the rendered view
-  // shows it, saved or not ("edits happen in raw"), and a ref cannot be read
-  // while rendering. Any other file never re-renders this body for a key.
-  const [unsavedDraft, setUnsavedDraft] = useState<string | null>(null)
+  // A Markdown file also keeps whether its draft is unsaved as state: the
+  // rendered view shows the draft, saved or not ("edits happen in raw"). The
+  // text stays in `draftRef`, so a key re-renders nothing: the state changes
+  // only when the flag does.
+  const [unsaved, setUnsaved] = useState(false)
   const markdownFile = isMarkdownPath(path)
   // Memoized so `FileEditor`'s own reset effect (keyed on `path`/`initial`)
   // can safely depend on it too, without also depending on every render of
@@ -120,10 +130,15 @@ function FileWindowBody({
       draftRef.current = draft
       dirtyRef.current = dirty
       setDirty(path, dirty)
-      if (markdownFile) setUnsavedDraft(dirty ? draft : null)
+      if (markdownFile) setUnsaved(dirty)
     },
     [draftRef, dirtyRef, setDirty, path, markdownFile],
   )
+  const textReady = state.status === 'ready' && !state.value.binary && state.value.text !== null
+  useEffect(() => {
+    onTextReady(textReady)
+  }, [textReady, onTextReady])
+
   // False once this body unmounts (its window closed, or the project left):
   // a save, an overwrite or a reload still in flight then settles without
   // touching state that no longer exists.
@@ -271,7 +286,7 @@ function FileWindowBody({
           onFetchDiff={fetchDiff}
         />
       )}
-      {view === 'rendered' && <MarkdownView path={path} text={unsavedDraft ?? content.text} readOnly={readOnly} />}
+      {view === 'rendered' && <MarkdownView projectId={projectId} path={path} text={unsaved ? renderedDraft : content.text} readOnly={readOnly} />}
       {/* The raw editor stays mounted while the rendered view shows, so its
           draft survives a round trip through the toggle. */}
       <div className="file-window-editor" hidden={view === 'rendered'}>
@@ -281,33 +296,16 @@ function FileWindowBody({
   )
 }
 
-/** The window's own element for `path`, found by its test id (a path may
- *  hold any character, so no selector is built from it). */
-function windowElement(path: string): HTMLElement | null {
-  const wanted = `file-window-${path}`
-  for (const element of document.querySelectorAll<HTMLElement>('.file-window-wrapper')) {
-    if (element.dataset.testid === wanted) return element
-  }
-  return null
-}
-
 /**
  * Where focus goes once a window closes from the inside (Escape, its close
- * button, "Discard & close"): into the window now on top — its editor, else
- * its first button — or, with none left, the canvas pane. Never `<body>`,
- * where the next key press would reach nothing.
+ * button, "Discard & close"): into the window now on top, or, with none
+ * left, the canvas pane. Never `<body>`, where the next key press would
+ * reach nothing.
  */
 function focusAfterClose(): void {
   const next = topWindowPath(useWindowStore.getState())
-  const element = next ? windowElement(next) : null
-  // The pane that shows: the rendered Markdown, else the editor. A hidden
-  // editor (under a rendered view) cannot take focus.
-  const target = element
-    ? element.querySelector<HTMLElement>(
-        '.wc-md-scroll, .file-window-editor:not([hidden]) .cm-content, .file-window-editor:not([hidden]) textarea',
-      ) ?? element.querySelector<HTMLElement>('button')
-    : document.querySelector<HTMLElement>('[data-testid="canvas"]')
-  target?.focus()
+  if (next) focusWindow(next)
+  else document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus()
 }
 
 /**
@@ -338,6 +336,13 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const dirtyRef = useRef(false)
   const draftRef = useRef('')
   const [confirmClose, setConfirmClose] = useState(false)
+  // The Markdown toggle is for a text body: it is hidden, and its key does
+  // nothing, until one has loaded (not while loading, not for a binary file).
+  const [textLoaded, setTextLoaded] = useState(false)
+  const canToggle = markdown && textLoaded
+  // The unsaved text of the raw editor, taken at the toggle to the rendered
+  // view. The editor keeps the draft in `draftRef`; a key sets no state.
+  const [renderedDraft, setRenderedDraft] = useState('')
   // The discard question takes focus when it opens, so Tab and Enter act on
   // it rather than on the editor behind it; Cancel puts focus back here.
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -366,7 +371,9 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   // the toggle key both call it. It reads the store, so it never goes stale.
   const toggleView = useCallback(() => {
     const state = useWindowStore.getState()
-    state.setMarkdownView(path, (state.markdownView[path] ?? 'rendered') === 'raw' ? 'rendered' : 'raw')
+    const toRendered = (state.markdownView[path] ?? 'rendered') === 'raw'
+    if (toRendered) setRenderedDraft(draftRef.current)
+    state.setMarkdownView(path, toRendered ? 'rendered' : 'raw')
   }, [path])
 
   // The toggle key is caught at the document, not at this window's own
@@ -375,7 +382,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   // listens; only the one on top acts, and none acts while a modal dialog is
   // open (Settings, the script run, the file import, the undo conflict).
   useEffect(() => {
-    if (!markdown) return
+    if (!canToggle) return
     const onKey = (event: KeyboardEvent) => {
       // An editor that used the key itself has already called preventDefault.
       if (event.defaultPrevented || !matchesKey(event, MARKDOWN_TOGGLE_KEY)) return
@@ -388,7 +395,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [markdown, path, toggleView])
+  }, [canToggle, path, toggleView])
 
   if (!win) return null
 
@@ -423,6 +430,9 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
       ref={wrapperRef}
       className={`file-window-wrapper${focused ? ' file-window-focused' : ''}${maximized ? ' file-window-maximized' : ''}`}
       data-testid={`file-window-${path}`}
+      // Focusable by script only: a window that opened from a link takes the
+      // focus before its pane has loaded (`focusWindow`).
+      tabIndex={-1}
       hidden={win.minimized}
       style={{ zIndex: win.z }}
       onMouseDownCapture={() => focus(path)}
@@ -489,7 +499,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
             </button>
           )}
           <OpenInVsCode projectId={projectId} relpath={path} kind="file" label="VS Code" />
-          {markdown && (
+          {canToggle && (
             <button
               type="button"
               className="wc-icon-btn wc-md-toggle"
@@ -538,7 +548,15 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
           {isImagePath(path) ? (
             <ImagePane projectId={projectId} path={path} />
           ) : (
-            <FileWindowBody projectId={projectId} path={path} dirtyRef={dirtyRef} draftRef={draftRef} view={view} />
+            <FileWindowBody
+              projectId={projectId}
+              path={path}
+              dirtyRef={dirtyRef}
+              draftRef={draftRef}
+              view={view}
+              renderedDraft={renderedDraft}
+              onTextReady={setTextLoaded}
+            />
           )}
         </div>
       </Rnd>

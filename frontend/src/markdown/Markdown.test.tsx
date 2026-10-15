@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { slugify } from './anchors'
 import { Markdown } from './Markdown'
 import { classifyLink, resolveProjectPath, safeUrl } from './links'
 
@@ -67,6 +68,59 @@ describe('Markdown', () => {
     expect(screen.getByRole('link', { name: 'image: diagram ↗' }).getAttribute('href')).toBe(
       'http://attacker.example/x.png?leak=1',
     )
+  })
+})
+
+describe('Markdown anchors', () => {
+  it('slugify: lowercase, spaces to -, no punctuation', () => {
+    expect(slugify('The Scope, in 3 Steps!')).toBe('the-scope-in-3-steps')
+    expect(slugify('Über: café')).toBe('über-café')
+    expect(slugify('???')).toBe('')
+  })
+
+  it('every heading has an id; a repeated heading gets -1, -2', () => {
+    const { container } = render(<Markdown text={'# Intro\n\n## Intro\n\n### Intro\n\n## Intro 1\n\n## ???'} />)
+    const ids = Array.from(container.querySelectorAll('h1, h2, h3')).map((heading) => heading.id)
+    expect(ids).toEqual(['intro', 'intro-1', 'intro-2', 'intro-1-1', ''])
+  })
+
+  it('the text of the Markdown cannot set an id', () => {
+    const { container } = render(<Markdown text={'<h1 id="x">a</h1>\n\n# b'} />)
+    expect(container.querySelector('#x')).toBeNull()
+    expect(container.querySelector('h1')?.id).toBe('b')
+  })
+
+  it('a #anchor link scrolls the scroll region to the heading, and the address stays', () => {
+    window.location.hash = ''
+    const { container } = render(
+      <div className="wc-md-scroll" data-testid="scroller">
+        <Markdown text={'[go](#the-end)\n\n# Start\n\n# The End'} />
+      </div>,
+    )
+    const scroller = screen.getByTestId('scroller')
+    const heading = container.querySelector('#the-end') as HTMLElement
+    scroller.getBoundingClientRect = () => ({ top: 20 }) as DOMRect
+    heading.getBoundingClientRect = () => ({ top: 320 }) as DOMRect
+    scroller.scrollTop = 5
+    const notPrevented = fireEvent.click(screen.getByRole('link', { name: 'go' }))
+    expect(notPrevented).toBe(false)
+    expect(scroller.scrollTop).toBe(305)
+    expect(window.location.hash).toBe('')
+  })
+
+  it('an anchor finds a heading by a case-insensitive match, and one with no heading does nothing', () => {
+    const { container } = render(
+      <div className="wc-md-scroll" data-testid="scroller">
+        <Markdown text={'[a](#THE-END) [b](#nowhere)\n\n# The End'} />
+      </div>,
+    )
+    const scroller = screen.getByTestId('scroller')
+    scroller.getBoundingClientRect = () => ({ top: 0 }) as DOMRect
+    ;(container.querySelector('#the-end') as HTMLElement).getBoundingClientRect = () => ({ top: 50 }) as DOMRect
+    fireEvent.click(screen.getByRole('link', { name: 'b' }))
+    expect(scroller.scrollTop).toBe(0)
+    fireEvent.click(screen.getByRole('link', { name: 'a' }))
+    expect(scroller.scrollTop).toBe(50)
   })
 })
 
