@@ -184,6 +184,31 @@ export function ModelForm({
         </p>
       </fieldset>
 
+      <label className="settings-radio">
+        <input
+          type="checkbox"
+          checked={draft.sendReasoning}
+          onChange={(event) => set({ sendReasoning: event.target.checked })}
+        />
+        <span>Send the model's reasoning back</span>
+      </label>
+      <p className="settings-hint">
+        Turn this on for a provider that asks for it, such as z.ai's GLM-5.3. Leave it off for a provider
+        that refuses unknown fields.
+      </p>
+
+      <label className="settings-field">
+        <span>Reasoning effort</span>
+        <input
+          value={draft.reasoningEffort}
+          onChange={(event) => set({ reasoningEffort: event.target.value })}
+          placeholder="none"
+        />
+        <small className="settings-hint">
+          Optional. One word the provider knows, for example low, high or max for z.ai. Empty sends nothing.
+        </small>
+      </label>
+
       {problem && <p className="settings-problem">{problem}</p>}
 
       <div className="model-form-actions">

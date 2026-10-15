@@ -187,6 +187,41 @@ describe('the prices', () => {
   })
 })
 
+describe('the reasoning fields (CR-014)', () => {
+  it('sends the flag, and the trimmed effort when typed, on a create', () => {
+    const payload = toModelPayload(draft({ sendReasoning: true, reasoningEffort: ' high ' }), 'create')
+    expect(payload.send_reasoning).toBe(true)
+    expect(payload.reasoning_effort).toBe('high')
+  })
+
+  it('leaves the effort out on a create when it is blank', () => {
+    const payload = toModelPayload(draft(), 'create')
+    expect(payload.send_reasoning).toBe(false)
+    expect('reasoning_effort' in payload).toBe(false)
+  })
+
+  it('sends an explicit null on an edit when the effort is blank', () => {
+    const payload = toModelPayload(draft({ reasoningEffort: '  ' }), 'edit')
+    expect('reasoning_effort' in payload).toBe(true)
+    expect(payload.reasoning_effort).toBeNull()
+  })
+
+  it('round-trips the stored values', () => {
+    const edited = draftFromView({ ...STORED, send_reasoning: true, reasoning_effort: 'max' })
+    expect(edited).toMatchObject({ sendReasoning: true, reasoningEffort: 'max' })
+    expect(toModelPayload(edited, 'edit')).toMatchObject({ send_reasoning: true, reasoning_effort: 'max' })
+    expect(draftFromView(STORED)).toMatchObject({ sendReasoning: false, reasoningEffort: '' })
+  })
+
+  it.each(['High', 'a b', 'abcdefghijklmnopq', 'low1'])('names the field for the effort %j', (value) => {
+    expect(draftProblem(draft({ key: 'sk-x', reasoningEffort: value }), 'create')).toMatch(/Reasoning effort/)
+  })
+
+  it.each(['low', 'max', 'abcdefghijklmnop', ''])('accepts the effort %j', (value) => {
+    expect(draftProblem(draft({ key: 'sk-x', reasoningEffort: value }), 'create')).toBeNull()
+  })
+})
+
 describe('hostOf', () => {
   it('gives the host of a base URL, and the text itself when it is not a URL', () => {
     expect(hostOf('https://api.z.ai/api/coding/paas/v4')).toBe('api.z.ai')

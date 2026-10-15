@@ -28,7 +28,15 @@ export interface ModelDraft {
   priceInput: string
   priceCached: string
   priceOutput: string
+  /** Send the model's reasoning back in the request (CR-014). */
+  sendReasoning: boolean
+  /** The reasoning effort as typed: one short lowercase word the provider
+   *  knows. Blank means none: nothing is sent. */
+  reasoningEffort: string
 }
+
+/** The shape the server accepts for a reasoning effort. */
+const REASONING_EFFORT_PATTERN = /^[a-z]{1,16}$/
 
 /** The smallest context window the server accepts. */
 export const MIN_CONTEXT_WINDOW = 1024
@@ -46,6 +54,8 @@ export const EMPTY_DRAFT: ModelDraft = {
   priceInput: '',
   priceCached: '',
   priceOutput: '',
+  sendReasoning: false,
+  reasoningEffort: '',
 }
 
 export function draftFromView(view: ModelView): ModelDraft {
@@ -66,6 +76,8 @@ export function draftFromView(view: ModelView): ModelDraft {
     priceInput: view.prices ? String(view.prices.input) : '',
     priceCached: view.prices?.cached_input == null ? '' : String(view.prices.cached_input),
     priceOutput: view.prices ? String(view.prices.output) : '',
+    sendReasoning: view.send_reasoning,
+    reasoningEffort: view.reasoning_effort ?? '',
   }
 }
 
@@ -115,6 +127,13 @@ export function toModelPayload(draft: ModelDraft, mode: 'create' | 'edit'): Mode
   const prices = pricesOf(draft)
   if (prices) payload.prices = prices
   else if (mode === 'edit') payload.prices = null
+
+  payload.send_reasoning = draft.sendReasoning
+  // The effort, by the same PATCH rule: absent keeps, null clears. A blank
+  // field on an edit is a clear; on a create the member is left out.
+  const effort = draft.reasoningEffort.trim()
+  if (effort !== '') payload.reasoning_effort = effort
+  else if (mode === 'edit') payload.reasoning_effort = null
   return payload
 }
 
@@ -146,6 +165,10 @@ export function draftProblem(draft: ModelDraft, mode: 'create' | 'edit'): string
   const [input, cached, output] = typed
   if ((input === null) !== (output === null) || (cached !== null && input === null)) {
     return 'Give the input and the output price, or leave all three prices blank.'
+  }
+  const effort = draft.reasoningEffort.trim()
+  if (effort !== '' && !REASONING_EFFORT_PATTERN.test(effort)) {
+    return 'Reasoning effort must be one word of 1 to 16 lowercase letters, or blank.'
   }
   return null
 }

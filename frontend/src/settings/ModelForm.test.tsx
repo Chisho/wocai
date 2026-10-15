@@ -14,6 +14,8 @@ const STORED: ModelView = {
   max_tokens: 4096,
   context_window: 128000,
   prices: { input: 0.3, cached_input: 0.03, output: 1.2 },
+  send_reasoning: false,
+  reasoning_effort: null,
 }
 
 afterEach(cleanup)
@@ -44,6 +46,39 @@ describe('ModelForm, the context window field', () => {
     submit()
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ context_window: 32768 })
+  })
+})
+
+describe('ModelForm, the reasoning fields (CR-014)', () => {
+  it.each(['High', 'a b', 'abcdefghijklmnopq'])('names the field for the effort %j and blocks Save', (value) => {
+    const { onSubmit, submit } = renderEdit()
+    fireEvent.change(field(/^Reasoning effort/), { target: { value } })
+    expect(screen.getByText(/Reasoning effort must be one word/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', true)
+    submit()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('sends the checkbox and the effort that are set', async () => {
+    const { onSubmit, submit } = renderEdit()
+    const box = field(/^Send the model's reasoning back/)
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    expect(box.checked).toBe(true)
+    fireEvent.change(field(/^Reasoning effort/), { target: { value: 'high' } })
+    submit()
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ send_reasoning: true, reasoning_effort: 'high' })
+  })
+
+  it('shows the stored values and clears the effort with a null when blank', async () => {
+    const { onSubmit, submit } = renderEdit({ ...STORED, send_reasoning: true, reasoning_effort: 'max' })
+    expect(field(/^Send the model's reasoning back/).checked).toBe(true)
+    expect(field(/^Reasoning effort/).value).toBe('max')
+    fireEvent.change(field(/^Reasoning effort/), { target: { value: '' } })
+    submit()
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ send_reasoning: true, reasoning_effort: null })
   })
 })
 
