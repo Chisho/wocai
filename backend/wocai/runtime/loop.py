@@ -140,8 +140,8 @@ async def run_loop(
     The model's reasoning (`Message.reasoning`) is redacted like the reply
     text before the message is appended. It stays in `messages` and nowhere
     else: no event carries it. `adapter.send_reasoning` says whether the
-    adapter sends it back; it only changes the masking size estimate, so it
-    is read only when a message holds reasoning. `context_window` comes from
+    adapter sends it back; it only changes the masking size estimate.
+    `context_window` comes from
     the model entry, as `trigger_tokens` does.
     """
     usage = Usage()
@@ -246,7 +246,7 @@ async def run_loop(
                 sent_upto=sent_upto,
                 trigger=trigger_tokens,
                 clearable=clearable,
-                send_reasoning=any(m.reasoning for m in messages) and adapter.send_reasoning,
+                send_reasoning=adapter.send_reasoning,
             )
             if clearing is not None:
                 await emit(

@@ -376,6 +376,8 @@ class ThenHang:
     lands during it."""
 
     label = "fake"
+    max_tokens = None
+    send_reasoning = False
 
     def __init__(self, script: list) -> None:
         self.inner = ScriptedModel(script)

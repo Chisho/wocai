@@ -16,6 +16,8 @@ class Blocking:
     test is genuinely mid-stage rather than racing to finish."""
 
     label = "blocking"
+    max_tokens = None
+    send_reasoning = False
 
     def __init__(self) -> None:
         self.started = asyncio.Event()

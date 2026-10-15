@@ -160,8 +160,7 @@ class ModelAdapter(Protocol):
     def send_reasoning(self) -> bool:
         """Whether the adapter sends each reply's reasoning back in the
         request (CR-014). Read-only for the runtime: it only changes the
-        masking size estimate, so the loop reads it when a message holds
-        reasoning."""
+        masking size estimate."""
         ...
 
     async def complete(

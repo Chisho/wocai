@@ -37,6 +37,8 @@ class GatedModel:
     """Finishes each stage, but only once `gate` is set."""
 
     label = "fake"
+    max_tokens = None
+    send_reasoning = False
 
     def __init__(self) -> None:
         self.gate = asyncio.Event()

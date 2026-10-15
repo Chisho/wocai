@@ -507,6 +507,8 @@ async def test_a_second_run_for_the_same_agent_is_refused_while_one_is_live(worl
 
     class Blocking:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             await gate.wait()
@@ -600,6 +602,8 @@ async def test_cancelling_a_run_records_it_as_cancelled(world):
 
     class Hanging:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             started.set()
@@ -671,6 +675,8 @@ async def test_an_internal_error_fails_the_run_loudly_instead_of_leaving_it_runn
 
     class Exploding:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             raise RuntimeError("something in Wocai broke")
@@ -797,6 +803,8 @@ async def test_a_cancelled_run_says_so_in_its_report(world):
 
     class Hanging:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             started.set()
@@ -865,6 +873,8 @@ async def test_a_late_workspace_write_belongs_to_the_run_and_is_not_a_disk_edit_
 
     class Held:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             started.set()
@@ -998,6 +1008,8 @@ def hanging_model(started: asyncio.Event, *, until: asyncio.Event | None = None)
 
     class Hanging:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             started.set()

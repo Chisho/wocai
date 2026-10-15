@@ -152,6 +152,8 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
 
     class Hanging:
         label = "fake"
+        max_tokens = None
+        send_reasoning = False
 
         async def complete(self, messages, tools):
             started.set()

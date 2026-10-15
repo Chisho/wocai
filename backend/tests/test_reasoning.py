@@ -517,15 +517,9 @@ async def test_a_sensitive_reply_fails_the_stage_at_once(world):
     assert reason in (root / "run-report.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("entry", "window"),
-    [
-        ({"context_window": 64_000}, "context_window 64000"),
-        ({}, "no context_window is set"),
-    ],
-)
+@pytest.mark.parametrize("entry", [{"context_window": 64_000}, {}])
 async def test_a_request_larger_than_the_context_fails_the_stage_and_names_the_window(
-    tmp_path: Path, entry, window
+    tmp_path: Path, entry
 ):
     world = await make_world(tmp_path, **entry)
     model = ScriptedModel([stopped("model_context_window_exceeded", prompt=900, completion=0)])
@@ -590,22 +584,15 @@ async def test_a_sensitive_reply_fails_an_assistant_turn(world):
     assert SENSITIVE in log
 
 
-@pytest.mark.parametrize(
-    ("entry", "window"),
-    [
-        ({"context_window": 64_000}, "context_window 64000"),
-        ({}, "no context_window is set"),
-    ],
-)
+@pytest.mark.parametrize("entry", [{"context_window": 64_000}, {}])
 async def test_a_request_larger_than_the_context_fails_an_assistant_turn(
-    tmp_path: Path, entry, window
+    tmp_path: Path, entry
 ):
     world = await make_world(tmp_path, **entry)
     model = ScriptedModel([stopped("model_context_window_exceeded")])
     turn = await run_turn(world, model)
     assert turn.status == "failed"
     assert turn.reason == (TOO_LARGE_SET if entry else TOO_LARGE_UNSET)
-
 
 
 # -- Test connection names every empty stop reason ------------------------------
