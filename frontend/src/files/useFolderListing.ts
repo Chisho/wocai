@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { FolderListing } from '../api/types'
-import { childChangeSeq, folderChangeSeq, useCanvasStore } from '../store/canvasStore'
+import { folderChangeSeq, useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 
 /** A burst of writes (a run, an import) makes one read of the folder. */
@@ -27,21 +27,16 @@ export interface FolderState {
   reload: () => void
 }
 
-/** Which changes read a folder again: a change at any depth below it
- *  (`deep`, the folder the panel shows), or only a change of its direct
- *  children (`children`, a node of the folder tree, which shows only the
- *  sub-folders). */
-export type Watch = 'deep' | 'children'
-
 /**
  * One folder of the project, read again after each change under it. The
  * last listing stays on the screen while the next one loads, so the panel
  * does not flash. The first read of a folder goes at once; a read after a
  * change waits 250 ms. A read that fails pushes one toast for a run of
- * failures, not one for each read.
+ * failures, not one for each read; `report` false (a node of the folder
+ * tree) pushes none, the panel's own read tells the user.
  */
-export function useFolderListing(projectId: string, folder: string, watch: Watch = 'deep'): FolderState {
-  const changes = useCanvasStore(watch === 'deep' ? folderChangeSeq(folder) : childChangeSeq(folder))
+export function useFolderListing(projectId: string, folder: string, report = true): FolderState {
+  const changes = useCanvasStore(folderChangeSeq(folder))
   const pushToast = useToastStore((s) => s.push)
   const [tick, setTick] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
@@ -68,7 +63,7 @@ export function useFolderListing(projectId: string, folder: string, watch: Watch
             setResult({ key, listing: null, missing: true, failed: false })
             return
           }
-          if (toldFailure.current !== key) pushToast({ kind: 'error', message: errorMessage(failure) })
+          if (report && toldFailure.current !== key) pushToast({ kind: 'error', message: errorMessage(failure) })
           toldFailure.current = key
           setResult((previous) => ({
             key,
@@ -83,7 +78,7 @@ export function useFolderListing(projectId: string, folder: string, watch: Watch
       cancelled = true
       clearTimeout(timer)
     }
-  }, [projectId, folder, key, changes, tick, pushToast])
+  }, [projectId, folder, key, changes, tick, pushToast, report])
 
   const current = result?.key === key ? result : null
   return {

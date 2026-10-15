@@ -43,24 +43,19 @@ describe('useFolderListing', () => {
     await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(2))
   })
 
-  it('"children" reads again for a path directly in the folder, not for a deeper one', async () => {
-    const list = vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: [], truncated: false })
-    const { result } = renderHook(() => useFolderListing('demo', 'files', 'children'))
-    await waitFor(() => expect(result.current.listing).not.toBeNull())
-    expect(list).toHaveBeenCalledTimes(1)
-    changed('files/notes/deep.md')
-    await later()
-    expect(list).toHaveBeenCalledTimes(1)
-    changed('files/notes')
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
-  })
-
   it('"deep" reads again for a path at any depth', async () => {
     const list = vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: [], truncated: false })
     const { result } = renderHook(() => useFolderListing('demo', 'files'))
     await waitFor(() => expect(result.current.listing).not.toBeNull())
     changed('files/notes/deep.md')
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+  })
+
+  it('a tree node (report false) pushes no toast', async () => {
+    vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(500, 'boom', 'the disk is gone'))
+    const { result } = renderHook(() => useFolderListing('demo', 'files', false))
+    await waitFor(() => expect(result.current.failed).toBe(true))
+    expect(useToastStore.getState().toasts).toHaveLength(0)
   })
 })
 

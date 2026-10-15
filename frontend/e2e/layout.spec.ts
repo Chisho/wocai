@@ -6,7 +6,7 @@
  */
 import { expect, test } from '@playwright/test'
 
-import { createProject } from './helpers'
+import { createProject, dragCapsuleItemToCanvas, center } from './helpers'
 
 const TEXT_SIZES = ['small', 'default', 'large', 'larger'] as const
 
@@ -29,6 +29,21 @@ test.describe('layout at every text size', () => {
       const crumbs = page.locator('.wc-crumbs')
       const cut = await crumbs.evaluate((element) => element.scrollWidth - element.clientWidth)
       expect(cut, 'the folder name is cut off').toBeLessThanOrEqual(0)
+
+      // A deeper folder: the folders above may be cut with an ellipsis, the
+      // name of the current folder never (its whole path is the tooltip).
+      page.once('dialog', (dialog) => void dialog.accept('extractor'))
+      await dragCapsuleItemToCanvas(page, 'palette-agent', await center(page, '[data-testid=canvas]'))
+      await page.getByRole('button', { name: 'Open the folder extractor' }).click({ timeout: 15_000 })
+      await page.locator('.wc-tree-name[title="agents/extractor/workflow"]').click({ timeout: 15_000 })
+      await expect(page.locator('.wc-crumbs b')).toHaveText('workflow')
+      await expect(crumbs).toHaveAttribute('title', 'agents/extractor/workflow')
+      const name = await page.locator('.wc-crumbs b').evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        const outer = element.closest('.wc-crumbs')!.getBoundingClientRect()
+        return { whole: element.scrollWidth <= element.clientWidth, inside: box.right <= outer.right + 0.5 }
+      })
+      expect(name, 'the current folder name is cut off').toEqual({ whole: true, inside: true })
 
       // The time of a Console line: HH:MM:SS on one line.
       const lines = await page.evaluate(() => {

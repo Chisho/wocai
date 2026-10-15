@@ -64,6 +64,9 @@ export function FileManager({ projectId }: { projectId: string }) {
   const tiles = useRef<TilesHandle>(null)
   const emptyNote = useRef<HTMLParagraphElement>(null)
   // A tile was deleted: where the focus goes once the listing no longer has it.
+  const panel = useRef<HTMLElement>(null)
+  // The tiles next to the one whose menu is open, read when the menu opens.
+  const menuNeighbors = useRef<{ path: string; neighbors: string[] } | null>(null)
   const afterDelete = useRef<{ folder: string; path: string; neighbors: string[] } | null>(null)
 
   const listing = useFolderListing(projectId, folder)
@@ -97,8 +100,19 @@ export function FileManager({ projectId }: { projectId: string }) {
   }, [searching, index.paths, query, filter, marked, listing.missing, listing.listing])
 
   // The focus of a deleted tile goes to the next tile, else the previous one,
-  // else the list (or the note that the folder is empty).
+  // else the list (or the note that the folder is empty) -- but only when
+  // the focus is lost (on the page body) or still in this panel: a user who
+  // moved elsewhere keeps the focus there.
+  const moveFocusOff = (left: ListingEntry[], neighbors: string[]) => {
+    const active = document.activeElement
+    if (active && active !== document.body && !panel.current?.contains(active)) return
+    if (left.length === 0) emptyNote.current?.focus()
+    else if (!neighbors.some((path) => tiles.current?.focusTile(path))) tiles.current?.focusList()
+  }
+
+  const latest = useRef<ListingEntry[] | null>(null)
   useEffect(() => {
+    latest.current = entries
     const pending = afterDelete.current
     if (!pending || entries === null) return
     if (pending.folder !== folder) {
@@ -107,15 +121,15 @@ export function FileManager({ projectId }: { projectId: string }) {
     }
     if (entries.some((candidate) => candidate.path === pending.path)) return
     afterDelete.current = null
-    if (entries.length === 0) emptyNote.current?.focus()
-    else if (!pending.neighbors.some((path) => tiles.current?.focusTile(path))) tiles.current?.focusList()
+    moveFocusOff(entries, pending.neighbors)
   }, [entries, folder])
 
   const onDeleted = (path: string) => {
-    const at = entries?.findIndex((candidate) => candidate.path === path) ?? -1
-    if (at < 0 || !entries) return
-    const neighbors = [entries[at + 1], entries[at - 1]].filter((candidate) => candidate !== undefined).map((candidate) => candidate.path)
-    afterDelete.current = { folder, path, neighbors }
+    const neighbors = menuNeighbors.current?.path === path ? menuNeighbors.current.neighbors : []
+    const now = latest.current
+    // The listing may already lack the tile (its file event came first).
+    if (now !== null && !now.some((candidate) => candidate.path === path)) moveFocusOff(now, neighbors)
+    else afterDelete.current = { folder, path, neighbors }
   }
 
   const importUploads = (uploads: ImportUpload[]) => {
@@ -190,6 +204,9 @@ export function FileManager({ projectId }: { projectId: string }) {
     },
     onMenu: (entry: ListingEntry, x: number, y: number, opener: HTMLElement) => {
       menuOpener.current = opener
+      const at = entries?.findIndex((candidate) => candidate.path === entry.path) ?? -1
+      const around = at < 0 || !entries ? [] : [entries[at + 1], entries[at - 1]]
+      menuNeighbors.current = { path: entry.path, neighbors: around.filter((candidate) => candidate !== undefined).map((candidate) => candidate.path) }
       setMenu({ path: entry.path, kind: entry.kind, x, y })
     },
   }
@@ -221,11 +238,11 @@ export function FileManager({ projectId }: { projectId: string }) {
       : 'This folder is empty.'
 
   return (
-    <section className="wc-files" aria-label="Files" data-testid="files-panel">
+    <section className="wc-files" aria-label="Files" data-testid="files-panel" ref={panel}>
       <FileTree projectId={projectId} folder={folder} current={listing} onOpenFolder={openFolder} />
       <div className="wc-files-main" onDragEnter={onDragOver} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
         <div className="wc-files-bar">
-          <nav className="wc-crumbs" aria-label="Folder">
+          <nav className="wc-crumbs" aria-label="Folder" title={folder}>
             {crumbs(folder).map((crumb, position, all) => (
               <span key={crumb.path} className="wc-crumb">
                 {position > 0 && <ChevronRight className="wc-icon" aria-hidden="true" strokeWidth={1.5} />}

@@ -237,6 +237,17 @@ describe('FileManager', () => {
       await waitFor(() => expect(document.activeElement).toBe(tile('placed.txt')))
     })
 
+    it('the focus stays where the user moved it after the delete began', async () => {
+      const outside = document.body.appendChild(document.createElement('button'))
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('placed.txt')
+      await remove('placed.txt')
+      outside.focus()
+      await waitFor(() => expect(screen.queryByTestId('file-tile-files/placed.txt')).toBeNull())
+      expect(document.activeElement).toBe(outside)
+      outside.remove()
+    })
+
     it('the focus goes to the empty folder note when no tile is left', async () => {
       listings.files = [entry('files/data.csv')]
       render(<FileManager projectId="demo" />)
@@ -249,6 +260,10 @@ describe('FileManager', () => {
 
   describe('the folder tree', () => {
     const readsOf = (path: string) => vi.mocked(api.listFolder).mock.calls.filter((call) => call[1] === path).length
+    afterEach(() => {
+      listings.agents = [entry('agents/a', 'dir')]
+    })
+
     const treeButton = (title: string) => within(screen.getByRole('navigation', { name: 'Folders' })).queryByTitle(title)
 
     it('reads the current folder once for the tiles and the tree', async () => {
@@ -258,18 +273,16 @@ describe('FileManager', () => {
       expect(readsOf('files')).toBe(1)
     })
 
-    it('reads again only the current folder after a change in it, not the folders above', async () => {
-      useFilesStore.setState({ folder: 'agents/a/runs/r1' })
+    it('lists a new agent in an open node after a file event for its file, not a folder event', async () => {
       render(<FileManager projectId="demo" />)
-      await screen.findByText('report.md')
-      await waitFor(() => expect(treeButton('agents/a/runs/r1')).not.toBeNull())
-      const above = ['agents', 'agents/a', 'agents/a/runs'].map(readsOf)
-      const before = readsOf('agents/a/runs/r1')
+      await screen.findByText('data.csv')
+      await waitFor(() => expect(treeButton('agents/a')).not.toBeNull())
+      expect(treeButton('agents/new')).toBeNull()
+      listings.agents = [entry('agents/a', 'dir'), entry('agents/new', 'dir')]
       act(() =>
-        useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 1, payload: { path: 'agents/a/runs/r1/report.md' }, author: { kind: 'agent_run', id: 'r1' } }),
+        useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 1, payload: { path: 'agents/new/soul.md' }, author: { kind: 'user', id: 'local' } }),
       )
-      await waitFor(() => expect(readsOf('agents/a/runs/r1')).toBe(before + 1))
-      expect(['agents', 'agents/a', 'agents/a/runs'].map(readsOf)).toEqual(above)
+      await waitFor(() => expect(treeButton('agents/new')).not.toBeNull())
     })
 
     it('Close on an ancestor of the current folder closes it, until the folder changes', async () => {

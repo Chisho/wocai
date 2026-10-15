@@ -203,6 +203,18 @@ describe('RunsPanel', () => {
       expect(document.activeElement).toBe(pick(rows()[0]))
     })
 
+    it('the Delete key on a run does not reach the document, where React Flow deletes the selected node', () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(false)
+      const onDocument = vi.fn()
+      document.addEventListener('keydown', onDocument)
+      three()
+      render(<RunsPanel projectId="demo" />)
+      fireEvent.keyDown(pick(rows()[1]), { key: 'Delete' })
+      document.removeEventListener('keydown', onDocument)
+      expect(onDocument).not.toHaveBeenCalled()
+      expect(screen.getByRole('list', { name: 'Runs' }).classList.contains('nokey')).toBe(true)
+    })
+
     it('the Delete key on a run asks and deletes that run', () => {
       vi.spyOn(window, 'confirm').mockReturnValue(true)
       const remove = vi.spyOn(api, 'deleteRun').mockResolvedValue({

@@ -17,7 +17,8 @@ function withAncestors(open: ReadonlySet<string>, folder: string): ReadonlySet<s
  * sub-folders when it is open. The way to the current folder opens when the
  * current folder changes; after that, the user's Close wins. The current
  * folder is read by the panel, which hands its listing over: it is read
- * once. A node of the tree reads again only when a direct child changed.
+ * once. A node of the tree reads again after a change at any depth under it:
+ * a new agent or folder arrives as a file event, never as a folder event.
  */
 export function FileTree({
   projectId,
@@ -114,7 +115,7 @@ function TreeChildren(props: TreeProps) {
 }
 
 function OwnChildren(props: TreeProps) {
-  return <Children {...props} listing={useFolderListing(props.projectId, props.path, 'children')} />
+  return <Children {...props} listing={useFolderListing(props.projectId, props.path, false)} />
 }
 
 function Children(props: TreeProps & { listing: FolderState }) {

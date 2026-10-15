@@ -51,8 +51,12 @@ export function RunsPanel({ projectId }: { projectId: string }) {
   // The Delete key on a run is the keyboard path to the row's Delete button,
   // which is not a Tab stop of its own: the list is one Tab stop.
   const onRowKey = (event: KeyboardEvent<HTMLButtonElement>, run: RunView) => {
-    if (event.key !== 'Delete' || isLiveRun(run)) return
+    if (event.key !== 'Delete') return
     event.preventDefault()
+    // The canvas deletes its selected node on Delete: the key stays here,
+    // also for a live run, which cannot be deleted.
+    event.stopPropagation()
+    if (isLiveRun(run)) return
     deleteRun(projectId, run)
   }
 
@@ -60,7 +64,7 @@ export function RunsPanel({ projectId }: { projectId: string }) {
     <section className="wc-runs" aria-label="Runs" data-testid="runs-panel">
       {/* A list of rows, not a listbox: a row holds a select button and a
           Delete button, and an option may hold no button. */}
-      <ul className="wc-list wc-runs-list" aria-label="Runs" {...roving.listProps}>
+      <ul className="wc-list wc-runs-list nokey" aria-label="Runs" {...roving.listProps}>
         {ordered.map((run) => (
           <li key={run.run_id} className="wc-list-row">
             <button

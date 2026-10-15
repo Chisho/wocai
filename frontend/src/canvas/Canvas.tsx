@@ -86,7 +86,7 @@ function CanvasInner({ projectId }: { projectId: string }) {
   const clearReveal = useCanvasStore((s) => s.clearReveal)
   useEffect(() => {
     if (!reveal) return
-    rf.fitView({ nodes: [{ id: reveal.centerId }], duration: 200, maxZoom: 1.2, padding: 0.4 })
+    rf.fitView({ nodes: [{ id: reveal }], duration: 200, maxZoom: 1.2, padding: 0.4 })
     clearReveal()
   }, [reveal, rf, clearReveal])
 

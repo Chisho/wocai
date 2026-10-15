@@ -158,7 +158,7 @@ describe('FileMenu', () => {
   it('shows the node of a file on the canvas, and is disabled when no node shows it', () => {
     const { unmount } = render(<FileMenu projectId="demo" target={target('files/data.csv')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show on canvas' }))
-    expect(useCanvasStore.getState().reveal).toMatchObject({ nodeId: 'n1', centerId: 'n1' })
+    expect(useCanvasStore.getState().reveal).toBe('n1')
     unmount()
     render(<FileMenu projectId="demo" target={target('files/other.txt')} onClose={() => {}} onDeleted={() => {}} />)
     expect(screen.getByRole('menuitem', { name: 'Show on canvas' }).getAttribute('aria-disabled')).toBe('true')

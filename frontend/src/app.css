@@ -2057,9 +2057,9 @@ input[type='checkbox'] {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  /* At least 14 characters wide, at any text size: a narrower bar wraps the
+  /* At least 20 characters wide, at any text size: a narrower bar wraps the
      search and the buttons to the next line, and the name stays whole. */
-  flex: 1 0 14ch;
+  flex: 1 0 20ch;
   min-width: 0;
   font-size: var(--fs-secondary);
   color: var(--text-secondary);
@@ -2073,6 +2073,7 @@ input[type='checkbox'] {
 }
 
 .wc-crumbs .wc-icon {
+  flex: none;
   width: 12px;
   height: 12px;
   color: var(--text-tertiary);
@@ -2082,10 +2083,21 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
+}
+
+/* The current folder (the last crumb) keeps its whole name; the folders
+   above it give way first, cut with an ellipsis (the bar's tooltip holds the
+   whole path). */
+.wc-crumb:last-child {
+  flex: none;
 }
 
 .wc-crumb-link {
   font: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border: 0;
   padding: 0 var(--space-1);
   background: transparent;
