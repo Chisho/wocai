@@ -15,7 +15,7 @@ const USER: UserSettings = {
 const root = document.documentElement
 
 beforeEach(() => {
-  useUserStore.setState({ settings: null, loaded: false })
+  useUserStore.setState({ settings: null, confirmed: null, loaded: false })
   useToastStore.getState().reset()
 })
 
@@ -47,7 +47,7 @@ describe('userStore', () => {
   })
 
   it('applies a new appearance at once, before the server answers', async () => {
-    useUserStore.setState({ settings: USER })
+    useUserStore.setState({ settings: USER, confirmed: USER })
     const next = { theme: 'light', accent: 'green', text_size: 'small' } as const
     let answer: (value: UserSettings) => void = () => {}
     const patch = vi
@@ -64,7 +64,7 @@ describe('userStore', () => {
   })
 
   it('puts the old appearance back, and says why, when the server refuses', async () => {
-    useUserStore.setState({ settings: USER })
+    useUserStore.setState({ settings: USER, confirmed: USER })
     applyAppearance(USER.appearance)
     vi.spyOn(api, 'patchMySettings').mockRejectedValue(new ApiError(500, 'internal', 'The settings were not saved.'))
     await useUserStore.getState().patch({ appearance: { theme: 'dark', accent: 'pink', text_size: 'larger' } })
@@ -76,7 +76,7 @@ describe('userStore', () => {
   })
 
   it('ignores the answer of an older patch that arrives after the answer of the latest one', async () => {
-    useUserStore.setState({ settings: USER })
+    useUserStore.setState({ settings: USER, confirmed: USER })
     const first = { theme: 'light', accent: 'green', text_size: 'small' } as const
     const second = { theme: 'dark', accent: 'pink', text_size: 'large' } as const
     const answers: Array<(value: UserSettings) => void> = []
@@ -93,7 +93,7 @@ describe('userStore', () => {
   })
 
   it('an older patch that fails late does not put an old appearance over the latest one, but still says why', async () => {
-    useUserStore.setState({ settings: USER })
+    useUserStore.setState({ settings: USER, confirmed: USER })
     const second = { theme: 'dark', accent: 'pink', text_size: 'large' } as const
     const rejects: Array<(reason: unknown) => void> = []
     const answers: Array<(value: UserSettings) => void> = []
@@ -115,8 +115,55 @@ describe('userStore', () => {
     expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['The settings were not saved.'])
   })
 
+  it('two failing patches put back the last answer of the server, whatever the order of the failures', async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      useUserStore.setState({ settings: USER, confirmed: USER })
+      applyAppearance(USER.appearance)
+      const rejects: Array<(reason: unknown) => void> = []
+      vi.spyOn(api, 'patchMySettings').mockImplementation(() => new Promise<UserSettings>((_, reject) => rejects.push(reject)))
+      const one = useUserStore.getState().patch({ appearance: { theme: 'light', accent: 'green', text_size: 'small' } })
+      const two = useUserStore.getState().patch({ appearance: { theme: 'dark', accent: 'pink', text_size: 'large' } })
+      for (const index of order) rejects[index](new ApiError(500, 'internal', 'The settings were not saved.'))
+      await Promise.all([one, two])
+      expect(useUserStore.getState().settings).toEqual(USER)
+      expect(root.getAttribute('data-accent')).toBe('blue')
+      expect(root.getAttribute('data-text-size')).toBe('default')
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('a late answer of a pin never overwrites the answer of a newer unpin', async () => {
+    useUserStore.setState({ settings: USER, confirmed: USER })
+    const answers: Array<(value: UserSettings) => void> = []
+    const wait = () => new Promise<UserSettings>((resolve) => answers.push(resolve))
+    vi.spyOn(api, 'pinProject').mockImplementation(wait)
+    vi.spyOn(api, 'unpinProject').mockImplementation(wait)
+    const pin = useUserStore.getState().pin('demo')
+    const unpin = useUserStore.getState().unpin('other')
+    answers[1]({ ...USER, pins: [] })
+    await unpin
+    answers[0]({ ...USER, pins: ['demo'] })
+    await pin
+    expect(useUserStore.getState().settings?.pins).toEqual([])
+  })
+
+  it('a late answer of a patch never overwrites the answer of a newer pin', async () => {
+    useUserStore.setState({ settings: USER, confirmed: USER })
+    const answers: Array<(value: UserSettings) => void> = []
+    const wait = () => new Promise<UserSettings>((resolve) => answers.push(resolve))
+    vi.spyOn(api, 'patchMySettings').mockImplementation(wait)
+    vi.spyOn(api, 'pinProject').mockImplementation(wait)
+    const patch = useUserStore.getState().patch({ assistant_model: null })
+    const pin = useUserStore.getState().pin('demo')
+    answers[1]({ ...USER, pins: ['demo'] })
+    await pin
+    answers[0]({ ...USER, assistant_model: null })
+    await patch
+    expect(useUserStore.getState().settings?.pins).toEqual(['demo'])
+  })
+
   it('sends only the Assistant model when that is what changes, and keeps the answer', async () => {
-    useUserStore.setState({ settings: USER })
+    useUserStore.setState({ settings: USER, confirmed: USER })
     const patch = vi.spyOn(api, 'patchMySettings').mockResolvedValue({ ...USER, assistant_model: null })
     await useUserStore.getState().patch({ assistant_model: null })
     expect(patch).toHaveBeenCalledWith({ assistant_model: null })
@@ -124,7 +171,7 @@ describe('userStore', () => {
   })
 
   it('pins and unpins through the server, and keeps its answer', async () => {
-    useUserStore.setState({ settings: USER })
+    useUserStore.setState({ settings: USER, confirmed: USER })
     vi.spyOn(api, 'pinProject').mockResolvedValue({ ...USER, pins: ['demo'] })
     vi.spyOn(api, 'unpinProject').mockResolvedValue(USER)
     await useUserStore.getState().pin('demo')

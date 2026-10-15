@@ -171,6 +171,12 @@ describe('RunsPanel', () => {
     expect(pick(rows()[1]).getAttribute('aria-current')).toBe('true')
   })
 
+  it('announces the Delete key on the select button of each run', () => {
+    useRunStore.getState().replaceRuns([base, scriptRun])
+    render(<RunsPanel projectId="demo" />)
+    for (const row of rows()) expect(pick(row).getAttribute('aria-keyshortcuts')).toBe('Delete')
+  })
+
   describe('keyboard', () => {
     const three = () => {
       const second = { ...base, run_id: 'r2', created_at: '2026-09-27T09:00:00Z' }

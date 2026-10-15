@@ -14,6 +14,9 @@ import { useToastStore } from './toastStore'
  */
 interface UserState {
   settings: UserSettings | null
+  /** The last answer of the server. `settings` can be ahead of it by one
+   *  appearance that is on its way; a failure goes back to this copy. */
+  confirmed: UserSettings | null
   /** True once the first `load` has ended, with the settings or without them.
    *  The canvas waits for it, so that its first fit reads the saved text size. */
   loaded: boolean
@@ -23,63 +26,80 @@ interface UserState {
   unpin: (project: string) => Promise<void>
 }
 
-/** The number of the newest `patch`; only its answer changes the settings. */
-let latestPatch = 0
+/** The number of the newest action (`patch`, `pin`, `unpin`). Answers can
+ *  arrive in another order than the requests left: only the answer, or the
+ *  failure, of the newest action changes what the screen shows. */
+let latestAction = 0
 
 const fail = (failure: unknown) => useToastStore.getState().push({ kind: 'error', message: errorMessage(failure) })
 
-export const useUserStore = create<UserState>((set, get) => ({
-  settings: null,
-  loaded: false,
-
-  load: async () => {
-    try {
-      const settings = await api.getMySettings()
-      set({ settings })
-      applyAppearance(settings.appearance)
-    } catch (failure) {
-      fail(failure)
-    } finally {
-      set({ loaded: true })
+export const useUserStore = create<UserState>((set, get) => {
+  /** An answer of the server is always the new `confirmed` copy; the screen
+   *  follows it only when no newer action has started. */
+  const answered = (mine: number, settings: UserSettings) => {
+    set({ confirmed: settings })
+    if (mine !== latestAction) return
+    set({ settings })
+    applyAppearance(settings.appearance)
+  }
+  /** A failure of the newest patch puts the screen back on the last answer
+   *  of the server; the failure of an older one only says why. */
+  const failed = (mine: number, failure: unknown) => {
+    const { confirmed } = get()
+    if (mine === latestAction && confirmed) {
+      set({ settings: confirmed })
+      applyAppearance(confirmed.appearance)
     }
-  },
+    fail(failure)
+  }
 
-  patch: async (p) => {
-    const mine = ++latestPatch
-    const before = get().settings
-    if (p.appearance && before) {
-      applyAppearance(p.appearance)
-      set({ settings: { ...before, appearance: p.appearance } })
-    }
-    try {
-      const settings = await api.patchMySettings(p)
-      // Answers can arrive in another order than the patches left. An older
-      // answer must not put its settings over the newer ones.
-      if (mine !== latestPatch) return
-      set({ settings })
-      applyAppearance(settings.appearance)
-    } catch (failure) {
-      if (before && mine === latestPatch) {
-        set({ settings: before })
-        applyAppearance(before.appearance)
+  return {
+    settings: null,
+    confirmed: null,
+    loaded: false,
+
+    load: async () => {
+      try {
+        const settings = await api.getMySettings()
+        set({ settings, confirmed: settings })
+        applyAppearance(settings.appearance)
+      } catch (failure) {
+        fail(failure)
+      } finally {
+        set({ loaded: true })
       }
-      fail(failure)
-    }
-  },
+    },
 
-  pin: async (project) => {
-    try {
-      set({ settings: await api.pinProject(project) })
-    } catch (failure) {
-      fail(failure)
-    }
-  },
+    patch: async (p) => {
+      const mine = ++latestAction
+      const before = get().settings
+      if (p.appearance && before) {
+        applyAppearance(p.appearance)
+        set({ settings: { ...before, appearance: p.appearance } })
+      }
+      try {
+        answered(mine, await api.patchMySettings(p))
+      } catch (failure) {
+        failed(mine, failure)
+      }
+    },
 
-  unpin: async (project) => {
-    try {
-      set({ settings: await api.unpinProject(project) })
-    } catch (failure) {
-      fail(failure)
-    }
-  },
-}))
+    pin: async (project) => {
+      const mine = ++latestAction
+      try {
+        answered(mine, await api.pinProject(project))
+      } catch (failure) {
+        fail(failure)
+      }
+    },
+
+    unpin: async (project) => {
+      const mine = ++latestAction
+      try {
+        answered(mine, await api.unpinProject(project))
+      } catch (failure) {
+        fail(failure)
+      }
+    },
+  }
+})

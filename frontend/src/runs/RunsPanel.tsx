@@ -73,6 +73,7 @@ export function RunsPanel({ projectId }: { projectId: string }) {
               {...{ [ROVING_ATTR]: run.run_id }}
               tabIndex={roving.tabIndexOf(run.run_id)}
               aria-current={run.run_id === selected?.run_id ? 'true' : undefined}
+              aria-keyshortcuts="Delete"
               onClick={() => setSelectedId(run.run_id)}
               onKeyDown={(event) => onRowKey(event, run)}
             >

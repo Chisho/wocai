@@ -451,10 +451,6 @@ input[type='checkbox'] {
   height: var(--size-control-large);
 }
 
-.wc-field[aria-invalid='true'] {
-  border-color: var(--status-danger);
-}
-
 .wc-select {
   display: inline-flex;
   align-items: center;
@@ -603,6 +599,13 @@ input[type='checkbox'] {
 .wc-list-row:hover .wc-row-actions,
 .wc-list-row:focus-within .wc-row-actions {
   display: inline-flex;
+}
+
+/* A touch screen has no hover: the actions always show. */
+@media (hover: none) {
+  .wc-list-row .wc-row-actions {
+    display: inline-flex;
+  }
 }
 
 .wc-list-row .wc-icon-btn {
