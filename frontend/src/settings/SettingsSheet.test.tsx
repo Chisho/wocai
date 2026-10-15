@@ -339,4 +339,32 @@ describe('SettingsSheet, the Models section', () => {
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1))
     expect(useUserStore.getState().settings?.assistant_model).toBe('other')
   })
+
+  it('Test connection shows the message of a cut reply and not "OK:"', async () => {
+    const message = 'The reply was cut at the output limit (max_tokens 4096). Raise max_tokens for this model in Settings → Models.'
+    vi.spyOn(api, 'testModel').mockResolvedValue({
+      ok: false,
+      latency_ms: 12,
+      model: 'glm-5.3-flash',
+      sample: 'ok, but',
+      message,
+    })
+    renderSheet('models')
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Test connection' }))[0])
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(screen.queryByText(/OK:/)).toBeNull()
+  })
+
+  it('Test connection still shows "OK:" for a reply that was not cut', async () => {
+    vi.spyOn(api, 'testModel').mockResolvedValue({
+      ok: true,
+      latency_ms: 12,
+      model: 'glm-5.3-flash',
+      sample: 'ok',
+      message: null,
+    })
+    renderSheet('models')
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Test connection' }))[0])
+    expect(await screen.findByText(/^OK: 12 ms/)).toBeTruthy()
+  })
 })
