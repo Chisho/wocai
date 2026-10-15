@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -158,6 +158,13 @@ and the shortcuts (§4); the context meter, the working indicator, the model
 picker and the cost (§6); `prices` on a model entry (§8); the known limits
 of the upload size and of the file move (§11); and Phase 9 as built (§15).
 The reasoning for each point is recorded as CR-011 in `.docs/todo.md`.
+
+Amended 2026-10-15, with the user's approval: the Assistant puts a file that
+is already in the project on the canvas, as the user does with a drag from
+the Files panel, so that it can act on the canvas as a person does (§4,
+§6). The build refused an `add_node` of type input and asked the user to
+drop the file, although the tool table already listed input. The reasoning
+is recorded as CR-012 in `.docs/todo.md`.
 
 ---
 
@@ -616,7 +623,7 @@ of an agent shows both kinds: Delete on each run, Resume on agent runs only.
   empty `workflow/`, `workspace/` and `runs/` folders. Creating a stage scaffolds its numbered folder + `rules.md`
   stub. Dropping OS files onto the canvas copies them into `files/` and
   creates an Input node. A folder copied into `files/` on disk yields one
-  Input per file, placeable from the Files panel.
+  Input per file, placeable from the Files panel or by the Assistant (§6).
 - Agent nodes render their stages as an ordered list of rows and their
   outputs docked below; stages can be reordered (renumbering the folders),
   inserted, removed. Outputs are added, removed and reordered by editing the
@@ -987,12 +994,22 @@ tool-loop engine** as agents, with a builder's toolset:
 
 | Tool group | Tools |
 |---|---|
-| Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input, agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
+| Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
 | Authoring | read/write any project file — souls, rules, scripts, inputs, `environment/requirements.in`, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`; `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager); and `environment/requirements.txt` and `environment/logs/`, which Sync writes; and the store-owned files of §3. Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
 | Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, `run_script`, read run reports, logs, and outputs |
 | Environment | `sync_environment` |
 | Memory | `remember`, `forget` |
 
+- `add_node(type="input", path)` puts a file that is already in the
+  project on the canvas, as the user's drag of a tile from the Files panel
+  does: it is the same command (one history entry, inside the turn's
+  transaction, undone with the turn), the node type follows the place of the
+  file as for the drag, an optional `position` is used or a free one is
+  chosen, and a path that a node already shows is refused with the id of
+  that node. It never makes, copies or uploads a file. A file the Assistant
+  needs on the canvas and that is not in the project yet, it first writes
+  under `files/` (Authoring) or asks the user to import. The files on the
+  user's own computer are the one part of the canvas work it cannot reach.
 - `run_script(path, args=[])` starts a script run (§5) and waits for it.
   It returns the run id, the exit code, how the script ended, the **last
   4,000 characters** of stdout and of stderr, and the paths of
@@ -1013,7 +1030,9 @@ The Assistant's tool results are redacted the same way as an agent's (§5):
 a configured key in one becomes `[redacted]`.
 
 **It acts directly.** Objects appear and wiring changes live as it works.
-Every mutation flows through the exact same API the UI's drag-and-drop
+What a person can do on the canvas, the Assistant can do with its tools:
+put files on it, add and remove objects, wire, move and run them. Every
+mutation flows through the exact same API the UI's drag-and-drop
 uses — one write path, so Assistant edits and manual edits are
 indistinguishable to the history system, and undo/redo (§7) is the safety
 net rather than an approval gate.

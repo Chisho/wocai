@@ -147,7 +147,7 @@ Cheap minors fixed in the same pass: the truncation notes say what they cap
 user to open the folder in VS Code; the `@` list closes after a send; the
 status `started_at` of a live resumed run is `resumed_at`; `temperature` is
 finite; the raw U+2028 in `test_run_report.py` is an escape; no comment
-names a plan task. The open minors are one backlog task (TASK-076) and one
+names a plan task. The open minors are the follow-up passes TASK-079 and TASK-080 (they replaced TASK-076 on 2026-10-15) and one
 bug (BUG-038: a blank number field in Settings saves 0). One more ruling:
 a folder dropped on the canvas makes one Input node for each file, at every
 depth (SPEC §4 as written); one Undo removes them.
@@ -155,7 +155,7 @@ depth (SPEC §4 as written); one Undo removes them.
 ## Minor findings deferred
 
 The task reviews logged small findings that were not fixed in the phase.
-None changes a ruling or breaks an invariant. All are in TASK-076 in
+None changes a ruling or breaks an invariant. All are in TASK-079 and TASK-080 in
 `.docs/todo.md`. The ones a reader may want:
 
 - **Files:** a tree "Close" on an ancestor of the current folder does nothing;

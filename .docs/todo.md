@@ -168,6 +168,122 @@ Firefox, the look in light and dark, the Files panel and a real folder drop,
 keyboard-only use, and one live agent run). CR-011 (spec deltas) stays open
 until the user reviews it.
 
+### After Phase 9 — the follow-up passes
+
+The open work after Phase 9, in passes. Each pass is one small cycle: a
+short plan for the user's approval, the build, a review, the suites. Do the
+passes in their order. The user's review (Pass R) can happen at any time
+before Pass 4, because a changed ruling can change the code of the later
+passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
+were already fixed are gone from the list.
+
+#### TASK-077 — Pass 1: what is broken — **High**
+
+The defects that a user meets in normal work. Each with a test.
+
+- BUG-041: the file list of "Import from another project" (High).
+- BUG-040: an Assistant turn that stops with no reply (High). First read
+  the transcript and the log of the project where the user saw it.
+- BUG-039: the Inspector grows when the Palette collapses (Medium).
+- BUG-038: a blank number field in Settings saves 0 (Medium).
+- A layout that cannot be read for a moment (a network error) opens the
+  default layout, and the next change saves the default over the good
+  layout. Save nothing until a read succeeds; open the default only for a
+  layout that is missing or not valid.
+
+#### TASK-078 — Pass 2: the Assistant puts files on the canvas (CR-012) — **High**
+
+SPEC §6 since 2026-10-15. `add_node` with `type: "input"` and a `path` of a
+file that is already in the project runs the same `PlaceFile` command as
+the user's drag from the Files panel: one history entry inside the turn,
+the node type from the place of the file, an optional `position` or a free
+one, a refusal that names the node that already shows the path, no file
+made or copied. Update the tool's description, the system prompt (it now
+says that the user must drop the file) and the `get_canvas` text, so that
+the Assistant uses `not_on_canvas` to find such files. Tests under the fake
+LLM: a turn that places two files and wires them, the refusal for a path
+already shown, a missing path, a path outside the project, and one Undo of
+the turn that removes the nodes and keeps the files.
+
+#### TASK-079 — Pass 3: keyboard, focus and look — **Medium**
+
+Frontend polish, mostly accessibility. Each with a test where a test can
+show it.
+
+- BUG-042 (three focus gaps), BUG-043 (the folder name cut to "fil"),
+  BUG-044 (the Console time column breaks).
+- A roving tabindex for the file tiles and the run rows (today each is a
+  Tab stop); the Delete button of a run row sits inside a list option; the
+  focus goes back to the opener after the import sheet closes, after a tile
+  is deleted and after Cancel in the memory discard dialog.
+- Files panel: "Close" on an ancestor of the current folder does nothing;
+  the canvas `reveal` is not cleared (a remount fits the view again); the
+  listing is read more than once and a repeated error gives repeated
+  toasts; `useScopeIndex` keeps its failed state until the retry ends.
+- Console: cap the kept tail text (today all of it is parsed again every
+  250 ms); `.wc-meta` has no style in the run detail.
+- Composer: the `@` list stays open after a caret move or a blur, does not
+  show index errors or truncation, moves the caret to the end on a pick,
+  shows an old index when it opens again, and holds rows that are not
+  options; the context meter goes away while a turn has no usage yet; the
+  elapsed time is not clamped at 0.
+- Markdown: `#anchor` links do nothing and change `location.hash`; a link
+  to a folder opens a window with an error; the view toggle shows for a
+  binary or an unloaded `.md` file; `setUnsavedDraft` runs on each key.
+- Settings and projects: the price message names no field; a blank page
+  shows while the user settings load hangs; `userStore.patch` answers can
+  arrive out of order; the `.wc-project-row` and `.wc-project-open:hover`
+  rules do not work; the pinned list is made in two places.
+- Clean-up: the unused classes `conn-open`, `conn-connecting`,
+  `conn-closed`, `panel-tab`; the orphan BUG-032 comment above
+  `.settings-hint`; the redundant `strokeWidth` in `Setup.tsx`; the name
+  pair `canvas/palette.ts` and `canvas/Palette.tsx`; the global `input`,
+  `select`, `textarea` and `button` rules that repeat `.wc-field` and
+  `.wc-btn`; a comment on the `readClock` lint workaround.
+
+#### TASK-080 — Pass 4: backend hardening and tests (before Phase 10) — **High**
+
+What Phase 10 builds on. M1 must be done before Phase 10 starts (TASK-075).
+
+- M1: a body-size limit on the upload route, before Starlette writes the
+  body to a temporary file (SPEC §11).
+- The 250-character name limit at the root: a temp file name of fixed
+  length, so that `WriteFile` and `MoveFile` agree with the import; the
+  numbering of an import case-folds the names; the listing cap also bounds
+  the scan.
+- `turn_status` is not pruned when a project is deleted or renamed; the
+  first `GET /projects` reads the full history of each project;
+  `hub.broadcast` is outside the try block of `notify_project_status`;
+  frames for an unknown project id start overlapping `load()` calls; the
+  user-config rename and forget run after the store commit (an OS error
+  gives a 5xx and a stale pin); a missing project reads as an empty root
+  (one `not_found` code for both).
+- Small code: the guard on `is_store_owned` in `_scoped` cannot be reached
+  (dead code); `read_range` returns at least 4 bytes for a length of 1 to
+  3; `_iso` goes through a float; `/raw?v=` with an empty value counts as
+  given; `openapi.json` still lists `input` and `ctx` in the 422 schema;
+  the `append_output: null` summary names the output template twice; the
+  React Flow `nodeTypes` warning in the e2e log.
+- Missing tests: `./canvas.json`, `History/x` and a link to a store-owned
+  file through a range read; a failed resume leaves no stale `_kinds` key;
+  remember and forget for a user other than "local"; a script run has no
+  Resume; the layout flush on a project switch and no PUT while a layout
+  load is pending; the first two tests of `App.test` call the real
+  `getLayout`; `%2e%2e`, entities, a backslash, `classifyLink` alone and
+  the raw-edit then toggle then save `base_sha` path in the Markdown links.
+
+#### TASK-081 — Pass R: the user's review and the last checks — **High**
+
+Work for the user, no code. Then Phase 9 closes.
+
+- Review CR-011 (R6–R25 and X1–X13) and CR-012: accept, or change a ruling
+  (a change becomes a task in the pass it touches).
+- The last manual checks: Firefox (the look and Ctrl+E), and a live look at
+  "reduce motion" (Windows: Accessibility → Visual effects → Animation
+  effects off; the running stage and the spark do not move).
+- Then: CR-010 E1–E10 and CR-011 closed, the exit record final, Phase 9
+  marked complete in `.claude/CLAUDE.md`.
+
 ### Phase 10 — Users — **specified, not started**
 
 SPEC §1, §3, §8–§11, §13, §14 and §16 since 2026-10-01 (CR-010 U1–U9).
@@ -264,80 +380,7 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-#### TASK-076 — Phase 9 deferred minors — **Low**
-
-Small findings of the Phase 9 task reviews and of the security review. None
-changes a ruling or breaks an invariant. Take them in one pass, or when the
-code is open for another reason. The fixed ones are not here (see the exit
-record `.docs/plans/phase-9-exit-test.md`); the known limits are in SPEC §11.
-
-- **Files panel:** a tree "Close" on an ancestor of the current folder does
-  nothing; the Canvas `reveal` is not cleared, so a remount fits the view
-  again; the listing is read more than once and a repeated error gives
-  repeated toasts; the tiles are all Tab stops (up to 1,000; use a roving
-  tabindex); focus does not return after the import sheet closes or after a
-  tile is deleted; `useScopeIndex` keeps its failed state until the retry
-  resolves; a missing project reads as an empty root (one `not_found` code
-  for both); the `.wc-toast-body` rule is split.
-- **Console and Runs:** the tail text has no cap and is parsed again every
-  250 ms; all run rows are Tab stops (use a roving tabindex); the Delete
-  button is inside a list option; `.wc-meta` has no style in the run detail;
-  the `fail` kind in `classify` has no user; no test shows that a script run
-  has no Resume; a run that another client resumed during an outage stays
-  terminal until its next frame.
-- **Composer:** the `@` list stays open after a caret move or a blur; the
-  index errors and the truncation do not show in the list; a pick moves the
-  caret to the end; the index is old when the list opens again; the context
-  meter goes away while the next turn has no usage; the elapsed time is not
-  clamped at 0; rows that are not options sit inside `role="listbox"`.
-- **Settings:** the price message names no field; a blank page shows while
-  the user load hangs; `userStore.patch` answers can arrive out of order;
-  the focus goes to the body after Cancel in the memory discard dialog; an
-  orphan BUG-032 comment is above `.settings-hint`; `strokeWidth` is
-  redundant in `Setup.tsx`; `SettingsSheet.md` still says that History is
-  read-only; `Settings.tsx` `remove()` does not read `userStore` again after
-  a delete with a replacement. (Blank number fields are BUG-038.)
-- **Projects and status:** `turn_status` is not pruned when a project is
-  deleted or renamed; the first `GET /projects` reads the full history of
-  each project; `hub.broadcast` is outside the try block of
-  `notify_project_status`; no test shows that a failed resume leaves no
-  stale `_kinds` key; frames for an unknown project id start overlapping
-  `load()` calls; `.wc-project-row` and `.wc-project-open:hover` have rules
-  that do not work; the pinned-projects list is derived in two places; the
-  `readClock` lint workaround has no comment that says why.
-- **Markdown:** `#anchor` links do nothing (no heading ids) and change
-  `location.hash`; a link to a folder opens a window that shows an error;
-  `setUnsavedDraft` runs on each key; the view toggle shows for a binary or
-  an unloaded `.md` file; no tests for `%2e%2e`, entities, a backslash, the
-  raw-edit then toggle then save `base_sha` path, and `classifyLink` alone.
-- **Shell:** any error when the layout is read opens the default layout, and
-  the next change saves over a good layout (the plan requires it; use a
-  retry on a network error); `canvas/palette.ts` beside `canvas/Palette.tsx`
-  is a confusing name pair; unused classes `conn-open`, `conn-connecting`,
-  `conn-closed` and `panel-tab`; no test for the layout flush on a project
-  switch and for no PUT while a load is pending; the first two tests of
-  `App.test` call the real `getLayout`; the React Flow `nodeTypes` warning
-  in the e2e log; the global `input`, `select`, `textarea` and `button`
-  rules repeat `.wc-field` and `.wc-btn`; `Canvas.tsx` reads
-  `currentTextSize()` once for its first fit.
-- **Backend:** `_scoped` has a guard on `is_store_owned` that cannot be
-  reached; `read_range` returns at least 4 bytes when the length is 1 to 3;
-  `_iso` goes through a float; `/raw?v=` with an empty value counts as
-  given; no tests for `./canvas.json`, `History/x` and a link to a
-  store-owned file through a range read; `_json_safe` drops `input` but not
-  a non-finite `ctx`, and `openapi.json` still lists `input` and `ctx` in
-  the 422 schema; the user-config rename and forget run after the store
-  commit, so an OS error there gives a 5xx and a stale pin; no test with a
-  user other than "local" for remember and forget; the append_output null
-  summary names the output template twice.
-- **Security Lows:** the 250-character name limit is checked at each call
-  site, not at the root (`WriteFile` and `MoveFile` allow 251 to 255 with
-  a temp file name; a fixed-length temp name would fix it); the numbering
-  of an import does not case-fold `taken` names or folder names (a
-  case-insensitive mount only); the listing cap bounds the response and not
-  the scan; the plan-then-write window of an import is longer (information).
-
-*Tally: 76 total (9 open, 67 done)*
+*Tally: 81 total (13 open, 68 done)*
 
 ---
 
@@ -661,7 +704,19 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-*Tally: 11 total (3 open, 8 done)*
+### CR-012 — The Assistant puts files on the canvas — **High**
+
+Asked by the user on 2026-10-15, after the live run of the Phase 9 checks:
+the Assistant must act on the canvas as a person does, so it must be able
+to put a file that is already in the project on the canvas. The build
+refused `add_node` of type input and asked the user to drop the file,
+although the tool table of SPEC §6 listed input. The user approved the SPEC
+change (§4, §6, the amendment of 2026-10-15): `add_node(type="input",
+path)` runs the same command as the user's drag from the Files panel; it
+never makes, copies or uploads a file. Applied to SPEC on 2026-10-15; built
+in TASK-078 (Pass 2).
+
+*Tally: 12 total (4 open, 8 done)*
 
 ---
 

@@ -1019,6 +1019,15 @@ wait for Phase 10.
 
 ### Phase 8 — Containers, environment, token economy (complete, exit-tested 2026-09-26 to 2026-09-28)
 
+
+#### TASK-076 — Phase 9 deferred minors — *split 2026-10-15*
+
+The small findings of the Phase 9 reviews were sorted into the follow-up
+passes: the frontend ones into TASK-079 (Pass 3), the backend ones and the
+missing tests into TASK-080 (Pass 4). Four items were already fixed in
+Phase 9 and were dropped (the old `Settings.tsx` reload, `SettingsSheet.md`
+on History, the `fail` kind of the Console parser, `_json_safe`). Nothing
+was built under this ID.
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
