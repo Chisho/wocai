@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments)**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -170,7 +170,15 @@ Amended 2026-10-15 a second time, with the user's approval: a model reply
 cut at its output limit (§5, "The run fails loudly only when the loop
 itself cannot continue"). The build took such a reply for a final answer,
 so an Assistant turn ended as finished with an empty reply (BUG-040). The
-reasoning is recorded as CR-013 in `.docs/todo.md`.
+reasoning is reasoning for each point is recorded as CR-013 in `.docs/todo.md`.
+
+Amended 2026-10-16, with the user's approval: the model's reasoning in the
+tool loop and two new fields of a model entry, `send_reasoning` and
+`reasoning_effort` (§8), and the provider's other stop reasons (§5). A
+research of the z.ai docs showed that GLM-5.3 always thinks, that its
+reasoning comes back in a separate field, and that the docs ask for it to be
+sent back with each tool-call message. The reasoning is recorded as CR-014
+in `.docs/todo.md`.
 
 ---
 
@@ -883,6 +891,23 @@ The Assistant uses the same rule: its turn fails with the same reason. A
 turn that ends with no reply text shows a line that says so, never an empty
 answer.
 
+**The provider's other stop reasons.** A reply that the provider stopped
+because of its content rules (`finish_reason` `sensitive`) ends the stage or
+the turn at once as a model error; the reason says that the provider stopped
+the reply because of its content rules. A request larger than the model's
+context (`model_context_window_exceeded`) also ends it as a model error; the
+reason names the entry's `context_window` (or says that none is set) and
+points to the Masking settings (§5) and to the entry. A provider that
+reports `network_error` for a call is asked again, as for a server error.
+
+**The model's reasoning.** Some models return their reasoning in a field of
+its own (`reasoning_content`) next to the reply. The loop keeps it on the
+reply, redacted like the reply text, for the rest of the stage attempt or
+the Assistant turn; it is not written to a report, a log or a transcript.
+When the model entry has `send_reasoning` (§8), each reply in the request
+carries its reasoning again, unchanged and in order, as some providers ask
+for a tool-calling loop. The masking size estimate counts the reasoning.
+
 A run can also end without failing: the backend stopped while it was in
 progress. Such a run is reported as **interrupted** rather than left claiming
 to be running, and is resumable like a failed one. That status is derived when
@@ -1252,7 +1277,12 @@ the key inline, or `api_key_file`, the name of a file in `config/` that
 holds the key — default sampling settings (temperature, max tokens), and
 an optional `context_window` (tokens, at least 1,024), and optional
 `prices`: US dollars per million tokens for input, for cached input (with
-none, the input price) and for output. A key has at least
+none, the input price) and for output; `send_reasoning` (off by default:
+send the model's reasoning back in the request, §5 — turn it on for a
+provider that asks for it, such as z.ai's GLM-5.3, and leave it off for a
+provider that refuses fields it does not know); and an optional
+`reasoning_effort`, one short word sent to the provider as it is (z.ai:
+`low`, `high` or `max`; with no value, nothing is sent). A key has at least
 16 characters. The base
 URL may not carry a query, a fragment or user-info — it is shown in
 Settings and in the Assistant's prompt, so a key belongs in the key field.

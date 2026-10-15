@@ -273,8 +273,8 @@ Work for the user, no code. Then Phase 9 closes.
 #### TASK-082 — Keep the model's reasoning in the tool loop (z.ai) — **Medium**
 
 Found by the research of the z.ai docs on 2026-10-15 (read through a
-summarizing fetch, so check the exact words before the plan). Not in a pass
-yet; the user chooses where it goes.
+summarizing fetch, so check the exact words before the plan). In Pass 2,
+with TASK-078; the design is CR-014.
 
 - GLM-5.3 and GLM-5.3-Flash always think: `thinking` cannot be disabled
   (sending `disabled` is an error). The reasoning comes back in
@@ -685,7 +685,19 @@ path)` runs the same command as the user's drag from the Files panel; it
 never makes, copies or uploads a file. Applied to SPEC on 2026-10-15; built
 in TASK-078 (Pass 2).
 
-*Tally: 13 total (4 open, 9 done)*
+### CR-014 — The model's reasoning in the tool loop, and other stop reasons — **High**
+
+From TASK-082 (the z.ai research of 2026-10-15). The user approved on
+2026-10-16 (SPEC §5, §8, the amendment of 2026-10-16): the loop keeps a
+reply's `reasoning_content` for the stage attempt or the turn, redacted,
+never stored; a model entry's `send_reasoning` (off by default; the user
+turns it on for `zai`) sends it back unchanged and in order; an optional
+`reasoning_effort` is sent as it is; `sensitive` and
+`model_context_window_exceeded` end the stage or turn as named model
+errors; `network_error` is asked again. Built in Pass 2 (TASK-078 and
+TASK-082), with one live check against z.ai that the user approved.
+
+*Tally: 14 total (5 open, 9 done)*
 
 ---
 
