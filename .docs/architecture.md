@@ -309,7 +309,8 @@ never modified).
 │   │       ├── scaffold.py    # project / agent / stage folder creation + stubs (a stage's "Done when" names the
 │   │       │                  #   output template's files); a project's default requirements.in
 │   │       ├── config.py      # ConfigStore: the /data/config model registry (a base_url with no query, fragment
-│   │       │                  #   or user-info; an optional context_window; optional `prices`, R3), app settings
+│   │       │                  #   or user-info; an optional context_window; optional `prices`, R3; send_reasoning
+│   │       │                  #   and reasoning_effort, CR-014), app settings
 │   │       │                  #   (optional rails, Defaults.masking), contains_secret; files written 0600
 │   │       ├── user_config.py # UserConfigStore (Phase 9, R1): `config/users/<author id>/` — settings.json (appearance,
 │   │       │                  #   the Assistant's model, pins), layouts/<project>.json (at most LAYOUT_MAX_BYTES), the
@@ -1119,9 +1120,25 @@ and a reason that names the adapter's `label` and `max_tokens` (both read
 from the `ModelAdapter`); a stage then fails with `ended_by = "model_error"`
 and an Assistant turn fails. A complete reply resets the count. The cut
 call's usage is counted once, in the observer, as every call is. The
-adapter's `_parse` lets an empty `length` reply through (any other empty
-reply is still `bad_response`), and Test connection reports a `length`
-reply as `ok=False` with a message that says to raise `max_tokens`.
+adapter's `_parse` lets an empty reply through only for a known stop reason
+(`length`, `sensitive`, `model_context_window_exceeded`, `network_error`);
+any other empty reply is still `bad_response`. Test connection reports a
+`length`, `sensitive` or `model_context_window_exceeded` reply as
+`ok=False` with the reason the loop would give (`network_error` is retried).
+
+**The model's reasoning and the other stop reasons** (CR-014, 2026-10-16).
+`_parse` keeps the provider's `reasoning_content` on `Message.reasoning`.
+The loop redacts it with the same redactor as `content` before it is kept;
+it lives only in the in-memory `messages` of one stage attempt or one turn
+(`LoopEvent` has no field for it, so no log, report, run.json, transcript or
+WebSocket frame can carry it). `_to_wire` sends it back as
+`reasoning_content` on assistant messages only when the adapter's
+`send_reasoning` (from the model entry, off by default) is on; the masking
+estimate counts it only then, and masking never edits it. An optional
+`reasoning_effort` is sent as it is. `sensitive` and
+`model_context_window_exceeded` end the loop at once as `model_error` with
+named reasons; `network_error` is retried inside the adapter like a server
+error, and the usage of a retried attempt is not counted (as for a 5xx).
 
 ### Prompt caching and masking (SPEC.md §5) — built, Phase 8D
 
@@ -1414,7 +1431,8 @@ at a file outside it.
 recoverable tool error rather than a crash inside the adapter), `Usage`,
 `ChatResponse` and `ModelError` with five causes (`auth`, `rate_limited`,
 `server`, `unreachable`, `bad_response`) — and the `ModelAdapter` Protocol:
-one method, `complete`, non-streaming in v1, so a native Anthropic adapter is a
+one method, `complete`, non-streaming in v1, and three read-only properties,
+`label`, `max_tokens` and `send_reasoning`, so a native Anthropic adapter is a
 new class implementing it and nothing in `runtime/` changes.
 
 `models/openai_compat.py` is the single v1 adapter (GLM/z.AI, OpenAI,
@@ -1435,7 +1453,9 @@ and a `ModelEntry` has an optional `context_window` (at least 1024; a PATCH
 with an explicit `null` clears it) that sets the masking trigger. Since Phase 9
 it also has optional `prices` (USD per million tokens: input, cached input,
 output; finite and not negative): the frontend calculates a cost from them
-when it shows one, and nothing stores a cost.
+when it shows one, and nothing stores a cost. Since 2026-10-16 (CR-014) it
+also has `send_reasoning` (off by default) and an optional `reasoning_effort`
+(one lowercase word, `^[a-z]{1,16}$`; an explicit `null` clears it).
 `Defaults.masking` (`enabled`, `trigger_ratio` 0.6 in (0, 0.95],
 `keep_recent` 5 ≥ 1, `min_clear_tokens` 20000 ≥ 0) is an `app.json`
 field with pydantic defaults, so an `app.json` without it loads them.

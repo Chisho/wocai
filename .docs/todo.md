@@ -177,20 +177,6 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
-#### TASK-078 — Pass 2: the Assistant puts files on the canvas (CR-012) — **High**
-
-SPEC §6 since 2026-10-15. `add_node` with `type: "input"` and a `path` of a
-file that is already in the project runs the same `PlaceFile` command as
-the user's drag from the Files panel: one history entry inside the turn,
-the node type from the place of the file, an optional `position` or a free
-one, a refusal that names the node that already shows the path, no file
-made or copied. Update the tool's description, the system prompt (it now
-says that the user must drop the file) and the `get_canvas` text, so that
-the Assistant uses `not_on_canvas` to find such files. Tests under the fake
-LLM: a turn that places two files and wires them, the refusal for a path
-already shown, a missing path, a path outside the project, and one Undo of
-the turn that removes the nodes and keeps the files.
-
 #### TASK-079 — Pass 3: keyboard, focus and look — **Medium**
 
 Frontend polish, mostly accessibility. Each with a test where a test can
@@ -262,52 +248,13 @@ What Phase 10 builds on. M1 must be done before Phase 10 starts (TASK-075).
 
 Work for the user, no code. Then Phase 9 closes.
 
-- Review CR-011 (R6–R25 and X1–X13) and CR-012: accept, or change a ruling
+- Review CR-011 (R6–R25 and X1–X13): accept, or change a ruling
   (a change becomes a task in the pass it touches).
 - The last manual checks: Firefox (the look and Ctrl+E), and a live look at
   "reduce motion" (Windows: Accessibility → Visual effects → Animation
   effects off; the running stage and the spark do not move).
 - Then: CR-010 E1–E10 and CR-011 closed, the exit record final, Phase 9
   marked complete in `.claude/CLAUDE.md`.
-
-#### TASK-082 — Keep the model's reasoning in the tool loop (z.ai) — **Medium**
-
-Found by the research of the z.ai docs on 2026-10-15 (read through a
-summarizing fetch, so check the exact words before the plan). In Pass 2,
-with TASK-078; the design is CR-014.
-
-- GLM-5.3 and GLM-5.3-Flash always think: `thinking` cannot be disabled
-  (sending `disabled` is an error). The reasoning comes back in
-  `message.reasoning_content`, next to `content`
-  (https://docs.z.ai/guides/capabilities/thinking,
-  https://docs.z.ai/guides/vlm/glm-5.3-flash).
-- In a tool-calling loop, the docs say to send `reasoning_content` back
-  unchanged and in order with each assistant tool-call message; dropping or
-  editing it can lower the quality and the prompt-cache hits
-  (https://docs.z.ai/guides/capabilities/thinking-mode). The Coding Plan
-  endpoint keeps earlier reasoning by default (`clear_thinking: false`).
-- Wocai's adapter drops `reasoning_content`: `Message` (`models/types.py`)
-  has no field for it, so the next request never carries it.
-- `reasoning_effort` (`max` by default, `high`, `low`) is supported on
-  GLM-5.2 and later; a lower value spends fewer output tokens.
-- The docs do not say if reasoning tokens count against `max_tokens`; the
-  BUG-040 reply (4096 completion tokens, no text, no tool call) suggests that
-  they do. `max_tokens` is the output only, 1 to 131,072; the default is
-  65,536 on one page and not given on the API page
-  (https://docs.z.ai/guides/overview/concept-param,
-  https://docs.z.ai/api-reference/llm/chat-completion). The docs recommend at
-  least 1,024.
-- Other `finish_reason` values: `stop`, `tool_calls`, `length`, `sensitive`,
-  `model_context_window_exceeded`, `network_error`. CR-013 handles `length`;
-  the others are not handled specially yet.
-- Context windows: GLM-5.3, 5.3-Flash and 5.2: 1M tokens; GLM-5.1, 5, 4.7,
-  4.6: 200K (https://docs.z.ai/guides/overview/overview).
-
-Proposed work (a plan first, with a live check against z.ai): keep
-`reasoning_content` on an assistant message and send it back unchanged in
-the request (and keep it out of the redaction-free paths: it is model text,
-so redact it like `content`); an optional `reasoning_effort` on a model
-entry; a named failure for `sensitive` and `model_context_window_exceeded`.
 
 ### Phase 10 — Users — **specified, not started**
 
@@ -405,7 +352,7 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 82 total (13 open, 69 done)*
+*Tally: 82 total (11 open, 71 done)*
 
 ---
 
@@ -673,31 +620,7 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-### CR-012 — The Assistant puts files on the canvas — **High**
-
-Asked by the user on 2026-10-15, after the live run of the Phase 9 checks:
-the Assistant must act on the canvas as a person does, so it must be able
-to put a file that is already in the project on the canvas. The build
-refused `add_node` of type input and asked the user to drop the file,
-although the tool table of SPEC §6 listed input. The user approved the SPEC
-change (§4, §6, the amendment of 2026-10-15): `add_node(type="input",
-path)` runs the same command as the user's drag from the Files panel; it
-never makes, copies or uploads a file. Applied to SPEC on 2026-10-15; built
-in TASK-078 (Pass 2).
-
-### CR-014 — The model's reasoning in the tool loop, and other stop reasons — **High**
-
-From TASK-082 (the z.ai research of 2026-10-15). The user approved on
-2026-10-16 (SPEC §5, §8, the amendment of 2026-10-16): the loop keeps a
-reply's `reasoning_content` for the stage attempt or the turn, redacted,
-never stored; a model entry's `send_reasoning` (off by default; the user
-turns it on for `zai`) sends it back unchanged and in order; an optional
-`reasoning_effort` is sent as it is; `sensitive` and
-`model_context_window_exceeded` end the stage or turn as named model
-errors; `network_error` is asked again. Built in Pass 2 (TASK-078 and
-TASK-082), with one live check against z.ai that the user approved.
-
-*Tally: 14 total (5 open, 9 done)*
+*Tally: 14 total (3 open, 11 done)*
 
 ---
 

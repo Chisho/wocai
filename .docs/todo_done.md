@@ -1046,6 +1046,39 @@ lint clean; build; e2e 7 (one new: 120 import tiles do not overlap).
 - A layout read that fails (a network or server error) opens the default
   layout but saves nothing until a read succeeds; a toast says so once; a
   late read never crosses to another project.
+
+#### TASK-078 — Pass 2: the Assistant puts files on the canvas — *done 2026-10-16*
+
+CR-012. `add_node(type="input", path)` runs the same `PlaceFile` command as
+the user's drag from the Files panel: one entry inside the turn, the node
+type from the place of the file, a free position (a column left of the other
+nodes), a refusal that names the node that already shows the path, and a
+refusal that states the rule for a file that cannot be on the canvas. The
+prompt and the tool texts tell the Assistant to use `not_on_canvas`.
+Built by the backend-developer, reviewed, one fix round: `b4d9870`,
+`28756cf`.
+
+#### TASK-082 — Pass 2: the model's reasoning in the tool loop — *done 2026-10-16*
+
+CR-014. The adapter keeps `reasoning_content` on `Message.reasoning`; the
+loop redacts it and keeps it in memory for the attempt or the turn only; a
+model entry's `send_reasoning` (off by default) sends it back unchanged;
+`reasoning_effort` is sent when set; `sensitive` and
+`model_context_window_exceeded` end the loop as named model errors (Test
+connection names them too); `network_error` is retried. Settings → Models
+has the two fields. Built by the agent-runtime-specialist and the
+frontend-developer, reviewed, two fix rounds each: `ca8a611`, `2a12c97`,
+`464ba93`, `173b43b`, `16e7330`. Suites at the end: backend 1627 passed,
+1 skipped; frontend 1170; lint; build; e2e 7.
+
+Live check against z.ai (`glm-5.3-flash`, the Coding Plan endpoint, the
+user's approval), 2026-10-16: a two-call tool loop with `send_reasoning` on
+and off. Call 1 gave a tool call with 105 characters of reasoning in both
+cases. With the switch on, z.ai accepted `reasoning_content` in the request
+(prompt 253 tokens, 27 more than with it off; 192 cached in both), and the
+answer was the same. About 1,100 tokens in all. A `network_error` did not
+happen, so the billing of such a call stays unchecked (the usage of a
+retried attempt is not counted).
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -1823,6 +1856,15 @@ the label shows both.
 Fixed in TASK-055: `during_runs` holds `agent/run-id` strings from
 `RunManager.live_run_ids`; the run store and the delete-run check use the
 same qualified ids; the history panel's label names the agent and the run.
+
+### CR-012 — The Assistant puts files on the canvas — *closed 2026-10-16, built*
+
+Approved by the user on 2026-10-15 (SPEC §4, §6). Built in TASK-078.
+
+### CR-014 — The model's reasoning in the tool loop, and other stop reasons — *closed 2026-10-16, built*
+
+Approved by the user on 2026-10-16 (SPEC §5, §8). Built in TASK-082, with
+the live check recorded there.
 
 ### CR-013 — A model reply cut at its output limit — *closed 2026-10-15, built*
 

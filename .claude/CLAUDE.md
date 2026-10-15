@@ -118,7 +118,10 @@ found BUG-039 to BUG-044, and the shortcut ruling X13 (Cmd/Ctrl+E caught
 while a Markdown window is active; no All projects shortcut). The open work
 after Phase 9 is in five follow-up passes in `.docs/todo.md` (TASK-077 to
 TASK-081; Pass 1 done 2026-10-15, with CR-013: a reply cut at the output
-limit fails loudly; TASK-082 waits for a place): what is broken, the Assistant putting files on the canvas
+limit fails loudly; Pass 2 done 2026-10-16, with CR-012 — the Assistant puts
+project files on the canvas — and CR-014 — the model's reasoning, kept and
+sent back when a model entry's `send_reasoning` is on, `reasoning_effort`,
+named stop reasons): what is broken, the Assistant putting files on the canvas
 (CR-012, SPEC amended 2026-10-15), keyboard and look, backend hardening
 before Phase 10, and the user's review.
 Phase 10 (users: sign-in with an email allow list and a one-time code, a
