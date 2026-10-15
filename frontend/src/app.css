@@ -2094,15 +2094,17 @@ input[type='checkbox'] {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  flex: 0 100000 auto;
 }
 
-/* The folders above the current one give way first, cut with an ellipsis. The
-   current folder (the last crumb) keeps its whole name, unless it is wider
-   than the whole bar: then (`max-width`) its name ends with an ellipsis too
-   (the bar's tooltip holds the whole path). */
+/* The folders above the current one give way first, cut with an ellipsis: a
+   shrink factor so large that they take the whole overflow until they cannot
+   shrink more. Then the current folder (the last crumb) shrinks, and its name
+   ends with an ellipsis inside the bar (the bar's tooltip holds the whole
+   path). With room for the whole name, nothing shrinks it. */
 .wc-crumb:last-child {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .wc-crumb-link {

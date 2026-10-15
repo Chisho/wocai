@@ -6,7 +6,7 @@
  */
 import { expect, test } from '@playwright/test'
 
-import { createProject, dragCapsuleItemToCanvas, center } from './helpers'
+import { BACKEND, createProject, dragCapsuleItemToCanvas, center } from './helpers'
 
 const TEXT_SIZES = ['small', 'default', 'large', 'larger'] as const
 
@@ -60,6 +60,36 @@ test.describe('layout at every text size', () => {
         return tops.size
       })
       expect(lines, 'the time wraps').toBe(1)
+    })
+
+    test(`an over-long current folder name ends with an ellipsis inside the bar at text size ${size}`, async ({ page }) => {
+      const project = `long-name-${size}`
+      await page.goto('/')
+      await createProject(page, project)
+      await page.evaluate((value) => document.documentElement.setAttribute('data-text-size', value), size)
+      const bar = page.locator('.wc-files-bar')
+      await bar.evaluate((element) => {
+        element.style.width = '580px'
+        element.style.flex = 'none'
+      })
+
+      // A folder with a 120-character name under files/: wider than the bar.
+      const folder = `files/${'long-folder-name-'.repeat(7)}`
+      const made = await page.request.put(`${BACKEND}/api/projects/${project}/file?path=${encodeURIComponent(`${folder}/a.txt`)}`, {
+        data: { text: 'x', base_sha: null },
+      })
+      expect(made.ok()).toBe(true)
+      await page.locator(`.wc-tree-name[title="${folder}"]`).click({ timeout: 15_000 })
+      const crumb = page.locator('.wc-crumbs b')
+      await expect(crumb).toHaveAttribute('aria-current', 'page')
+      await expect(crumb).toHaveText(folder.split('/')[1])
+      const cut = await crumb.evaluate((element) => ({
+        cut: element.scrollWidth > element.clientWidth,
+        ellipsis: getComputedStyle(element).textOverflow,
+        // The right end of the name, where the ellipsis is, is inside the bar.
+        inside: element.getBoundingClientRect().right <= element.closest('.wc-crumbs')!.getBoundingClientRect().right + 0.5,
+      }))
+      expect(cut, 'the name is cut with an ellipsis, inside the bar').toEqual({ cut: true, ellipsis: 'ellipsis', inside: true })
     })
   }
 })

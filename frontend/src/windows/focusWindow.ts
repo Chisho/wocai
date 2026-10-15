@@ -24,8 +24,12 @@ export function focusWindow(path: string): boolean {
   return pane != null
 }
 
-/** The windows that a link opened and whose pane has not loaded yet. */
-const waitingForPane = new Set<string>()
+/** How long a link-opened window waits for its pane to take the focus. */
+const LINK_FOCUS_MS = 10_000
+
+/** The windows that a link opened and whose pane has not loaded yet, with
+ *  the time of the click. */
+const waitingForPane = new Map<string, number>()
 
 /**
  * A window that a link opened takes the focus at once (the window itself,
@@ -33,12 +37,24 @@ const waitingForPane = new Set<string>()
  * and Page Down scroll the text. Only a window opened from a link does this.
  */
 export function focusLinkedWindow(path: string): void {
-  if (!focusWindow(path)) waitingForPane.add(path)
+  if (!focusWindow(path)) waitingForPane.set(path, Date.now())
 }
 
-/** The body of a window has a text: the pane exists now. */
+/**
+ * The body of a window has a text: the pane exists now. A window that a link
+ * opened takes the focus into it, once, and only when the focus is still on
+ * the page body or on the window itself: a user who went on to type in the
+ * message box keeps the focus there. A request older than `LINK_FOCUS_MS`
+ * is dropped.
+ */
 export function windowPaneReady(path: string): void {
-  if (waitingForPane.delete(path)) focusWindow(path)
+  const since = waitingForPane.get(path)
+  if (since === undefined) return
+  waitingForPane.delete(path)
+  if (Date.now() - since > LINK_FOCUS_MS) return
+  const active = document.activeElement
+  if (active && active !== document.body && active !== windowElement(path)) return
+  focusWindow(path)
 }
 
 /** The window closed: it asks for nothing any more. */

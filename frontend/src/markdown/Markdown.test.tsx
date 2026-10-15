@@ -163,23 +163,47 @@ describe('Markdown anchors', () => {
     expect(scroller.scrollTop).toBe(50)
   })
 
-  it('a footnote: its reference scrolls to the note, the back-reference to the reference, and the section keeps its label', () => {
+  it('a footnote: its reference scrolls to the note, the back-reference to the reference, and the ids carry the prefix', () => {
     const { container } = render(
       <div className="wc-md-scroll" data-testid="scroller">
         <Markdown text={'A claim[^1].\n\n# Heading\n\n[^1]: The source.'} />
       </div>,
     )
     const scroller = screen.getByTestId('scroller')
-    const note = byId(container, 'user-content-fn-1')
-    const reference = byId(container, 'user-content-fnref-1')
+    const prefix = (container.querySelector('.wc-md') as HTMLElement).dataset.headingPrefix as string
+    const note = byId(container, `${prefix}fn-1`)
+    const reference = byId(container, `${prefix}fnref-1`)
     placeAt(scroller, { note: [note, 420], reference: [reference, 60] })
-    // The heading of the section keeps the id the parser gave it.
-    expect(container.querySelector('section h2')?.id).toBe('footnote-label')
+    expect(container.querySelector('section h2')?.id).toBe(`${prefix}footnote-label`)
 
     fireEvent.click(reference)
     expect(scroller.scrollTop).toBe(400)
     fireEvent.click(note.querySelector('a') as HTMLElement)
     expect(scroller.scrollTop).toBe(440)
+  })
+
+  it('two texts that both have [^1] share no id, and each footnote link scrolls its own text', () => {
+    const text = 'A claim[^1].\n\n[^1]: The source.'
+    const { container } = render(
+      <>
+        <div className="wc-md-scroll" data-testid="first">
+          <Markdown text={text} />
+        </div>
+        <div className="wc-md-scroll" data-testid="second">
+          <Markdown text={text} />
+        </div>
+      </>,
+    )
+    const ids = Array.from(container.querySelectorAll('[id]')).map((element) => element.id)
+    expect(ids).toHaveLength(6)
+    expect(new Set(ids).size).toBe(6)
+    for (const name of ['first', 'second']) {
+      const scroller = screen.getByTestId(name)
+      const note = scroller.querySelector('li') as HTMLElement
+      placeAt(scroller, { note: [note, 220] })
+      fireEvent.click(scroller.querySelector('sup a') as HTMLElement)
+      expect(scroller.scrollTop).toBe(200)
+    }
   })
 })
 

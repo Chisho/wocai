@@ -5,10 +5,6 @@ import remarkGfm from 'remark-gfm'
 import { headingIds, scrollToAnchor } from './anchors'
 import { classifyLink, safeUrl } from './links'
 
-/** The footnote reference carries this id (set by the Markdown parser, which
- *  adds the prefix itself); the back-reference of its note points at it. */
-const FOOTNOTE_ID = /^user-content-fnref-/
-
 function MarkdownLink({
   href,
   id,
@@ -35,7 +31,7 @@ function MarkdownLink({
     return (
       <a
         href={anchor}
-        id={id && FOOTNOTE_ID.test(id) ? id : undefined}
+        id={id}
         onClick={(event) => {
           // The click scrolls inside the window; the address stays.
           event.preventDefault()
@@ -64,7 +60,8 @@ function MarkdownLink({
  * text and never runs; `safeUrl` keeps only http, https, mailto and relative
  * links. Each heading has an id made by our own renderer (`headingIds`, one
  * prefix for each text), and a `#anchor` link scrolls the window to its
- * heading or footnote (the address stays). A web link opens in a new tab with
+ * heading or footnote (the address stays; the footnote ids carry the prefix
+ * too). A web link opens in a new tab with
  * no opener. A relative link is resolved against
  * `basePath` (the folder of the file) and opens the project file or folder
  * through `onOpenProjectFile`. An image never loads by itself (no
@@ -79,10 +76,17 @@ export function Markdown({
   onOpenProjectFile?: (path: string) => void
   basePath?: string
 }) {
+  // One prefix for each text: two texts on a page (the Assistant's replies)
+  // never share a heading id or a footnote id.
+  const prefix = `${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`
+
   const components = useMemo<Components>(
     () => ({
+      // The footnote reference keeps its id (the parser gives it, with the
+      // prefix of the text): the back-reference of its note points at it. No
+      // other link keeps an id.
       a: ({ href, id, children }) => (
-        <MarkdownLink href={href} id={id} basePath={basePath} onOpenProjectFile={onOpenProjectFile}>
+        <MarkdownLink href={href} id={id?.startsWith(`${prefix}fnref-`) ? id : undefined} basePath={basePath} onOpenProjectFile={onOpenProjectFile}>
           {children}
         </MarkdownLink>
       ),
@@ -96,16 +100,18 @@ export function Markdown({
         </MarkdownLink>
       ),
     }),
-    [basePath, onOpenProjectFile],
+    [basePath, onOpenProjectFile, prefix],
   )
-
-  // One prefix for each text: two texts on a page (the Assistant's replies)
-  // never share a heading id.
-  const prefix = `${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`
 
   return (
     <div className="wc-md" data-heading-prefix={prefix}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[headingIds, { prefix }]]} urlTransform={safeUrl} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        remarkRehypeOptions={{ clobberPrefix: prefix }}
+        rehypePlugins={[[headingIds, { prefix }]]}
+        urlTransform={safeUrl}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

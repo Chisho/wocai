@@ -33,14 +33,19 @@ function textOf(node: HastNode): string {
  * `options.prefix` (one prefix for each text, so two texts on one page never
  * share an id). A second heading with the same slug gets `-1`, a third `-2`,
  * and so on. Our own renderer makes the ids, so the text of the Markdown
- * cannot set one. A heading that has an id already keeps it: the footnote
- * section names its heading in `aria-labelledby`.
+ * cannot set one. A heading that has an id already keeps it; only the
+ * heading of the footnote section gets the prefix.
  */
 export function headingIds({ prefix }: { prefix: string }) {
   return (tree: HastNode) => {
     const used = new Set<string>()
     const walk = (node: HastNode) => {
-      if (node.type === 'element' && node.tagName && HEADING.test(node.tagName) && !node.properties?.id) {
+      if (node.type === 'element' && node.tagName && HEADING.test(node.tagName) && node.properties?.id === 'footnote-label') {
+        // The parser always gives the heading of the footnote section this
+        // id. Nothing of ours refers to it, and it is the one id that two
+        // texts would share.
+        node.properties = { ...node.properties, id: `${prefix}footnote-label` }
+      } else if (node.type === 'element' && node.tagName && HEADING.test(node.tagName) && !node.properties?.id) {
         const slug = slugify(textOf(node))
         if (slug !== '') {
           let id = `${prefix}${slug}`
@@ -78,8 +83,12 @@ export function scrollToAnchor(link: HTMLElement, href: string): void {
   const root = link.closest<HTMLElement>('.wc-md')
   if (fragment === null || fragment === '' || !root) return
   const prefix = root.dataset.headingPrefix ?? ''
-  const wanted = [`${prefix}${fragment}`, fragment]
-  const candidates = [...wanted, ...wanted.map((id) => id.toLowerCase())]
+  const candidates = [
+    `${prefix}${fragment}`,
+    fragment,
+    `${prefix}${fragment.toLowerCase()}`,
+    fragment.toLowerCase(),
+  ]
   const elements = Array.from(root.querySelectorAll<HTMLElement>('[id]'))
   let target: HTMLElement | undefined
   for (const candidate of candidates) {
