@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.mock_openai import MockOpenAI, ok_text
+from tests.mock_openai import MockOpenAI, cut_text, ok_text
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore
@@ -128,6 +128,20 @@ async def test_the_connection_test_reports_latency_and_the_reply(app_and_mock):
     assert body["model"] == "glm-test"
     assert body["sample"] == "ok"
     assert body["latency_ms"] >= 0
+
+
+async def test_a_connection_test_with_a_cut_reply_is_not_ok_and_names_max_tokens(app_and_mock):
+    """CR-013: every stage on this entry would end cut, so the test says so."""
+    http, mock, _ = app_and_mock
+    async with http:
+        await http.post("/api/config/models", json=model_body(max_tokens=256))
+        mock.push(cut_text("ok, but"))
+        response = await http.post("/api/config/models/glm/test")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["ok"] is False
+    assert "max_tokens 256" in body["message"] and "Raise max_tokens" in body["message"]
+    assert body["sample"] == "ok, but"
 
 
 async def test_a_failing_connection_test_returns_the_envelope_not_a_500(app_and_mock):

@@ -996,7 +996,6 @@ class RunManager:
             masking=masking,
             trigger_tokens=trigger,
             clearable=CLEARABLE,
-            max_tokens=self._config.max_tokens(state.model["label"]),
         )
 
     async def _drive_script(self, state: RunState, script: Path, author: Author) -> None:

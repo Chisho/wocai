@@ -123,6 +123,10 @@ class ModelAdapter(Protocol):
     """
 
     label: str
+    max_tokens: int | None
+    """The output limit the adapter sends with every request, or None when it
+    sets none. Read-only for the runtime: it only goes into the text of a cut
+    reply's log line and reason (CR-013)."""
 
     async def complete(
         self, messages: list[Message], tools: list[ToolSpec]

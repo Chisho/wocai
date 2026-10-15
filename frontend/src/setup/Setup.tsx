@@ -82,7 +82,11 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
     setTest('Testing…')
     try {
       const result = await api.testModel(label)
-      setTest(`OK: ${result.latency_ms} ms · ${result.model} · replied “${result.sample}”`)
+      setTest(
+        result.ok
+          ? `OK: ${result.latency_ms} ms · ${result.model} · replied “${result.sample}”`
+          : `${result.message ?? 'The test did not pass.'} You can continue, and test again in Settings.`,
+      )
     } catch (failure) {
       // A failed test does not stop the next step: a user with no network can
       // finish setup and test again in Settings.

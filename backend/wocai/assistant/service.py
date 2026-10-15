@@ -382,7 +382,6 @@ class AssistantService:
                 masking=masking,
                 trigger_tokens=trigger,
                 clearable=ASSISTANT_CLEARABLE,
-                max_tokens=self._config.max_tokens(label),
             )
         except ModelError as exc:
             await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)
@@ -400,7 +399,7 @@ class AssistantService:
         """The chat step of an event, or None. A "mask" event is no step:
         `_log` writes it to assistant.log, and the chat shows nothing."""
         if event.kind == "iteration":
-            if event.content is None or "replied" not in event.detail:
+            if not event.content or "replied" not in event.detail:
                 return None
             return Step(kind="reply", iteration=event.iteration, text=_cap(event.content))
         if event.kind == "tool_call":

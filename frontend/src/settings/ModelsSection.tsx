@@ -67,7 +67,9 @@ export function ModelsSection() {
       const result = await api.testModel(label)
       setTests((current) => ({
         ...current,
-        [label]: `OK: ${result.latency_ms} ms · ${result.model} · replied “${result.sample}”`,
+        [label]: result.ok
+          ? `OK: ${result.latency_ms} ms · ${result.model} · replied “${result.sample}”`
+          : (result.message ?? 'The test did not pass.'),
       }))
     } catch (failure) {
       // The server's message as it is: an auth failure or a wrong base URL is

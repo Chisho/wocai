@@ -20,6 +20,9 @@ class TestConnectionResult(BaseModel):
     latency_ms: int
     model: str
     sample: str
+    message: str | None = None
+    """Set when `ok` is false although the provider answered: the reply was
+    cut at the entry's output limit (CR-013)."""
 
 
 class ModelManager:
@@ -63,6 +66,19 @@ class ModelManager:
             [Message(role="user", content="Reply with the single word: ok")], []
         )
         elapsed_ms = int((time.perf_counter() - started) * 1000)
+        if response.finish_reason == "length":
+            # The provider answered, but every stage and every turn would end
+            # the same way: the limit is too low for this model.
+            return TestConnectionResult(
+                ok=False,
+                latency_ms=elapsed_ms,
+                model=entry.model,
+                sample=(response.message.content or "")[:SAMPLE_LIMIT],
+                message=(
+                    f"The reply was cut at the output limit (max_tokens {entry.max_tokens}). "
+                    "Raise max_tokens for this model in Settings → Models."
+                ),
+            )
         return TestConnectionResult(
             ok=True,
             latency_ms=elapsed_ms,

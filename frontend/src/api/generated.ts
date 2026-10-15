@@ -2009,6 +2009,8 @@ export interface components {
         TestConnectionResult: {
             /** Latency Ms */
             latency_ms: number;
+            /** Message */
+            message?: string | null;
             /** Model */
             model: string;
             /** Ok */

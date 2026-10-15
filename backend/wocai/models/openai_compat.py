@@ -48,6 +48,10 @@ class OpenAICompatAdapter:
         self._request_timeout = request_timeout
         self._sleep = sleep
 
+    @property
+    def max_tokens(self) -> int:
+        return self._max_tokens
+
     async def complete(self, messages: list[Message], tools: list[ToolSpec]) -> ChatResponse:
         payload: dict = {
             "model": self._model,

@@ -89,7 +89,6 @@ async def run_loop(
     masking: MaskingSettings | None = None,
     trigger_tokens: int = FLAT_TRIGGER_TOKENS,
     clearable: Mapping[str, StubKind] = MappingProxyType({}),
-    max_tokens: int | None = None,
 ) -> LoopOutcome:
     """The shared engine (SPEC §5, §6). One model call is one iteration.
 
@@ -130,9 +129,6 @@ async def run_loop(
     same for the whole call, as the one MaskState requires. None: every call
     sends the full list.
 
-    `max_tokens` is the model entry's output limit, given by the caller (the
-    adapter contract stays one method). It only goes into the text of a cut
-    reply's log line and of the reason (CR-013); None: the text omits it.
     A reply with `finish_reason == "length"` is asked to continue once; a
     second one in a row ends the loop as `model_error`.
     """
@@ -141,14 +137,6 @@ async def run_loop(
     iterations = 0
     # Cut replies since the last complete one (SPEC §5): the second ends the loop.
     cuts_in_a_row = 0
-    model_text = f"model '{adapter.label}'" + (
-        f", max_tokens {max_tokens}" if max_tokens is not None else ""
-    )
-    limit_text = (
-        f"{max_tokens} tokens, the output limit of {adapter.label}"
-        if max_tokens is not None
-        else f"the output limit of {adapter.label}"
-    )
     # The masking inputs of the next call (Phase 8D). `sent_upto`: the
     # length of the view the previous call sent (0 before the first call).
     # `last_prompt_tokens`: the prompt tokens the provider reported for that
@@ -296,15 +284,23 @@ async def run_loop(
         if cut:
             cuts_in_a_row += 1
             skipped = len(message.tool_calls)
+            limit = adapter.max_tokens
             await emit(
                 "cut",
-                f"reply cut at {limit_text}"
+                "reply cut at "
+                + (
+                    f"{limit} tokens, the output limit of {adapter.label}"
+                    if limit is not None
+                    else f"the output limit of {adapter.label}"
+                )
                 + (f"; {skipped} tool call(s) not run" if skipped else ""),
             )
             if cuts_in_a_row >= 2:
                 reason = (
                     "The model's reply was cut at its output limit two times in a row "
-                    f"({model_text}). Raise max_tokens for this model in "
+                    f"(model '{adapter.label}'"
+                    + (f", max_tokens {limit}" if limit is not None else "")
+                    + "). Raise max_tokens for this model in "
                     "Settings → Models, or ask for smaller steps."
                 )
                 await emit("end", reason)

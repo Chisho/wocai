@@ -2654,6 +2654,17 @@
             "title": "Latency Ms",
             "type": "integer"
           },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
           "model": {
             "title": "Model",
             "type": "string"
