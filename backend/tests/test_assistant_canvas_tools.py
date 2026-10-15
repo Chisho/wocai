@@ -95,14 +95,12 @@ async def test_add_agent_places_it_and_records_the_change(world):
     assert toolset.changes[0].node_id == out["node_id"]
 
 
-async def test_add_stage_numbers_with_gaps_and_add_input_is_refused(world):
+async def test_add_stage_numbers_with_gaps(world):
     store, _, _, toolset = world
     payload(await call(toolset, "add_node", type="agent", name="extractor"))
     first = payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
     second = payload(await call(toolset, "add_node", type="stage", agent="extractor", name="report"))
     assert first["path"].endswith("/10-extract") and second["path"].endswith("/20-report")
-    refused = await call(toolset, "add_node", type="input", name="x.pdf")
-    assert refused.is_error and "drop" in refused.content.lower()
 
 
 async def test_add_script_goes_to_the_stage_or_the_workspace(world):
@@ -390,3 +388,86 @@ async def test_unknown_tools_and_bad_json_are_tool_errors_not_exceptions(world):
     assert unknown.is_error and "no tool called" in unknown.content
     bad = await toolset.dispatch(ToolCall(id="c", name="get_canvas", arguments="{not json"))
     assert bad.is_error and "JSON" in bad.content
+
+
+# -- add_node(type="input", path): a file that is in the project (TASK-078) --
+
+
+def put(store: ProjectStore, relpath: str, text: str = "x\n") -> None:
+    target = store.project_root("demo") / relpath
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
+async def test_add_input_puts_files_on_the_canvas_with_the_type_of_their_place(world):
+    store, _, _, toolset = world
+    put(store, "files/a.csv")
+    put(store, "files/sub/b.txt")
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    put(store, "agents/extractor/workspace/helper.py")
+    one = payload(await call(toolset, "add_node", type="input", path="files/a.csv"))
+    two = payload(await call(toolset, "add_node", type="input", path="files/sub/b.txt"))
+    script = payload(await call(toolset, "add_node", type="input", path="agents/extractor/workspace/helper.py"))
+    assert (one["type"], one["path"]) == ("input", "files/a.csv")
+    assert (two["type"], two["path"]) == ("input", "files/sub/b.txt")
+    assert (script["type"], script["path"]) == ("script", "agents/extractor/workspace/helper.py")
+
+    canvas = read_canvas(store.project_root("demo"))
+    first, second, third = (canvas.node(o["node_id"]) for o in (one, two, script))
+    assert first.position != second.position  # a free place for each
+    assert third.position.x > canvas.node(agent["node_id"]).position.x
+    assert [c.command for c in toolset.changes[1:]] == ["PlaceFile"] * 3
+    assert toolset.changes[1].paths == ["files/a.csv"] and toolset.changes[1].node_id == one["node_id"]
+
+    edge = payload(await call(toolset, "connect", source=one["node_id"], target=agent["node_id"], type="data_in"))
+    assert edge["ok"]
+    listed = payload(await call(toolset, "get_canvas"))
+    assert "files/a.csv" not in listed["not_on_canvas"] and "files/sub/b.txt" not in listed["not_on_canvas"]
+
+
+async def test_add_input_uses_the_given_position(world):
+    store, _, _, toolset = world
+    put(store, "files/a.csv")
+    out = payload(
+        await call(toolset, "add_node", type="input", path="files/a.csv", position={"x": 41, "y": 77})
+    )
+    assert read_canvas(store.project_root("demo")).node(out["node_id"]).position == Position(x=41, y=77)
+
+
+async def test_add_input_lists_the_file_in_not_on_canvas_first(world):
+    store, _, _, toolset = world
+    put(store, "files/a.csv")
+    assert "files/a.csv" in payload(await call(toolset, "get_canvas"))["not_on_canvas"]
+
+
+async def test_add_input_refuses_a_path_a_node_already_shows_and_names_the_node(world):
+    store, _, _, toolset = world
+    put(store, "files/a.csv")
+    first = payload(await call(toolset, "add_node", type="input", path="files/a.csv"))
+    refused = await call(toolset, "add_node", type="input", path="./files/a.csv")
+    assert refused.is_error and first["node_id"] in refused.content
+    assert len(read_canvas(store.project_root("demo")).nodes) == 1
+
+
+async def test_add_input_refuses_what_is_not_a_file_of_the_project(world):
+    store, _, _, toolset = world
+    put(store, "files/dir/inside.txt")
+    put(store, "notes.txt")
+    put(store, "agents/x/soul.md")
+    before = (store.project_root("demo") / "canvas.json").read_bytes()
+    for path, word in (
+        ("files/missing.csv", "not a file"),
+        ("files/dir", "not a file"),
+        ("../x", "x"),
+        ("/etc/passwd", "passwd"),
+        ("canvas.json", "canvas.json"),
+        ("history/anything", "history"),
+        ("notes.txt", "notes.txt"),
+        ("agents/x/soul.md", "soul.md"),
+    ):
+        refused = await call(toolset, "add_node", type="input", path=path)
+        assert refused.is_error and word in refused.content, (path, refused.content)
+    absent = await call(toolset, "add_node", type="input")
+    assert absent.is_error and "'path'" in absent.content
+    assert (store.project_root("demo") / "canvas.json").read_bytes() == before
+    assert not (store.project_root("demo") / "files" / "missing.csv").exists()

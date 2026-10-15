@@ -68,8 +68,11 @@ The object model — six kinds of object, three kinds of edge. Five object
 types render as canvas nodes; the sixth, Workflow, renders inside its
 agent's node — never a node of its own.
 
-- Input: a file the user dropped on the canvas, under files/. You cannot
-  create one; ask the user to drop the file.
+- Input: a file under files/ that is on the canvas. You put a file that is
+  already in the project on the canvas with add_node(type="input", path=...);
+  get_canvas lists such files in 'not_on_canvas'. A file that is not in the
+  project yet, you write under files/ first, or you ask the user to import
+  it from their computer.
 - Agent: a folder agents/<name>/ with soul.md (identity), agent.json (model,
   budgets and the output template — all set with update_node, so the model
   label is checked against the registry), workspace/ (its scratch space),

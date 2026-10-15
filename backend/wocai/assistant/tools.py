@@ -57,6 +57,7 @@ from wocai.store.commands import (
     Disconnect,
     MoveNode,
     OutputEntry,
+    PlaceFile,
     RemoveNode,
     RenameAgent,
     RenameStage,
@@ -98,8 +99,9 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
         description=(
             "The whole project as structured JSON: every node (id, type, path, label, "
             "status), every edge, each agent's model, budgets, stage folders and latest "
-            "run, and the files on disk that no node points at. Paths only, never file "
-            "content — read a file with read_file."
+            "run, and the files on disk that no node points at ('not_on_canvas' lists the "
+            "files under files/ that you can put on the canvas with add_node, type "
+            "'input'). Paths only, never file content — read a file with read_file."
         ),
         parameters={"type": "object", "properties": {}},
     ),
@@ -113,15 +115,21 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "needs 'agent' and 'name' and lands in the agent's workspace, or in a "
             "stage's scripts folder when 'stage' (a stage folder like '10-extract') is "
             "given. An agent's Outputs are the entries of its output template — set with "
-            "update_node's 'outputs' — not nodes added here. Inputs cannot be added here: "
-            "ask the user to drop the file on the canvas. 'position' is optional; a "
-            "sensible one is chosen when absent. Returns the new node's id and path."
+            "update_node's 'outputs' — not nodes added here. type 'input' needs 'path', "
+            "the project-relative path of a file that already exists (a file under "
+            "files/, or a .py in an agent's workspace or in a stage's scripts folder). "
+            "It puts that file on the canvas, as the user does when they drag it from "
+            "the Files panel. It does not make, copy or upload a file: write the file "
+            "first, or ask the user to import it. A path that a node already shows is "
+            "refused with the id of that node. 'position' is optional; a sensible one "
+            "is chosen when absent. Returns the new node's id, type and path."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "type": {"type": "string", "enum": ["agent", "stage", "script"]},
+                "type": {"type": "string", "enum": ["agent", "stage", "script", "input"]},
                 "name": {"type": "string"},
+                "path": {"type": "string"},
                 "agent": {"type": "string"},
                 "stage": {"type": "string"},
                 "after": {"type": "integer"},
@@ -565,18 +573,14 @@ class AssistantToolset:
     async def _tool_add_node(self, arguments: dict) -> ToolResult:
         kind = _require(arguments, "type", "add_node")
         if kind == "input":
-            return _error(
-                "Inputs are files the user drops on the canvas — ask them to drop it. "
-                "A file you write under files/ shows in the Files panel as \"Not on canvas\"; "
-                "the user drags it onto the canvas."
-            )
+            return await self._place_file(arguments)
         if kind == "output":
             return _error(
                 "An Output is an entry of its agent's output template (agent.json "
                 "'outputs'), not a node added here."
             )
         if kind not in ("agent", "stage", "script"):
-            return _error("add_node's 'type' must be one of agent, stage, script.")
+            return _error("add_node's 'type' must be one of agent, stage, script, input.")
         position = _position(arguments.get("position"))
         view = self._store.get_project(self._project)
 
@@ -625,6 +629,33 @@ class AssistantToolset:
         node = self._node(result.node_id)
         self._record("CreateScript", f"added script {node.label}", [node.path], node.id)
         return _ok(node_id=node.id, path=node.path, note="It holds a stub — write it.")
+
+    async def _place_file(self, arguments: dict) -> ToolResult:
+        """add_node(type="input"): the user's drag from the Files panel, as
+        the same PlaceFile command. The store decides the node type and
+        refuses a missing file, a folder, a path outside the project, a
+        store-owned file and a place that has no node."""
+        given = _require(arguments, "path", "add_node")
+        try:
+            path = normalize_relpath(given).as_posix()
+        except PathError as exc:
+            raise PathError(exc.code, f"{given!r} is not a path in this project: {exc.message}") from None
+        view = self._store.get_project(self._project)
+        shown = next((n for n in view.canvas.nodes if n.path == path), None)
+        if shown is not None:
+            return _error(f"{path!r} is already on the canvas, as node {shown.id!r}.")
+        position = _position(arguments.get("position"))
+        if position is None:
+            parts = PurePosixPath(path).parts
+            position = (
+                next_position(view, "script", parts[1])
+                if len(parts) > 1 and parts[0] == "agents"
+                else next_position(view, "input")
+            )
+        result = await self._apply(PlaceFile(project=self._project, path=path, position=position))
+        node = self._node(result.node_id)
+        self._record("PlaceFile", f"put {node.path} on the canvas", [node.path], node.id)
+        return _ok(node_id=node.id, type=node.type, path=node.path)
 
     async def _tool_update_node(self, arguments: dict) -> ToolResult:
         node_id = _require(arguments, "node_id", "update_node")

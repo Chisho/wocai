@@ -1,4 +1,4 @@
-from wocai.assistant.placement import AGENT_GAP, next_position
+from wocai.assistant.placement import AGENT_GAP, INPUT_GAP, INPUT_STEP, next_position
 from wocai.store.canvas import Position
 from wocai.store.layout import CHILD_STACK, CHILD_X, CHILD_Y
 from wocai.store.store import CanvasView, NodeView, ProjectView
@@ -48,3 +48,21 @@ def test_a_child_of_an_agent_uses_the_ui_offset_and_stacks_under_earlier_childre
 
 def test_a_child_of_an_unknown_agent_goes_at_the_origin():
     assert next_position(view(), "script", agent="ghost") == Position(x=0, y=0)
+
+
+def test_the_first_input_of_an_empty_canvas_goes_at_the_origin():
+    assert next_position(view(), "input") == Position(x=0, y=0)
+
+
+def test_the_first_input_goes_left_of_the_other_nodes():
+    v = view(node("a", "agent", "agents/one", 300, 40), node("c", "script", "agents/one/workspace/x.py", 820, 0))
+    assert next_position(v, "input") == Position(x=300 - INPUT_GAP, y=40)
+
+
+def test_the_next_input_goes_under_the_lowest_input():
+    v = view(
+        node("a", "agent", "agents/one", 300, 0),
+        node("i1", "input", "files/a.csv", -60, 10),
+        node("i2", "input", "files/b.csv", -60, 120),
+    )
+    assert next_position(v, "input") == Position(x=-60, y=120 + INPUT_STEP)
