@@ -2141,6 +2141,15 @@ input[type='checkbox'] {
   min-width: 0;
 }
 
+/* A tile that is a button (the import sheet) keeps the global button size
+   out: the 28 px floor and the stretch to the grid row squeezed the thumbnail
+   and the name to a few pixels (BUG-041). */
+button.wc-asset {
+  height: auto;
+  min-height: 0;
+  align-self: start;
+}
+
 .wc-asset:hover {
   background: var(--surface-3);
 }
@@ -3314,6 +3323,13 @@ input[type='checkbox'] {
   padding: var(--space-4) 12px;
   background: var(--surface-2);
   border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) var(--radius-control);
+}
+
+.turn-no-reply {
+  margin: var(--space-4) 0 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-tertiary);
+  font-style: italic;
 }
 
 .turn-changelog {

@@ -239,6 +239,77 @@ describe('SettingsSheet, the Masking section', () => {
   })
 })
 
+describe('SettingsSheet, a blank number field (BUG-038)', () => {
+  it('Run defaults: a blank script memory cap names the field, and the save stays off', async () => {
+    const { save } = renderSheet('run-defaults')
+    fireEvent.change(await screen.findByLabelText(/^Script memory cap/), { target: { value: '' } })
+    expect(screen.getByText(/"Script memory cap \(MB\)" needs a whole number, 0 or more\./)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    fireEvent.click(saveButton())
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('Run defaults: a blank script timeout is refused too, and a number turns the save on again', async () => {
+    const { save } = renderSheet('run-defaults')
+    const timeout = await screen.findByLabelText(/^Script timeout/)
+    fireEvent.change(timeout, { target: { value: '' } })
+    expect(screen.getByText(/"Script timeout \(s\)" needs a whole number, 1 or more\./)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    fireEvent.change(timeout, { target: { value: '90' } })
+    expect(screen.queryByText(/needs a whole number/)).toBeNull()
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.script_timeout_s).toBe(90)
+  })
+
+  it('Run defaults: 0 is refused for a rail that needs 1, and accepted for the memory cap', async () => {
+    const { save } = renderSheet('run-defaults')
+    fireEvent.change(await screen.findByLabelText(/^Script output cap/), { target: { value: '0' } })
+    expect(screen.getByText(/"Script output cap \(bytes\)" needs a whole number, 1 or more\./)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    fireEvent.change(screen.getByLabelText(/^Script output cap/), { target: { value: '65536' } })
+    fireEvent.change(screen.getByLabelText(/^Script memory cap/), { target: { value: '0' } })
+    expect(saveButton()).toHaveProperty('disabled', false)
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.script_memory_cap_mb).toBe(0)
+  })
+
+  it('Run defaults: a blank stage budget and a blank iteration limit mean no limit, and are saved as null', async () => {
+    const { save } = renderSheet('run-defaults')
+    fireEvent.change(await screen.findByLabelText(/^Max loop iterations/), { target: { value: '' } })
+    expect(screen.queryByText(/needs a whole number/)).toBeNull()
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0].defaults.max_iterations).toBeNull()
+    expect(save.mock.calls[0][0].defaults.stage_token_budget).toBeNull()
+  })
+
+  it('Run defaults: a set optional rail must still be 1 or more', async () => {
+    renderSheet('run-defaults')
+    fireEvent.change(await screen.findByLabelText(/^Stage token budget/), { target: { value: '0' } })
+    expect(screen.getByText(/"Stage token budget" needs a whole number, 1 or more, or no value for no limit\./)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+  })
+
+  it('History: a blank cap names the field, and the save stays off', async () => {
+    const { save } = renderSheet('history')
+    fireEvent.change(await screen.findByLabelText(/^Max entries/), { target: { value: '' } })
+    expect(screen.getByText(/"Max entries" needs a whole number, 1 or more\./)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    fireEvent.click(saveButton())
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('a problem in one section keeps the save off in another, and says why', async () => {
+    renderSheet('history')
+    fireEvent.change(await screen.findByLabelText(/^Max entries/), { target: { value: '' } })
+    open('Masking')
+    expect(saveButton()).toHaveProperty('disabled', true)
+    expect(screen.getByText(/"Max entries" needs a whole number/)).toBeTruthy()
+  })
+})
+
 describe('SettingsSheet, the Models section', () => {
   it('after a delete with a replacement, loads the user settings again (one path)', async () => {
     const refused = new ApiError(409, 'model_in_use', 'The model is in use.', 'extractor')

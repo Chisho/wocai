@@ -24,6 +24,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
   const open = live || showSteps
 
   const openWindow = useOpenWindow()
+  const replies = turn.messages.filter((text) => text.trim() !== '')
 
   return (
     <li className={`turn turn-${turn.status}`}>
@@ -62,13 +63,17 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
           happens (D10), so it shows live while the turn runs, stays after it
           ends (a failed or cancelled turn included) and survives a reload.
           A blank entry (a loop event with nothing to say) renders nothing. */}
-      {turn.messages
-        .filter((text) => text.trim() !== '')
-        .map((text, index) => (
-          <div key={index} className="turn-reply">
-            <Markdown text={text} onOpenProjectFile={openWindow} />
-          </div>
-        ))}
+      {replies.map((text, index) => (
+        <div key={index} className="turn-reply">
+          <Markdown text={text} onOpenProjectFile={openWindow} />
+        </div>
+      ))}
+
+      {/* A turn that finished with no reply text never shows an empty answer
+          (BUG-040). A failed or stopped turn says why in its footer. */}
+      {turn.status === 'finished' && replies.length === 0 && (
+        <p className="turn-no-reply">The Assistant ended this turn with no reply.</p>
+      )}
 
       {turn.status !== 'running' && (
         <div className="turn-changelog" title={turn.changes.map((c) => c.paths.join(', ')).filter(Boolean).join('\n')}>

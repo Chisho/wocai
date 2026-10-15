@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -118,5 +121,30 @@ describe('FileImport', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'other' }))
     expect(await screen.findByRole('checkbox', { name: /a\.csv/ })).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // Regression (BUG-041): the file tiles are buttons, and the global `button`
+  // rule held them at 28 px, so the thumbnail and the name were squeezed to a
+  // few pixels. jsdom has no layout, so this checks the structure and the
+  // stylesheet.
+  it('shows the name and the folder of each file in a tile button the button rule does not size', async () => {
+    render(<FileImport projectId="demo" folder="files" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'other' }))
+    const tile = await screen.findByRole('checkbox', { name: /a\.csv/ })
+    expect(tile.tagName).toBe('BUTTON')
+    expect(tile.classList.contains('wc-asset')).toBe(true)
+    expect(tile.querySelector('.wc-asset-name')?.textContent).toBe('a.csv')
+    expect(tile.querySelector('.wc-asset-meta')?.textContent).toBe('files')
+    expect(tile.querySelector('.wc-check-badge')).not.toBeNull()
+    fireEvent.click(tile)
+    expect(tile.querySelector('.wc-check-badge.on')).not.toBeNull()
+
+    const css = readFileSync(path.resolve(process.cwd(), 'src/app.css'), 'utf8')
+    const rule = /^button\.wc-asset\s*\{([^}]*)\}/m.exec(css)?.[1]
+    expect(rule).toBeDefined()
+    expect(rule).toMatch(/height:\s*auto/)
+    expect(rule).toMatch(/min-height:\s*0/)
+    expect(rule).toMatch(/align-self:\s*start/)
+    expect(css).toMatch(/^\.wc-check-badge\.on\s*\{/m)
   })
 })

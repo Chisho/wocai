@@ -15,7 +15,7 @@ import { Inspector } from '../inspector/Inspector'
 import { RunsPanel } from '../runs/RunsPanel'
 import type { SectionId } from '../settings/SettingsSheet'
 import { useShellStore } from '../store/shellStore'
-import { addPlacement, applyConstraints, presentIds } from './dockLayout'
+import { addPlacement, applyConstraints, closePalette, presentIds } from './dockLayout'
 import { CANVAS_PANEL_ID, PALETTE_PLACEMENT, placementOf, type PanelId } from './layout.ts'
 import { PanelTab } from './PanelTabs'
 import { useLayoutPersistence } from './useLayoutPersistence'
@@ -98,7 +98,7 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout({ pr
       addPlacement(dock, PALETTE_PLACEMENT, presentIds(dock))
       applyConstraints(dock)
     } else if (paletteMode === 'collapsed' && panel) {
-      panel.api.close()
+      closePalette(dock)
     }
   }, [dock, ready, paletteMode])
 

@@ -123,3 +123,26 @@ export function restoreLayout(dock: DockviewApi, layout: ProjectLayout | null): 
   useShellStore.getState().setPaletteMode(restored && layout ? layout.palette : 'collapsed')
   finishLayout(dock)
 }
+
+/** The groups whose width a closed Palette may not change: the other side
+ *  panels of the canvas row. */
+const ROW_NEIGHBOURS = ['inspector', 'assistant'] as const
+
+/**
+ * Closes the expanded Palette so the canvas takes back its width (BUG-039).
+ * Dockview gives the freed width to the neighbour group on one side (the
+ * Inspector), so the width of each side panel is set again after the close;
+ * the canvas, which fills the row, keeps the rest. Closing a panel does not
+ * run `applyConstraints`, so it runs here too.
+ */
+export function closePalette(dock: DockviewApi): void {
+  const palette = dock.getPanel('palette')
+  if (!palette) return
+  const widths = ROW_NEIGHBOURS.flatMap((id) => {
+    const group = dock.getPanel(id)?.group
+    return group ? [{ group, width: group.width }] : []
+  })
+  palette.api.close()
+  for (const { group, width } of widths) group.api.setSize({ width })
+  applyConstraints(dock)
+}

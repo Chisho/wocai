@@ -1,70 +1,25 @@
-import type { AppSettings } from '../api/runTypes'
 import { TRIGGER_MAX } from './masking'
+import { HISTORY_FIELDS, RUN_FIELDS, type RailField, type RailKey } from './rails'
 import type { SharedSettings } from './sharedSettings'
 
 const SHARED_NOTE = 'These settings are shared: they apply to every user and every project.'
 
-// The two loop rails are optional: a blank field is null, "no limit". The
-// script caps always hold a number.
-type RailKey =
-  | 'stage_token_budget'
-  | 'max_iterations'
-  | 'script_timeout_s'
-  | 'script_memory_cap_mb'
-  | 'script_output_cap_bytes'
-
-const RUN_FIELDS: readonly { key: RailKey; label: string; hint: string; optional?: boolean }[] = [
-  {
-    key: 'stage_token_budget',
-    label: 'Stage token budget',
-    hint: 'The prompt and completion tokens one stage can use before the run stops. Blank: no limit.',
-    optional: true,
-  },
-  {
-    key: 'max_iterations',
-    label: 'Max loop iterations',
-    hint: 'The model calls one stage can make before the run stops. Blank: no limit.',
-    optional: true,
-  },
-  { key: 'script_timeout_s', label: 'Script timeout (s)', hint: 'For each script run.' },
-  { key: 'script_memory_cap_mb', label: 'Script memory cap (MB)', hint: 'For each script run.' },
-  {
-    key: 'script_output_cap_bytes',
-    label: 'Script output cap (bytes)',
-    hint: 'How much stdout and stderr goes back to the loop.',
-  },
-]
-
-type HistoryKey = 'history_max_entries' | 'history_max_bytes' | 'history_blob_cap_bytes' | 'history_mirror_cap_bytes'
-
-const HISTORY_FIELDS: readonly { key: HistoryKey; label: string; hint: string }[] = [
-  { key: 'history_max_entries', label: 'Max entries', hint: 'The entries a project keeps. The oldest go first.' },
-  { key: 'history_max_bytes', label: 'Max content (bytes)', hint: 'The file contents the history of a project keeps, in total.' },
-  {
-    key: 'history_blob_cap_bytes',
-    label: 'Per-file capture cap (bytes)',
-    hint: 'A larger file is recorded without its content: you cannot undo its change.',
-  },
-  {
-    key: 'history_mirror_cap_bytes',
-    label: 'Per-file watcher cap (bytes)',
-    hint: 'The file watcher keeps no copy of a larger file.',
-  },
-]
-
 function SaveBar({ shared }: { shared: SharedSettings }) {
   return (
-    <div className="form-actions">
-      {shared.dirty && <span className="form-note">Not saved</span>}
-      <button
-        type="button"
-        className="wc-btn primary"
-        disabled={!shared.dirty || shared.problem !== null}
-        onClick={() => void shared.save()}
-      >
-        Save shared settings
-      </button>
-    </div>
+    <>
+      {shared.problem && <p className="form-problem">{shared.problem}</p>}
+      <div className="form-actions">
+        {shared.dirty && <span className="form-note">Not saved</span>}
+        <button
+          type="button"
+          className="wc-btn primary"
+          disabled={!shared.dirty || shared.problem !== null}
+          onClick={() => void shared.save()}
+        >
+          Save shared settings
+        </button>
+      </div>
+    </>
   )
 }
 
@@ -72,41 +27,47 @@ function Loading() {
   return <p className="form-note">Loading…</p>
 }
 
+/** The number fields of one section: each keeps its text, so a blank field
+ *  stays blank and `SaveBar` names it. */
+function RailFields({ shared, fields }: { shared: SharedSettings; fields: readonly RailField[] }) {
+  const { rails, setRails } = shared
+  if (!rails) return <Loading />
+  const setField = (key: RailKey, text: string) => setRails({ ...rails, [key]: text })
+  return (
+    <div className="form-group">
+      {fields.map((field) => (
+        <label className="form-row" key={field.key}>
+          <span className="form-label">
+            {field.label}
+            <small className="form-help">{field.hint}</small>
+          </span>
+          <input
+            type="number"
+            min={field.min}
+            step={1}
+            value={rails[field.key]}
+            placeholder={field.optional ? 'No limit' : undefined}
+            onChange={(event) => setField(field.key, event.target.value)}
+          />
+        </label>
+      ))}
+    </div>
+  )
+}
+
 export function RunDefaultsSection({ shared }: { shared: SharedSettings }) {
-  const { draft, setDraft } = shared
-  if (!draft) return <Loading />
-  const setField = (key: RailKey, raw: string, optional: boolean) =>
-    setDraft({
-      ...draft,
-      defaults: { ...draft.defaults, [key]: optional && raw.trim() === '' ? null : Number(raw) },
-    } as AppSettings)
+  if (!shared.rails) return <Loading />
   return (
     <>
       <p className="form-note">{SHARED_NOTE}</p>
-      <div className="form-group">
-        {RUN_FIELDS.map((field) => (
-          <label className="form-row" key={field.key}>
-            <span className="form-label">
-              {field.label}
-              <small className="form-help">{field.hint}</small>
-            </span>
-            <input
-              type="number"
-              min={1}
-              value={draft.defaults[field.key] ?? ''}
-              placeholder={field.optional ? 'No limit' : undefined}
-              onChange={(event) => setField(field.key, event.target.value, field.optional ?? false)}
-            />
-          </label>
-        ))}
-      </div>
+      <RailFields shared={shared} fields={RUN_FIELDS} />
       <SaveBar shared={shared} />
     </>
   )
 }
 
 export function MaskingSection({ shared }: { shared: SharedSettings }) {
-  const { masking, setMasking, problem } = shared
+  const { masking, setMasking } = shared
   if (!masking) return <Loading />
   return (
     <>
@@ -170,40 +131,20 @@ export function MaskingSection({ shared }: { shared: SharedSettings }) {
           />
         </label>
       </div>
-      {problem && <p className="form-problem">{problem}</p>}
       <SaveBar shared={shared} />
     </>
   )
 }
 
 export function HistorySection({ shared }: { shared: SharedSettings }) {
-  const { draft, setDraft } = shared
-  if (!draft) return <Loading />
+  if (!shared.rails) return <Loading />
   return (
     <>
       <p className="form-note">
         History is kept by the app and has caps; it is not version control. Put the project folder in git to
         keep its versions. {SHARED_NOTE}
       </p>
-      <div className="form-group">
-        {HISTORY_FIELDS.map((field) => (
-          <label className="form-row" key={field.key}>
-            <span className="form-label">
-              {field.label}
-              <small className="form-help">{field.hint}</small>
-            </span>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={draft.defaults[field.key]}
-              onChange={(event) =>
-                setDraft({ ...draft, defaults: { ...draft.defaults, [field.key]: Number(event.target.value) } })
-              }
-            />
-          </label>
-        ))}
-      </div>
+      <RailFields shared={shared} fields={HISTORY_FIELDS} />
       <SaveBar shared={shared} />
     </>
   )

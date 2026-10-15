@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { DockviewApi } from 'dockview-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -77,6 +77,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -196,6 +197,89 @@ describe('useLayoutPersistence: saving', () => {
         'Wocai could not keep the layout: The layout is too large.',
       ]),
     )
+  })
+})
+
+describe('useLayoutPersistence: a read that failed does not overwrite the saved layout', () => {
+  const failRead = () =>
+    vi.spyOn(api, 'getLayout').mockRejectedValue(new TypeError('Failed to fetch'))
+
+  it('opens the default after a network error, and a panel change then sends no PUT', async () => {
+    failRead()
+    const { dock, raw, panels, changeLayout } = fakeDock()
+    await mount(dock)
+    expect([...panels.keys()]).toEqual(DEFAULT_IDS)
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(api.putLayout).not.toHaveBeenCalled()
+  })
+
+  it('also sends no PUT when the shell goes away with a change waiting', async () => {
+    failRead()
+    const { dock, raw, changeLayout } = fakeDock()
+    const hook = await mount(dock)
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1400 } })
+    changeLayout()
+    hook.unmount()
+    expect(api.putLayout).not.toHaveBeenCalled()
+  })
+
+  it('reads again on the next change; when the server has a layout, it opens it and sends no PUT', async () => {
+    const read = failRead()
+    const { dock, raw, changeLayout } = fakeDock()
+    await mount(dock)
+    read.mockResolvedValue({ layout: { dockview: SAVED, palette: 'expanded' } })
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(raw.fromJSON).toHaveBeenCalledWith(SAVED)
+    expect(useShellStore.getState().paletteMode).toBe('expanded')
+    expect(api.putLayout).not.toHaveBeenCalled()
+  })
+
+  it('reads again on the next change; when the server has no layout, the change is saved', async () => {
+    const read = failRead()
+    const { dock, raw, changeLayout } = fakeDock()
+    await mount(dock)
+    read.mockResolvedValue({ layout: null })
+    vi.useFakeTimers()
+    const moved = { ...SAVED, grid: { width: 1500 } }
+    raw.toJSON.mockReturnValue(moved)
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(api.putLayout).toHaveBeenCalledTimes(1)
+    expect(api.putLayout).toHaveBeenCalledWith('demo', { dockview: moved, palette: 'collapsed' })
+  })
+
+  it('keeps sending no PUT while the reads keep failing', async () => {
+    const read = failRead()
+    const { dock, raw, changeLayout } = fakeDock()
+    await mount(dock)
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1450 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(api.putLayout).not.toHaveBeenCalled()
+  })
+
+  it('a missing layout is not an error: the next change is saved', async () => {
+    saved(null)
+    const { dock, raw, changeLayout } = fakeDock()
+    await mount(dock)
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(api.putLayout).toHaveBeenCalledTimes(1)
   })
 })
 
