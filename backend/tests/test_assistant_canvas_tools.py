@@ -471,3 +471,13 @@ async def test_add_input_refuses_what_is_not_a_file_of_the_project(world):
     assert absent.is_error and "'path'" in absent.content
     assert (store.project_root("demo") / "canvas.json").read_bytes() == before
     assert not (store.project_root("demo") / "files" / "missing.csv").exists()
+
+
+async def test_the_refusal_for_a_file_with_no_node_states_the_rule(world):
+    store, _, _, toolset = world
+    for path in ("canvas.json", "environment/requirements.in"):
+        refused = await call(toolset, "add_node", type="input", path=path)
+        assert refused.is_error and path in refused.content
+        assert "agent or a stage" not in refused.content
+        assert "under files/" in refused.content and "scripts/" in refused.content
+

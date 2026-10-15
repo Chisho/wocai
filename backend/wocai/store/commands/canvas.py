@@ -213,9 +213,8 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
     if node_type is None:
         raise PathError(
             "invalid_name",
-            f"{cmd.path!r} is part of an agent or a stage and has no node of its own. "
-            "Files under files/, or scripts in a workspace or a stage's scripts folder, "
-            "can be placed.",
+            f"{cmd.path!r} has no node of its own. Only a file under files/, or a .py file "
+            "in an agent's workspace/ or in a stage's scripts/ folder, can be on the canvas.",
         )
     if any(node.path == path for node in canvas.nodes):
         raise PathError("name_conflict", f"{cmd.path!r} already has a node")

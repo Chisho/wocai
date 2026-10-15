@@ -51,7 +51,7 @@ async def test_a_turn_places_files_and_wires_them_and_one_undo_takes_the_nodes_a
     assert [c["command"] for c in turn["changes"]].count("PlaceFile") == 3
     assert all(step["is_error"] is False for step in turn["steps"] if step["kind"] == "tool_result")
 
-    nodes = {path: (await http.get("/api/projects/place")).json()["canvas"]["nodes"] for path in ["x"]}["x"]
+    nodes = (await http.get("/api/projects/place")).json()["canvas"]["nodes"]
     by_path = {n["path"]: n for n in nodes}
     assert by_path["files/a.csv"]["type"] == "input"
     assert by_path["files/b.py"]["type"] == "input"
