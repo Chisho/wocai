@@ -170,7 +170,7 @@ Amended 2026-10-15 a second time, with the user's approval: a model reply
 cut at its output limit (§5, "The run fails loudly only when the loop
 itself cannot continue"). The build took such a reply for a final answer,
 so an Assistant turn ended as finished with an empty reply (BUG-040). The
-reasoning is reasoning for each point is recorded as CR-013 in `.docs/todo.md`.
+reasoning is recorded as CR-013 in `.docs/todo.md`.
 
 Amended 2026-10-16, with the user's approval: the model's reasoning in the
 tool loop and two new fields of a model entry, `send_reasoning` and
