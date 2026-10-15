@@ -5,7 +5,7 @@ The live log of a run, in the lower right of the default layout: stage headings,
 ## Anatomy
 - The panel shares its group with Runs, Environment and History; Console is the first tab.
 - Bar: a state dot and the run select (the running run by default, else the last one), the "All / Errors" filter, Follow (keeps the view at the end; on while the user is at the end), and "Open run.log" in a file window.
-- Lines: `code-small`, a 64 px time column in `text-tertiary` with tabular figures, then the message.
+- Lines: `code-small`, a time column 9ch wide (it holds `HH:MM:SS` at every text size; it does not wrap) in `text-tertiary` with tabular figures, then the message.
   - Stage heading: `text-primary`, 600, with space above.
   - Tool call: "›", the tool name and its main argument in `accent-text`.
   - Script output: `text-secondary`.

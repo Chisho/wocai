@@ -101,8 +101,8 @@ request so the provider's prompt cache can hit, `cached_tokens` and the hit
 rate are recorded and shown, and `runtime/masking.py` clears old read-only
 tool results from the request (a view; the stored list is not changed).
 
-**Open, and said plainly:** BUG-042 to BUG-044 in
-[`.docs/todo.md`](todo.md). Scripts are not sandboxed (SPEC
+**Open, and said plainly:** no open bug (see
+[`.docs/todo.md`](todo.md)). Scripts are not sandboxed (SPEC
 §11, §16), and BUG-005 (a hard link inside a workspace) is accepted on the
 same ground. The post-v1 backlog in [`.docs/todo.md`](todo.md) holds
 TASK-062 (vision attachments) and TASK-064 (keyboard shortcuts and a
@@ -513,7 +513,7 @@ never modified).
         │   └── HistoryControls.tsx, HistoryPanel.tsx, ConflictDialog.tsx, format.ts  # Undo / Redo / History, the entries list, the 409 history_conflict dialog
         ├── canvas/
         │   ├── Canvas.tsx                    # React Flow surface, drop target (OS files, a Files-panel tile, a Palette object), selection
-        │   ├── Palette.tsx, PaletteCapsule.tsx, palette.ts  # the Palette in both modes (the capsule on the canvas, the expanded panel) and the objects it adds
+        │   ├── Palette.tsx, PaletteCapsule.tsx, paletteItems.ts  # the Palette in both modes (the capsule on the canvas, the expanded panel) and the objects it adds
         │   ├── UndrawableEdges.tsx, edgeRules.ts, edgeAnchors.ts  # the banner for an edge with no end left; the legal edges; the anchor of a broken chain edge
         │   ├── positions.ts, stages.ts, outputs.ts, fitOnOpen.ts  # no-op PATCH check; stage order and declared outputs; docked Output rows; the opening viewport
         │   └── nodes/

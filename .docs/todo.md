@@ -177,42 +177,6 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
-#### TASK-079 — Pass 3: keyboard, focus and look — **Medium**
-
-Frontend polish, mostly accessibility. Each with a test where a test can
-show it.
-
-- BUG-042 (three focus gaps), BUG-043 (the folder name cut to "fil"),
-  BUG-044 (the Console time column breaks).
-- A roving tabindex for the file tiles and the run rows (today each is a
-  Tab stop); the Delete button of a run row sits inside a list option; the
-  focus goes back to the opener after the import sheet closes, after a tile
-  is deleted and after Cancel in the memory discard dialog.
-- Files panel: "Close" on an ancestor of the current folder does nothing;
-  the canvas `reveal` is not cleared (a remount fits the view again); the
-  listing is read more than once and a repeated error gives repeated
-  toasts; `useScopeIndex` keeps its failed state until the retry ends.
-- Console: cap the kept tail text (today all of it is parsed again every
-  250 ms); `.wc-meta` has no style in the run detail.
-- Composer: the `@` list stays open after a caret move or a blur, does not
-  show index errors or truncation, moves the caret to the end on a pick,
-  shows an old index when it opens again, and holds rows that are not
-  options; the context meter goes away while a turn has no usage yet; the
-  elapsed time is not clamped at 0.
-- Markdown: `#anchor` links do nothing and change `location.hash`; a link
-  to a folder opens a window with an error; the view toggle shows for a
-  binary or an unloaded `.md` file; `setUnsavedDraft` runs on each key.
-- Settings and projects: the price message names no field; a blank page
-  shows while the user settings load hangs; `userStore.patch` answers can
-  arrive out of order; the `.wc-project-row` and `.wc-project-open:hover`
-  rules do not work; the pinned list is made in two places.
-- Clean-up: the unused classes `conn-open`, `conn-connecting`,
-  `conn-closed`, `panel-tab`; the orphan BUG-032 comment above
-  `.settings-hint`; the redundant `strokeWidth` in `Setup.tsx`; the name
-  pair `canvas/palette.ts` and `canvas/Palette.tsx`; the global `input`,
-  `select`, `textarea` and `button` rules that repeat `.wc-field` and
-  `.wc-btn`; a comment on the `readClock` lint workaround.
-
 #### TASK-080 — Pass 4: backend hardening and tests (before Phase 10) — **High**
 
 What Phase 10 builds on. M1 must be done before Phase 10 starts (TASK-075).
@@ -352,47 +316,13 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 82 total (11 open, 71 done)*
+*Tally: 82 total (10 open, 72 done)*
 
 ---
 
 ## BUG — Defects
 
-### BUG-042 — Three keyboard focus gaps — **Low**
-
-Found in the manual checks on 2026-10-02 (keyboard only, Tab through the
-project screen):
-
-1. The title of a panel group with one panel ("Files", "Assistant") is a
-   dockview tab that takes focus (`tabindex=0`) and shows no focus ring.
-2. The Assistant's text field shows its focus as a lighter border of the
-   message box, not as the accent focus ring that every other control uses.
-3. A file window opened from a link in a Markdown window does not take the
-   focus: the first Escape closes the window under it, not the new window
-   on top.
-
-Every other control on the screen (toolbar, Palette capsule, canvas
-controls, Files tree, search, filters, Import, tiles, Console tabs, the +
-menu and the model picker) showed the accent focus ring.
-
-### BUG-043 — The current folder name is cut in the Files panel at large text sizes — **Low**
-
-Found in the manual checks on 2026-10-02 (text size Larger, 1600 px wide):
-in the Files panel, the folder name before the search field shows as "fil"
-for `files`. Give the name a minimum width or put it on its own line when
-the panel is narrow.
-
-### BUG-044 — The time column of the Console breaks at large text sizes — **Low**
-
-Found in the live run of the manual checks on 2026-10-02 (text size Larger,
-1600 px wide): the time of each Console line wraps, "11:42:3" on one line and
-"6" on the next. Give the time column a width that holds `HH:MM:SS` at every
-text size (for example `white-space: nowrap` and a width in `ch`), and check
-the four text sizes.
-
-Other bugs are fixed or closed — see `.docs/todo_done.md`.
-
-*Tally: 44 total (3 open, 41 done)*
+*Tally: 44 total (0 open, 44 done)*
 
 ---
 

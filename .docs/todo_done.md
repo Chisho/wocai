@@ -1079,6 +1079,47 @@ cases. With the switch on, z.ai accepted `reasoning_content` in the request
 answer was the same. About 1,100 tokens in all. A `network_error` did not
 happen, so the billing of such a call stays unchecked (the usage of a
 retried attempt is not counted).
+
+#### TASK-079 — Pass 3: keyboard, focus and look — *done 2026-10-16*
+
+Frontend polish in three parts, each built by a frontend-developer and
+reviewed, with fix rounds: 3a Files, Console, Runs (`c33e561`, `92e77e3`);
+3b the Assistant and Markdown (`f6120f2`, `9e37881`, `6e598b3`); 3c
+Settings, projects and clean-up (`5562bdc`, `6e4b9e0`). Suites at the end:
+backend 1627 passed, 1 skipped; frontend 1244; lint; build; e2e 16 (new
+`e2e/layout.spec.ts` and `e2e/focus.spec.ts`).
+
+- One Tab stop with arrow keys for the file tiles and the run rows
+  (`design/useRovingList.ts`); no button inside a list option; the run-row
+  Delete key stays in the list (`nokey`) and is announced
+  (`aria-keyshortcuts`); row actions show on keyboard focus and on touch.
+- Focus goes back after the import sheet, a tile delete and the memory
+  discard question, never from a place the user moved to.
+- The Files panel: a user's Close on an ancestor wins; the tree shows new
+  folders at any depth (a first attempt that watched only direct children
+  hid a new agent or stage — found by the review, reverted); the current
+  folder is read once; one toast per failure; loading on retry.
+- The Console keeps the last 8,000 lines; `.wc-meta` styled in the run
+  detail.
+- The `@` list closes on a caret move or a blur, shows index errors and
+  truncation, keeps the caret, and reloads; the context meter keeps the last
+  known size; the elapsed time is never negative.
+- Markdown: `#anchor` links scroll to the heading or footnote inside the
+  text (our own heading ids with a per-text prefix; footnote ids prefixed
+  too; never `location.hash`); a link to a folder opens it in the Files
+  panel (a 400 or 404 from the listing opens a file window; other failures
+  give a toast); a window opened from a link takes the focus; the view
+  toggle waits for a loaded text body.
+- Settings: the price message names the field and the value; "Loading your
+  settings…" instead of a blank page; only the newest settings action
+  changes what the screen shows, and a failed newest patch goes back to the
+  last server answer.
+- Clean-up: one pinned-projects selector; `canvas/palette.ts` renamed
+  `paletteItems.ts`; unused classes and an orphan comment deleted; the
+  declarations that `.wc-btn` and `.wc-field` repeated from the global
+  element rules removed from the classes (40 screenshots before and after:
+  at most 4/255 in 29 pixels, inside the noise of identical runs; 0
+  differences in the computed styles of 2,308 controls).
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -1839,6 +1880,24 @@ each tile button at 28 px. `button.wc-asset` now has `height: auto` and
 overlap; the review found it in Chrome); an e2e test lays out 120 tiles
 (TASK-077, `750e5df`, `96afc03`). The `.wc-check-badge` rules were already
 there.
+
+### BUG-042 — Three keyboard focus gaps — *fixed 2026-10-16*
+
+The one-panel group title has its whole focus ring (the tab strip cut it);
+the Assistant's message box already had the accent ring (checked in a
+browser); a window opened from a Markdown link takes the focus, and its
+pane once the text loads (TASK-079, 3b).
+
+### BUG-043 — The current folder name is cut in the Files panel at large text sizes — *fixed 2026-10-16*
+
+The current folder keeps its whole name; the folders above it shrink first;
+a name wider than the whole bar ends with an ellipsis inside the bar,
+measured in a browser at the four text sizes (TASK-079, 3a and 3b).
+
+### BUG-044 — The time column of the Console breaks at large text sizes — *fixed 2026-10-16*
+
+The time column is 9ch wide and does not wrap, checked at the four text
+sizes (TASK-079, 3a).
 
 ## CR — Change Requests
 

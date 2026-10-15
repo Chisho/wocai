@@ -121,7 +121,7 @@ TASK-081; Pass 1 done 2026-10-15, with CR-013: a reply cut at the output
 limit fails loudly; Pass 2 done 2026-10-16, with CR-012 — the Assistant puts
 project files on the canvas — and CR-014 — the model's reasoning, kept and
 sent back when a model entry's `send_reasoning` is on, `reasoning_effort`,
-named stop reasons): what is broken, the Assistant putting files on the canvas
+named stop reasons; Pass 3 done 2026-10-16: keyboard, focus and look): what is broken, the Assistant putting files on the canvas
 (CR-012, SPEC amended 2026-10-15), keyboard and look, backend hardening
 before Phase 10, and the user's review.
 Phase 10 (users: sign-in with an email allow list and a one-time code, a
