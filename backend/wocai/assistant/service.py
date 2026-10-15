@@ -382,6 +382,7 @@ class AssistantService:
                 masking=masking,
                 trigger_tokens=trigger,
                 clearable=ASSISTANT_CLEARABLE,
+                max_tokens=self._config.max_tokens(label),
             )
         except ModelError as exc:
             await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)

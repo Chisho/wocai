@@ -196,9 +196,12 @@ def _parse(label: str, response: httpx.Response) -> ChatResponse:
             )
         )
     content = raw.get("content")
-    if content is None and not calls:
+    finish_reason = choices[0].get("finish_reason")
+    if content is None and not calls and finish_reason != "length":
         # Neither words nor an action: there is nothing the loop can do with
-        # this, and pretending otherwise sends an empty turn round again.
+        # this, and pretending otherwise sends an empty turn round again. A
+        # reply cut at the output limit is the exception: it is empty for a
+        # known cause, and the loop asks the model to go on (CR-013).
         raise ModelError("bad_response", f"{label} returned neither content nor a tool call")
 
     reported = isinstance(body.get("usage"), dict)
@@ -213,7 +216,7 @@ def _parse(label: str, response: httpx.Response) -> ChatResponse:
         ),
         usage_reported=reported,
         cache_reported=cached is not None,
-        finish_reason=choices[0].get("finish_reason"),
+        finish_reason=finish_reason,
     )
 
 

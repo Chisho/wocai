@@ -81,6 +81,13 @@ def batch(
     )
 
 
+def cut(response: ChatResponse) -> ChatResponse:
+    """The same reply, cut at the model's output limit: the provider's
+    `finish_reason` is "length" (CR-013). A reply with tool calls keeps them,
+    as a provider sends them with arguments that can be cut."""
+    return response.model_copy(update={"finish_reason": "length"})
+
+
 def finish(outputs: list[str], report: str) -> ChatResponse:
     return tool("finish_stage", outputs=outputs, report=report)
 

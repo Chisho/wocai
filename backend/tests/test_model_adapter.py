@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call, usageless
+from tests.mock_openai import MockOpenAI, cut_text, ok_text, ok_tool_call, usageless
 from wocai.models.openai_compat import OpenAICompatAdapter
 from wocai.models.types import Message, ModelError, ToolSpec, Usage
 
@@ -234,6 +234,28 @@ async def test_the_adapter_reads_cached_tokens(usage, cached, reported):
     response = await adapter(mock).complete(ASK, TOOLS)
     assert response.usage.cached_tokens == cached
     assert response.cache_reported is reported
+
+
+@pytest.mark.parametrize("content", ["Partial answ", "", None])
+async def test_a_reply_cut_at_the_output_limit_says_so(content):
+    """CR-013: `finish_reason` "length" reaches the loop, even when the cut
+    reply has no words at all."""
+    mock = MockOpenAI()
+    mock.push(cut_text(content))
+    response = await adapter(mock).complete(ASK, TOOLS)
+    assert response.finish_reason == "length"
+    assert response.message.content == content
+    assert response.message.tool_calls == []
+
+
+async def test_a_reply_with_no_words_and_no_cut_is_still_a_bad_response():
+    mock = MockOpenAI()
+    mock.push(
+        (200, {"choices": [{"message": {"role": "assistant", "content": None}, "finish_reason": "stop"}]})
+    )
+    with pytest.raises(ModelError) as exc:
+        await adapter(mock).complete(ASK, TOOLS)
+    assert exc.value.kind == "bad_response"
 
 
 def test_usage_addition_keeps_cached_tokens():

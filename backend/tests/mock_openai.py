@@ -26,6 +26,14 @@ def ok_text(content: str, *, prompt: int = 11, completion: int = 7) -> tuple[int
     }
 
 
+def cut_text(content: str | None, *, prompt: int = 11, completion: int = 4096) -> tuple[int, dict]:
+    """A reply cut at the output limit: `finish_reason` is "length" (CR-013)."""
+    return 200, {
+        "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion},
+    }
+
+
 def ok_text_cached(content: str, cached: int, *, prompt: int = 11, completion: int = 7) -> tuple[int, dict]:
     """A reply reporting cache use z.AI's way: `prompt_tokens_details.cached_tokens`."""
     return 200, {

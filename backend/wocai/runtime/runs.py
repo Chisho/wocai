@@ -72,6 +72,7 @@ _ENDED_BY: dict[str, str] = {
     "failed": "fail_stage",
     "budget_exhausted": "budget",
     "iterations_exhausted": "iterations",
+    "model_error": "model_error",
 }
 
 
@@ -995,6 +996,7 @@ class RunManager:
             masking=masking,
             trigger_tokens=trigger,
             clearable=CLEARABLE,
+            max_tokens=self._config.max_tokens(state.model["label"]),
         )
 
     async def _drive_script(self, state: RunState, script: Path, author: Author) -> None:

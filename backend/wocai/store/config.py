@@ -233,6 +233,15 @@ class ConfigStore:
                 return entry.context_window
         return None
 
+    def max_tokens(self, label: str) -> int | None:
+        """The output limit of the entry `label`, or None when the entry no
+        longer exists (CR-013). It only goes into the text of a cut reply's
+        log line and reason: a lookup for it never fails a stage or a turn."""
+        for entry in self._read_models().models:
+            if entry.label == label:
+                return entry.max_tokens
+        return None
+
     def view(self, label: str) -> ModelView:
         return _view(self.entry(label))
 

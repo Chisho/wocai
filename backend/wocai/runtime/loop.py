@@ -20,7 +20,14 @@ from wocai.runtime.tools import ScriptStreams, Toolset
 from wocai.store.runstate import Budget  # re-exported: `run_loop`'s signature uses it,
 # and `from wocai.runtime.loop import Budget` keeps working for every caller.
 
-LoopStatus = Literal["finished", "failed", "budget_exhausted", "iterations_exhausted"]
+LoopStatus = Literal[
+    "finished", "failed", "budget_exhausted", "iterations_exhausted", "model_error"
+]
+
+CUT_NOTICE = (
+    "Your last reply was cut at the output limit. Continue from where it "
+    "stopped, in shorter steps: one tool call or a short answer at a time."
+)
 
 NUDGE = (
     "You answered with words but called no tool. Nothing happens in this stage "
@@ -30,7 +37,7 @@ NUDGE = (
 
 
 class LoopEvent(BaseModel):
-    kind: Literal["iteration", "tool_call", "tool_result", "nudge", "end", "mask"]
+    kind: Literal["iteration", "tool_call", "tool_result", "nudge", "cut", "end", "mask"]
     iteration: int
     detail: str
     usage: Usage | None = None
@@ -82,6 +89,7 @@ async def run_loop(
     masking: MaskingSettings | None = None,
     trigger_tokens: int = FLAT_TRIGGER_TOKENS,
     clearable: Mapping[str, StubKind] = MappingProxyType({}),
+    max_tokens: int | None = None,
 ) -> LoopOutcome:
     """The shared engine (SPEC §5, §6). One model call is one iteration.
 
@@ -121,10 +129,26 @@ async def run_loop(
     masking: the caller keeps every original result. The settings stay the
     same for the whole call, as the one MaskState requires. None: every call
     sends the full list.
+
+    `max_tokens` is the model entry's output limit, given by the caller (the
+    adapter contract stays one method). It only goes into the text of a cut
+    reply's log line and of the reason (CR-013); None: the text omits it.
+    A reply with `finish_reason == "length"` is asked to continue once; a
+    second one in a row ends the loop as `model_error`.
     """
     usage = Usage()
     usage_known = True
     iterations = 0
+    # Cut replies since the last complete one (SPEC §5): the second ends the loop.
+    cuts_in_a_row = 0
+    model_text = f"model '{adapter.label}'" + (
+        f", max_tokens {max_tokens}" if max_tokens is not None else ""
+    )
+    limit_text = (
+        f"{max_tokens} tokens, the output limit of {adapter.label}"
+        if max_tokens is not None
+        else f"the output limit of {adapter.label}"
+    )
     # The masking inputs of the next call (Phase 8D). `sent_upto`: the
     # length of the view the previous call sent (0 before the first call).
     # `last_prompt_tokens`: the prompt tokens the provider reported for that
@@ -249,7 +273,17 @@ async def run_loop(
                 ],
             }
         )
-        messages.append(message)
+        cut = response.finish_reason == "length"
+        if cut:
+            # A reply cut at the output limit is never a final answer, and its
+            # tool calls are never run: their arguments can be cut too (SPEC
+            # §5, CR-013). Only its words stay in the conversation. The API
+            # needs a result for every tool call it is shown, so a cut reply
+            # keeps none, and a cut reply with no words keeps no message.
+            if message.content:
+                messages.append(Message(role="assistant", content=message.content))
+        else:
+            messages.append(message)
         await emit(
             "iteration",
             f"{adapter.label} replied",
@@ -258,6 +292,32 @@ async def run_loop(
             reported=response.usage_reported,
             cache_reported=response.cache_reported,
         )
+
+        if cut:
+            cuts_in_a_row += 1
+            skipped = len(message.tool_calls)
+            await emit(
+                "cut",
+                f"reply cut at {limit_text}"
+                + (f"; {skipped} tool call(s) not run" if skipped else ""),
+            )
+            if cuts_in_a_row >= 2:
+                reason = (
+                    "The model's reply was cut at its output limit two times in a row "
+                    f"({model_text}). Raise max_tokens for this model in "
+                    "Settings → Models, or ask for smaller steps."
+                )
+                await emit("end", reason)
+                return LoopOutcome(
+                    status="model_error",
+                    usage=usage,
+                    usage_known=usage_known,
+                    iterations=iterations,
+                    reason=reason,
+                )
+            messages.append(Message(role="user", content=CUT_NOTICE))
+            continue
+        cuts_in_a_row = 0
 
         if not message.tool_calls:
             if text_ends_loop:
