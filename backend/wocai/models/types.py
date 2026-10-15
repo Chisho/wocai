@@ -100,6 +100,26 @@ class ChatResponse(BaseModel):
     finish_reason: str | None = None
 
 
+def stop_reason(finish_reason: str | None, label: str, context_window: int | None) -> str | None:
+    """The sentence for a reply that the provider ended for a cause that ends
+    the stage or the turn at once (SPEC §5, CR-014), or None. The loop and
+    Test connection both give it."""
+    if finish_reason == "sensitive":
+        return (
+            "The provider stopped the model's reply because of its content rules "
+            f"(model '{label}')."
+        )
+    if finish_reason == "model_context_window_exceeded":
+        if context_window is not None:
+            window = f"context_window {context_window}"
+            advice = "Lower the Masking trigger in Settings, or check the model's context_window."
+        else:
+            window = "no context_window is set"
+            advice = "Lower the Masking trigger in Settings, or set the model's context_window."
+        return f"The request is larger than the context of model '{label}' ({window}). {advice}"
+    return None
+
+
 class ModelError(Exception):
     """A model call that could not produce an answer. Infrastructure, not judgment.
 
@@ -134,6 +154,14 @@ class ModelAdapter(Protocol):
         """The output limit the adapter sends with every request, or None
         when it sets none. Read-only for the runtime: it only goes into the
         text of a cut reply's log line and reason (CR-013)."""
+        ...
+
+    @property
+    def send_reasoning(self) -> bool:
+        """Whether the adapter sends each reply's reasoning back in the
+        request (CR-014). Read-only for the runtime: it only changes the
+        masking size estimate, so the loop reads it when a message holds
+        reasoning."""
         ...
 
     async def complete(

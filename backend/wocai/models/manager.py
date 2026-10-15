@@ -6,7 +6,7 @@ import httpx
 from pydantic import BaseModel
 
 from wocai.models.openai_compat import OpenAICompatAdapter
-from wocai.models.types import Message, ModelAdapter
+from wocai.models.types import Message, ModelAdapter, stop_reason
 from wocai.store.config import ConfigStore
 
 # Long enough to prove the round trip, short enough that a wedged provider
@@ -22,7 +22,8 @@ class TestConnectionResult(BaseModel):
     sample: str
     message: str | None = None
     """Set when `ok` is false although the provider answered: the reply was
-    cut at the entry's output limit (CR-013)."""
+    cut at the entry's output limit (CR-013), or the provider ended it for a
+    named cause (CR-014)."""
 
 
 class ModelManager:
@@ -80,6 +81,15 @@ class ModelManager:
                     f"The reply was cut at the output limit (max_tokens {entry.max_tokens}). "
                     "Raise max_tokens for this model in Settings → Models."
                 ),
+            )
+        stopped = stop_reason(response.finish_reason, entry.label, entry.context_window)
+        if stopped is not None:
+            return TestConnectionResult(
+                ok=False,
+                latency_ms=elapsed_ms,
+                model=entry.model,
+                sample=(response.message.content or "")[:SAMPLE_LIMIT],
+                message=stopped,
             )
         return TestConnectionResult(
             ok=True,

@@ -14,9 +14,6 @@ APP_FILE = "app.json"
 MEMORY_HEADING_APP = "# Assistant memory (app-wide)"
 MEMORY_FACT_CAP = 500
 MIN_API_KEY_LENGTH = 16
-REASONING_EFFORT_PATTERN = r"^[a-z]{1,16}$"
-"""One short lowercase word (SPEC §8). The value is sent to the provider as
-it is, so the pattern keeps anything else out of the request."""
 """A key this short redacts far too eagerly (Phase 8B fix round 1, F3): a
 one-character placeholder like the test fixtures used to use would turn
 `redact()` into "replace every occurrence of that character" over every
@@ -28,6 +25,9 @@ MIN_REDACTED_PREFIX = 8
 """The shortest start of a key that `redactor()` replaces at the end of a
 text: the worker's output cap can cut a key in the middle, and the app never
 sees the rest. Shorter starts are too common to call part of a key."""
+REASONING_EFFORT_PATTERN = r"^[a-z]{1,16}$"
+"""One short lowercase word (SPEC §8). The value is sent to the provider as
+it is, so the pattern keeps anything else out of the request."""
 
 
 def memory_line(fact: str, today: str) -> tuple[str, str]:
@@ -243,15 +243,6 @@ class ConfigStore:
             if entry.label == label:
                 return entry.context_window
         return None
-
-    def send_reasoning(self, label: str) -> bool:
-        """Whether the entry `label` sends the model's reasoning back, or
-        False when the entry no longer exists. Read for the masking size
-        estimate, like `context_window`; the adapter has its own copy."""
-        for entry in self._read_models().models:
-            if entry.label == label:
-                return entry.send_reasoning
-        return False
 
     def view(self, label: str) -> ModelView:
         return _view(self.entry(label))

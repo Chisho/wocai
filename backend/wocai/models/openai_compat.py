@@ -65,6 +65,10 @@ class OpenAICompatAdapter:
     def max_tokens(self) -> int:
         return self._max_tokens
 
+    @property
+    def send_reasoning(self) -> bool:
+        return self._send_reasoning
+
     async def complete(self, messages: list[Message], tools: list[ToolSpec]) -> ChatResponse:
         payload: dict = {
             "model": self._model,

@@ -997,7 +997,6 @@ class RunManager:
             trigger_tokens=trigger,
             clearable=CLEARABLE,
             context_window=self._config.context_window(state.model["label"]),
-            send_reasoning=self._config.send_reasoning(state.model["label"]),
         )
 
     async def _drive_script(self, state: RunState, script: Path, author: Author) -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from tests.env_helpers import ready_env, run_managers
-from tests.fake_llm import ScriptedModel, finish, reasoned, say, stopped, tool
+from tests.fake_llm import ScriptedModel, cut, finish, reasoned, say, stopped, tool
 from tests.mock_openai import (
     MockOpenAI,
     ok_text,
@@ -29,7 +29,7 @@ from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
 from wocai.models.manager import ModelManager
 from wocai.models.openai_compat import OpenAICompatAdapter
-from wocai.models.types import Message, ModelError, ToolCall, ToolSpec, Usage
+from wocai.models.types import ChatResponse, Message, ModelError, ToolCall, ToolSpec, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings, estimate
 from wocai.runtime.tools import CLEARABLE, ToolResult
@@ -43,8 +43,12 @@ KEY = "fake-api-key-1234567890"
 MARK = "REASONING-MARK-7731"  # text that must never reach a log, a report or a record
 
 SENSITIVE = "The provider stopped the model's reply because of its content rules (model 'fake')."
-TOO_LARGE = (
-    "The request is larger than the context of model 'fake' ({window}). "
+TOO_LARGE_SET = (
+    "The request is larger than the context of model 'fake' (context_window 64000). "
+    "Lower the Masking trigger in Settings, or check the model's context_window."
+)
+TOO_LARGE_UNSET = (
+    "The request is larger than the context of model 'fake' (no context_window is set). "
     "Lower the Masking trigger in Settings, or set the model's context_window."
 )
 
@@ -147,8 +151,9 @@ async def test_reasoning_is_sent_on_assistant_messages_when_the_entry_says_so():
     mock.push(ok_text("ok"))
     await adapter(mock, send_reasoning=True).complete(conversation(), TOOLS)
     sent = mock.requests[0]["body"]["messages"]
-    assert [m.get("reasoning_content") for m in sent] == [
-        None, None, "reasoning one", None, "reasoning two", None, None,
+    # A message whose reasoning is None has no key at all, not a null.
+    assert [m["reasoning_content"] if "reasoning_content" in m else "-" for m in sent] == [
+        "-", "-", "reasoning one", "-", "reasoning two", "-", "-",
     ]
     assert {m["role"] for m in sent if "reasoning_content" in m} == {"assistant"}
 
@@ -169,7 +174,6 @@ async def test_every_earlier_reply_is_sent_back_unchanged_and_in_order_through_t
         toolset=PlainToolset(),
         redact=lambda text: text,
         budget=Budget(max_iterations=None, stage_token_budget=None),
-        send_reasoning=True,
     )
     assert outcome.status == "finished"
     assert len(mock.requests) == 3
@@ -210,7 +214,6 @@ async def test_a_key_in_the_reasoning_is_redacted_in_the_request():
         toolset=PlainToolset(),
         redact=lambda text: text.replace(KEY, "[redacted]"),
         budget=Budget(max_iterations=None, stage_token_budget=None),
-        send_reasoning=True,
     )
     second = mock.raw_bodies[1].decode()
     # The key reaches the wire in the Authorization header only, never in a body.
@@ -321,7 +324,7 @@ async def masked_run(*, send_reasoning: bool):
         for n in range(10)
     ]
     replies.append(finish([], "Done.").model_copy(update={"usage": Usage(), "usage_reported": False}))
-    model = ScriptedModel(replies)
+    model = ScriptedModel(replies, send_reasoning=send_reasoning)
     events: list[LoopEvent] = []
 
     async def observe(event: LoopEvent) -> None:
@@ -340,7 +343,6 @@ async def masked_run(*, send_reasoning: bool):
         ),
         trigger_tokens=30_000,
         clearable=CLEARABLE,
-        send_reasoning=send_reasoning,
     )
     return model, events, messages
 
@@ -530,7 +532,7 @@ async def test_a_request_larger_than_the_context_fails_the_stage_and_names_the_w
     final, root = await run_stage(world, model)
 
     stage = final.stages[0]
-    reason = TOO_LARGE.format(window=window)
+    reason = TOO_LARGE_SET if entry else TOO_LARGE_UNSET
     assert final.status == "failed"
     assert (stage.ended_by, stage.reason) == ("model_error", reason)
     assert stage.usage.prompt_tokens == 900
@@ -602,5 +604,154 @@ async def test_a_request_larger_than_the_context_fails_an_assistant_turn(
     model = ScriptedModel([stopped("model_context_window_exceeded")])
     turn = await run_turn(world, model)
     assert turn.status == "failed"
-    assert turn.reason == TOO_LARGE.format(window=window)
+    assert turn.reason == (TOO_LARGE_SET if entry else TOO_LARGE_UNSET)
 
+
+
+# -- Test connection names every empty stop reason ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "context_window", "message"),
+    [
+        ("sensitive", None, SENSITIVE.replace("'fake'", "'glm'")),
+        (
+            "model_context_window_exceeded",
+            None,
+            TOO_LARGE_UNSET.replace("'fake'", "'glm'"),
+        ),
+        (
+            "model_context_window_exceeded",
+            64_000,
+            TOO_LARGE_SET.replace("'fake'", "'glm'"),
+        ),
+    ],
+)
+async def test_test_connection_names_an_empty_stop_reason(
+    tmp_path: Path, finish_reason, context_window, message
+):
+    config = ConfigStore(config_root=tmp_path)
+    config.save_model(
+        ModelEntry(
+            label="glm", base_url="http://mock", model="glm-test", api_key=KEY,
+            context_window=context_window,
+        )
+    )
+    mock = MockOpenAI()
+    mock.push(stopped_reply(finish_reason))
+    result = await ModelManager(config=config, client=mock.client()).test_connection("glm")
+    assert result.ok is False and result.sample == ""
+    assert result.message == message
+
+
+# -- the loop, closer ---------------------------------------------------------
+
+
+class RecordingToolset(PlainToolset):
+    def __init__(self) -> None:
+        self.dispatched: list[str] = []
+
+    async def dispatch(self, call: ToolCall) -> ToolResult:
+        self.dispatched.append(call.name)
+        return await super().dispatch(call)
+
+
+def seeded() -> list[Message]:
+    return [Message(role="system", content="s"), Message(role="user", content="go")]
+
+
+NO_LIMITS = Budget(max_iterations=None, stage_token_budget=None)
+
+
+async def test_a_key_cut_at_the_end_of_the_reasoning_is_redacted_by_the_real_redactor(tmp_path: Path):
+    """The prefix rule: the start of a key at the very end of a text is
+    replaced too. The reasoning goes through the same redactor as the words."""
+    config = ConfigStore(config_root=tmp_path)
+    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="m", api_key=KEY))
+    model = ScriptedModel(
+        [
+            reasoned(tool("read_file", path="a.txt"), f"thinking, then the key {KEY[:12]}"),
+            finish([], "Done."),
+        ]
+    )
+    await run_loop(
+        adapter=model, messages=seeded(), toolset=PlainToolset(),
+        redact=config.redactor(), budget=NO_LIMITS,
+    )
+    kept = [m.reasoning for m in model.calls[1] if m.role == "assistant"]
+    assert kept == ["thinking, then the key [redacted]"]
+
+
+async def test_a_cut_reply_with_words_keeps_its_reasoning_and_sends_it_back():
+    mock = MockOpenAI()
+    cut_reply = with_reasoning(
+        (200, {
+            "choices": [{"message": {"role": "assistant", "content": "part one"}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 256},
+        }),
+        "thoughts of the cut reply",
+    )
+    mock.push(cut_reply, ok_tool_call("finish_stage", "{}"))
+    messages = seeded()
+    outcome = await run_loop(
+        adapter=adapter(mock, send_reasoning=True), messages=messages,
+        toolset=PlainToolset(), redact=lambda text: text, budget=NO_LIMITS,
+    )
+    assert outcome.status == "finished"
+    kept = [m for m in messages if m.role == "assistant" and m.content == "part one"]
+    assert [m.reasoning for m in kept] == ["thoughts of the cut reply"]
+    sent = [m for m in mock.requests[1]["body"]["messages"] if m["role"] == "assistant"]
+    assert sent == [
+        {"role": "assistant", "content": "part one", "reasoning_content": "thoughts of the cut reply"}
+    ]
+
+
+async def test_a_cut_reply_with_only_reasoning_keeps_nothing():
+    only_reasoning = ChatResponse(
+        message=Message(role="assistant", reasoning="all of the budget went on thinking"),
+        finish_reason="length",
+    )
+    model = ScriptedModel([only_reasoning, finish([], "Done.")], send_reasoning=True)
+    messages = seeded()
+    await run_loop(
+        adapter=model, messages=messages, toolset=PlainToolset(),
+        redact=lambda text: text, budget=NO_LIMITS,
+    )
+    assert [m.role for m in model.calls[1] if m.role == "assistant"] == []
+    assert not any(m.reasoning for m in model.calls[1])
+
+
+async def test_a_sensitive_reply_with_tool_calls_runs_none_and_keeps_nothing():
+    reply = reasoned(tool("read_file", path="a.txt"), "private").model_copy(
+        update={"finish_reason": "sensitive"}
+    )
+    model = ScriptedModel([reply])
+    toolset = RecordingToolset()
+    messages = seeded()
+    outcome = await run_loop(
+        adapter=model, messages=messages, toolset=toolset,
+        redact=lambda text: text, budget=NO_LIMITS,
+    )
+    assert outcome.status == "model_error" and outcome.reason == SENSITIVE
+    assert toolset.dispatched == []
+    assert [m.role for m in messages] == ["system", "user"]
+
+
+async def test_the_shared_messages_of_each_request_are_byte_identical_with_masking_on():
+    """With reasoning sent and masking active, a clearing changes old tool
+    results only: every reply's reasoning, and every message outside a
+    clearing step, is byte-identical from one request to the next."""
+    model, events, _ = await masked_run(send_reasoning=True)
+    cleared_at = {event.iteration for event in events if event.kind == "mask"}
+    assert cleared_at, "the run must clear at least once"
+
+    def dump(message: Message) -> str:
+        return json.dumps(message.model_dump(), sort_keys=True)
+
+    for index in range(1, len(model.calls)):
+        before, after = model.calls[index - 1], model.calls[index]
+        assert len(after) > len(before)
+        for position, old in enumerate(before):
+            if index + 1 in cleared_at and old.role == "tool":
+                continue
+            assert dump(after[position]) == dump(old), (index + 1, position)

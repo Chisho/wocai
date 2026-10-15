@@ -134,8 +134,11 @@ class ScriptedModel:
 
     label = "fake"
 
-    def __init__(self, script: list[Reply], *, max_tokens: int | None = None) -> None:
+    def __init__(
+        self, script: list[Reply], *, max_tokens: int | None = None, send_reasoning: bool = False
+    ) -> None:
         self.max_tokens = max_tokens
+        self.send_reasoning = send_reasoning
         self._script = list(script)
         self.calls: list[list[Message]] = []
         self.tools_offered: list[list[ToolSpec]] = []

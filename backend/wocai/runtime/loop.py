@@ -6,7 +6,7 @@ from typing import Awaitable, Literal
 
 from pydantic import BaseModel, Field
 
-from wocai.models.types import Message, ModelAdapter, Usage
+from wocai.models.types import Message, ModelAdapter, Usage, stop_reason
 from wocai.runtime.masking import (
     FLAT_TRIGGER_TOKENS,
     Clearing,
@@ -34,27 +34,6 @@ NUDGE = (
     "except through tools. Call the tool you need, or finish_stage if the work "
     "is done, or fail_stage if you genuinely cannot continue."
 )
-
-
-def _provider_stop(finish_reason: str | None, label: str, context_window: int | None) -> str | None:
-    """The reason a stage or a turn ends at once because of the provider's
-    `finish_reason`, or None (SPEC §5, CR-014)."""
-    if finish_reason == "sensitive":
-        return (
-            "The provider stopped the model's reply because of its content rules "
-            f"(model '{label}')."
-        )
-    if finish_reason == "model_context_window_exceeded":
-        window = (
-            f"context_window {context_window}"
-            if context_window is not None
-            else "no context_window is set"
-        )
-        return (
-            f"The request is larger than the context of model '{label}' ({window}). "
-            "Lower the Masking trigger in Settings, or set the model's context_window."
-        )
-    return None
 
 
 class LoopEvent(BaseModel):
@@ -111,7 +90,6 @@ async def run_loop(
     trigger_tokens: int = FLAT_TRIGGER_TOKENS,
     clearable: Mapping[str, StubKind] = MappingProxyType({}),
     context_window: int | None = None,
-    send_reasoning: bool = False,
 ) -> LoopOutcome:
     """The shared engine (SPEC §5, §6). One model call is one iteration.
 
@@ -161,10 +139,10 @@ async def run_loop(
 
     The model's reasoning (`Message.reasoning`) is redacted like the reply
     text before the message is appended. It stays in `messages` and nowhere
-    else: no event carries it. `send_reasoning` says whether the adapter
-    sends it back; it only changes the masking size estimate. Both
-    `context_window` and `send_reasoning` come from the model entry, as
-    `trigger_tokens` does.
+    else: no event carries it. `adapter.send_reasoning` says whether the
+    adapter sends it back; it only changes the masking size estimate, so it
+    is read only when a message holds reasoning. `context_window` comes from
+    the model entry, as `trigger_tokens` does.
     """
     usage = Usage()
     usage_known = True
@@ -268,7 +246,7 @@ async def run_loop(
                 sent_upto=sent_upto,
                 trigger=trigger_tokens,
                 clearable=clearable,
-                send_reasoning=send_reasoning,
+                send_reasoning=any(m.reasoning for m in messages) and adapter.send_reasoning,
             )
             if clearing is not None:
                 await emit(
@@ -298,7 +276,7 @@ async def run_loop(
                 ],
             }
         )
-        stopped = _provider_stop(response.finish_reason, adapter.label, context_window)
+        stopped = stop_reason(response.finish_reason, adapter.label, context_window)
         if stopped is not None:
             # Nothing of this reply stays in the conversation or is shown as
             # a reply: the spend is counted, the cause is named (SPEC §5).

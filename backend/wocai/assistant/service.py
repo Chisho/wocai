@@ -383,7 +383,6 @@ class AssistantService:
                 trigger_tokens=trigger,
                 clearable=ASSISTANT_CLEARABLE,
                 context_window=self._config.context_window(label),
-                send_reasoning=self._config.send_reasoning(label),
             )
         except ModelError as exc:
             await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)
