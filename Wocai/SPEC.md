@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments)**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -165,6 +165,12 @@ the Files panel, so that it can act on the canvas as a person does (§4,
 §6). The build refused an `add_node` of type input and asked the user to
 drop the file, although the tool table already listed input. The reasoning
 is recorded as CR-012 in `.docs/todo.md`.
+
+Amended 2026-10-15 a second time, with the user's approval: a model reply
+cut at its output limit (§5, "The run fails loudly only when the loop
+itself cannot continue"). The build took such a reply for a final answer,
+so an Assistant turn ended as finished with an empty reply (BUG-040). The
+reasoning is recorded as CR-013 in `.docs/todo.md`.
 
 ---
 
@@ -862,7 +868,20 @@ the stage is the Assistant's or the user's call (§6).
   exhausted (runaway protection, only when that limit is set);
 - infrastructure breaks: model unreachable or auth failure
   (`ended_by = "model_error"`), or the script worker giving no usable
-  answer (`ended_by = "infrastructure"`; the reason names the socket).
+  answer (`ended_by = "infrastructure"`; the reason names the socket);
+- the model's reply is cut at its output limit two times in a row
+  (`ended_by = "model_error"`; the reason names the model and its
+  `max_tokens`, and says to raise it in Settings → Models).
+
+**A reply cut at the output limit** (the provider's `finish_reason` is
+`length`) is never taken as a final answer, and its tool calls are not run,
+because their arguments can be cut too. The loop keeps the text the reply
+has, writes a `cut` line to `run.log` (or `assistant.log`), and asks the
+model once to continue in shorter steps. A second cut in a row ends the
+stage as above; one complete reply between two cuts starts the count again.
+The Assistant uses the same rule: its turn fails with the same reason. A
+turn that ends with no reply text shows a line that says so, never an empty
+answer.
 
 A run can also end without failing: the backend stopped while it was in
 progress. Such a run is reported as **interrupted** rather than left claiming

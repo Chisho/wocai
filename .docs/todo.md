@@ -716,7 +716,20 @@ path)` runs the same command as the user's drag from the Files panel; it
 never makes, copies or uploads a file. Applied to SPEC on 2026-10-15; built
 in TASK-078 (Pass 2).
 
-*Tally: 12 total (4 open, 8 done)*
+### CR-013 — A model reply cut at its output limit — **High**
+
+Found in BUG-040 on 2026-10-15: an Assistant turn's tenth reply was cut at
+4096 completion tokens (the `max_tokens` of the model entry `zai`), with no
+text and no complete tool call. The tool loop does not read the provider's
+`finish_reason`, so it took the cut reply for a final answer and ended the
+turn as finished with an empty reply. The user approved the SPEC change
+(§5, the amendment of 2026-10-15): a cut reply is never a final answer and
+its tool calls are not run; the loop asks once to continue in shorter
+steps; a second cut in a row fails the stage or the turn as a model error
+that names `max_tokens`; a turn with no reply text says so. Applied to SPEC
+on 2026-10-15; built in TASK-077 (Pass 1).
+
+*Tally: 13 total (5 open, 8 done)*
 
 ---
 
