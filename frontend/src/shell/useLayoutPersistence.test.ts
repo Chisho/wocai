@@ -271,6 +271,62 @@ describe('useLayoutPersistence: a read that failed does not overwrite the saved 
     expect(api.putLayout).not.toHaveBeenCalled()
   })
 
+  it('says so once in a toast when the first read fails, not on every retry', async () => {
+    const read = failRead()
+    const { dock, raw, changeLayout } = fakeDock()
+    await mount(dock)
+    const messages = () => useToastStore.getState().toasts.map((t) => t.message)
+    expect(messages()).toEqual([
+      'The saved layout cannot be read now. Wocai does not save layout changes until it can read it again.',
+    ])
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(messages()).toHaveLength(1)
+  })
+
+  it('a late answer to a retry for another project changes nothing in the new project', async () => {
+    const OTHER = { ...SAVED, grid: { width: 999 } }
+    let answerA: (view: { layout: ProjectLayout | null }) => void = () => {}
+    let readsOfA = 0
+    vi.spyOn(api, 'getLayout').mockImplementation((project: string) => {
+      if (project === 'b') return Promise.reject(new TypeError('Failed to fetch'))
+      readsOfA += 1
+      if (readsOfA === 1) return Promise.reject(new TypeError('Failed to fetch'))
+      return new Promise((resolve) => {
+        answerA = resolve
+      })
+    })
+    const { dock, raw, changeLayout } = fakeDock()
+    const hook = renderHook(({ id }) => useLayoutPersistence(id, dock), { initialProps: { id: 'a' } })
+    await waitFor(() => expect(hook.result.current.ready).toBe(true))
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(readsOfA).toBe(2)
+
+    // The user opens project b while the retry for a is in flight.
+    vi.useRealTimers()
+    hook.rerender({ id: 'b' })
+    await waitFor(() => expect(hook.result.current.ready).toBe(true))
+    raw.fromJSON.mockClear()
+    answerA({ layout: { dockview: OTHER, palette: 'expanded' } })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(raw.fromJSON).not.toHaveBeenCalled()
+    expect(useShellStore.getState().paletteMode).toBe('collapsed')
+
+    // b's block is still on: its change is not saved.
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1400 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(api.putLayout).not.toHaveBeenCalled()
+  })
+
   it('a missing layout is not an error: the next change is saved', async () => {
     saved(null)
     const { dock, raw, changeLayout } = fakeDock()

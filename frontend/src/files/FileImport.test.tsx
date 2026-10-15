@@ -143,7 +143,7 @@ describe('FileImport', () => {
     const rule = /^button\.wc-asset\s*\{([^}]*)\}/m.exec(css)?.[1]
     expect(rule).toBeDefined()
     expect(rule).toMatch(/height:\s*auto/)
-    expect(rule).toMatch(/min-height:\s*0/)
+    expect(rule).toMatch(/min-height:\s*auto/)
     expect(rule).toMatch(/align-self:\s*start/)
     expect(css).toMatch(/^\.wc-check-badge\.on\s*\{/m)
   })

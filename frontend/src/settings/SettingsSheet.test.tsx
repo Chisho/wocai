@@ -285,6 +285,22 @@ describe('SettingsSheet, a blank number field (BUG-038)', () => {
     expect(save.mock.calls[0][0].defaults.stage_token_budget).toBeNull()
   })
 
+  it('Run defaults: text a number field cannot hold ("1e") is a problem, not "no limit"', async () => {
+    const { save } = renderSheet('run-defaults')
+    const iterations = (await screen.findByLabelText(/^Max loop iterations/)) as HTMLInputElement
+    // A number field reports text it cannot take as '' with `badInput` set.
+    Object.defineProperty(iterations, 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.change(iterations, { target: { value: '' } })
+    expect(screen.getByText(/"Max loop iterations" needs a whole number, 1 or more, or no value for no limit\./)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    expect(iterations.value).toBe('')
+    fireEvent.click(saveButton())
+    expect(save).not.toHaveBeenCalled()
+    Object.defineProperty(iterations, 'validity', { value: { badInput: false }, configurable: true })
+    fireEvent.change(iterations, { target: { value: '7' } })
+    expect(screen.queryByText(/needs a whole number/)).toBeNull()
+  })
+
   it('Run defaults: a set optional rail must still be 1 or more', async () => {
     renderSheet('run-defaults')
     fireEvent.change(await screen.findByLabelText(/^Stage token budget/), { target: { value: '0' } })

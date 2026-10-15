@@ -84,6 +84,21 @@ const FIELDS: readonly RailField[] = [...RUN_FIELDS, ...HISTORY_FIELDS]
  */
 export type RailsDraft = Record<RailKey, string>
 
+/** What the draft holds for text a number field cannot take ("1e"): the field
+ *  reports it as '' with `validity.badInput`, which must not read as blank
+ *  ("no limit"). The field itself shows '' (`railText`). */
+export const BAD_INPUT = 'not a number'
+
+/** The text for a number field, from the field's own value and validity. */
+export function railInput(field: Pick<HTMLInputElement, 'value' | 'validity'>): string {
+  return field.validity.badInput ? BAD_INPUT : field.value
+}
+
+/** What a number field shows for a draft text. */
+export function railText(text: string): string {
+  return text === BAD_INPUT ? '' : text
+}
+
 export function railsDraftFrom(defaults: Defaults): RailsDraft {
   const draft = {} as RailsDraft
   for (const { key } of FIELDS) draft[key] = String(defaults[key] ?? '')

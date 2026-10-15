@@ -114,6 +114,48 @@ test.describe('Phase 9 redesign', () => {
     await expect(win.getByRole('heading', { level: 2 }).first()).toBeVisible()
   })
 
+  // BUG-041: the file tiles of the import sheet are buttons. A long list
+  // must keep the row height of each tile; jsdom has no layout, so only a
+  // browser can show that the tiles do not overlap.
+  test('the import sheet lays out a long list of files without overlapping tiles', async ({ page }) => {
+    await page.goto('/')
+    await createProject(page, 'many-source')
+    await expect(page.getByTestId('files-panel')).toBeVisible()
+    const files = Array.from({ length: 120 }, (_, index) => ({
+      name: `file-${String(index).padStart(3, '0')}.md`,
+      mimeType: 'text/markdown',
+      buffer: Buffer.from(`# ${index}
+`),
+    }))
+    await page.getByLabel('Import files from this computer').setInputFiles(files)
+    await expect(page.getByTestId('file-tile-files/file-119.md')).toBeVisible()
+
+    await leaveProject(page)
+    await createProject(page, 'many-target')
+    await expect(page.getByTestId('files-panel')).toBeVisible()
+    await page.getByRole('button', { name: 'Import' }).click()
+    await page.getByRole('menuitem', { name: 'From another project…' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Import from another project' })
+    await sheet.getByRole('button', { name: 'many-source' }).click()
+    const tiles = sheet.getByRole('checkbox')
+    await expect(tiles).toHaveCount(120)
+
+    const boxes = await tiles.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect()
+        return { top: box.top, height: box.height }
+      }),
+    )
+    const rowTops = [...new Set(boxes.map((box) => Math.round(box.top)))]
+    expect(rowTops.length).toBeGreaterThan(1)
+    const tileHeight = Math.min(...boxes.map((box) => box.height))
+    expect(tileHeight).toBeGreaterThan(60)
+    // The tops of adjacent rows are at least one tile height apart.
+    for (let index = 1; index < rowTops.length; index += 1) {
+      expect(rowTops[index] - rowTops[index - 1]).toBeGreaterThanOrEqual(tileHeight)
+    }
+  })
+
   test('a pinned project shows its status on the picker', async ({ page }) => {
     await page.goto('/')
     await createProject(page, 'pinned-one')

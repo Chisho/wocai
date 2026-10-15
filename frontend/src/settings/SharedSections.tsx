@@ -1,5 +1,5 @@
 import { TRIGGER_MAX } from './masking'
-import { HISTORY_FIELDS, RUN_FIELDS, type RailField, type RailKey } from './rails'
+import { HISTORY_FIELDS, RUN_FIELDS, railInput, railText, type RailField, type RailKey } from './rails'
 import type { SharedSettings } from './sharedSettings'
 
 const SHARED_NOTE = 'These settings are shared: they apply to every user and every project.'
@@ -45,9 +45,9 @@ function RailFields({ shared, fields }: { shared: SharedSettings; fields: readon
             type="number"
             min={field.min}
             step={1}
-            value={rails[field.key]}
+            value={railText(rails[field.key])}
             placeholder={field.optional ? 'No limit' : undefined}
-            onChange={(event) => setField(field.key, event.target.value)}
+            onChange={(event) => setField(field.key, railInput(event.target))}
           />
         </label>
       ))}

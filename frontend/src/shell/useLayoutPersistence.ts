@@ -10,6 +10,9 @@ import { restoreLayout } from './dockLayout'
 
 export const LAYOUT_SAVE_DEBOUNCE_MS = 500
 
+const READ_FAILED_MESSAGE =
+  'The saved layout cannot be read now. Wocai does not save layout changes until it can read it again.'
+
 /**
  * The shell's layout, kept on the server for this user and project (R1,
  * `/me/layouts/{project}`): loaded when the shell is ready, saved 500 ms
@@ -37,6 +40,9 @@ export function useLayoutPersistence(
   // True from a failed read until a read answers: no save in between.
   const readFailed = useRef(false)
   const retrying = useRef(false)
+  // Counts the loads: an answer to a read that started under an earlier
+  // load (another project, or another dock) is ignored.
+  const epoch = useRef(0)
   const pushToast = useToastStore((s) => s.push)
 
   const snapshot = useCallback(
@@ -61,6 +67,7 @@ export function useLayoutPersistence(
   useEffect(() => {
     if (!dock) return
     let cancelled = false
+    epoch.current += 1
     api.getLayout(projectId).then(
       (view) => {
         if (cancelled) return
@@ -75,20 +82,25 @@ export function useLayoutPersistence(
         restoreLayout(dock, null)
         lastSent.current = null
         setLoaded({ dock, projectId })
+        pushToast({ kind: 'error', message: READ_FAILED_MESSAGE })
       },
     )
     return () => {
       cancelled = true
+      epoch.current += 1
+      retrying.current = false
     }
-  }, [projectId, dock, snapshot])
+  }, [projectId, dock, snapshot, pushToast])
 
   // After a failed read: read again. A saved layout is the server's, so it
   // opens (the change that was waiting is dropped); with none, the saves start.
   const retryRead = useCallback(() => {
     if (!dock || retrying.current) return
     retrying.current = true
+    const started = epoch.current
     api.getLayout(projectId).then(
       (view) => {
+        if (epoch.current !== started) return
         retrying.current = false
         readFailed.current = false
         if (view.layout) {
@@ -99,7 +111,7 @@ export function useLayoutPersistence(
         }
       },
       () => {
-        retrying.current = false
+        if (epoch.current === started) retrying.current = false
       },
     )
   }, [projectId, dock, snapshot, saveNow])

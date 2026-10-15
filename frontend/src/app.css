@@ -2142,11 +2142,12 @@ input[type='checkbox'] {
 }
 
 /* A tile that is a button (the import sheet) keeps the global button size
-   out: the 28 px floor and the stretch to the grid row squeezed the thumbnail
-   and the name to a few pixels (BUG-041). */
+   out: the stretch to the grid row squeezed the thumbnail and the name to a
+   few pixels (BUG-041). The min-height stays auto: it is the grid row's
+   floor, and with 0 the rows of a long list shrink and the tiles overlap. */
 button.wc-asset {
   height: auto;
-  min-height: 0;
+  min-height: auto;
   align-self: start;
 }
 
