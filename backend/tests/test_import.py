@@ -72,8 +72,8 @@ async def test_two_files_named_like_an_existing_one_get_two_numbers_in_one_entry
 
 # -- names are checked before the first write (security L3) ---------------
 #
-# A write goes through a temp file, `.<name>.tmp`: the longest name the store
-# can write is 250 characters, five less than a path segment may hold.
+# A write goes through a temp file of a fixed length, so the longest name the
+# store can write is the longest a path segment may hold: 255 characters.
 
 
 def made(root: Path, relpath: str, data: bytes = b"first") -> None:
@@ -83,15 +83,15 @@ def made(root: Path, relpath: str, data: bytes = b"first") -> None:
 
 async def test_a_number_on_a_long_name_shortens_the_stem(store):
     root = store.project_root("demo")
-    name = "x" * 249 + ".md"  # 252 characters, made by a disk edit
+    name = "x" * 252 + ".md"  # 255 characters, made by a disk edit
     made(root, f"files/{name}")
     result = await store.apply(
         ImportFiles(project="demo", files=[one("fine.txt"), one(name, b"A"), one(name, b"B")]), USER
     )
-    first, second = "x" * 243 + " (2).md", "x" * 243 + " (3).md"
+    first, second = "x" * 248 + " (2).md", "x" * 248 + " (3).md"
     assert (root / "files" / first).read_bytes() == b"A"
     assert (root / "files" / second).read_bytes() == b"B"
-    assert len(first) == 250
+    assert len(first) == 255
     assert result.renamed == {f"files/{first}": f"files/{name}", f"files/{second}": f"files/{name}"}
     assert (root / "files" / name).read_bytes() == b"first"
 
@@ -106,7 +106,7 @@ async def test_a_dropped_folder_with_a_long_name_shortens_its_number_too(store):
 
 async def test_a_name_that_cannot_take_a_number_is_refused_before_any_write(store):
     root = store.project_root("demo")
-    name = "a." + "e" * 248  # 250 characters; its extension leaves no room for " (2)"
+    name = "a." + "e" * 253  # 255 characters; its extension leaves no room for " (2)"
     made(root, f"files/{name}")
     before = len(store.history("demo").entries)
     with pytest.raises(PathError) as exc:
@@ -116,16 +116,43 @@ async def test_a_name_that_cannot_take_a_number_is_refused_before_any_write(stor
     assert len(store.history("demo").entries) == before
 
 
-async def test_a_name_too_long_for_its_temp_file_is_refused_before_any_write(store):
+async def test_a_name_of_255_characters_is_written_and_one_of_256_is_refused_before_any_write(store):
     root = store.project_root("demo")
     before = len(store.history("demo").entries)
     with pytest.raises(PathError) as exc:
         await store.apply(
-            ImportFiles(project="demo", files=[one("first.txt"), one("y" * 251)]), USER
+            ImportFiles(project="demo", files=[one("first.txt"), one("y" * 256)]), USER
         )
     assert exc.value.code == "invalid_name"
     assert names(root / "files") == []
     assert len(store.history("demo").entries) == before
+    await store.apply(ImportFiles(project="demo", files=[one("y" * 255, b"Y")]), USER)
+    assert (root / "files" / ("y" * 255)).read_bytes() == b"Y"
+    assert names(root / "files") == ["y" * 255]
+
+
+async def test_names_that_differ_only_in_case_are_numbered_in_one_drop(store):
+    root = store.project_root("demo")
+    result = await store.apply(
+        ImportFiles(
+            project="demo",
+            files=[
+                one("A.txt", b"1"),
+                one("a.txt", b"2"),
+                one("Data/x.csv", b"3"),
+                one("data/y.csv", b"4"),
+                one("DATA/z.csv", b"5"),
+            ],
+        ),
+        USER,
+    )
+    assert (root / "files" / "A.txt").read_bytes() == b"1"
+    assert (root / "files" / "a (2).txt").read_bytes() == b"2"
+    # One dropped folder, however its name is spelled: the first spelling wins.
+    assert sorted(path.name for path in (root / "files" / "Data").iterdir()) == [
+        "x.csv", "y.csv", "z.csv"
+    ]
+    assert "files/a (2).txt" in result.renamed
 
 
 async def test_a_second_file_with_a_bad_name_leaves_no_file_and_no_entry(store):

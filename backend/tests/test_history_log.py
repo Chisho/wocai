@@ -200,3 +200,17 @@ async def test_a_trail_append_is_one_inside_a_run_folder_not_any_file_with_that_
     count = len(entries(store))
     await store.apply(AppendFile(project="demo", path="agents/x/runs/r1/run.log", text="z"), RUN)
     assert len(entries(store)) == count
+
+
+def test_a_settings_summary_names_each_setting_once():
+    from wocai.store.commands import UpdateAgentSettings
+    from wocai.store.history import describe
+
+    def summary(**fields) -> str:
+        return describe("UpdateAgentSettings", UpdateAgentSettings(project="demo", agent="x", **fields), None)
+
+    assert summary(append_output=None, outputs=[]) == "changed x's output template"
+    assert summary(append_output={"name": "a.md"}) == "changed x's output template"
+    assert summary(model="m", outputs=[]) == "changed x's model and output template"
+    assert summary(model="m", budgets={}, outputs=[]) == "changed x's budgets and model and output template"
+    assert summary() == "changed x's settings"

@@ -79,7 +79,7 @@ def _create_project(projects_root: Path, cmd: CreateProject) -> CommandResult:
 def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
     old = projects_root / validate_project_id(cmd.project)
     if not confined.folder_exists(old):
-        raise PathError("not_found", f"No project named {cmd.project!r}")
+        raise PathError("project_not_found", f"No project named {cmd.project!r}")
     slug = slugify(cmd.name)
     new = projects_root / slug
     if os.path.lexists(new) and new != old:
@@ -93,7 +93,7 @@ def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
 def _delete_project(projects_root: Path, cmd: DeleteProject) -> CommandResult:
     root = projects_root / validate_project_id(cmd.project)
     if not confined.folder_exists(root):
-        raise PathError("not_found", f"No project named {cmd.project!r}")
+        raise PathError("project_not_found", f"No project named {cmd.project!r}")
     # shutil's descriptor-based walk never follows a link inside the tree.
     shutil.rmtree(root)
     return CommandResult(project_id=cmd.project)
@@ -211,27 +211,28 @@ def unique_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
     """`name`, or else `stem (2).ext`, `stem (3).ext` … — the first name that
     nothing in `folder` holds and `taken` (the names this import already
     chose) does not hold (R9). A link at a name counts as taken. A number
-    shortens the stem so that the name stays one the store can write
-    (`confined.MAX_WRITABLE_NAME`). The result is added to `taken`."""
+    shortens the stem so that the name keeps the segment limit. `taken` holds
+    case-folded names, as a Windows bind mount holds "A.txt" and "a.txt" as
+    one file; the result is added to it."""
     candidate = PurePosixPath(name)
     stem, suffix = candidate.stem, candidate.suffix
     result, number = name, 1
-    while result in taken or confined.exists(root, f"{folder}/{result}"):
+    while result.casefold() in taken or confined.exists(root, f"{folder}/{result}"):
         number += 1
-        result = _numbered(stem, suffix, number, confined.MAX_WRITABLE_NAME)
-    taken.add(result)
+        result = _numbered(stem, suffix, number, MAX_SEGMENT_LENGTH)
+    taken.add(result.casefold())
     return result
 
 
 def _unique_folder_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
     """A dropped folder's name: `name`, or `name (2)`, `name (3)` … — the
     number goes after the whole name, as a folder has no extension. The
-    result is added to `taken`."""
+    result is added to `taken` case-folded."""
     result, number = name, 1
-    while result in taken or confined.exists(root, f"{folder}/{result}"):
+    while result.casefold() in taken or confined.exists(root, f"{folder}/{result}"):
         number += 1
         result = _numbered(name, "", number, MAX_SEGMENT_LENGTH)
-    taken.add(result)
+    taken.add(result.casefold())
     return result
 
 
@@ -285,18 +286,12 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
         else:
             # A dropped folder: only its top name gets a number, once for
             # all of its files.
-            if parts[0] not in folders:
-                folders[parts[0]] = _unique_folder_name(tx.root, into, parts[0], taken)
-            top = folders[parts[0]]
+            key = parts[0].casefold()
+            if key not in folders:
+                folders[key] = _unique_folder_name(tx.root, into, parts[0], taken)
+            top = folders[key]
         relpath = "/".join((into, top, *parts[1:]))
         assert_writable(tx.root, relpath)
-        name = PurePosixPath(relpath).name
-        if len(name) > confined.MAX_WRITABLE_NAME:
-            raise PathError(
-                "invalid_name",
-                f"{name!r} is {len(name)} characters; a file name may hold "
-                f"{confined.MAX_WRITABLE_NAME} at most (the write makes a temp file with a longer name)",
-            )
         planned.append((item, relpath, "/".join((into, *parts))))
     changed: list[str] = []
     renamed: dict[str, str] = {}

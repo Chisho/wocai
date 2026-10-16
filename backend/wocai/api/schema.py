@@ -96,6 +96,10 @@ def build_schema() -> dict:
         for name, definition in component.pop("$defs", {}).items():
             schemas.setdefault(name, definition)
         schemas.setdefault(model.__name__, component)
+    # The 422 handler in `main.py` sends `loc`, `msg` and `type` of each
+    # error and never `input` or `ctx`; the schema says the same.
+    for unsent in ("input", "ctx"):
+        schemas["ValidationError"]["properties"].pop(unsent, None)
     return schema
 
 

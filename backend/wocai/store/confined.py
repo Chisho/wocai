@@ -20,6 +20,7 @@ Linux only (O_NOFOLLOW and `dir_fd`): the store runs in the container.
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import shutil
 import stat as st
@@ -27,7 +28,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterator, Literal
 
-from wocai.store.paths import MAX_SEGMENT_LENGTH, PathError, normalize_relpath
+from wocai.store.paths import PathError, normalize_relpath
 
 Kind = Literal["file", "dir", "link", "other"]
 
@@ -172,19 +173,25 @@ def listdir(root: Path, relpath: str) -> list[tuple[str, Kind]]:
 
 
 def scan_capped(
-    root: Path, relpath: str, *, limit: int, keep: Callable[[str, Kind], bool]
+    root: Path, relpath: str, *, limit: int, examine: int, keep: Callable[[str, Kind], bool]
 ) -> tuple[list[tuple[str, Kind, os.stat_result]], bool]:
     """A folder's direct children for which `keep(name, kind)` is true, each
     with its kind and its own stat (never the stat of what a link points
     at), at most `limit` of them, sorted by name; the flag says there are
-    more. The scan stops at the first child past the limit, so a folder of
-    a million files costs `limit` stats, not a million: which ones are
+    more. The scan stops at the first child past the limit, and after it
+    has looked at `examine` children of any kind (a name `keep` refuses
+    counts too, with the flag set), so a folder of a million files, or of a
+    million hidden names, costs a fixed number of steps: which ones are
     named then depends on the folder's own order."""
     fd = _open_folder(root, _parts(root, relpath), relpath)
     found: list[tuple[str, Kind, os.stat_result]] = []
     try:
         with os.scandir(fd) as entries:
+            looked = 0
             for entry in entries:
+                looked += 1
+                if looked > examine:
+                    return sorted(found, key=lambda item: item[0]), True
                 try:
                     info = entry.stat(follow_symlinks=False)
                 except FileNotFoundError:
@@ -201,16 +208,21 @@ def scan_capped(
 
 
 def count_capped(
-    root: Path, relpath: str, *, limit: int, keep: Callable[[str, Kind], bool]
+    root: Path, relpath: str, *, limit: int, examine: int, keep: Callable[[str, Kind], bool]
 ) -> int:
     """How many direct children of a folder pass `keep(name, kind)`, counted
-    up to `limit` and no further: a folder of a million files costs `limit`
-    steps."""
+    up to `limit` and no further, and from the first `examine` children
+    only: a folder of a million files, or of a million hidden names, costs a
+    fixed number of steps."""
     fd = _open_folder(root, _parts(root, relpath), relpath)
     count = 0
+    looked = 0
     try:
         with os.scandir(fd) as entries:
             for entry in entries:
+                looked += 1
+                if looked > examine:
+                    break
                 try:
                     what = _kind(entry.stat(follow_symlinks=False).st_mode)
                 except FileNotFoundError:
@@ -397,20 +409,19 @@ def _create_exclusive(dir_fd: int, name: str, relpath: str) -> int:
 
 
 def temp_name_for(name: str) -> str:
-    """The temp file of a write at `name`, in the same folder."""
-    return f".{name}.tmp"
-
-
-MAX_WRITABLE_NAME = MAX_SEGMENT_LENGTH - len(temp_name_for(""))
-"""The longest file name a write can make: the temp file's name, five
-characters longer, must fit in a path segment too."""
+    """The temp file of a write at `name`, in the same folder: a name of one
+    fixed length, from a hash of `name`, so a final name can use the whole
+    path segment (255 characters) and a leftover temp file of a crash is the
+    one the next write at the same name replaces."""
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+    return f".wocai-{digest}.tmp"
 
 
 def write_bytes(root: Path, relpath: str, data: bytes, *, tmp_name: str | None = None) -> None:
     """A whole-file write: a temp file in the verified parent folder, fsync,
     then a rename onto the name, both relative to the parent descriptor. A
     link at the name is refused, not replaced. `tmp_name` defaults to
-    `.<name>.tmp`, a name the watcher skips."""
+    `temp_name_for(name)`, a name the watcher skips."""
     with _parent(root, relpath) as (dir_fd, name):
         _refuse_link(dir_fd, name, relpath)
         tmp = tmp_name or temp_name_for(name)

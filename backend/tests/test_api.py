@@ -128,7 +128,7 @@ async def test_an_unknown_project_is_a_404_envelope(client):
     async with http:
         response = await http.get("/api/projects/ghost")
     assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+    assert response.json()["error"]["code"] == "project_not_found"
 
 
 # Every mutating route in the app. Update deliberately when routes are added —

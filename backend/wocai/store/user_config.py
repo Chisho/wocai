@@ -215,21 +215,30 @@ class UserConfigStore:
 
     def rename_project(self, old: str, new: str) -> None:
         """Every user: the pin of `old` becomes `new`, in its place, and the
-        layout file moves with it."""
+        layout file moves with it. This follows a rename that has happened
+        already, so a disk error for one user is logged and the other users
+        are still done."""
         validate_project_id(old)
         validate_project_id(new)
         for user in self.users():
-            self._repin(user, old, new)
-            source = self._layout_path(user, old)
-            if source.is_file():
-                os.replace(source, self._layout_path(user, new))
+            try:
+                self._repin(user, old, new)
+                source = self._layout_path(user, old)
+                if source.is_file():
+                    os.replace(source, self._layout_path(user, new))
+            except OSError:
+                log.exception("the pin and layout of user %s did not follow %s to %s", user, old, new)
 
     def forget_project(self, project: str) -> None:
-        """Every user: unpin `project` and delete its layout."""
+        """Every user: unpin `project` and delete its layout. As
+        `rename_project`, a disk error for one user is logged."""
         validate_project_id(project)
         for user in self.users():
-            self._repin(user, project, None)
-            self.delete_layout(user, project)
+            try:
+                self._repin(user, project, None)
+                self.delete_layout(user, project)
+            except OSError:
+                log.exception("the pin and layout of user %s were not removed for %s", user, project)
 
     def _repin(self, user: str, old: str, new: str | None) -> None:
         """Replace the pin `old` with `new`, or remove it when `new` is

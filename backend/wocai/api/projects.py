@@ -9,6 +9,7 @@ from wocai.api.deps import (
     get_environments,
     get_runs,
     get_store,
+    get_turn_status,
     get_user_config,
 )
 from wocai.api.objects import assert_no_live_run
@@ -98,15 +99,19 @@ async def rename_project(
     runs: RunManager = Depends(get_runs),
     environments: EnvironmentManager = Depends(get_environments),
     user_config: UserConfigStore = Depends(get_user_config),
+    turn_status: dict[str, str] = Depends(get_turn_status),
 ) -> ProjectIdView:
     """The venv of the old name is removed (R9): the venv is not state, and
     the renamed project builds its own at its next Sync or run start. The
-    users' pins and layouts of the project follow it (R1)."""
+    users' pins and layouts of the project follow it (R1), best effort: the
+    rename has happened, so a config file that cannot be written is logged
+    and is not an error."""
     assert_no_live_run(runs, project_id)
     _refuse_during_sync(environments, project_id)
     old_root = store.project_root(project_id)
     result = await store.apply(RenameProject(project=project_id, name=body.name), author)
     if result.project_id != project_id:
+        turn_status.pop(project_id, None)
         await environments.forget(old_root)
         user_config.rename_project(project_id, result.project_id)
     return ProjectIdView(id=result.project_id)
@@ -120,13 +125,15 @@ async def delete_project(
     runs: RunManager = Depends(get_runs),
     environments: EnvironmentManager = Depends(get_environments),
     user_config: UserConfigStore = Depends(get_user_config),
+    turn_status: dict[str, str] = Depends(get_turn_status),
 ) -> Response:
     """The project's venv is removed too (R9), best effort. The users' pins
-    and layouts of the project follow it (R1)."""
+    and layouts of the project follow it (R1), best effort as well."""
     assert_no_live_run(runs, project_id)
     _refuse_during_sync(environments, project_id)
     root = store.project_root(project_id)
     await store.apply(DeleteProject(project=project_id), author)
+    turn_status.pop(project_id, None)
     await environments.forget(root)
     user_config.forget_project(project_id)
     return Response(status_code=204)

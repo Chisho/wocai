@@ -57,6 +57,11 @@ def get_assistant(request: Request) -> AssistantService:
     return request.app.state.assistant
 
 
+def get_turn_status(request: Request) -> dict[str, str]:
+    """The last Assistant turn status sent per project (`main.create_app`)."""
+    return request.app.state.turn_status
+
+
 def get_hub(connection: HTTPConnection) -> EventHub:
     """Typed as HTTPConnection, the common base of Request and WebSocket.
 

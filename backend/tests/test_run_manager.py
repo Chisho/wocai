@@ -501,6 +501,27 @@ async def test_a_finished_run_cannot_be_resumed(world):
     assert exc.value.code == "name_conflict"
 
 
+async def test_a_resume_that_fails_after_its_claim_leaves_nothing_held(world):
+    """The claim of `resume` is the run's key in `_kinds`; a refusal after it
+    gives the key back, so the project is not busy and the status is not
+    `running` for a run that never started."""
+    store, config, _ = world
+    runner = manager(store, config, ScriptedModel([fail("nothing worked", "a different input")]))
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    assert runner.busy("demo") is None and runner.held_run_keys() == set()
+    # The failed stage is gone since the run failed: the resume is refused
+    # after the claim, when it looks for the stage.
+    shutil.rmtree(store.project_root("demo") / "agents/extractor/workflow/10-extract")
+    with pytest.raises(PathError) as exc:
+        await runner.resume("demo", "extractor", state.run_id, USER)
+    assert exc.value.code == "not_found" and "10-extract" in exc.value.message
+    assert runner._kinds == {}
+    assert runner.held_run_keys() == set()
+    assert runner.busy("demo") is None
+    runner.assert_no_live_run("demo", "extractor")
+
+
 async def test_a_second_run_for_the_same_agent_is_refused_while_one_is_live(world):
     store, config, _ = world
     gate = asyncio.Event()

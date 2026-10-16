@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from wocai.api.schema import dump
+from wocai.api.schema import build_schema, dump
 
 OPENAPI_JSON = Path(__file__).resolve().parent.parent / "openapi.json"
 REGENERATE_COMMAND = (
@@ -27,3 +27,11 @@ def test_the_checked_in_schema_matches_a_fresh_dump() -> None:
     assert on_disk == fresh, (
         f"backend/openapi.json is stale — regenerate it with:\n  {REGENERATE_COMMAND}"
     )
+
+
+def test_the_422_schema_lists_only_what_the_handler_sends() -> None:
+    """`main.handle_validation_error` keeps `loc`, `msg` and `type` of each
+    error and never the input or the context."""
+    errors = build_schema()["components"]["schemas"]["ValidationError"]
+    assert sorted(errors["properties"]) == ["loc", "msg", "type"]
+    assert sorted(errors["required"]) == ["loc", "msg", "type"]

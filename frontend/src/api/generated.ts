@@ -215,7 +215,7 @@ export interface paths {
         /**
          * Delete Project
          * @description The project's venv is removed too (R9), best effort. The users' pins
-         *     and layouts of the project follow it (R1).
+         *     and layouts of the project follow it (R1), best effort as well.
          */
         delete: operations["delete_project_api_projects__project_id__delete"];
         options?: never;
@@ -224,7 +224,9 @@ export interface paths {
          * Rename Project
          * @description The venv of the old name is removed (R9): the venv is not state, and
          *     the renamed project builds its own at its next Sync or run start. The
-         *     users' pins and layouts of the project follow it (R1).
+         *     users' pins and layouts of the project follow it (R1), best effort: the
+         *     rename has happened, so a config file that cannot be written is logged
+         *     and is not an error.
          */
         patch: operations["rename_project_api_projects__project_id__patch"];
         trace?: never;
@@ -869,7 +871,8 @@ export interface paths {
          *
          *     `v` is the file's `modified_at` from the listing (R10). With it the
          *     browser may keep the image for five minutes — a new write gives a new
-         *     `v`, so a kept image is never a stale one; without it nothing is kept.
+         *     `v`, so a kept image is never a stale one; without it, or with an empty
+         *     value, nothing is kept.
          *
          *     Confined by `read_bytes` like every other read, and bounded by it too:
          *     the size cap lives in the store (`max_bytes`), which checks `stat()`
@@ -2167,10 +2170,6 @@ export interface components {
         };
         /** ValidationError */
         ValidationError: {
-            /** Context */
-            ctx?: Record<string, never>;
-            /** Input */
-            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */

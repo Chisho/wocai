@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from wocai.api import router
 from wocai.api import ws
 from wocai.api.deps import current_author
-from wocai.api.guard import OriginGuard
+from wocai.api.guard import FORM_OVERHEAD_BYTES, REQUEST_MAX_BYTES, OriginGuard, RequestSizeGuard
 from wocai.api.projects import ProjectStatusPayload
 from wocai.api.runs import run_view
 from wocai.api.static import mount_frontend
@@ -25,6 +25,7 @@ from wocai.runtime.environment import SYSTEM_AUTHOR, EnvironmentManager, Environ
 from wocai.runtime.runs import RunManager
 from wocai.runtime.worker_client import WorkerClient
 from wocai.settings import load_settings
+from wocai.store.commands import files as file_commands
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
@@ -52,6 +53,7 @@ _STATUS_FOR_CODE = {
     "invalid_name": 400,
     "store_owned": 400,
     "not_found": 404,
+    "project_not_found": 404,
     "name_conflict": 409,
     "invalid_edge": 409,
     # Phase 2. A code missing from this table silently becomes a 400, so each
@@ -92,6 +94,8 @@ _STATUS_FOR_CODE = {
     "import_source": 400,
     "import_too_large": 413,
     "import_too_many": 413,
+    # Pass 4 (CR-015, security M1).
+    "request_too_large": 413,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -220,6 +224,9 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         poll_ms=settings.watch_poll_ms,
     )
 
+    # The last status of each project's Assistant turn that was sent as a
+    # `project.status`. A renamed or deleted project is dropped from it
+    # (`api/projects.py`), so the dict does not keep the ids of gone projects.
     turn_status: dict[str, str] = {}
 
     async def on_turn_change(project_id: str, view) -> None:
@@ -281,9 +288,19 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.environments = environments
     app.state.watcher = watcher
     app.state.assistant = assistant
+    app.state.turn_status = turn_status
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)
+    # Security M1: the size limit is added first, so it is the innermost and
+    # runs after the Host and Origin checks, and still before the router
+    # reads a byte of the body.
+    app.add_middleware(
+        RequestSizeGuard,
+        upload_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + FORM_OVERHEAD_BYTES,
+        other_limit=REQUEST_MAX_BYTES,
+        refuse=lambda message: _envelope("request_too_large", message),
+    )
     # Security I-1. The last middleware added is the outermost, so the Host
     # check runs first: a DNS-rebound name is refused before anything reads
     # the request, and a foreign page's POST or socket is refused next. The
@@ -342,23 +359,23 @@ async def notify_project_status(app: FastAPI, project_id: str) -> None:
     `run.changed`, and when an Assistant turn starts or ends. Phase 9 has
     one user; `current_author()` names them, and Phase 10 changes only what
     it returns. The status is a report, never a condition: this runs inside
-    a run's and a turn's own notify, so any failure to read it — a project
-    renamed or deleted since the event, a disk error — is logged and sends
-    nothing, and the run or the turn goes on."""
+    a run's and a turn's own notify, so any failure to read or to send it —
+    a project renamed or deleted since the event, a disk error, a socket
+    that fails — is logged and sends nothing, and the run or the turn goes
+    on."""
     state = app.state
     try:
         summary = state.store.project_summary(
             project_id, state.runs.held_run_keys(), state.assistant.live_projects()
         )
+        payload = ProjectStatusPayload(
+            project=project_id, status=summary.status, changed_at=summary.changed_at
+        )
+        await state.hub.broadcast(
+            user_topic(current_author().id), "project.status", payload.model_dump(), STATUS_AUTHOR
+        )
     except Exception:  # noqa: BLE001
         log.exception("project.status for %s failed", project_id)
-        return
-    payload = ProjectStatusPayload(
-        project=project_id, status=summary.status, changed_at=summary.changed_at
-    )
-    await state.hub.broadcast(
-        user_topic(current_author().id), "project.status", payload.model_dump(), STATUS_AUTHOR
-    )
 
 
 def _report_watcher_end(task: asyncio.Task) -> None:

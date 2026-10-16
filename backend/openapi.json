@@ -3048,13 +3048,6 @@
       },
       "ValidationError": {
         "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
           "loc": {
             "items": {
               "anyOf": [
@@ -3737,7 +3730,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
-        "description": "The project's venv is removed too (R9), best effort. The users' pins\nand layouts of the project follow it (R1).",
+        "description": "The project's venv is removed too (R9), best effort. The users' pins\nand layouts of the project follow it (R1), best effort as well.",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {
@@ -3805,7 +3798,7 @@
         "summary": "Get Project"
       },
       "patch": {
-        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start. The\nusers' pins and layouts of the project follow it (R1).",
+        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start. The\nusers' pins and layouts of the project follow it (R1), best effort: the\nrename has happened, so a config file that cannot be written is logged\nand is not an error.",
         "operationId": "rename_project_api_projects__project_id__patch",
         "parameters": [
           {
@@ -6043,7 +6036,7 @@
     },
     "/api/projects/{project_id}/raw": {
       "get": {
-        "description": "A raster image for a file window (D8a's raw-file route, SPEC \u00a74, \u00a711).\n\n`v` is the file's `modified_at` from the listing (R10). With it the\nbrowser may keep the image for five minutes \u2014 a new write gives a new\n`v`, so a kept image is never a stale one; without it nothing is kept.\n\nConfined by `read_bytes` like every other read, and bounded by it too:\nthe size cap lives in the store (`max_bytes`), which checks `stat()`\nbefore ever opening the file and bounds the read itself, so a hostile or\nmerely huge file cannot be pulled fully into memory through one image\nwindow. Plain `def`, not `async def` \u2014 FastAPI runs a sync route in its\nthread pool, so a read up to the cap does not block the event loop.\n\nOnly the four raster types below are ever served, chosen by content\nsniffing so a mislabeled file (an SVG or an HTML payload named `x.png`)\ncannot ride the extension through \u2014 SVG and HTML are never served from\nthe app's origin.",
+        "description": "A raster image for a file window (D8a's raw-file route, SPEC \u00a74, \u00a711).\n\n`v` is the file's `modified_at` from the listing (R10). With it the\nbrowser may keep the image for five minutes \u2014 a new write gives a new\n`v`, so a kept image is never a stale one; without it, or with an empty\nvalue, nothing is kept.\n\nConfined by `read_bytes` like every other read, and bounded by it too:\nthe size cap lives in the store (`max_bytes`), which checks `stat()`\nbefore ever opening the file and bounds the read itself, so a hostile or\nmerely huge file cannot be pulled fully into memory through one image\nwindow. Plain `def`, not `async def` \u2014 FastAPI runs a sync route in its\nthread pool, so a read up to the cap does not block the event loop.\n\nOnly the four raster types below are ever served, chosen by content\nsniffing so a mislabeled file (an SVG or an HTML payload named `x.png`)\ncannot ride the extension through \u2014 SVG and HTML are never served from\nthe app's origin.",
         "operationId": "read_raw_file_api_projects__project_id__raw_get",
         "parameters": [
           {

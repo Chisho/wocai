@@ -85,7 +85,7 @@ async def test_pins_keep_their_order_and_pinning_twice_changes_nothing(http):
     assert unpinned.json()["pins"] == ["demo"]
     assert (await http.delete("/api/me/pins/beta")).json()["pins"] == ["demo"]
     ghost = await http.put("/api/me/pins/ghost")
-    assert ghost.status_code == 404 and ghost.json()["error"]["code"] == "not_found"
+    assert ghost.status_code == 404 and ghost.json()["error"]["code"] == "project_not_found"
 
 
 async def test_a_layout_round_trips_and_a_corrupt_one_reads_as_none(http, tmp_path):

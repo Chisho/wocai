@@ -124,6 +124,46 @@ async def test_a_folders_items_stop_at_the_cap(http, tmp_path, monkeypatch):
     assert listing["truncated"] is False
 
 
+async def test_the_scan_of_a_folder_of_hidden_names_stops_and_says_truncated(http, tmp_path, monkeypatch):
+    monkeypatch.setattr(store_module, "INDEX_MAX_ENTRIES", 2)  # a scan looks at 8 names
+    root = project(tmp_path)
+    for number in range(40):
+        put(root, f"files/.hidden-{number:02d}.tmp", b"x")
+    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
+    assert listing["entries"] == [] and listing["truncated"] is True
+
+
+async def test_a_folder_within_the_scan_limit_is_not_truncated_by_its_hidden_names(
+    http, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(store_module, "INDEX_MAX_ENTRIES", 2)
+    root = project(tmp_path)
+    for number in range(6):
+        put(root, f"files/.hidden-{number}.tmp", b"x")
+    put(root, "files/a.txt", b"x")
+    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
+    assert [entry["name"] for entry in listing["entries"]] == ["a.txt"]
+    assert listing["truncated"] is False
+
+
+def test_the_scan_helpers_look_at_no_more_than_the_examine_limit(tmp_path):
+    from wocai.store import confined
+
+    for number in range(30):
+        put(tmp_path, f"d/.h{number}.tmp", b"x")
+    looked: list[str] = []
+
+    def keep(name: str, what: str) -> bool:
+        looked.append(name)
+        return False
+
+    found, more = confined.scan_capped(tmp_path, "d", limit=5, examine=7, keep=keep)
+    assert (found, more) == ([], True) and len(looked) == 7
+    looked.clear()
+    assert confined.count_capped(tmp_path, "d", limit=5, examine=7, keep=keep) == 0
+    assert len(looked) == 7
+
+
 @posix_only
 async def test_a_link_is_not_listed_and_not_entered(http, tmp_path):
     root = project(tmp_path)
@@ -207,6 +247,24 @@ async def test_a_range_read_starts_and_ends_on_whole_characters(http, tmp_path):
     assert (tail["offset"], tail["text"]) == (3, "€")
 
 
+async def test_a_length_of_one_to_three_bytes_gives_exactly_that_many(http, tmp_path):
+    put(project(tmp_path), "files/a.txt", b"abcdef")
+    put(project(tmp_path), "files/u.txt", "aé€".encode("utf-8"))  # 1 + 2 + 3 bytes
+    url = "/api/projects/demo/file/range"
+    for length in (1, 2, 3):
+        body = (await http.get(url, params={"path": "files/a.txt", "length": length})).json()
+        assert (body["text"], body["end"]) == ("abcdef"[:length], length)
+    # A character that does not fit is left out; `end` says where the next read starts.
+    one = (await http.get(url, params={"path": "files/u.txt", "offset": 1, "length": 1})).json()
+    assert (one["offset"], one["text"], one["end"]) == (1, "", 1)
+    two = (await http.get(url, params={"path": "files/u.txt", "offset": 1, "length": 2})).json()
+    assert (two["offset"], two["text"], two["end"]) == (1, "é", 3)
+    short = (await http.get(url, params={"path": "files/u.txt", "offset": 3, "length": 2})).json()
+    assert (short["text"], short["end"]) == ("", 3)
+    tail = (await http.get(url, params={"path": "files/u.txt", "offset": -1})).json()
+    assert (tail["offset"], tail["text"], tail["end"]) == (6, "", 6)
+
+
 async def test_bytes_that_are_not_utf8_read_as_replacement_characters(http, tmp_path):
     put(project(tmp_path), "files/bin.dat", b"ab\xffcd")
     body = (await http.get("/api/projects/demo/file/range", params={"path": "files/bin.dat"})).json()
@@ -214,12 +272,31 @@ async def test_bytes_that_are_not_utf8_read_as_replacement_characters(http, tmp_
 
 
 @pytest.mark.parametrize(
-    "path", ["canvas.json", "CANVAS.JSON", "history/log.jsonl", "assistant/transcript.jsonl"]
+    "path",
+    [
+        "canvas.json",
+        "CANVAS.JSON",
+        "./canvas.json",
+        "History/x",
+        "history/log.jsonl",
+        "assistant/transcript.jsonl",
+    ],
 )
 async def test_a_range_read_of_a_store_owned_file_is_refused(http, path):
     response = await http.get("/api/projects/demo/file/range", params={"path": path})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "store_owned"
+
+
+@posix_only
+async def test_a_range_read_through_a_link_to_a_store_owned_file_is_refused(http, tmp_path):
+    root = project(tmp_path)
+    os.symlink(root / "canvas.json", root / "files" / "canvas-link.json")
+    os.symlink(root / "history", root / "files" / "history-link")
+    for path in ("files/canvas-link.json", "files/history-link/log.jsonl"):
+        response = await http.get("/api/projects/demo/file/range", params={"path": path})
+        assert response.status_code == 400, path
+        assert response.json()["error"]["code"] == "path_outside_project", path
 
 
 async def test_the_memory_file_can_be_read_by_range(http):
@@ -267,6 +344,23 @@ async def test_the_raw_route_lets_the_browser_keep_an_image_only_with_a_version(
     assert versioned.status_code == 200
     assert versioned.headers["cache-control"] == "private, max-age=300"
     assert versioned.content == PNG
+
+
+async def test_an_empty_version_counts_as_no_version(http):
+    await http.post(
+        "/api/projects/demo/files",
+        data={"x": "0", "y": "0"},
+        files={"uploads": ("pic.png", PNG, "application/octet-stream")},
+    )
+    empty = await http.get("/api/projects/demo/raw", params={"path": "files/pic.png", "v": ""})
+    assert empty.status_code == 200 and empty.headers["cache-control"] == "no-store"
+
+
+def test_a_modified_time_is_cut_to_the_microsecond_by_integer_arithmetic():
+    assert store_module._iso(1_700_000_000_123_456_789) == "2023-11-14T22:13:20.123456Z"
+    # A float rounds this up to the next second.
+    assert store_module._iso(1_700_000_000_999_999_999) == "2023-11-14T22:13:20.999999Z"
+    assert store_module._iso(0) == "1970-01-01T00:00:00.000000Z"
 
 
 # -- non-finite positions (security L1) ---------------------------------

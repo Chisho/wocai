@@ -176,14 +176,14 @@ async def test_a_live_resumed_run_counts_its_time_from_the_current_attempt(store
 
 async def test_a_project_that_cannot_be_read_is_left_out_of_the_list(store, monkeypatch, caplog):
     await store.apply(CreateProject(name="broken"), USER)
-    real_history = store.history
+    real_newest = store.history_newest_at
 
-    def history(project_id: str):
+    def newest(project_id: str):
         if project_id == "broken":
             raise PermissionError("history/log.jsonl")
-        return real_history(project_id)
+        return real_newest(project_id)
 
-    monkeypatch.setattr(store, "history", history)
+    monkeypatch.setattr(store, "history_newest_at", newest)
     with caplog.at_level("WARNING"):
         listed = store.list_projects(set(), set())
     assert [summary.id for summary in listed] == ["demo"]

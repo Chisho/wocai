@@ -201,3 +201,28 @@ async def test_forget_normalizes_its_needle_refuses_a_short_one_and_names_what_i
     out = json.loads(result.content)
     assert out["removed"].endswith(": the user prefers short replies")
     assert user_config.read_memory("local").count("- ") == 0
+
+
+async def test_remember_and_forget_for_another_user_change_only_that_users_memory(world):
+    """The user of a turn is the id of the person who sent it (Phase 10 reads
+    it from the sign-in); `local` is only today's value."""
+    store, user_config, local, tmp_path = world
+    other = AssistantToolset(
+        store=store, config=local._config, user_config=user_config, user="zed",
+        runs=local._runs, environments=local._environments,
+        project="demo", author=TURN, redact=lambda text: text,
+    )
+    assert not (await call(local, "remember", scope="app", fact="the local user likes tables")).is_error
+    assert not (await call(other, "remember", scope="app", fact="zed likes bullet lists")).is_error
+    assert "bullet lists" in user_config.read_memory("zed")
+    assert "bullet lists" not in user_config.read_memory("local")
+    assert "likes tables" not in user_config.read_memory("zed")
+    users = tmp_path / "config" / "users"
+    assert (users / "zed" / "assistant-memory.md").is_file()
+    assert "bullet lists" not in (users / "local" / "assistant-memory.md").read_text(encoding="utf-8")
+    # A fact of one user is not found by the other user's forget.
+    assert (await call(other, "forget", scope="app", fact="the local user likes tables")).is_error
+    assert "likes tables" in user_config.read_memory("local")
+    assert not (await call(other, "forget", scope="app", fact="zed likes bullet")).is_error
+    assert "bullet lists" not in user_config.read_memory("zed")
+    assert "likes tables" in user_config.read_memory("local")

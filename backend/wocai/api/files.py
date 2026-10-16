@@ -150,7 +150,8 @@ def read_raw_file(
 
     `v` is the file's `modified_at` from the listing (R10). With it the
     browser may keep the image for five minutes — a new write gives a new
-    `v`, so a kept image is never a stale one; without it nothing is kept.
+    `v`, so a kept image is never a stale one; without it, or with an empty
+    value, nothing is kept.
 
     Confined by `read_bytes` like every other read, and bounded by it too:
     the size cap lives in the store (`max_bytes`), which checks `stat()`
@@ -175,7 +176,7 @@ def read_raw_file(
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox",
             "Cross-Origin-Resource-Policy": "same-site",
-            "Cache-Control": "private, max-age=300" if v is not None else "no-store",
+            "Cache-Control": "private, max-age=300" if v else "no-store",
         },
     )
 

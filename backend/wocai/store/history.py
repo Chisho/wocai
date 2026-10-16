@@ -217,6 +217,27 @@ class LogFile:
                     continue
         return entries
 
+    def newest_at(self) -> str | None:
+        """The time of the last entry, read from the end of the file: the last
+        `MAX_LOG_LINE` bytes at most, so a file of any size costs one bounded
+        read. None when those bytes hold no entry that parses (an empty log,
+        a damaged tail): the caller then reads the whole log."""
+        if not confined.is_file(self.project_root, self.RELPATH):
+            return None
+        with confined.open_file(self.project_root, self.RELPATH) as handle:
+            size = handle.seek(0, 2)
+            start = max(0, size - (MAX_LOG_LINE + 2))
+            handle.seek(start)
+            lines = handle.read().split(b"\n")
+        if start > 0:
+            lines.pop(0)  # it starts before the window
+        for line in reversed(lines):
+            try:
+                return HistoryEntry.model_validate_json(line.decode("utf-8")).at
+            except (ValidationError, UnicodeDecodeError):
+                continue
+        return None
+
     def append(self, entry: HistoryEntry) -> None:
         confined.ensure_folder(self.project_root, HISTORY_DIR)
         confined.append_bytes(
@@ -429,6 +450,15 @@ def _import_summary(cmd, result) -> str:
     return f"{text} from project {cmd.source}" if cmd.source else text
 
 
+def _settings_summary(cmd) -> str:
+    """`changed <agent>'s model and output template`: each setting once, in
+    name order. `append_output` and `outputs` are both the output template."""
+    words = dict.fromkeys(
+        _SETTINGS_WORDS[field] for field in sorted(cmd.model_fields_set & set(_SETTINGS_WORDS))
+    )
+    return f"changed {cmd.agent}'s " + (" and ".join(words) if words else "settings")
+
+
 def describe(command_name: str, cmd, result) -> str:
     """The one-line summary the history panel shows. Kept in one table so
     the wording lives beside the panel that reads it and handlers stay thin."""
@@ -447,10 +477,7 @@ def describe(command_name: str, cmd, result) -> str:
         "DeleteFile": lambda: f"deleted {g('path')}",
         "AppendFile": lambda: f"appended to {g('path')}",
         "CreateRunFolder": lambda: f"run {g('run_id')} of {g('agent')} started",
-        "UpdateAgentSettings": lambda: f"changed {g('agent')}'s "
-        + " and ".join(_SETTINGS_WORDS[f] for f in sorted(cmd.model_fields_set & set(_SETTINGS_WORDS)))
-        if cmd.model_fields_set & set(_SETTINGS_WORDS)
-        else f"changed {g('agent')}'s settings",
+        "UpdateAgentSettings": lambda: _settings_summary(cmd),
         "MoveNode": lambda: "moved a node",
         "RepointNode": lambda: f"re-pointed a node at {g('path')}",
         "RemoveNode": lambda: "removed a node" + (" and deleted its files" if g("delete_backing") else ""),

@@ -232,3 +232,24 @@ async def test_script_run_arguments_at_the_caps_are_accepted(client, app, projec
     await _settle(app)
     done = (await client.get(f"/api/projects/{project}/agents/a/runs/{response.json()['run_id']}")).json()
     assert done["status"] == "finished"
+
+
+async def test_a_script_run_has_no_resume(client, app, project):
+    """A failed script run is started again as a new script run: the API
+    refuses `resume`, and the run view says what the run is."""
+    await client.post(f"/api/projects/{project}/agents", json={"name": "a", "position": {"x": 0, "y": 0}})
+    script = app.state.store.project_root(project) / "agents" / "a" / "workspace" / "s.py"
+    script.write_text("raise SystemExit(3)\n", encoding="utf-8")
+    started = await client.post(
+        f"/api/projects/{project}/agents/a/script-runs", json={"path": "agents/a/workspace/s.py"}
+    )
+    run_id = started.json()["run_id"]
+    await _settle(app)
+    view = (await client.get(f"/api/projects/{project}/agents/a/runs/{run_id}")).json()
+    assert view["kind"] == "script" and view["status"] == "failed"
+    assert view["stages"] == []
+    refused = await client.post(f"/api/projects/{project}/agents/a/runs/{run_id}/resume")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "name_conflict"
+    assert "script run" in refused.json()["error"]["message"]
+    assert app.state.runs.busy(project) is None

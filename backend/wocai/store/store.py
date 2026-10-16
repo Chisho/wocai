@@ -64,6 +64,7 @@ from wocai.store.history import (
     FileOp,
     HistoryEntry,
     HistoryIndex,
+    LogFile,
     build_entry,
     canvas_diff,
     entry_view,
@@ -287,6 +288,10 @@ class FileContent(BaseModel):
 
 INDEX_MAX_ENTRIES = 5_000
 """The most paths one `file_index` gives (the `@` list, the search)."""
+LISTING_SCAN_FACTOR = 4
+"""A listing looks at `LISTING_SCAN_FACTOR * INDEX_MAX_ENTRIES` names of a
+folder at most, the names it hides included (a folder of a million hidden
+names must not cost a million steps)."""
 RANGE_MAX_BYTES = 262_144
 """The most bytes one `read_range` gives: the Console's first load, a
 thumbnail's head, each next read of a log."""
@@ -313,8 +318,8 @@ class FolderListing(BaseModel):
     path: str
     entries: list[ListingEntry]
     truncated: bool
-    """The folder holds more entries than INDEX_MAX_ENTRIES; `entries` has
-    the first ones the scan found."""
+    """The folder holds more entries than INDEX_MAX_ENTRIES, or more names
+    than the scan looked at; `entries` has the first ones the scan found."""
 
 
 class FileIndex(BaseModel):
@@ -343,11 +348,12 @@ _CONTINUATION = range(0x80, 0xC0)
 
 
 def _iso(ns: int) -> str:
-    return (
-        datetime.fromtimestamp(ns / 1e9, timezone.utc)
-        .isoformat(timespec="microseconds")
-        .replace("+00:00", "Z")
-    )
+    """`ns` since the epoch as ISO 8601 UTC to the microsecond, cut and not
+    rounded. Integer arithmetic: a float holds 53 bits, fewer than a present
+    time in nanoseconds needs."""
+    seconds, rest = divmod(ns, 1_000_000_000)
+    moment = datetime.fromtimestamp(seconds, timezone.utc).replace(microsecond=rest // 1000)
+    return moment.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _shown(relpath: str) -> bool:
@@ -359,7 +365,7 @@ def _scoped(relpath: str) -> str:
     """`relpath`, normalized, when it is in one of the two scopes."""
     path = normalize_relpath(relpath).as_posix()
     parts = PurePosixPath(path).parts
-    if not parts or parts[0] not in SCOPE_ROOTS or is_store_owned(path):
+    if not parts or parts[0] not in SCOPE_ROOTS:
         raise PathError(
             "invalid_name",
             f"{relpath!r} is outside the Inputs and Workflow scopes: files/, agents/ and environment/",
@@ -678,7 +684,7 @@ class ProjectStore:
     def project_root(self, project_id: str) -> Path:
         root = self.projects_root / validate_project_id(project_id)
         if not confined.folder_exists(root):
-            raise PathError("not_found", f"No project named {project_id!r}")
+            raise PathError("project_not_found", f"No project named {project_id!r}")
         return root
 
     def project_ids(self) -> list[str]:
@@ -721,8 +727,8 @@ class ProjectStore:
         prefix = f"{project_id}/"
         live = {key[len(prefix):] for key in live_runs if key.startswith(prefix)}
         runs = self.list_runs(project_id, live=live)
-        entries = self.history(project_id).entries
-        stamps = [entries[-1].at] if entries else []
+        newest = self.history_newest_at(project_id)
+        stamps = [newest] if newest else []
         for run in runs:
             stamps += [at for at in (run.created_at, run.resumed_at, run.finished_at) if at]
         return ProjectSummary(
@@ -1262,8 +1268,9 @@ class ProjectStore:
         A link is not listed and never entered; a store-owned name and a
         temp name are not listed. A folder's `items` counts what its own
         listing gives. At most INDEX_MAX_ENTRIES entries, and a folder's
-        `items` stops at the same number; `truncated` says the folder holds
-        more entries than the listing gives."""
+        `items` stops at the same number; the scan of a folder stops after
+        LISTING_SCAN_FACTOR times that many names, hidden ones included.
+        `truncated` says the folder holds more than the listing gives."""
         root = self.project_root(project_id)
         folder = _scoped(relpath)
         resolve_in_project(root, folder)
@@ -1274,8 +1281,9 @@ class ProjectStore:
             return lambda name, what: what in ("file", "dir") and _shown(f"{parent}/{name}")
 
         entries: list[ListingEntry] = []
+        examine = LISTING_SCAN_FACTOR * INDEX_MAX_ENTRIES
         found_all, truncated = confined.scan_capped(
-            root, folder, limit=INDEX_MAX_ENTRIES, keep=listed(folder)
+            root, folder, limit=INDEX_MAX_ENTRIES, examine=examine, keep=listed(folder)
         )
         for name, what, found in found_all:
             path = f"{folder}/{name}"
@@ -1283,7 +1291,7 @@ class ProjectStore:
             if what == "dir":
                 try:
                     items = confined.count_capped(
-                        root, path, limit=INDEX_MAX_ENTRIES, keep=listed(path)
+                        root, path, limit=INDEX_MAX_ENTRIES, examine=examine, keep=listed(path)
                     )
                 except (PathError, FileNotFoundError, NotADirectoryError):
                     continue  # it became a link or went away after the scan
@@ -1331,8 +1339,10 @@ class ProjectStore:
                 "store_owned", f"{path!r} is managed by the project store and is not read here"
             )
         resolve_in_project(root, path)
-        # 4 bytes at least: one whole character always fits.
-        want = max(4, min(length, RANGE_MAX_BYTES))
+        # Exactly the bytes asked for. A character that does not fit in a
+        # length of 1 to 3 is left out: the text is shorter and `end` says
+        # where the next read starts.
+        want = min(length, RANGE_MAX_BYTES)
         with confined.open_file(root, path) as handle:
             size = os.fstat(handle.fileno()).st_size
             start = max(0, size - min(-offset, want)) if offset < 0 else min(offset, size)
@@ -1444,6 +1454,20 @@ class ProjectStore:
         if index is None:
             index = self._history_index[project_id] = HistoryIndex(root)
         return index
+
+    def history_newest_at(self, project_id: str) -> str | None:
+        """The time of the project's newest history entry, or None with no
+        entry. A project whose history is not loaded gives it from the end of
+        the log file: the list of projects must not parse every log to say
+        when each project changed. A log whose last lines give no entry is
+        read whole by the loader, which skips what it cannot parse."""
+        index = self._history_index.get(project_id)
+        if index is None:
+            at = LogFile(self.project_root(project_id)).newest_at()
+            if at is not None:
+                return at
+            index = self.history(project_id)
+        return index.entries[-1].at if index.entries else None
 
     def history_status(self, project_id: str) -> Cursor:
         return self.history(project_id).cursor()

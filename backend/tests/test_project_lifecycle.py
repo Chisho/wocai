@@ -73,7 +73,7 @@ async def test_deleting_a_project_removes_its_folder(store):
 async def test_deleting_a_project_that_does_not_exist_is_not_found(store):
     with pytest.raises(PathError) as exc:
         await store.apply(DeleteProject(project="ghost"), USER)
-    assert exc.value.code == "not_found"
+    assert exc.value.code == "project_not_found"
 
 
 @pytest.mark.parametrize("bad", ["../escape", "a/b", "..", "con"])

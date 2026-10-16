@@ -9,16 +9,22 @@ browser cross-site request.
 
 The Host check is Starlette's `TrustedHostMiddleware`, added beside this
 one in `create_app`; the two share `Settings.allowed_hosts`.
+
+The size check (`RequestSizeGuard`) stands in front of the router for a
+different reason: Starlette stores an upload in a temporary file while it
+parses the form, before any route code runs, so a route cannot stop a body
+that is too large (security M1).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 FORBIDDEN_ORIGIN = "forbidden_origin"
 """The error code of a refused request; `main._STATUS_FOR_CODE` maps it."""
@@ -71,3 +77,92 @@ class OriginGuard:
                 await self.refuse(forbidden_message(origin))(scope, receive, send)
                 return
         await self.app(scope, receive, send)
+
+
+REQUEST_MAX_BYTES = 32 * 1024 * 1024
+"""The largest request body of every route but the upload: 32 MiB (SPEC §11).
+The editor cannot save a larger file."""
+
+FORM_OVERHEAD_BYTES = 1024 * 1024
+"""What the upload route accepts above the import cap, for the boundaries and
+headers of the multipart form."""
+
+_UPLOAD_ROUTE = re.compile(r"^/api/projects/[^/]+/files$")
+
+_MIB = 1024 * 1024
+
+
+def too_large_message(limit: int) -> str:
+    size = f"{limit // _MIB} MiB" if limit % _MIB == 0 else f"{limit} bytes"
+    return f"The request body is too large. This route accepts {size} at most."
+
+
+class _BodyTooLarge(Exception):
+    """Raised inside `receive` when a body with no length passes the limit."""
+
+
+class RequestSizeGuard:
+    """Refuse a request body over the limit of its route before the app stores
+    any of it (security M1, SPEC §11).
+
+    A `Content-Length` over the limit gets 413 at once and the app is not
+    called. A body with no length (chunked) is counted as it arrives: at the
+    limit the app's `receive` raises, whatever the app answers after that is
+    dropped, and 413 is sent. WebSocket and lifespan scopes pass untouched.
+    Pure ASGI, like `OriginGuard`: it buffers nothing.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        upload_limit: int,
+        other_limit: int,
+        refuse: Callable[[str], Response],
+    ) -> None:
+        self.app = app
+        self.upload_limit = upload_limit
+        self.other_limit = other_limit
+        self.refuse = refuse
+
+    def limit_for(self, scope: Scope) -> int:
+        is_upload = scope["method"] == "POST" and _UPLOAD_ROUTE.match(scope["path"]) is not None
+        return self.upload_limit if is_upload else self.other_limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = self.limit_for(scope)
+        refusal = self.refuse(too_large_message(limit))
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > limit:
+            await refusal(scope, receive, send)
+            return
+        seen = 0
+        exceeded = False
+
+        async def counted() -> Message:
+            nonlocal seen, exceeded
+            if exceeded:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    exceeded = True
+                    raise _BodyTooLarge
+            return message
+
+        async def answered(message: Message) -> None:
+            # FastAPI turns any error while it reads a body into its own
+            # 400; that answer is not the one to send.
+            if not exceeded:
+                await send(message)
+
+        try:
+            await self.app(scope, counted, answered)
+        except _BodyTooLarge:
+            pass
+        if exceeded:
+            await refusal(scope, receive, send)
