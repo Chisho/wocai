@@ -87,7 +87,9 @@ FORM_OVERHEAD_BYTES = 1024 * 1024
 """What the upload route accepts above the import cap, for the boundaries and
 headers of the multipart form."""
 
-_UPLOAD_ROUTE = re.compile(r"^/api/projects/[^/]+/files$")
+# Matched with `fullmatch`: a `$` also matches before a final newline, so a
+# request for `/files%0A` would get the upload limit.
+_UPLOAD_ROUTE = re.compile(r"/api/projects/[^/]+/files")
 
 _MIB = 1024 * 1024
 
@@ -126,7 +128,7 @@ class RequestSizeGuard:
         self.refuse = refuse
 
     def limit_for(self, scope: Scope) -> int:
-        is_upload = scope["method"] == "POST" and _UPLOAD_ROUTE.match(scope["path"]) is not None
+        is_upload = scope["method"] == "POST" and _UPLOAD_ROUTE.fullmatch(scope["path"]) is not None
         return self.upload_limit if is_upload else self.other_limit
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -135,8 +137,9 @@ class RequestSizeGuard:
             return
         limit = self.limit_for(scope)
         refusal = self.refuse(too_large_message(limit))
+        # ASCII digits only: "²".isdigit() is true, and int("²") fails.
         declared = Headers(scope=scope).get("content-length")
-        if declared is not None and declared.isdigit() and int(declared) > limit:
+        if declared is not None and declared.isascii() and declared.isdigit() and int(declared) > limit:
             await refusal(scope, receive, send)
             return
         seen = 0

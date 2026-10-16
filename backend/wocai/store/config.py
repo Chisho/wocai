@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError
 
+from wocai.store.confined import temp_name_for
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 
 MODELS_FILE = "models.json"
@@ -180,10 +181,12 @@ def _write_atomic(target: Path, text: str) -> None:
     """Same tmp-then-replace discipline as canvas.json, same reason.
 
     The temp file sits beside the target so os.replace is a same-filesystem
-    rename. A reader never observes a half-written config.
+    rename. A reader never observes a half-written config. Its name has one
+    fixed length (`temp_name_for`), so a target may use the whole name
+    limit: `layouts/<project>.json` of a project id of 250 characters.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.parent / f".{target.name}.tmp"
+    tmp = target.parent / temp_name_for(target.name)
     tmp.write_text(text, encoding="utf-8", newline="\n")
     # Owner-only before the rename (security M-7): models.json may hold an
     # inline key, and the container's umask would leave it world-readable

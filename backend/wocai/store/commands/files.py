@@ -24,6 +24,7 @@ from wocai.store.commands.base import (
 from wocai.store.history import sha256
 from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
+    MAX_SEGMENT_BYTES,
     MAX_SEGMENT_LENGTH,
     PathError,
     assert_import_target,
@@ -200,11 +201,17 @@ class RecordAssistantTurn(Command):
     record: TurnRecord
 
 
-def _numbered(stem: str, suffix: str, number: int, limit: int) -> str:
-    """`stem (number)suffix` within `limit` characters: the stem is cut, the
-    number and the extension stay."""
+def _numbered(stem: str, suffix: str, number: int) -> str:
+    """`stem (number)suffix` within the name limit of SPEC §4, in characters
+    and in UTF-8 bytes: the stem is cut, the number and the extension stay.
+    A tail that leaves no room keeps one character of the stem, and the
+    name check then refuses the result."""
     tail = f" ({number}){suffix}"
-    return f"{stem[: max(1, limit - len(tail))]}{tail}"
+    cut = stem[: max(1, MAX_SEGMENT_LENGTH - len(tail))]
+    room = MAX_SEGMENT_BYTES - len(tail.encode("utf-8", "surrogatepass"))
+    while len(cut) > 1 and len(cut.encode("utf-8", "surrogatepass")) > room:
+        cut = cut[:-1]
+    return f"{cut}{tail}"
 
 
 def unique_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
@@ -219,7 +226,7 @@ def unique_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
     result, number = name, 1
     while result.casefold() in taken or confined.exists(root, f"{folder}/{result}"):
         number += 1
-        result = _numbered(stem, suffix, number, MAX_SEGMENT_LENGTH)
+        result = _numbered(stem, suffix, number)
     taken.add(result.casefold())
     return result
 
@@ -231,7 +238,7 @@ def _unique_folder_name(root: Path, folder: str, name: str, taken: set[str]) -> 
     result, number = name, 1
     while result.casefold() in taken or confined.exists(root, f"{folder}/{result}"):
         number += 1
-        result = _numbered(name, "", number, MAX_SEGMENT_LENGTH)
+        result = _numbered(name, "", number)
     taken.add(result.casefold())
     return result
 

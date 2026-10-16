@@ -216,28 +216,39 @@ class UserConfigStore:
     def rename_project(self, old: str, new: str) -> None:
         """Every user: the pin of `old` becomes `new`, in its place, and the
         layout file moves with it. This follows a rename that has happened
-        already, so a disk error for one user is logged and the other users
-        are still done."""
+        already, so an error for one user (a disk error, or a `PathError`
+        from a link in the user's folder) is logged and the other users are
+        still done. A list of users that cannot be read is logged too."""
         validate_project_id(old)
         validate_project_id(new)
-        for user in self.users():
+        try:
+            users = self.users()
+        except OSError:
+            log.exception("the pins and layouts did not follow %s to %s: no list of users", old, new)
+            return
+        for user in users:
             try:
                 self._repin(user, old, new)
                 source = self._layout_path(user, old)
                 if source.is_file():
                     os.replace(source, self._layout_path(user, new))
-            except OSError:
+            except (OSError, PathError):
                 log.exception("the pin and layout of user %s did not follow %s to %s", user, old, new)
 
     def forget_project(self, project: str) -> None:
         """Every user: unpin `project` and delete its layout. As
-        `rename_project`, a disk error for one user is logged."""
+        `rename_project`, an error for one user is logged."""
         validate_project_id(project)
-        for user in self.users():
+        try:
+            users = self.users()
+        except OSError:
+            log.exception("the pins and layouts were not removed for %s: no list of users", project)
+            return
+        for user in users:
             try:
                 self._repin(user, project, None)
                 self.delete_layout(user, project)
-            except OSError:
+            except (OSError, PathError):
                 log.exception("the pin and layout of user %s were not removed for %s", user, project)
 
     def _repin(self, user: str, old: str, new: str | None) -> None:

@@ -28,6 +28,11 @@ MAX_LOG_LINE = 1_048_576
 `LogFile.read` streams the file in bounded chunks, because history/ is a
 folder a human can edit, and a 1 GB line is a memory attack, not a record."""
 
+NEWEST_FIRST_WINDOW = 65_536
+"""The first read of `LogFile.newest_at` from the end of the log: an entry
+line is a few hundred bytes, so this one read finds the last entry of an
+ordinary log. A longer last line doubles the window."""
+
 UNDOABLE_KINDS = frozenset({"user", "assistant", "disk_edit"})
 """SPEC §7.1: undoability follows the author. A run's writes are records."""
 
@@ -219,24 +224,32 @@ class LogFile:
 
     def newest_at(self) -> str | None:
         """The time of the last entry, read from the end of the file: the last
-        `MAX_LOG_LINE` bytes at most, so a file of any size costs one bounded
-        read. None when those bytes hold no entry that parses (an empty log,
-        a damaged tail): the caller then reads the whole log."""
+        `NEWEST_FIRST_WINDOW` bytes first, then a window twice as large, up
+        to `MAX_LOG_LINE` + 2 bytes (one line of the longest size and a
+        newline at each side). An ordinary log costs one small read, and a
+        file of any size costs bounded reads. None when the largest window
+        holds no entry that parses (an empty log, a damaged tail): the
+        caller then reads the whole log."""
         if not confined.is_file(self.project_root, self.RELPATH):
             return None
+        largest = MAX_LOG_LINE + 2
+        window = NEWEST_FIRST_WINDOW
         with confined.open_file(self.project_root, self.RELPATH) as handle:
             size = handle.seek(0, 2)
-            start = max(0, size - (MAX_LOG_LINE + 2))
-            handle.seek(start)
-            lines = handle.read().split(b"\n")
-        if start > 0:
-            lines.pop(0)  # it starts before the window
-        for line in reversed(lines):
-            try:
-                return HistoryEntry.model_validate_json(line.decode("utf-8")).at
-            except (ValidationError, UnicodeDecodeError):
-                continue
-        return None
+            while True:
+                start = max(0, size - window)
+                handle.seek(start)
+                lines = handle.read(size - start).split(b"\n")
+                if start > 0:
+                    lines.pop(0)  # it starts before the window
+                for line in reversed(lines):
+                    try:
+                        return HistoryEntry.model_validate_json(line.decode("utf-8")).at
+                    except (ValidationError, UnicodeDecodeError):
+                        continue
+                if start == 0 or window >= largest:
+                    return None
+                window = min(2 * window, largest)
 
     def append(self, entry: HistoryEntry) -> None:
         confined.ensure_folder(self.project_root, HISTORY_DIR)

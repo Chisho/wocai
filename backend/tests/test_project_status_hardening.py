@@ -4,6 +4,7 @@ project has a code of its own."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -11,11 +12,14 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.fake_llm import ScriptedModel, say
+from tests.user_helpers import set_assistant_model
 from wocai.main import create_app, notify_project_status
+from wocai.models.manager import ModelManager
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, DeleteProject, WriteFile
-from wocai.store.config import ConfigStore
-from wocai.store.history import MAX_LOG_LINE, LogFile
+from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.history import MAX_LOG_LINE, NEWEST_FIRST_WINDOW, LogFile
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore, UserSettings
@@ -86,6 +90,35 @@ async def test_the_newest_time_reads_a_bounded_tail_of_a_large_log(store):
     assert LogFile(root).newest_at() == newest
 
 
+def _cut_end(entries: bytes) -> bytes:
+    return entries.rstrip(b"\n")
+
+
+def _crlf(entries: bytes) -> bytes:
+    return entries.replace(b"\n", b"\r\n")
+
+
+def _long_last(entries: bytes) -> bytes:
+    # The same entry, with more than the first window of spaces inside its
+    # JSON: still one valid line.
+    *rest, last = entries.rstrip(b"\n").split(b"\n")
+    padded = last[:-1] + b" " * (2 * NEWEST_FIRST_WINDOW) + b"}"
+    return b"".join(line + b"\n" for line in (*rest, padded))
+
+
+@pytest.mark.parametrize(
+    "shape, found",
+    [(_cut_end, True), (_crlf, True), (_long_last, True), (lambda _entries: b"", False)],
+    ids=["no-newline-at-the-end", "crlf", "last-line-longer-than-the-first-window", "empty"],
+)
+async def test_the_newest_time_reads_the_last_line_in_every_shape(store, shape, found):
+    root = store.project_root("demo")
+    newest = store.history("demo").entries[-1].at
+    log = root / "history" / "log.jsonl"
+    log.write_bytes(shape(log.read_bytes()))
+    assert LogFile(root).newest_at() == (newest if found else None)
+
+
 # -- a missing project ---------------------------------------------------
 
 
@@ -122,15 +155,72 @@ async def test_the_store_raises_project_not_found_for_a_missing_project(store):
 # -- the status of the Assistant turns ---------------------------------------
 
 
-async def test_a_deleted_or_renamed_project_leaves_the_turn_status(http, app):
-    status = app.state.turn_status
-    status.update({"demo": "finished", "other": "running"})
+class OneModel(ModelManager):
+    def __init__(self, config: ConfigStore, adapter) -> None:
+        super().__init__(config=config)
+        self._adapter = adapter
+
+    def adapter_for(self, label: str):
+        return self._adapter
+
+
+@pytest.fixture
+async def held(tmp_path: Path, monkeypatch):
+    """An app whose Assistant turn waits for `gate` before its one reply."""
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "config").mkdir()
+    config = ConfigStore(config_root=tmp_path / "config")
+    config.save_model(
+        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
+    )
+    set_assistant_model(config, "fake")
+    gate = asyncio.Event()
+
+    class Held(ScriptedModel):
+        async def complete(self, messages, tools):
+            await gate.wait()
+            return await super().complete(messages, tools)
+
+    app = create_app(model_manager=OneModel(config, Held([say("done")])))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        await client.post("/api/projects", json={"name": "demo"})
+        await app.state.environments.wait_idle("demo")
+        yield client, app, gate
+        gate.set()
+        await settle(app)
+
+
+async def settle(app) -> None:
+    await asyncio.gather(*list(app.state.assistant._tasks.values()), return_exceptions=True)
+
+
+async def test_a_rename_and_a_delete_during_a_live_turn_are_refused(held, tmp_path):
+    http, app, gate = held
+    started = await http.post("/api/projects/demo/assistant/turns", json={"text": "one"})
+    assert started.status_code == 200, started.text
     renamed = await http.patch("/api/projects/demo", json={"name": "demo two"})
-    assert renamed.status_code == 200, renamed.text
-    assert status == {"other": "running"}
-    status["demo-two"] = "finished"
-    assert (await http.delete("/api/projects/demo-two")).status_code == 204
-    assert status == {"other": "running"}
+    assert renamed.status_code == 409
+    assert renamed.json()["error"]["code"] == "turn_in_progress"
+    deleted = await http.delete("/api/projects/demo")
+    assert deleted.status_code == 409
+    assert deleted.json()["error"]["code"] == "turn_in_progress"
+    assert (tmp_path / "projects" / "demo" / "canvas.json").is_file()
+    gate.set()
+    await settle(app)
+    assert (await http.patch("/api/projects/demo", json={"name": "demo two"})).status_code == 200
+
+
+async def test_the_running_turns_hold_a_live_turn_only(held):
+    http, app, gate = held
+    await http.post("/api/projects/demo/assistant/turns", json={"text": "one"})
+    assert app.state.running_turns == {"demo"}
+    gate.set()
+    await settle(app)
+    turns = (await http.get("/api/projects/demo/assistant/turns")).json()["turns"]
+    assert [turn["status"] for turn in turns] == ["finished"]
+    assert app.state.running_turns == set()
 
 
 # -- the status event ----------------------------------------------------
@@ -158,31 +248,120 @@ def users(tmp_path: Path) -> UserConfigStore:
     return made
 
 
-def break_one_user(users: UserConfigStore, monkeypatch) -> None:
+FAILURES = [
+    OSError(5, "the disk went away"),
+    PathError("path_outside_project", "a link in the user's folder"),
+]
+
+
+def break_one_user(users: UserConfigStore, monkeypatch, failure: Exception) -> None:
     save = users.save_settings
 
     def save_settings(user: str, settings: UserSettings) -> None:
         if user == "local":
-            raise OSError(5, "the disk went away")
+            raise failure
         save(user, settings)
 
     monkeypatch.setattr(users, "save_settings", save_settings)
 
 
-def test_a_rename_that_cannot_write_one_user_is_logged_and_the_others_follow(users, monkeypatch, caplog):
-    break_one_user(users, monkeypatch)
+@pytest.mark.parametrize("failure", FAILURES, ids=["OSError", "PathError"])
+def test_a_rename_that_cannot_write_one_user_is_logged_and_the_others_follow(
+    users, monkeypatch, caplog, failure
+):
+    break_one_user(users, monkeypatch, failure)
     with caplog.at_level(logging.ERROR):
         users.rename_project("demo", "demo-two")
-    assert "user local" in caplog.text
+    assert "user local did not follow demo to demo-two" in caplog.text
     assert users.settings("zed").pins == ["demo-two", "other"]
 
 
-def test_a_delete_that_cannot_write_one_user_is_logged_and_the_others_follow(users, monkeypatch, caplog):
-    break_one_user(users, monkeypatch)
+@pytest.mark.parametrize("failure", FAILURES, ids=["OSError", "PathError"])
+def test_a_delete_that_cannot_write_one_user_is_logged_and_the_others_follow(
+    users, monkeypatch, caplog, failure
+):
+    break_one_user(users, monkeypatch, failure)
     with caplog.at_level(logging.ERROR):
         users.forget_project("demo")
-    assert "user local" in caplog.text
+    assert "user local were not removed for demo" in caplog.text
     assert users.settings("zed").pins == ["other"]
+
+
+def test_a_users_folder_that_cannot_be_read_is_logged_and_not_raised(users, monkeypatch, caplog):
+    def unreadable() -> list[str]:
+        raise OSError(5, "the disk went away")
+
+    monkeypatch.setattr(users, "users", unreadable)
+    with caplog.at_level(logging.ERROR):
+        users.rename_project("demo", "demo-two")
+        users.forget_project("demo")
+    assert "did not follow demo to demo-two" in caplog.text
+    assert "were not removed for demo" in caplog.text
+
+
+# -- a long project id (security L1) -------------------------------------------
+
+
+async def test_a_project_id_of_250_characters_has_a_layout_a_pin_a_rename_and_a_delete(http, app):
+    long, other = "p" * 250, "q" * 250
+    created = await http.post("/api/projects", json={"name": "p" * 300})
+    assert created.json() == {"id": long}, "a longer name is cut to 250 characters"
+    await app.state.environments.wait_idle(long)
+    layout = {"dockview": {"grid": {}}, "palette": "expanded"}
+    assert (await http.put(f"/api/me/layouts/{long}", json=layout)).status_code == 204
+    assert (await http.get(f"/api/me/layouts/{long}")).json()["layout"] == layout
+    assert (await http.put(f"/api/me/pins/{long}")).status_code == 200
+    renamed = await http.patch(f"/api/projects/{long}", json={"name": other})
+    assert renamed.status_code == 200, renamed.text
+    assert (await http.get(f"/api/me/layouts/{other}")).json()["layout"] == layout
+    assert (await http.get("/api/me/settings")).json()["pins"] == [other]
+    layouts = Path(app.state.config.config_root) / "users" / "local" / "layouts"
+    assert sorted(path.name for path in layouts.iterdir()) == [f"{other}.json"]
+    assert (await http.delete(f"/api/projects/{other}")).status_code == 204
+    assert list(layouts.iterdir()) == []
+    assert (await http.get("/api/me/settings")).json()["pins"] == []
+
+
+async def test_a_project_id_of_251_characters_is_refused(http):
+    too_long = "p" * 251
+    for method, url in (
+        ("GET", f"/api/projects/{too_long}"),
+        ("PUT", f"/api/me/layouts/{too_long}"),
+        ("DELETE", f"/api/me/pins/{too_long}"),
+    ):
+        body = {"dockview": {}} if method == "PUT" else None
+        response = await http.request(method, url, json=body)
+        assert response.status_code == 400, (method, url)
+        assert response.json()["error"]["code"] == "invalid_name", (method, url)
+
+
+def test_a_slug_is_cut_to_250_characters_without_a_trailing_dash():
+    from wocai.store.paths import slugify, validate_project_id
+
+    assert slugify("abcd " * 60) == ("abcd-" * 50)[:249]
+    assert len(slugify("x" * 400)) == 250
+    with pytest.raises(PathError) as exc:
+        validate_project_id("x" * 251)
+    assert exc.value.code == "invalid_name"
+
+
+def test_a_config_write_uses_a_temp_name_of_one_fixed_length(tmp_path, monkeypatch):
+    from wocai.store import config as config_module
+    from wocai.store.confined import temp_name_for
+
+    made: list[str] = []
+    replace = config_module.os.replace
+
+    def recorded(source, target):
+        made.append(Path(source).name)
+        replace(source, target)
+
+    monkeypatch.setattr(config_module.os, "replace", recorded)
+    target = tmp_path / ("c" * 250 + ".json")
+    config_module._write_atomic(target, "{}\n")
+    assert made == [temp_name_for(target.name)]
+    assert target.read_text(encoding="utf-8") == "{}\n"
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
 
 
 async def test_a_rename_and_a_delete_over_http_do_not_fail_when_the_config_cannot_be_written(

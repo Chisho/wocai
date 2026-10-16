@@ -295,6 +295,9 @@ names must not cost a million steps)."""
 RANGE_MAX_BYTES = 262_144
 """The most bytes one `read_range` gives: the Console's first load, a
 thumbnail's head, each next read of a log."""
+RANGE_MIN_BYTES = 4
+"""The fewest bytes one `read_range` asks for: four bytes hold one whole
+UTF-8 character, so each read moves on."""
 SCOPE_ROOTS = ("files", "agents", "environment")
 """The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
 is files/; Workflow is agents/ and environment/. Nothing else is listed or
@@ -318,8 +321,11 @@ class FolderListing(BaseModel):
     path: str
     entries: list[ListingEntry]
     truncated: bool
-    """The folder holds more entries than INDEX_MAX_ENTRIES, or more names
-    than the scan looked at; `entries` has the first ones the scan found."""
+    """Not every entry of the folder was examined, or not every one is
+    given: the folder holds more entries than INDEX_MAX_ENTRIES, or more
+    names than the scan looks at (hidden names count too). `entries` has
+    the first ones the scan found. False: every entry was examined and the
+    listing is complete."""
 
 
 class FileIndex(BaseModel):
@@ -1328,10 +1334,17 @@ class ProjectStore:
     ) -> FileRange:
         """A part of a file as text (the Console, R8; a thumbnail's head,
         R10). `offset` below 0 reads the last -offset bytes (at most the
-        cap); `length` is capped at RANGE_MAX_BYTES. The text starts and
-        ends on whole UTF-8 characters, and `end` says where the next read
-        starts. A store-owned path is refused; `confined` follows no link
-        and opens only a regular file."""
+        cap); `length` is from RANGE_MIN_BYTES to RANGE_MAX_BYTES. The text
+        starts and ends on whole UTF-8 characters, and `end` says where the
+        next read starts. A store-owned path is refused; `confined` follows
+        no link and opens only a regular file."""
+        if length < RANGE_MIN_BYTES:
+            # The route refuses it too (422); this keeps a negative length
+            # away from `read`, which would then read the whole file.
+            raise PathError(
+                "invalid_name",
+                f"A range read needs a length of at least {RANGE_MIN_BYTES} bytes, not {length}",
+            )
         root = self.project_root(project_id)
         path = normalize_relpath(relpath).as_posix()
         if is_store_owned(path):
@@ -1339,9 +1352,10 @@ class ProjectStore:
                 "store_owned", f"{path!r} is managed by the project store and is not read here"
             )
         resolve_in_project(root, path)
-        # Exactly the bytes asked for. A character that does not fit in a
-        # length of 1 to 3 is left out: the text is shorter and `end` says
-        # where the next read starts.
+        # Exactly the bytes asked for. A character cut at the end of the
+        # window is left out: the text is shorter and `end` says where the
+        # next read starts. Four bytes hold one whole character, so `end`
+        # moves past `offset` unless the file ends inside a character.
         want = min(length, RANGE_MAX_BYTES)
         with confined.open_file(root, path) as handle:
             size = os.fstat(handle.fileno()).st_size

@@ -12,6 +12,7 @@ import pytest
 
 from wocai.main import create_app
 from wocai.store import store as store_module
+from wocai.store.paths import PathError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 posix_only = pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
@@ -164,6 +165,37 @@ def test_the_scan_helpers_look_at_no_more_than_the_examine_limit(tmp_path):
     assert len(looked) == 7
 
 
+@pytest.mark.parametrize("children, truncated", [(7, False), (8, True)])
+def test_the_scan_is_truncated_only_past_the_examine_limit(tmp_path, children, truncated):
+    """Exactly `examine` children: every one was looked at, so the flag is
+    off. One more: not every entry was examined, so the flag is on, also
+    when no name is kept."""
+    from wocai.store import confined
+
+    for number in range(children):
+        put(tmp_path, f"d/.h{number}.tmp", b"x")
+    hidden = lambda name, what: False  # noqa: E731
+    found, more = confined.scan_capped(tmp_path, "d", limit=50, examine=7, keep=hidden)
+    assert (found, more) == ([], truncated)
+    shown = lambda name, what: True  # noqa: E731
+    found, more = confined.scan_capped(tmp_path, "d", limit=50, examine=7, keep=shown)
+    assert (len(found), more) == (7, truncated)
+    assert confined.count_capped(tmp_path, "d", limit=50, examine=7, keep=shown) == 7
+
+
+@pytest.mark.parametrize("hidden, truncated", [(7, False), (8, True)])
+async def test_a_listing_is_truncated_only_past_its_scan_limit(
+    http, tmp_path, monkeypatch, hidden, truncated
+):
+    monkeypatch.setattr(store_module, "INDEX_MAX_ENTRIES", 2)  # a scan looks at 8 names
+    root = project(tmp_path)
+    for number in range(hidden):
+        put(root, f"files/.hidden-{number}.tmp", b"x")
+    put(root, "files/a.txt", b"x")
+    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
+    assert listing["truncated"] is truncated
+
+
 @posix_only
 async def test_a_link_is_not_listed_and_not_entered(http, tmp_path):
     root = project(tmp_path)
@@ -247,22 +279,34 @@ async def test_a_range_read_starts_and_ends_on_whole_characters(http, tmp_path):
     assert (tail["offset"], tail["text"]) == (3, "€")
 
 
-async def test_a_length_of_one_to_three_bytes_gives_exactly_that_many(http, tmp_path):
-    put(project(tmp_path), "files/a.txt", b"abcdef")
+async def test_a_length_of_four_bytes_and_up_gives_exactly_that_many(http, tmp_path):
+    put(project(tmp_path), "files/a.txt", b"abcdefgh")
     put(project(tmp_path), "files/u.txt", "aé€".encode("utf-8"))  # 1 + 2 + 3 bytes
     url = "/api/projects/demo/file/range"
-    for length in (1, 2, 3):
+    for length in (4, 5, 6):
         body = (await http.get(url, params={"path": "files/a.txt", "length": length})).json()
-        assert (body["text"], body["end"]) == ("abcdef"[:length], length)
+        assert (body["text"], body["end"]) == ("abcdefgh"[:length], length)
     # A character that does not fit is left out; `end` says where the next read starts.
-    one = (await http.get(url, params={"path": "files/u.txt", "offset": 1, "length": 1})).json()
-    assert (one["offset"], one["text"], one["end"]) == (1, "", 1)
-    two = (await http.get(url, params={"path": "files/u.txt", "offset": 1, "length": 2})).json()
-    assert (two["offset"], two["text"], two["end"]) == (1, "é", 3)
-    short = (await http.get(url, params={"path": "files/u.txt", "offset": 3, "length": 2})).json()
-    assert (short["text"], short["end"]) == ("", 3)
+    # Four bytes always hold one whole character, so a read always moves on.
+    four = (await http.get(url, params={"path": "files/u.txt", "offset": 1, "length": 4})).json()
+    assert (four["offset"], four["text"], four["end"]) == (1, "é", 3)
+    rest = (await http.get(url, params={"path": "files/u.txt", "offset": 3, "length": 4})).json()
+    assert (rest["text"], rest["end"]) == ("€", 6)
     tail = (await http.get(url, params={"path": "files/u.txt", "offset": -1})).json()
     assert (tail["offset"], tail["text"], tail["end"]) == (6, "", 6)
+
+
+@pytest.mark.parametrize("length", [-1, 0, 1, 3])
+async def test_a_length_below_four_bytes_is_refused(http, tmp_path, length):
+    put(project(tmp_path), "files/a.txt", b"abcdef")
+    response = await http.get(
+        "/api/projects/demo/file/range", params={"path": "files/a.txt", "length": length}
+    )
+    assert response.status_code == 422
+    store = store_module.ProjectStore(projects_root=tmp_path / "projects")
+    with pytest.raises(PathError) as exc:
+        store.read_range("demo", "files/a.txt", 0, length)
+    assert exc.value.code == "invalid_name"
 
 
 async def test_bytes_that_are_not_utf8_read_as_replacement_characters(http, tmp_path):

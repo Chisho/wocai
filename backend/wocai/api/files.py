@@ -13,6 +13,7 @@ from wocai.store.config import ConfigStore
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, assert_import_target, normalize_relpath
 from wocai.store.store import (
     RANGE_MAX_BYTES,
+    RANGE_MIN_BYTES,
     FileContent,
     FileIndex,
     FileRange,
@@ -86,7 +87,7 @@ def read_range(
     project_id: str,
     path: str,
     offset: int = 0,
-    length: int = Query(RANGE_MAX_BYTES, ge=1, le=RANGE_MAX_BYTES),
+    length: int = Query(RANGE_MAX_BYTES, ge=RANGE_MIN_BYTES, le=RANGE_MAX_BYTES),
     store: ProjectStore = Depends(get_store),
 ) -> FileRange:
     """A part of a file as text: the Console's tail of run.log (R8), the

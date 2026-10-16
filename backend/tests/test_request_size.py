@@ -219,3 +219,37 @@ async def test_a_json_route_refuses_a_body_of_32_mib_and_one_byte(app):
             headers={"Content-Type": "application/json"},
         )
     assert reached.status_code != 413
+
+
+# -- odd requests -----------------------------------------------------------
+
+
+async def test_a_content_length_of_non_ascii_digits_is_not_a_length():
+    """"²".isdigit() is true and int("²") fails: such a header is not a
+    length, and the body is counted as it arrives."""
+    inner = Recorder()
+    guard = RequestSizeGuard(inner, upload_limit=100, other_limit=10, refuse=refuse)
+    sent: list[dict] = []
+    bodies = iter([{"type": "http.request", "body": b"x" * 5, "more_body": False}])
+
+    async def receive():
+        return next(bodies)
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/other",
+        "headers": [(b"content-length", "²".encode("latin-1"))],
+    }
+    await guard(scope, receive, send)
+    assert inner.calls == 1 and inner.body == 5
+    assert sent[0]["status"] == 200
+
+
+def test_a_path_with_a_newline_after_the_upload_route_has_the_general_limit():
+    guard = RequestSizeGuard(Recorder(), upload_limit=100, other_limit=10, refuse=refuse)
+    assert guard.limit_for({"method": "POST", "path": "/api/projects/demo/files"}) == 100
+    assert guard.limit_for({"method": "POST", "path": "/api/projects/demo/files\n"}) == 10

@@ -251,7 +251,7 @@ class EnvironmentManager:
         run or another sync holds the project. The task never raises: a
         failure is a failed outcome and a failed log."""
         self._claim(project)
-        self._store.project_root(project)  # not_found, before the task starts
+        self._store.project_root(project)  # project_not_found, before the task starts
         return self._start(project, "update" if update else "sync", author)
 
     async def sync(self, project: str, *, update: bool, author: Author) -> SyncOutcome:

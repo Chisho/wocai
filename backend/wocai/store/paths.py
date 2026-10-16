@@ -26,8 +26,14 @@ _RESERVED_NAMES = (
     | {f"COM{i}" for i in range(1, 10)}
     | {f"LPT{i}" for i in range(1, 10)}
 )
-# One filesystem path component may not exceed this on NTFS or ext4.
+# One filesystem path component may not exceed this on NTFS or ext4. NTFS
+# counts characters (UTF-16 units) and ext4 counts bytes, so a name keeps
+# both limits (SPEC §4).
 MAX_SEGMENT_LENGTH = 255
+MAX_SEGMENT_BYTES = 255
+MAX_PROJECT_ID_LENGTH = 250
+"""A project id leaves room for `<id>.json`, the user's layout file of the
+project (`config/users/<user>/layouts/`), within one path segment."""
 
 # The canvas file and the same-directory temp file write_canvas renames onto
 # it. Both live here rather than in canvas.py because canvas.py imports this
@@ -79,6 +85,12 @@ def validate_segment(segment: str) -> None:
         raise PathError(
             "invalid_name",
             f"Name is {len(segment)} characters; the limit is {MAX_SEGMENT_LENGTH}",
+        )
+    size = len(segment.encode("utf-8", "surrogatepass"))
+    if size > MAX_SEGMENT_BYTES:
+        raise PathError(
+            "invalid_name",
+            f"{segment!r} is {size} bytes in UTF-8; the limit is {MAX_SEGMENT_BYTES} bytes",
         )
     if any(ch in _ILLEGAL_CHARS for ch in segment):
         raise PathError("invalid_name", f"{segment!r} contains a character illegal on Windows")
@@ -234,9 +246,12 @@ def _is_memory_file(root: Path, relative: PurePosixPath, resolved: Path) -> bool
 
 
 def slugify(name: str) -> str:
-    """Fold a display name down to a safe folder name: [a-z0-9-]."""
+    """Fold a display name down to a safe folder name: [a-z0-9-], at most
+    MAX_PROJECT_ID_LENGTH characters — a longer name is cut, with no "-"
+    at the end."""
     folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+    slug = slug[:MAX_PROJECT_ID_LENGTH].rstrip("-")
     if not slug:
         raise PathError("invalid_name", f"{name!r} contains no usable characters")
     validate_segment(slug)
@@ -244,8 +259,14 @@ def slugify(name: str) -> str:
 
 
 def validate_project_id(project_id: str) -> str:
-    """A project id is exactly one safe path segment — never a path."""
+    """A project id is exactly one safe path segment — never a path — of at
+    most MAX_PROJECT_ID_LENGTH characters."""
     if "/" in project_id:
         raise PathError("invalid_name", f"{project_id!r} is not a single path segment")
     validate_segment(project_id)
+    if len(project_id) > MAX_PROJECT_ID_LENGTH:
+        raise PathError(
+            "invalid_name",
+            f"A project id is {len(project_id)} characters; the limit is {MAX_PROJECT_ID_LENGTH}",
+        )
     return project_id

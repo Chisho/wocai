@@ -15,6 +15,7 @@ from wocai.api import router
 from wocai.api import ws
 from wocai.api.deps import current_author
 from wocai.api.guard import FORM_OVERHEAD_BYTES, REQUEST_MAX_BYTES, OriginGuard, RequestSizeGuard
+from wocai.api.openapi_doc import install_openapi
 from wocai.api.projects import ProjectStatusPayload
 from wocai.api.runs import run_view
 from wocai.api.static import mount_frontend
@@ -224,10 +225,11 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         poll_ms=settings.watch_poll_ms,
     )
 
-    # The last status of each project's Assistant turn that was sent as a
-    # `project.status`. A renamed or deleted project is dropped from it
-    # (`api/projects.py`), so the dict does not keep the ids of gone projects.
-    turn_status: dict[str, str] = {}
+    # The projects whose Assistant turn is running, as last sent in a
+    # `project.status`. A turn's end removes its project, so the set holds
+    # live turns only; a rename or a delete waits for the turn to end
+    # (`api/projects.py`).
+    running_turns: set[str] = set()
 
     async def on_turn_change(project_id: str, view) -> None:
         # Whole TurnView, replace-not-reconcile — the run.changed discipline.
@@ -239,9 +241,14 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         )
         # A turn's start and its end change the project's status line (R14);
         # the events between them do not.
-        if turn_status.get(project_id) != view.status:
-            turn_status[project_id] = view.status
-            await notify_project_status(app, project_id)
+        running = view.status == "running"
+        if running == (project_id in running_turns):
+            return
+        if running:
+            running_turns.add(project_id)
+        else:
+            running_turns.discard(project_id)
+        await notify_project_status(app, project_id)
 
     assistant = AssistantService(
         store=store, config=config, user_config=user_config, runs=runs, environments=environments,
@@ -288,10 +295,12 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.environments = environments
     app.state.watcher = watcher
     app.state.assistant = assistant
-    app.state.turn_status = turn_status
+    app.state.running_turns = running_turns
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)
+    # The served `/openapi.json` is the document `wocai.api.schema` dumps.
+    install_openapi(app)
     # Security M1: the size limit is added first, so it is the innermost and
     # runs after the Host and Origin checks, and still before the router
     # reads a byte of the body.

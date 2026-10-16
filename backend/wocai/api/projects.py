@@ -9,7 +9,6 @@ from wocai.api.deps import (
     get_environments,
     get_runs,
     get_store,
-    get_turn_status,
     get_user_config,
 )
 from wocai.api.objects import assert_no_live_run
@@ -52,6 +51,18 @@ def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> No
         raise PathError(
             "environment_busy",
             "A sync is running in this project. Rename or delete it when the sync has ended.",
+        )
+
+
+def _refuse_during_turn(assistant: AssistantService, project_id: str) -> None:
+    """A rename or a delete under a live Assistant turn would leave the
+    turn writing its record and its changes into a folder that moved or is
+    gone — the same rule as Undo."""
+    if assistant.live_turn(project_id) is not None:
+        raise PathError(
+            "turn_in_progress",
+            "The Assistant is still working in this project. Rename or delete it when the "
+            "turn has ended, or cancel the turn.",
         )
 
 
@@ -99,7 +110,7 @@ async def rename_project(
     runs: RunManager = Depends(get_runs),
     environments: EnvironmentManager = Depends(get_environments),
     user_config: UserConfigStore = Depends(get_user_config),
-    turn_status: dict[str, str] = Depends(get_turn_status),
+    assistant: AssistantService = Depends(get_assistant),
 ) -> ProjectIdView:
     """The venv of the old name is removed (R9): the venv is not state, and
     the renamed project builds its own at its next Sync or run start. The
@@ -108,10 +119,10 @@ async def rename_project(
     and is not an error."""
     assert_no_live_run(runs, project_id)
     _refuse_during_sync(environments, project_id)
+    _refuse_during_turn(assistant, project_id)
     old_root = store.project_root(project_id)
     result = await store.apply(RenameProject(project=project_id, name=body.name), author)
     if result.project_id != project_id:
-        turn_status.pop(project_id, None)
         await environments.forget(old_root)
         user_config.rename_project(project_id, result.project_id)
     return ProjectIdView(id=result.project_id)
@@ -125,15 +136,15 @@ async def delete_project(
     runs: RunManager = Depends(get_runs),
     environments: EnvironmentManager = Depends(get_environments),
     user_config: UserConfigStore = Depends(get_user_config),
-    turn_status: dict[str, str] = Depends(get_turn_status),
+    assistant: AssistantService = Depends(get_assistant),
 ) -> Response:
     """The project's venv is removed too (R9), best effort. The users' pins
     and layouts of the project follow it (R1), best effort as well."""
     assert_no_live_run(runs, project_id)
     _refuse_during_sync(environments, project_id)
+    _refuse_during_turn(assistant, project_id)
     root = store.project_root(project_id)
     await store.apply(DeleteProject(project=project_id), author)
-    turn_status.pop(project_id, None)
     await environments.forget(root)
     user_config.forget_project(project_id)
     return Response(status_code=204)

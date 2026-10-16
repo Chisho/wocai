@@ -127,3 +127,70 @@ async def test_the_watcher_does_not_record_a_temp_file_or_the_apps_own_write(wat
     assert len(entries) == before + 1
     assert not any(entry.author.kind == "disk_edit" for entry in entries)
     assert all(TEMP not in path for entry in entries for path in entry.paths)
+
+
+# -- the byte limit (SPEC §4, amended 2026-10-17) -----------------------------
+#
+# The file system counts bytes: a name of 200 "é" is 200 characters and 400
+# bytes in UTF-8. It is refused by the name check, before the first write.
+
+
+def test_the_name_check_counts_bytes_and_names_the_segment():
+    from wocai.store.paths import validate_segment
+
+    validate_segment("a" * 255)
+    validate_segment("é" * 127 + "a")  # 255 bytes
+    with pytest.raises(PathError) as exc:
+        validate_segment("é" * 128)  # 128 characters, 256 bytes
+    assert exc.value.code == "invalid_name"
+    assert "é" * 128 in exc.value.message and "256 bytes" in exc.value.message
+
+
+async def test_a_write_of_a_name_over_255_bytes_is_refused_before_any_write(store):
+    root = store.project_root("demo")
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(WriteFile(project="demo", path="files/" + "é" * 200, text="x"), USER)
+    assert exc.value.code == "invalid_name"
+    assert "é" * 200 in exc.value.message
+    assert list((root / "files").iterdir()) == []
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_name_of_255_ascii_characters_and_one_of_exactly_255_bytes_are_written(store):
+    root = store.project_root("demo")
+    wide = "é" * 126 + ".md"  # 129 characters, 255 bytes
+    assert len(wide.encode("utf-8")) == 255
+    for name in ("a" * 255, wide):
+        await store.apply(WriteFile(project="demo", path=f"files/{name}", text=name), USER)
+        assert (root / "files" / name).read_text(encoding="utf-8") == name
+    assert sorted(path.name for path in (root / "files").iterdir()) == sorted(["a" * 255, wide])
+
+
+async def test_an_import_of_a_name_over_255_bytes_is_refused_before_any_write(store):
+    from wocai.store.commands import ImportedFile, ImportFiles
+
+    root = store.project_root("demo")
+    before = len(store.history("demo").entries)
+    files = [ImportedFile(path="first.txt", content=b"1"), ImportedFile(path="é" * 200, content=b"2")]
+    with pytest.raises(PathError) as exc:
+        await store.apply(ImportFiles(project="demo", files=files), USER)
+    assert exc.value.code == "invalid_name"
+    assert "é" * 200 in exc.value.message
+    assert list((root / "files").iterdir()) == []
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_number_on_a_name_of_255_bytes_keeps_the_byte_limit(store):
+    from wocai.store.commands import ImportedFile, ImportFiles
+
+    root = store.project_root("demo")
+    name = "é" * 126 + ".md"  # 255 bytes, made by a disk edit
+    (root / "files" / name).write_bytes(b"first")
+    result = await store.apply(
+        ImportFiles(project="demo", files=[ImportedFile(path=name, content=b"A")]), USER
+    )
+    numbered = "é" * 124 + " (2).md"
+    assert len(numbered.encode("utf-8")) == 255
+    assert (root / "files" / numbered).read_bytes() == b"A"
+    assert result.renamed == {f"files/{numbered}": f"files/{name}"}
