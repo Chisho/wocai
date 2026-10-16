@@ -25,6 +25,16 @@ interface ProjectsState {
   apply: (event: WsEvent) => void
 }
 
+type StatusFrame = Pick<ProjectSummary, 'status' | 'changed_at'>
+
+// One list request at a time. A request that comes while one is in flight
+// runs once, after it (`rerun`). A status frame that arrives while a request
+// is in flight is kept in `framed`: the answer was read before it, so the
+// answer must not overwrite it.
+let inflight: Promise<void> | null = null
+let rerun = false
+let framed = new Map<string, StatusFrame>()
+
 /**
  * The projects of the user with their status (R14), for the picker and the
  * switcher. `GET /projects` fills it; the `project.status` frames of the
@@ -36,13 +46,34 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
   loaded: false,
 
   load: async () => {
-    const listing = await api.listProjects()
-    set({ projects: listing.projects, loaded: true })
+    if (inflight) {
+      rerun = true
+      return inflight
+    }
+    framed = new Map()
+    const request = api
+      .listProjects()
+      .then((listing) => {
+        set({ projects: listing.projects.map((project) => ({ ...project, ...framed.get(project.id) })), loaded: true })
+      })
+      .finally(() => {
+        inflight = null
+        if (!rerun) return
+        rerun = false
+        get()
+          .load()
+          .catch(() => {
+            // The socket's next open reads the list again.
+          })
+      })
+    inflight = request
+    return request
   },
 
   apply: (event) => {
     if (event.type !== 'project.status') return
     const { project, status, changed_at } = event.payload as ProjectStatusPayload
+    if (inflight) framed.set(project, { status, changed_at })
     if (!get().projects.some((candidate) => candidate.id === project)) {
       get()
         .load()

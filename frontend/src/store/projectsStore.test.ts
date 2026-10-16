@@ -16,6 +16,19 @@ const frame = (project: string, status: ProjectStatus, changed_at: string | null
   author: { kind: 'agent_run', id: 'r1' },
 })
 
+/** A list request that the test answers itself. */
+function deferred() {
+  let resolve!: (projects: ProjectSummary[]) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<{ projects: ProjectSummary[] }>((ok, no) => {
+    resolve = (projects) => ok({ projects })
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 beforeEach(() => {
   vi.restoreAllMocks()
   useProjectsStore.setState({ projects: [], loaded: false })
@@ -41,6 +54,69 @@ describe('projectsStore', () => {
     const list = vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [] })
     useProjectsStore.getState().apply(frame('new', idle, null))
     expect(list).toHaveBeenCalled()
+  })
+
+  it('a burst of frames for unknown projects runs one request, and one more after it', async () => {
+    const first = deferred()
+    const second = deferred()
+    const list = vi.spyOn(api, 'listProjects').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    for (const id of ['x', 'y', 'z']) useProjectsStore.getState().apply(frame(id, idle, null))
+    expect(list).toHaveBeenCalledTimes(1)
+    first.resolve([summary('x')])
+    await flush()
+    expect(list).toHaveBeenCalledTimes(2)
+    second.resolve([summary('x'), summary('y'), summary('z')])
+    await flush()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(useProjectsStore.getState().projects.map((p) => p.id)).toEqual(['x', 'y', 'z'])
+  })
+
+  it('a load that was in flight does not overwrite a status frame that came after it started', async () => {
+    useProjectsStore.setState({ projects: [summary('a'), summary('b')], loaded: true })
+    const pending = deferred()
+    vi.spyOn(api, 'listProjects').mockReturnValueOnce(pending.promise)
+    const loading = useProjectsStore.getState().load()
+    const running = { ...idle, kind: 'running' as const, run_kind: 'agent' as const }
+    useProjectsStore.getState().apply(frame('a', running, '2026-10-02T10:00:00Z'))
+    expect(useProjectsStore.getState().projects[0].status).toEqual(running)
+    pending.resolve([summary('a', '2026-10-01T00:00:00Z'), summary('b')])
+    await loading
+    expect(useProjectsStore.getState().projects[0]).toEqual({ id: 'a', changed_at: '2026-10-02T10:00:00Z', status: running })
+    expect(useProjectsStore.getState().projects[1]).toEqual(summary('b'))
+  })
+
+  it('a frame of one load does not hold back the list of the next', async () => {
+    useProjectsStore.setState({ projects: [summary('a')], loaded: true })
+    const first = deferred()
+    const second = deferred()
+    vi.spyOn(api, 'listProjects').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const loading = useProjectsStore.getState().load()
+    const running = { ...idle, kind: 'running' as const, run_kind: 'agent' as const }
+    useProjectsStore.getState().apply(frame('a', running, null))
+    first.resolve([summary('a')])
+    await loading
+    const again = useProjectsStore.getState().load()
+    second.resolve([summary('a', '2026-10-03T00:00:00Z')])
+    await again
+    expect(useProjectsStore.getState().projects[0]).toEqual(summary('a', '2026-10-03T00:00:00Z'))
+  })
+
+  it('a request that comes while one is in flight runs once after it, and a failed load frees the slot', async () => {
+    const first = deferred()
+    const list = vi.spyOn(api, 'listProjects').mockReturnValueOnce(first.promise).mockResolvedValue({ projects: [summary('a')] })
+    const one = useProjectsStore.getState().load()
+    const two = useProjectsStore.getState().load()
+    const three = useProjectsStore.getState().load()
+    expect(list).toHaveBeenCalledTimes(1)
+    first.reject(new Error('down'))
+    await expect(one).rejects.toThrow('down')
+    await expect(two).rejects.toThrow('down')
+    await expect(three).rejects.toThrow('down')
+    await flush()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(useProjectsStore.getState().projects.map((p) => p.id)).toEqual(['a'])
+    await useProjectsStore.getState().load()
+    expect(list).toHaveBeenCalledTimes(3)
   })
 
   it('ignores every other frame', () => {

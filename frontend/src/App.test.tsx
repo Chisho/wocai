@@ -82,14 +82,18 @@ const user: UserSettings = {
   pins: [],
 }
 
+function mockLayout() {
+  vi.spyOn(api, 'getLayout').mockResolvedValue({ layout: null })
+  vi.spyOn(api, 'putLayout').mockResolvedValue(undefined)
+  vi.spyOn(api, 'deleteLayout').mockResolvedValue(undefined)
+}
+
 function mockAppLoad() {
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
   vi.spyOn(api, 'getMySettings').mockResolvedValue(user)
   vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
   vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [] })
-  vi.spyOn(api, 'getLayout').mockResolvedValue({ layout: null })
-  vi.spyOn(api, 'putLayout').mockResolvedValue(undefined)
-  vi.spyOn(api, 'deleteLayout').mockResolvedValue(undefined)
+  mockLayout()
 }
 
 afterEach(() => {
@@ -104,6 +108,7 @@ describe('App', () => {
     document.documentElement.removeAttribute('data-text-size')
     vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
     vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    mockLayout()
     let answer: (value: UserSettings) => void = () => {}
     vi.spyOn(api, 'getMySettings').mockImplementation(() => new Promise<UserSettings>((resolve) => (answer = resolve)))
 
@@ -124,6 +129,7 @@ describe('App', () => {
     vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
     vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
     vi.spyOn(api, 'getMySettings').mockRejectedValue(new Error('down'))
+    mockLayout()
 
     render(<App />)
     await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())

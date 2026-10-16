@@ -200,6 +200,75 @@ describe('useLayoutPersistence: saving', () => {
   })
 })
 
+describe('useLayoutPersistence: a project switch and a load that is not done', () => {
+  it('sends the waiting change to the project that was open, not to the new one', async () => {
+    vi.spyOn(api, 'getLayout').mockImplementation((project: string) =>
+      project === 'a' ? Promise.resolve({ layout: null }) : new Promise(() => {}),
+    )
+    const { dock, raw, changeLayout } = fakeDock()
+    const hook = renderHook(({ id }) => useLayoutPersistence(id, dock), { initialProps: { id: 'a' } })
+    await waitFor(() => expect(hook.result.current.ready).toBe(true))
+    vi.useFakeTimers()
+    const moved = { ...SAVED, grid: { width: 1450 } }
+    raw.toJSON.mockReturnValue(moved)
+    changeLayout()
+    expect(api.putLayout).not.toHaveBeenCalled()
+
+    hook.rerender({ id: 'b' })
+    expect(api.putLayout).toHaveBeenCalledTimes(1)
+    expect(api.putLayout).toHaveBeenCalledWith('a', { dockview: moved, palette: 'collapsed' })
+
+    // The timer of project a is gone: nothing goes to b either.
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS * 2)
+    expect(api.putLayout).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends no PUT while the layout of the project is still loading, and saves when it has loaded', async () => {
+    let answer: (view: { layout: ProjectLayout | null }) => void = () => {}
+    vi.spyOn(api, 'getLayout').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { dock, raw, changeLayout } = fakeDock()
+    const hook = renderHook(() => useLayoutPersistence('demo', dock))
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1500 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS * 2)
+    expect(hook.result.current.ready).toBe(false)
+    expect(api.putLayout).not.toHaveBeenCalled()
+
+    // Going away with the load still pending saves nothing either.
+    hook.unmount()
+    expect(api.putLayout).not.toHaveBeenCalled()
+    vi.useRealTimers()
+
+    const second = renderHook(() => useLayoutPersistence('demo', dock))
+    answer({ layout: null })
+    await waitFor(() => expect(second.result.current.ready).toBe(true))
+    vi.useFakeTimers()
+    const moved = { ...SAVED, grid: { width: 1400 } }
+    raw.toJSON.mockReturnValue(moved)
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS)
+    expect(api.putLayout).toHaveBeenCalledTimes(1)
+    expect(api.putLayout).toHaveBeenCalledWith('demo', { dockview: moved, palette: 'collapsed' })
+  })
+
+  it('sends no PUT after a switch while the layout of the new project is still loading', async () => {
+    vi.spyOn(api, 'getLayout').mockImplementation((project: string) =>
+      project === 'a' ? Promise.resolve({ layout: null }) : new Promise(() => {}),
+    )
+    const { dock, raw, changeLayout } = fakeDock()
+    const hook = renderHook(({ id }) => useLayoutPersistence(id, dock), { initialProps: { id: 'a' } })
+    await waitFor(() => expect(hook.result.current.ready).toBe(true))
+    hook.rerender({ id: 'b' })
+    expect(hook.result.current.ready).toBe(false)
+    vi.useFakeTimers()
+    raw.toJSON.mockReturnValue({ ...SAVED, grid: { width: 1300 } })
+    changeLayout()
+    await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DEBOUNCE_MS * 2)
+    expect(api.putLayout).not.toHaveBeenCalled()
+  })
+})
+
 describe('useLayoutPersistence: a read that failed does not overwrite the saved layout', () => {
   const failRead = () =>
     vi.spyOn(api, 'getLayout').mockRejectedValue(new TypeError('Failed to fetch'))

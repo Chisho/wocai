@@ -29,13 +29,16 @@ test.describe('Phase 9 redesign', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible()
     await page.getByRole('radio', { name: 'Dark', exact: true }).click()
     await page.getByRole('radio', { name: 'Purple', exact: true }).click()
+    const saved = page.waitForResponse((r) => r.url().endsWith('/api/me/settings') && r.request().method() === 'PATCH')
     await page.getByRole('radio', { name: 'Larger', exact: true }).click()
     const html = page.locator('html')
     await expect(html).toHaveAttribute('data-theme', 'dark')
     await expect(html).toHaveAttribute('data-accent', 'purple')
     await expect(html).toHaveAttribute('data-text-size', 'larger')
 
-    // The values are the user's settings on the server: a reload keeps them.
+    // The values are the user's settings on the server: a reload keeps them,
+    // once the last save has been answered.
+    await saved
     await page.reload()
     await expect(html).toHaveAttribute('data-theme', 'dark')
     await expect(html).toHaveAttribute('data-accent', 'purple')

@@ -56,6 +56,44 @@ describe('Markdown', () => {
     expect(screen.getByText('up')).toBeTruthy()
   })
 
+  it('a percent-encoded ../ that leaves the project is plain text', () => {
+    const open = vi.fn()
+    render(<Markdown text="[up](%2e%2e/%2E%2E/x.md)" basePath="files" onOpenProjectFile={open} />)
+    expect(screen.queryByRole('button', { name: 'up' })).toBeNull()
+    expect(screen.getByText('up')).toBeTruthy()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('an HTML entity in a link target is decoded by the parser, then checked like any target', () => {
+    const open = vi.fn()
+    render(
+      <Markdown
+        text={'[dots](&#46;&#46;/&#x2e;&#x2e;/x.md) [script](java&#x73;cript:alert(1)) [ok](&#x66;iles/a.md)'}
+        basePath="files"
+        onOpenProjectFile={open}
+      />,
+    )
+    // Out of the project, and a script scheme: both plain text.
+    expect(screen.queryByRole('button', { name: 'dots' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'script' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'script' })).toBeNull()
+    expect(screen.getByText('dots')).toBeTruthy()
+    expect(screen.getByText('script')).toBeTruthy()
+    // An entity that spells an ordinary name is that name.
+    fireEvent.click(screen.getByRole('button', { name: 'ok' }))
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith('files/files/a.md')
+  })
+
+  it('a backslash path is plain text: no file name has a backslash', () => {
+    const open = vi.fn()
+    render(<Markdown text={'[win](<..\\..\\x.md>) [dir](<sub\\x.md>)'} basePath="files" onOpenProjectFile={open} />)
+    expect(screen.queryByRole('button', { name: 'win' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'dir' })).toBeNull()
+    expect(screen.getByText('win')).toBeTruthy()
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('with no onOpenProjectFile, a relative link is plain text', () => {
     render(<Markdown text="[report](files/report.md)" />)
     expect(screen.queryByRole('button', { name: 'report' })).toBeNull()
@@ -224,6 +262,23 @@ describe('links', () => {
     expect(resolveProjectPath('agents/a', '/files/x.md')).toBe('files/x.md')
     expect(resolveProjectPath('files', '../../x.md')).toBeNull()
     expect(resolveProjectPath('files', '%E0%A4%A')).toBeNull()
+  })
+
+  it('resolveProjectPath refuses an encoded .., and a backslash in any form', () => {
+    expect(resolveProjectPath('files', '%2e%2e/%2e%2e/x.md')).toBeNull()
+    expect(resolveProjectPath('files', '%2E%2E%2F%2E%2E%2Fx.md')).toBeNull()
+    expect(resolveProjectPath('files/sub', '%2e%2e/x.md')).toBe('files/x.md')
+    expect(resolveProjectPath('files', '..\\..\\x.md')).toBeNull()
+    expect(resolveProjectPath('files', 'sub\\x.md')).toBeNull()
+    expect(resolveProjectPath('files', '..%5C..%5Cx.md')).toBeNull()
+  })
+
+  it('classifyLink alone does not let a javascript: or data: target through', () => {
+    expect(classifyLink('javascript:x', 'files')).toEqual({ kind: 'none' })
+    expect(classifyLink('JavaScript:alert(1)', 'files')).toEqual({ kind: 'none' })
+    expect(classifyLink(' javascript:x', 'files')).toEqual({ kind: 'none' })
+    expect(classifyLink('data:text/html,x', 'files')).toEqual({ kind: 'none' })
+    expect(classifyLink('vbscript:x', 'files')).toEqual({ kind: 'none' })
   })
 
   it('classifyLink names the kind of every link', () => {

@@ -7,6 +7,7 @@ import ReactFlow, {
   getNodesBounds,
   useNodesInitialized,
   useReactFlow,
+  useStoreApi,
   type Connection,
   type Edge as RFEdge,
   type Node as RFNode,
@@ -39,6 +40,16 @@ import { stagesOf } from './stages'
 import { UndrawableEdges } from './UndrawableEdges'
 
 const NODE_TYPES: NodeTypes = { object: ObjectNode, agent: AgentNode }
+
+// React Flow's error 002 ("a new nodeTypes or edgeTypes object") is a false
+// alarm here: `NODE_TYPES` is a module constant, and in development
+// StrictMode runs React Flow's `useMemo` twice on mount, so it compares the
+// type keys with themselves. Every other message goes to the console as
+// React Flow's own handler does.
+function onFlowError(code: string, message: string) {
+  if (code === '002') return
+  console.warn(`[React Flow]: ${message} Help: https://reactflow.dev/error#${code}`)
+}
 
 // The two shapes a rendered top-level node's `data` ever takes (D1): an
 // agent's compound card carries its stages and docked Outputs, an
@@ -73,6 +84,11 @@ function CanvasInner({ projectId }: { projectId: string }) {
   const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
   const rf = useReactFlow()
+  // The handler is set before <ReactFlow> first renders: the false alarm comes
+  // from that render, ahead of any effect and of React Flow's own `onError`
+  // prop, which is applied in an effect.
+  const flowStore = useStoreApi()
+  useState(() => flowStore.setState({ onError: onFlowError }))
   // Which agents run right now, as one string (see `liveAgentKey`): edges
   // into them animate (D13). A string keeps every other run.changed frame
   // from re-rendering the canvas.

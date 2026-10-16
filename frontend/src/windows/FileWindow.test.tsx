@@ -793,6 +793,47 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     expect(useWindowStore.getState().windows[RULES].dirty).toBe(true)
   })
 
+  it('raw edit, toggle to rendered and back, save: the write carries the sha this window loaded', async () => {
+    const writeSpy = vi.spyOn(api, 'writeFile').mockResolvedValue(emptyMutation)
+    openRules()
+    await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: '# Changed' } })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    expect(screen.getByRole('heading', { level: 1, name: 'Changed' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    fireEvent.click(screen.getByText('Save'))
+    await vi.waitFor(() => expect(writeSpy).toHaveBeenCalledWith('demo', RULES, '# Changed', 'sha-1'))
+  })
+
+  it('a change on disk that comes while the rendered view shows a dirty draft still guards the save', async () => {
+    const writeSpy = vi
+      .spyOn(api, 'writeFile')
+      .mockRejectedValue(new ApiError(409, 'write_conflict', 'changed on disk', JSON.stringify({ path: RULES, current_sha: 'sha-2' })))
+    openRules()
+    await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: '# Mine' } })
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    act(() => {
+      useCanvasStore.getState().applyEvent({
+        type: 'file.changed',
+        seq: 1,
+        payload: { path: RULES },
+        author: { kind: 'disk_edit', id: 'watcher' },
+      })
+    })
+    // The draft stays; the rendered view still shows it.
+    expect(screen.getByRole('heading', { level: 1, name: 'Mine' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', TOGGLE))
+    expect(await screen.findByText('This file changed on disk.')).toBeTruthy()
+
+    // The save still sends the loaded sha, so that the server refuses it.
+    fireEvent.click(screen.getByText('Save'))
+    await vi.waitFor(() => expect(writeSpy).toHaveBeenCalledWith('demo', RULES, '# Mine', 'sha-1'))
+    expect(await screen.findByText(/the save was refused/)).toBeTruthy()
+  })
+
   it('a run file is a record: read-only in both views', async () => {
     const report = 'agents/a/runs/r1/summary.md'
     vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: report, text: '# Done' }))
