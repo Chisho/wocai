@@ -21,7 +21,9 @@ const view = (nodes: NodeView[]): ProjectView => ({
   id: 'demo',
   canvas: { nodes, edges: [] },
   not_on_canvas: [],
+  not_on_canvas_hidden: 0,
   not_declared: [],
+  not_declared_hidden: 0,
 })
 
 beforeEach(() => useCanvasStore.getState().reset())
@@ -183,7 +185,9 @@ describe('canvasStore — Phase 9', () => {
       id: 'demo',
       canvas: { nodes: [], edges: [] },
       not_on_canvas: ['files/a.csv'],
+      not_on_canvas_hidden: 0,
       not_declared: ['agents/a/runs/r1/x.py'],
+      not_declared_hidden: 0,
     })
     expect(useCanvasStore.getState().notOnCanvas).toEqual(['files/a.csv'])
     expect(useCanvasStore.getState().notDeclared).toEqual(['agents/a/runs/r1/x.py'])

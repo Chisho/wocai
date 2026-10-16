@@ -8,7 +8,7 @@ import { useCanvasStore } from '../store/canvasStore'
 import { FileMenu } from './FileMenu'
 
 const mutation: MutationResponse = {
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
   edge_id: null,
   node_id: null,
   renamed: {},

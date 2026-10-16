@@ -273,9 +273,16 @@ class ProjectView(BaseModel):
     not_on_canvas: list[str]
     """Files under files/ that no node shows — the Files panel's "Not on
     canvas" mark and filter (SPEC §4)."""
+    not_on_canvas_hidden: int
+    """Files the "Not on canvas" list leaves out because the app cannot use
+    their names (SPEC §12): not UTF-8, or a character Windows does not
+    allow. Rename them in VS Code."""
     not_declared: list[str]
     """Files of each agent's latest run of each kind that neither the output
     template nor a stage declared — the "Not declared" mark (SPEC §4)."""
+    not_declared_hidden: int
+    """Files the "Not declared" list leaves out because the app cannot use
+    their names (SPEC §12)."""
 
 
 class FileContent(BaseModel):
@@ -321,6 +328,11 @@ class ListingEntry(BaseModel):
 class FolderListing(BaseModel):
     path: str
     entries: list[ListingEntry]
+    hidden: int
+    """Names in this folder the app cannot use (SPEC §12): not UTF-8, or a
+    character Windows does not allow. They are not listed; rename them in
+    VS Code. Store-owned names and temp names are hidden by design and not
+    counted. Counted over the names the scan examined."""
     truncated: bool
     """Not every entry of the folder was examined, or not every one is
     given: the folder holds more entries than INDEX_MAX_ENTRIES, or more
@@ -510,11 +522,31 @@ class FolderNames(NamedTuple):
     """Names left out because the app cannot use them (`is_usable_relpath`)."""
 
 
-def skipped_note(skipped: int) -> str:
-    """The line a tool result adds when `list_dir` left names out, so the
-    model is not told a folder holds less than it does."""
-    names = "name" if skipped == 1 else "names"
-    return f"({skipped} {names} skipped: not usable, not UTF-8 or not allowed on Windows)"
+class FolderWalk(NamedTuple):
+    """`walk_dir`'s answer."""
+
+    paths: list[str]
+    truncated: bool
+    """The walk stopped at `max_entries`."""
+    skipped: int
+    """Names left out because the app cannot use them, over what the walk
+    examined."""
+
+
+class ScriptMade(NamedTuple):
+    """`list_script_made`'s answer."""
+
+    names: list[str]
+    truncated: bool
+    hidden: int
+    """Names in the run folder the app cannot use, left out of `names`."""
+
+
+def _usable(paths: list[str]) -> tuple[list[str], int]:
+    """`paths` less the ones the app cannot use, sorted, and how many were
+    left out."""
+    usable = sorted(path for path in paths if is_usable_relpath(path))
+    return usable, len(paths) - len(usable)
 
 
 def _env_log_order(log: EnvLogInfo) -> tuple[str, int]:
@@ -800,6 +832,8 @@ class ProjectStore:
                     for entry in templates.get(slug, [])
                 ]
         ids = {node.id for node in nodes}
+        not_on_canvas, not_on_canvas_hidden = self._not_on_canvas(root, canvas)
+        not_declared, not_declared_hidden = self._not_declared(root, canvas, templates, runs, nodes)
         return ProjectView(
             id=project_id,
             canvas=CanvasView(
@@ -812,8 +846,10 @@ class ProjectStore:
                     for edge in canvas.edges
                 ],
             ),
-            not_on_canvas=self._not_on_canvas(root, canvas),
-            not_declared=self._not_declared(root, canvas, templates, runs, nodes),
+            not_on_canvas=not_on_canvas,
+            not_on_canvas_hidden=not_on_canvas_hidden,
+            not_declared=not_declared,
+            not_declared_hidden=not_declared_hidden,
         )
 
     def _node_view(self, root: Path, node: Node) -> NodeView:
@@ -878,17 +914,20 @@ class ProjectStore:
         except PathError:
             return False
 
-    def _not_on_canvas(self, root: Path, canvas: Canvas) -> list[str]:
+    def _not_on_canvas(self, root: Path, canvas: Canvas) -> tuple[list[str], int]:
         """Files under files/ that no node shows (SPEC §4, "Not on canvas"):
         a file the user copied in by hand, a folder dropped in whole, a
-        file whose node was removed. A temp name is not listed."""
+        file whose node was removed. A temp name is not listed. A name the
+        app cannot use is not listed either, and is counted (SPEC §12)."""
         if not confined.is_dir(root, "files"):
-            return []
+            return [], 0
         shown = {node.path for node in canvas.nodes}
-        return sorted(
-            path
-            for path in confined.walk_files(root, "files")
-            if path not in shown and not is_temp_path(path) and is_usable_relpath(path)
+        return _usable(
+            [
+                path
+                for path in confined.walk_files(root, "files")
+                if path not in shown and not is_temp_path(path)
+            ]
         )
 
     def _not_declared(
@@ -898,7 +937,7 @@ class ProjectStore:
         templates: dict[str, list[OutputEntry]],
         runs: dict[str, dict[str, RunState]],
         views: list[NodeView],
-    ) -> list[str]:
+    ) -> tuple[list[str], int]:
         """Files of a run that nothing on the canvas shows (SPEC §4, "Not
         declared"; D5): what the latest run of each agent produced that is
         neither a name of the output template nor declared by a stage
@@ -914,7 +953,8 @@ class ProjectStore:
         would grow without bound and bury today's work under last week's,
         and older runs are reachable from the Runs panel. A script run's
         stdout.txt and stderr.txt are the runtime's record of the script and
-        stay out, as RUNTIME_OWNED does. A temp name is not listed.
+        stay out, as RUNTIME_OWNED does. A temp name is not listed. A name
+        the app cannot use is not listed either, and is counted (SPEC §12).
         """
         found: list[str] = []
         for slug, template in templates.items():
@@ -938,11 +978,7 @@ class ProjectStore:
         shown = {node.path for node in canvas.nodes} | {
             view.resolved_path for view in views if view.resolved_path is not None
         }
-        return sorted(
-            path
-            for path in found
-            if path not in shown and not is_temp_path(path) and is_usable_relpath(path)
-        )
+        return _usable([path for path in found if path not in shown and not is_temp_path(path)])
 
     # -- the run index (D3a) -------------------------------------------
 
@@ -1276,9 +1312,7 @@ class ProjectStore:
                 skipped += 1
         return FolderNames(paths=sorted(paths), skipped=skipped)
 
-    def walk_dir(
-        self, project_id: str, relpath: str, *, max_entries: int
-    ) -> tuple[list[str], bool]:
+    def walk_dir(self, project_id: str, relpath: str, *, max_entries: int) -> FolderWalk:
         """A folder's contents breadth first, each level sorted and marked as
         `list_dir` marks it, at most `max_entries`; the flag says whether the
         walk stopped there. A folder reached through a symlink is listed by
@@ -1286,12 +1320,13 @@ class ProjectStore:
         come back (security L-4). For a stage context's run-folder list.
         A link is listed without the folder mark: the store does not look
         through it to see what it points at. A name the app cannot use is
-        left out and, for a folder, not entered."""
+        left out, counted in `skipped` and, for a folder, not entered."""
         root = self.project_root(project_id)
         resolve_in_project(root, relpath)
         if not confined.is_dir(root, relpath):
             raise PathError("not_found", f"{relpath!r} is not a folder in this project")
         listed: list[str] = []
+        skipped = 0
         pending = [normalize_relpath(relpath).as_posix()]
         while pending:
             prefix = pending.pop(0)
@@ -1301,13 +1336,14 @@ class ProjectStore:
                 continue  # became a link or went away since it was listed
             for name, what in children:
                 if not is_usable_relpath(f"{prefix}/{name}"):
+                    skipped += 1
                     continue
                 if len(listed) == max_entries:
-                    return listed, True
+                    return FolderWalk(listed, True, skipped)
                 listed.append(f"{prefix}/{name}" + ("/" if what == "dir" else ""))
                 if what == "dir":
                     pending.append(f"{prefix}/{name}")
-        return listed, False
+        return FolderWalk(listed, False, skipped)
 
     def list_folder(self, project_id: str, relpath: str) -> FolderListing:
         """One folder of the Files panel (SPEC §4, R13): its direct
@@ -1327,10 +1363,19 @@ class ProjectStore:
         def listed(parent: str) -> Callable[[str, confined.Kind], bool]:
             return lambda name, what: what in ("file", "dir") and _shown(f"{parent}/{name}")
 
+        hidden = 0
+
+        def kept(name: str, what: confined.Kind) -> bool:
+            nonlocal hidden
+            if what in ("file", "dir") and not is_usable_relpath(f"{folder}/{name}"):
+                hidden += 1
+                return False
+            return listed(folder)(name, what)
+
         entries: list[ListingEntry] = []
         examine = LISTING_SCAN_FACTOR * INDEX_MAX_ENTRIES
         found_all, truncated = confined.scan_capped(
-            root, folder, limit=INDEX_MAX_ENTRIES, examine=examine, keep=listed(folder)
+            root, folder, limit=INDEX_MAX_ENTRIES, examine=examine, keep=kept
         )
         for name, what, found in found_all:
             path = f"{folder}/{name}"
@@ -1352,7 +1397,7 @@ class ProjectStore:
                     items=items,
                 )
             )
-        return FolderListing(path=folder, entries=entries, truncated=truncated)
+        return FolderListing(path=folder, entries=entries, hidden=hidden, truncated=truncated)
 
     def file_index(self, project_id: str, root: str) -> FileIndex:
         """Every file below one scope root (the `@` list, the Files panel's
@@ -1414,12 +1459,13 @@ class ProjectStore:
 
     def list_script_made(
         self, project_id: str, agent: str, run_id: str, *, max_entries: int
-    ) -> tuple[list[str], bool]:
+    ) -> ScriptMade:
         """The files a script run made: the names of the regular files
         directly in its run folder, less the runtime's records (run.json,
         run-report.md, run.log, stdout.txt, stderr.txt) — what the
         `not_declared` counts. At most `max_entries`, sorted; the flag
-        says there are more. A name the app cannot use is left out."""
+        says there are more. A name the app cannot use is left out and
+        counted in `hidden` (SPEC §12), over the names the scan examined."""
         validate_segment(agent)
         validate_segment(run_id)
         root = self.project_root(project_id)
@@ -1427,13 +1473,18 @@ class ProjectStore:
         resolve_in_project(root, folder)
         if not confined.is_dir(root, folder):
             raise PathError("not_found", f"No run {run_id!r} for agent {agent!r}")
-        hidden = RUNTIME_OWNED | SCRIPT_STREAM_FILES
-        return confined.files_capped(
-            root,
-            folder,
-            skip=lambda name: name in hidden or not is_usable_relpath(f"{folder}/{name}"),
-            limit=max_entries,
-        )
+        records = RUNTIME_OWNED | SCRIPT_STREAM_FILES
+        hidden = 0
+
+        def skip(name: str) -> bool:
+            nonlocal hidden
+            if not is_usable_relpath(f"{folder}/{name}"):
+                hidden += 1
+                return True
+            return name in records
+
+        names, truncated = confined.files_capped(root, folder, skip=skip, limit=max_entries)
+        return ScriptMade(names, truncated, hidden)
 
     def file_exists(self, project_id: str, relpath: str) -> bool:
         root = self.project_root(project_id)

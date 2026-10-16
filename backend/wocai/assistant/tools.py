@@ -43,6 +43,7 @@ from wocai.runtime.tools import (
     READ_CAP_CHARS,
     READ_MAX_BYTES,
     ToolResult,
+    list_files_result,
     read_window,
 )
 from wocai.runtime.worker_client import WorkerRefused, WorkerUnavailable
@@ -70,7 +71,7 @@ from wocai.store.config import ConfigStore, memory_line, remove_fact
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
 from wocai.store.runstate import RUNTIME_OWNED, RunState
-from wocai.store.store import NodeView, ProjectStore, skipped_note
+from wocai.store.store import NodeView, ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import Change
 
@@ -834,11 +835,7 @@ class AssistantToolset:
 
     async def _tool_list_files(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "list_files")
-        listed = self._store.list_dir(self._project, path)
-        lines = listed.paths or [f"{path} is empty."]
-        if listed.skipped:
-            lines.append(skipped_note(listed.skipped))
-        return ToolResult(content="\n".join(lines))
+        return list_files_result(path, self._store.list_dir(self._project, path))
 
     async def _tool_remember(self, arguments: dict) -> ToolResult:
         scope = _require(arguments, "scope", "remember")

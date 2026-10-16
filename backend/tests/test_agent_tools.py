@@ -506,5 +506,5 @@ async def test_listing_a_folder_skips_names_the_app_cannot_use_and_says_so(tools
     assert result.is_error is False
     lines = result.content.splitlines()
     assert f"{RUN}/a.txt" in lines
-    assert lines[-1] == "(2 names skipped: not usable, not UTF-8 or not allowed on Windows)"
+    assert lines[-1] == "(2 names hidden: the app cannot use them; rename them in VS Code)"
     result.content.encode("utf-8")

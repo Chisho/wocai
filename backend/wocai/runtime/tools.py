@@ -12,7 +12,7 @@ from wocai.runtime.worker_client import WorkerClient
 from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
 from wocai.store.runstate import run_dir
-from wocai.store.store import ProjectStore, skipped_note
+from wocai.store.store import FolderNames, ProjectStore
 from wocai.worker.schema import ORPHAN_NOTE, TRUNCATION_NOTE_START, ScriptLimits, ScriptResult
 
 # A read that fills the context window becomes a provider 400 the agent cannot
@@ -337,6 +337,28 @@ class _MissingArgument(PathError):
     turns it into a tool result through the same path as a scope refusal."""
 
 
+def hidden_note(count: int) -> str:
+    """How many names a list leaves out because the app cannot use them
+    (SPEC §12), for a tool result, the stage context and the run report."""
+    if count == 1:
+        return "1 name hidden: the app cannot use it; rename it in VS Code"
+    return f"{count} names hidden: the app cannot use them; rename them in VS Code"
+
+
+def list_files_result(path: str, listed: FolderNames) -> ToolResult:
+    """`list_files` of the agent and of the Assistant: one path a line, and
+    a last line that counts the hidden names when there are some."""
+    if listed.paths:
+        lines = list(listed.paths)
+    elif listed.skipped:
+        lines = [f"{path} holds no usable name."]
+    else:
+        lines = [f"{path} is empty."]
+    if listed.skipped:
+        lines.append(f"({hidden_note(listed.skipped)})")
+    return ToolResult(content="\n".join(lines))
+
+
 class AgentToolset:
     """SPEC §5's six tools, bound to one agent, one run and one scope.
 
@@ -447,11 +469,7 @@ class AgentToolset:
     async def _tool_list_files(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "list_files")
         self._scope.resolve_read(path)
-        listed = self._store.list_dir(self._project, path)
-        lines = listed.paths or [f"{path} is empty."]
-        if listed.skipped:
-            lines.append(skipped_note(listed.skipped))
-        return ToolResult(content="\n".join(lines))
+        return list_files_result(path, self._store.list_dir(self._project, path))
 
     async def _tool_run_script(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "run_script")

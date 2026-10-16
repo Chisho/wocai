@@ -5,6 +5,7 @@ from typing import Literal
 
 from wocai.models.types import Usage
 from wocai.runtime.masking import describe
+from wocai.runtime.tools import hidden_note
 from wocai.store.runstate import MaskRecord
 
 _SUFFIX = {
@@ -107,6 +108,7 @@ def script_section(
     duration_s: float | None,
     made: list[str],
     made_truncated: bool,
+    made_hidden: int,
 ) -> str:
     """The one `## Script — <date>` section of a script run: what ran and
     how it ended, one bullet each. A value the run did not get is said to
@@ -116,6 +118,8 @@ def script_section(
     listed = ", ".join(made) or "none"
     if made_truncated:
         listed += " and more"
+    if made_hidden:
+        listed += f" ({hidden_note(made_hidden)})"
     return (
         f"## Script — {when}\n\n"
         f"- Command: `{command}`\n"

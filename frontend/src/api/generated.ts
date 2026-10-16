@@ -1339,6 +1339,8 @@ export interface components {
         FolderListing: {
             /** Entries */
             entries: components["schemas"]["ListingEntry"][];
+            /** Hidden */
+            hidden: number;
             /** Path */
             path: string;
             /** Truncated */
@@ -1781,8 +1783,12 @@ export interface components {
             id: string;
             /** Not Declared */
             not_declared: string[];
+            /** Not Declared Hidden */
+            not_declared_hidden: number;
             /** Not On Canvas */
             not_on_canvas: string[];
+            /** Not On Canvas Hidden */
+            not_on_canvas_hidden: number;
         };
         /** Rename */
         Rename: {
@@ -1910,6 +1916,11 @@ export interface components {
             exit_code?: number | null;
             /** Made */
             made?: string[];
+            /**
+             * Made Hidden
+             * @default 0
+             */
+            made_hidden: number;
             /**
              * Made Truncated
              * @default false

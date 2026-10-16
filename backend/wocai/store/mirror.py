@@ -15,7 +15,13 @@ from pydantic import BaseModel, Field
 from wocai.store import confined
 from wocai.store.history import HISTORY_DIR, BlobStore, FileOp, sha256
 from wocai.store.layout import ENV_IN, ENV_TXT, WORKFLOW_DIR
-from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, resolve_in_project
+from wocai.store.paths import (
+    ASSISTANT_MEMORY,
+    PathError,
+    is_usable_relpath,
+    normalize_relpath,
+    resolve_in_project,
+)
 
 MIRROR_FILE = "mirror.json"
 
@@ -176,7 +182,9 @@ class Mirror:
                         self.refresh(op.to)
                 elif what == "dir":
                     for rel in confined.walk_files(self.root, op.to):
-                        if on_surface(rel):
+                        # A name the store cannot use is skipped, the rule
+                        # of `commands/disk.py`'s `_under_disk_path`.
+                        if on_surface(rel) and is_usable_relpath(rel):
                             self.refresh(rel)
             elif op.op == "dir" and op.after == "0":
                 self._forget_under(op.path, include_self=False)
@@ -205,7 +213,9 @@ class Mirror:
         changed: list[str] = []
         seen: set[str] = set()
         for rel in confined.walk_files(self.root, "."):
-            if not on_surface(rel):
+            # A name the store cannot use gets no entry (`_under_disk_path`),
+            # and must not stop the scan of the rest of the project.
+            if not on_surface(rel) or not is_usable_relpath(rel):
                 continue
             stat = confined.lstat(self.root, rel)
             if stat is None:

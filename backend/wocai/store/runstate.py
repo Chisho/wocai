@@ -117,6 +117,9 @@ class ScriptRecord(BaseModel):
     At most a cap of them."""
     made_truncated: bool = False
     """True when the script made more files than `made` names."""
+    made_hidden: int = 0
+    """Names in the run folder the app cannot use (SPEC §12), left out of
+    `made`: not UTF-8, or a character Windows does not allow."""
 
 
 class RunState(BaseModel):

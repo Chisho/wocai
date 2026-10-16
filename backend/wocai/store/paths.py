@@ -132,6 +132,29 @@ def is_usable_relpath(relpath: str) -> bool:
     return True
 
 
+def printable(relpath: str) -> str:
+    """`relpath` as a message can show it: a byte that is not UTF-8 (held
+    as a lone surrogate) is written as `\\xe9`."""
+    try:
+        return relpath.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    except UnicodeEncodeError:
+        return relpath.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def refuse_unusable(relpaths: list[str]) -> None:
+    """Refuse a command on a folder that holds a name the app cannot use
+    (SPEC §12), before the command changes anything. The refusal names the
+    first such file."""
+    for relpath in relpaths:
+        if not is_usable_relpath(relpath):
+            raise PathError(
+                "invalid_name",
+                f"{printable(relpath)}: the app cannot use this name (not UTF-8, or a "
+                "character that Windows does not allow). Rename or remove it in VS Code, "
+                "then try again.",
+            )
+
+
 def relpath_for_model(value: str) -> str:
     """`normalize_relpath` for a pydantic field validator: a model that
     holds a path a human can edit (`canvas.json`, the history log) must

@@ -122,7 +122,7 @@ describe('Console', () => {
 
   it('says that a script runs until it ends, then offers its two streams', () => {
     logs['agents/a/runs/s1/run.log'] = ''
-    const script = { path: 'agents/a/workspace/tool.py', args: [], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false }
+    const script = { path: 'agents/a/workspace/tool.py', args: [], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false, made_hidden: 0 }
     useRunStore.getState().replaceRuns([run({ run_id: 's1', kind: 'script', status: 'running', finished_at: null, script })])
     render(<Console projectId="demo" />)
     expect(screen.getByText('tool.py')).toBeTruthy()
@@ -158,7 +158,7 @@ describe('Console', () => {
 
   it('offers the two streams of a script run only when the run wrote them', () => {
     logs['agents/a/runs/s1/run.log'] = ''
-    const script = { path: 'agents/a/workspace/tool.py', args: [], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false }
+    const script = { path: 'agents/a/workspace/tool.py', args: [], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false, made_hidden: 0 }
     const show = (ended: 'exit' | 'timeout' | 'killed' | 'cancelled' | 'infrastructure') =>
       act(() =>
         useRunStore.getState().replaceRuns([run({ run_id: 's1', kind: 'script', status: 'failed', script: { ...script, ended } })]),

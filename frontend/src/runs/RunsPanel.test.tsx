@@ -40,7 +40,7 @@ const scriptRun: RunView = {
   status: 'running',
   created_at: '2026-09-27T11:00:00Z',
   finished_at: null,
-  script: { path: 'agents/a/workspace/tool.py', args: ['--fast'], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false },
+  script: { path: 'agents/a/workspace/tool.py', args: ['--fast'], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false, made_hidden: 0 },
 }
 
 const model = (prices: ModelView['prices']): ModelView =>
@@ -140,7 +140,7 @@ describe('RunsPanel', () => {
   it('Delete asks, deletes the run and reads the runs again', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const answer: MutationResponse = {
-      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
       edge_id: null,
       node_id: null,
       renamed: {},
@@ -224,7 +224,7 @@ describe('RunsPanel', () => {
     it('the Delete key on a run asks and deletes that run', () => {
       vi.spyOn(window, 'confirm').mockReturnValue(true)
       const remove = vi.spyOn(api, 'deleteRun').mockResolvedValue({
-        project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+        project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
         edge_id: null,
         node_id: null,
         renamed: {},
@@ -240,7 +240,7 @@ describe('RunsPanel', () => {
   it('has Delete on each run: its row asks, deletes that run, and is off while the run is live', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const answer: MutationResponse = {
-      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
       edge_id: null,
       node_id: null,
       renamed: {},

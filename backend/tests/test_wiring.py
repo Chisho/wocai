@@ -37,7 +37,7 @@ def edge(edge_id: str, source: str, target: str, edge_type: str, status: str = "
 
 
 def view(nodes: list[NodeView], edges: list[EdgeView]) -> ProjectView:
-    return ProjectView(id="demo", canvas=CanvasView(nodes=nodes, edges=edges), not_on_canvas=[], not_declared=[])
+    return ProjectView(id="demo", canvas=CanvasView(nodes=nodes, edges=edges), not_on_canvas=[], not_on_canvas_hidden=0, not_declared=[], not_declared_hidden=0)
 
 
 AGENT = node("a1", "agent", "agents/extractor")

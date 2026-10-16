@@ -262,6 +262,9 @@ async def test_each_turn_sends_working_at_its_start_and_not_working_at_its_end(
         assert app.state.assistant.live_projects() == set()
     assert sent == [True, False, True, False]
     assert not hasattr(app.state, "running_turns")
+    # A last event that cannot be sent does not change what was recorded.
+    turns = (await http.get(TURNS)).json()["turns"]
+    assert [turn["status"] for turn in turns] == ["finished", "finished"]
 
 
 async def test_two_turns_started_at_once_in_one_project_give_one_409(held, monkeypatch):
@@ -305,7 +308,7 @@ async def test_a_rename_while_a_turn_is_starting_is_refused(held, monkeypatch):
     monkeypatch.setattr(store, "apply", held_apply)
     starting = asyncio.create_task(http.post(TURNS, json={"text": "one"}))
     await asyncio.wait_for(inside.wait(), timeout=5)
-    assert app.state.assistant.live_turn("demo") is None, "the turn has no view yet"
+    assert "demo" not in app.state.assistant._live, "the turn has no view yet"
     assert app.state.assistant.has_live_turn("demo")
     renamed = await http.patch("/api/projects/demo", json={"name": "demo two"})
     assert renamed.status_code == 409
@@ -490,3 +493,12 @@ async def test_a_rename_and_a_delete_over_http_do_not_fail_when_the_config_canno
     # The write failed, so the file is as it was.
     pins = json.loads((Path(app.state.config.config_root) / "users" / "local" / "settings.json").read_text("utf-8"))["pins"]
     assert pins == ["demo"]
+
+
+async def test_a_start_refused_after_its_claim_sends_a_not_working_status(held, monkeypatch):
+    http, app, gate = held
+    sent = record_status(app, monkeypatch)
+    refused = await http.post(TURNS, json={"text": "my key is fake-api-key-1234567890"})
+    assert refused.status_code == 400
+    assert sent == [False]
+    assert not app.state.assistant.has_live_turn("demo")

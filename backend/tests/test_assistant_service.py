@@ -276,7 +276,7 @@ async def test_a_failed_start_does_not_leak_the_live_slot(world):
         await service.start("demo", "x", USER)
 
     assert first.value.code == second.value.code == "not_found"
-    assert service.live_turn("demo") is None
+    assert "demo" not in service._live
     assert not service.has_live_turn("demo")
 
 
@@ -305,7 +305,7 @@ async def test_a_record_failure_still_ends_the_turn_visibly(world, monkeypatch):
 
     assert events[-1].status == "failed"
     assert "could not record the turn" in events[-1].reason
-    assert service.live_turn("demo") is None
+    assert "demo" not in service._live
 
 
 async def test_no_assistant_model_is_a_clear_refusal(world):
@@ -449,7 +449,7 @@ async def test_cancel_ends_the_turn_and_keeps_what_landed(world):
     assert cancelled.status == "cancelled"
     assert [c.command for c in cancelled.changes] == ["CreateAgent"]
     assert (store.project_root("demo") / "agents" / "a").is_dir()
-    assert service.live_turn("demo") is None
+    assert "demo" not in service._live
     gate.set()
 
 
@@ -479,7 +479,7 @@ async def test_a_cancel_whose_record_fails_still_ends_the_turn_visibly(world, mo
     await service.cancel("demo", view.turn_id, USER)
     assert events[-1].status == "cancelled"
     assert "could not record the turn" in events[-1].reason
-    assert service.live_turn("demo") is None
+    assert "demo" not in service._live
     assert not service.has_live_turn("demo")
     gate.set()
 

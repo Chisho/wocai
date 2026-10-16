@@ -124,7 +124,7 @@ describe('Inspector', () => {
     }
     const script = {
       path: 'agents/a/workspace/tool.py', args: [], exit_code: 1, ended: 'exit' as const,
-      duration_s: 0.5, made: [], made_truncated: false,
+      duration_s: 0.5, made: [], made_truncated: false, made_hidden: 0,
     }
     const failedScript: RunView = { ...base, kind: 'script', run_id: 'script-failed', created_at: '2026-09-27T11:00:00Z', script }
     const liveScript: RunView = {

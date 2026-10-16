@@ -629,3 +629,28 @@ async def test_a_script_deleted_during_the_install_is_refused_plainly(world, mon
         await start
     assert refused.value.code == "not_found"
     assert store.list_runs(PROJECT, "a") == [] and runs.busy(PROJECT) is None
+
+
+def test_the_report_line_for_made_files_says_how_many_names_are_hidden():
+    from wocai.runtime.report import script_section
+
+    def made_line(hidden: int) -> str:
+        section = script_section(
+            when="2026-10-17", command="python x.py", exit_code=0, ended="exit",
+            duration_s=1.0, made=["a.csv"], made_truncated=False, made_hidden=hidden,
+        )
+        return next(line for line in section.splitlines() if line.startswith("- Made:"))
+
+    assert made_line(0) == "- Made: a.csv"
+    assert made_line(2) == "- Made: a.csv (2 names hidden: the app cannot use them; rename them in VS Code)"
+
+
+@pytest.mark.skipif(__import__("os").name != "posix", reason="names Windows cannot hold")
+async def test_a_script_run_counts_the_names_it_made_that_the_app_cannot_use(world):
+    store, _, runs, _, _ = world
+    await write(store, HELLO, "open('ok.txt', 'w').write('x')\nopen('report 12:30.txt', 'w').write('x')\n")
+    state = await run_script(runs, HELLO)
+    assert state.script.made == ["ok.txt"]
+    assert state.script.made_hidden == 1
+    report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
+    assert "- Made: ok.txt (1 name hidden: the app cannot use it; rename it in VS Code)" in report

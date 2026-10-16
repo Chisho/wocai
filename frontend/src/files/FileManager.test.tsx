@@ -32,7 +32,7 @@ const listings: Record<string, ListingEntry[]> = {
 }
 
 const mutation = (renamed: Record<string, string> = {}): MutationResponse => ({
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
   edge_id: null,
   node_id: null,
   renamed,
@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.spyOn(api, 'listFolder').mockImplementation(async (_p, path) => {
     const entries = listings[path]
     if (!entries) throw new ApiError(404, 'not_found', `${path} does not exist`)
-    return { path, entries, truncated: false }
+    return { path, entries, hidden: 0, truncated: false }
   })
   vi.spyOn(api, 'readRange').mockResolvedValue({ path: 'x', offset: 0, end: 4, size: 4, text: 'a,b\n' })
   useCanvasStore.getState().reset()
@@ -139,7 +139,7 @@ describe('FileManager', () => {
   })
 
   it('says so when the folder listing is cut at 5,000 entries', async () => {
-    vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: listings.files, truncated: true })
+    vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: listings.files, hidden: 0, truncated: true })
     render(<FileManager projectId="demo" />)
     await screen.findByText('data.csv')
     expect(await screen.findByText(LISTING_TRUNCATED_NOTE)).toBeTruthy()

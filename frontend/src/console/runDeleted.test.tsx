@@ -49,7 +49,7 @@ beforeEach(() => {
   vi.spyOn(api, 'listFolder').mockImplementation(async (_p, path) => {
     const entries = folders[path]
     if (!entries) throw new ApiError(404, 'not_found', 'gone')
-    return { path, entries, truncated: false }
+    return { path, entries, hidden: 0, truncated: false }
   })
   useCanvasStore.getState().reset()
   useCanvasStore.setState({ projectId: 'demo' })

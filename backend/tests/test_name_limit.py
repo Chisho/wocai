@@ -91,6 +91,7 @@ async def test_a_temp_file_is_in_no_listing_and_no_view(store):
     (root / "files" / "sub" / TEMP).write_bytes(b"half")
     assert [entry.name for entry in store.list_folder("demo", "files").entries] == ["a.txt", "sub"]
     assert store.list_folder("demo", "files").entries[1].items == 0
+    assert store.list_folder("demo", "files").hidden == 0, "a temp name is hidden by design"
     assert store.file_index("demo", "files").paths == ["files/a.txt"]
     assert store.get_project("demo").not_on_canvas == ["files/a.txt"]
 
@@ -239,9 +240,13 @@ async def test_a_scan_leaves_out_names_the_app_cannot_use_and_keeps_the_rest(sto
     assert [entry.name for entry in listing.entries] == ["a.txt", "sub"]
     assert listing.entries[1].items == 1
     assert listing.truncated is False
-    assert [entry.name for entry in store.list_folder("demo", "files/sub").entries] == ["b.txt"]
+    assert listing.hidden == 2
+    sub = store.list_folder("demo", "files/sub")
+    assert [entry.name for entry in sub.entries] == ["b.txt"]
+    assert sub.hidden == 2
     assert store.file_index("demo", "files").paths == ["files/a.txt", "files/sub/b.txt"]
     assert store.get_project("demo").not_on_canvas == ["files/a.txt", "files/sub/b.txt"]
+    assert store.get_project("demo").not_on_canvas_hidden == 4
     # An agent folder, a run folder and a run's file with such a name.
     agents = os.fsencode(root / "agents")
     os.makedirs(agents + b"/x/runs/20260101-000000")
@@ -253,6 +258,7 @@ async def test_a_scan_leaves_out_names_the_app_cannot_use_and_keeps_the_rest(sto
     view = store.get_project("demo")
     view.model_dump_json()  # the whole view can be sent
     assert all("a:b" not in path for path in view.not_declared)
+    assert view.not_declared_hidden == 2
     assert store.list_runs("demo") == []
 
 
@@ -276,11 +282,11 @@ async def test_list_dir_and_walk_dir_skip_names_the_app_cannot_use(store):
     listed = store.list_dir("demo", "agents/x/workspace")
     assert listed.paths == ["agents/x/workspace/a.txt", "agents/x/workspace/d/"]
     assert listed.skipped == 2
-    walked, truncated = store.walk_dir("demo", "agents/x/workspace", max_entries=50)
-    assert sorted(walked) == [
+    walked = store.walk_dir("demo", "agents/x/workspace", max_entries=50)
+    assert sorted(walked.paths) == [
         "agents/x/workspace/a.txt", "agents/x/workspace/d/", "agents/x/workspace/d/b.txt"
     ]
-    assert truncated is False
+    assert (walked.truncated, walked.skipped) == (False, 2)
 
 
 @posix_only
@@ -310,5 +316,86 @@ async def test_the_files_a_script_made_skip_a_name_the_app_cannot_use(store):
     put_odd(folder)
     with open(os.fsencode(folder) + b"/b:c.txt", "wb") as handle:
         handle.write(b"odd")
-    made, truncated = store.list_script_made("demo", "x", "20260101-000000", max_entries=1)
-    assert (made, truncated) == (["out.csv"], False)
+    made = store.list_script_made("demo", "x", "20260101-000000", max_entries=1)
+    assert (made.names, made.truncated, made.hidden) == (["out.csv"], False, 3)
+
+
+# -- a folder command on a folder that holds an unusable name (SPEC §12) -----------
+#
+# Refused before it changes anything, and the refusal names the file: no op,
+# no partial history entry, every file where it was.
+
+ODD_NAMES = [b"a:b.txt", b"\xe9" * 100]
+
+
+def shown(raw: bytes) -> str:
+    """How a refusal names a file whose name is in raw bytes."""
+    return raw.decode("utf-8", "backslashreplace")
+
+
+def disk(root: Path) -> list[bytes]:
+    found = []
+    for folder, dirs, files in os.walk(os.fsencode(root)):
+        found += [os.path.join(folder, name) for name in dirs + files]
+    return sorted(found)
+
+
+@posix_only
+@pytest.mark.parametrize("odd", ODD_NAMES, ids=["colon", "not-utf8"])
+@pytest.mark.parametrize("command", ["DeleteRun", "DeleteAgent", "RenameAgent", "RenameStage"])
+async def test_a_folder_command_on_a_folder_with_an_unusable_name_is_refused_before_it_changes_anything(
+    store, odd, command
+):
+    from wocai.store.commands import CreateRunFolder, CreateStage, DeleteAgent, DeleteRun, RenameAgent, RenameStage
+
+    root = store.project_root("demo")
+    await store.apply(CreateStage(project="demo", agent="x", name="extract"), USER)
+    await store.apply(
+        CreateRunFolder(project="demo", agent="x", run_id="20260101-000000"),
+        Author(kind="agent_run", id="r1"),
+    )
+    stage = store.stage_folders("demo", "x")[0]
+    where = {
+        "DeleteRun": "agents/x/runs/20260101-000000",
+        "DeleteAgent": "agents/x/workspace",
+        "RenameAgent": "agents/x/workspace",
+        "RenameStage": f"agents/x/workflow/{stage}",
+    }[command]
+    with open(os.fsencode(root / where) + b"/" + odd, "wb") as handle:
+        handle.write(b"odd")
+    cmd = {
+        "DeleteRun": DeleteRun(project="demo", agent="x", run_id="20260101-000000"),
+        "DeleteAgent": DeleteAgent(project="demo", agent="x"),
+        "RenameAgent": RenameAgent(project="demo", agent="x", name="y"),
+        "RenameStage": RenameStage(project="demo", agent="x", folder=stage, name="renamed"),
+    }[command]
+    before_disk = disk(root)
+    before_log = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(cmd, USER)
+    assert exc.value.code == "invalid_name"
+    assert f"{where}/{shown(odd)}" in exc.value.message
+    assert "VS Code" in exc.value.message
+    exc.value.message.encode("utf-8")
+    assert disk(root) == before_disk
+    assert len(store.history("demo").entries) == before_log
+
+
+@posix_only
+async def test_the_startup_scan_records_the_other_edits_when_a_name_is_unusable(store, tmp_path):
+    root = store.project_root("demo")
+    await store.apply(WriteFile(project="demo", path="files/a.txt", text="A"), USER)
+    (root / "files" / "a.txt").write_text("edited by hand", encoding="utf-8")
+    put_odd(root / "files")
+    watcher = ProjectWatcher(
+        store=store,
+        projects_root=tmp_path / "projects",
+        live_run_for=lambda project, agent: None,
+        live_runs=lambda project: set(),
+        force_polling=False,
+        poll_ms=200,
+    )
+    await watcher.reconcile_all()
+    last = store.history("demo").entries[-1]
+    assert last.author.kind == "disk_edit"
+    assert last.paths == ["files/a.txt"]

@@ -57,7 +57,7 @@ URL.createObjectURL = vi.fn(() => 'blob:mock-url')
 URL.revokeObjectURL = vi.fn()
 
 const emptyMutation: MutationResponse = {
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_declared: [] },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
   edge_id: null, renamed: {},
   node_id: null,
 }
@@ -919,7 +919,7 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     })
 
     it('a folder opens in the Files panel, shows the panel, and opens no window', async () => {
-      vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'agents/a/runs', entries: [], truncated: false })
+      vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'agents/a/runs', entries: [], hidden: 0, truncated: false })
       const openPanel = vi.fn()
       useShellStore.setState({ opener: openPanel })
       openWithLink('/agents/a/runs/')

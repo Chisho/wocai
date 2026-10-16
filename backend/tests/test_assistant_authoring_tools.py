@@ -286,4 +286,4 @@ async def test_list_files_skips_names_the_app_cannot_use_and_says_so(world):
         handle.write(b"odd")
     result = await call(toolset, "list_files", path="files")
     assert not result.is_error
-    assert result.content == "files is empty.\n(1 name skipped: not usable, not UTF-8 or not allowed on Windows)"
+    assert result.content == "files holds no usable name.\n(1 name hidden: the app cannot use it; rename it in VS Code)"

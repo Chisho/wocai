@@ -8,6 +8,7 @@ task makes the record say something true however the inner task ends.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
@@ -26,6 +27,8 @@ from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import STEP_TEXT_CAP, Step, TurnRecord, TurnView
+
+log = logging.getLogger(__name__)
 
 
 ATTACHMENTS_CAP = 20
@@ -73,17 +76,16 @@ class AssistantService:
         self._on_status = on_status
         self._claimed: set[str] = set()
         """The projects with a turn, from the top of `start` until the turn's
-        task has ended: one turn per project."""
+        task has ended: one turn per project. `has_live_turn` is false a
+        little earlier, once `_finish` has written the terminal record: in
+        that window (the turn's last event, then `_release`) a rename, a
+        delete or an undo is allowed, and a second turn is still refused."""
         self._live: dict[str, TurnView] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._inner: dict[str, asyncio.Task] = {}
         self._cancel_requester: dict[str, Author] = {}
 
     # -- public -------------------------------------------------------
-
-    def live_turn(self, project: str) -> TurnView | None:
-        """The view of the project's turn, once `start` has made it."""
-        return self._live.get(project)
 
     def has_live_turn(self, project: str) -> bool:
         """A turn of `project` is starting or running: from the top of
@@ -155,6 +157,9 @@ class AssistantService:
             view = await self._open(project, text, requested_by, attachments)
         except BaseException:
             self._release(project)
+            # A refusal after the claim: the status says again that no turn
+            # works, also when the start had sent "working" already.
+            await self._status(project)
             raise
         return view
 
@@ -470,7 +475,13 @@ class AssistantService:
         await self._persist(view.model_copy(update=ended), author)
         for field, value in ended.items():
             setattr(view, field, value)
-        await self._notify(view)
+        try:
+            await self._notify(view)
+        except Exception:  # noqa: BLE001
+            # The turn has ended and is recorded: an event that cannot be
+            # sent must not make supervise() record it a second time, as
+            # failed. The panel reads the record at its next resync.
+            log.exception("the last event of turn %s could not be sent", view.turn_id)
 
     def _release(self, project: str) -> None:
         self._claimed.discard(project)

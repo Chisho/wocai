@@ -50,7 +50,7 @@ from wocai.store.runstate import (
     StageState,
     run_dir,
 )
-from wocai.store.store import ProjectStore
+from wocai.store.store import FolderNames, FolderWalk, ProjectStore
 from wocai.worker.schema import ScriptLimits
 
 log = logging.getLogger(__name__)
@@ -583,7 +583,7 @@ class RunManager:
         mount `A` opens `agents/a/`, but a run held as `A` would not hold
         `a` for `assert_no_live_run`: the name must match as it is on disk."""
         validate_segment(agent)
-        if f"agents/{agent}/" not in self._safe_list(project, "agents"):
+        if f"agents/{agent}/" not in self._safe_list(project, "agents").paths:
             raise PathError("not_found", f"No agent named {agent!r}")
 
     def _require_stages(self, project: str, agent: str) -> list[str]:
@@ -889,7 +889,9 @@ class RunManager:
         `trigger` the request size, in tokens, that starts a clearing."""
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
-        run_files, run_files_cut = self._list_run_folder(state.project, run_folder)
+        run_files = self._list_run_folder(state.project, run_folder)
+        workspace = self._safe_list(state.project, f"agents/{state.agent}/workspace")
+        scripts = self._safe_list(state.project, f"{folder}/scripts")
         messages = build_stage_context(
             soul=self._store.read_file(state.project, f"agents/{state.agent}/soul.md").text or "",
             rules=self._store.read_file(state.project, f"{folder}/rules.md").text or "",
@@ -905,12 +907,13 @@ class RunManager:
                 inputs=tuple(wiring.inputs),
                 upstream=tuple(wiring.upstream),
                 prior_outputs=tuple(produced),
-                run_files=tuple(run_files),
-                run_files_cut=run_files_cut,
-                workspace_files=tuple(
-                    self._safe_list(state.project, f"agents/{state.agent}/workspace")
-                ),
-                stage_scripts=tuple(self._safe_list(state.project, f"{folder}/scripts")),
+                run_files=tuple(run_files.paths),
+                run_files_cut=run_files.truncated,
+                run_files_hidden=run_files.skipped,
+                workspace_files=tuple(workspace.paths),
+                workspace_hidden=workspace.skipped,
+                stage_scripts=tuple(scripts.paths),
+                stage_scripts_hidden=scripts.skipped,
             ),
             previous=previous,
         )
@@ -1053,9 +1056,10 @@ class RunManager:
         # started still held its output and was killed (security I-2). Not
         # a clean end, whatever the exit code says.
         record.ended = "timeout" if result.timed_out else "killed" if result.killed else "exit"
-        record.made, record.made_truncated = self._store.list_script_made(
+        made = self._store.list_script_made(
             state.project, state.agent, state.run_id, max_entries=SCRIPT_MADE_CAP
         )
+        record.made, record.made_truncated, record.made_hidden = made
         if record.ended == "exit" and result.exit_code == 0:
             await self._finish(state, "finished", None, author)
             return
@@ -1094,25 +1098,26 @@ class RunManager:
                     duration_s=record.duration_s,
                     made=record.made,
                     made_truncated=record.made_truncated,
+                    made_hidden=record.made_hidden,
                 )
             ),
             author,
         )
 
-    def _list_run_folder(self, project: str, run_folder: str) -> tuple[list[str], bool]:
+    def _list_run_folder(self, project: str, run_folder: str) -> FolderWalk:
         """The run folder, breadth first, at most RUN_FILES_CAP entries; the
         flag says whether the list stopped at the cap. `walk_dir` never
         enters a symlinked folder."""
         try:
             return self._store.walk_dir(project, run_folder, max_entries=RUN_FILES_CAP)
         except PathError:
-            return [], False
+            return FolderWalk([], False, 0)
 
-    def _safe_list(self, project: str, relpath: str) -> list[str]:
+    def _safe_list(self, project: str, relpath: str) -> FolderNames:
         try:
-            return self._store.list_dir(project, relpath).paths
+            return self._store.list_dir(project, relpath)
         except PathError:
-            return []
+            return FolderNames([], 0)
 
     async def _write_section(self, state, stage, report: str, author: Author) -> None:
         await self._append(

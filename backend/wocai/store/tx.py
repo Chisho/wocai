@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from wocai.store import confined
 from wocai.store.history import BlobStore, FileOp, sha256
-from wocai.store.paths import resolve_in_project
+from wocai.store.paths import refuse_unusable, resolve_in_project
 
 if TYPE_CHECKING:
     from wocai.store.mirror import Mirror
@@ -140,6 +140,9 @@ class Tx:
         # enters it or reads through it; the folder removal unlinks the
         # link itself and the target survives.
         entries = confined.walk(self.root, relpath)
+        # Before the first op: a name the store cannot read would fail the
+        # walk below halfway, with ops recorded and nothing removed (SPEC §12).
+        refuse_unusable([rel for rel, _ in entries])
         files = sorted(rel for rel, what in entries if what in ("file", "link"))
         folders = sorted(
             (rel for rel, what in entries if what == "dir"),
@@ -161,6 +164,10 @@ class Tx:
     def move(self, old: str, new: str) -> None:
         self._check(old)
         self._check(new)
+        if confined.kind(self.root, old) == "dir":
+            # The mirror follows every file of a moved folder: a name it
+            # cannot use is refused before the move (SPEC §12).
+            refuse_unusable([rel for rel, _ in confined.walk(self.root, old)])
         confined.rename(self.root, old, new)
         self.ops.append(FileOp(op="move", path=old, to=new, captured=self.capture))
 

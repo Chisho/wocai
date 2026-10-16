@@ -278,3 +278,17 @@ def test_the_deliverables_are_named_at_their_run_folder_path_with_their_descript
 def test_an_agent_with_no_template_is_told_it_declared_none():
     opening = context()[1].content
     assert "What you deliver (your output template):\n  (none declared)" in opening
+
+
+def test_a_list_with_hidden_names_says_how_many():
+    manifest = MANIFEST.model_copy(
+        update={"run_files_hidden": 2, "workspace_hidden": 1, "stage_scripts": (), "stage_scripts_hidden": 1}
+    )
+    opening = context(manifest=manifest)[1].content
+    run_part = opening.split("Already in this run's folder:")[1].split("In your workspace")[0]
+    assert "(2 names hidden: the app cannot use them; rename them in VS Code)" in run_part
+    workspace = opening.split("In your workspace:")[1].split("Scripts attached")[0]
+    assert "(1 name hidden: the app cannot use it; rename it in VS Code)" in workspace
+    scripts = opening.split("Scripts attached to this stage:")[1]
+    assert "(none)" not in scripts.split("\n\n")[0]
+    assert "hidden" not in context()[1].content

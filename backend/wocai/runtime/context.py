@@ -5,6 +5,7 @@ import posixpath
 from pydantic import BaseModel
 
 from wocai.models.types import Message
+from wocai.runtime.tools import hidden_note
 from wocai.store.runstate import EndedBy
 
 
@@ -33,8 +34,13 @@ class Manifest(BaseModel):
     run_files_cut: bool = False
     """True when `run_files` stopped at the listing cap: the section says so
     rather than passing a partial list off as the whole folder."""
+    run_files_hidden: int = 0
+    """Names each list leaves out because the app cannot use them (SPEC
+    §12); its section says how many."""
     workspace_files: tuple[str, ...] = ()
+    workspace_hidden: int = 0
     stage_scripts: tuple[str, ...] = ()
+    stage_scripts_hidden: int = 0
 
 
 class PreviousAttempt(BaseModel):
@@ -95,21 +101,23 @@ How this works:
 """
 
 
-def _section(title: str, paths: tuple[str, ...], run_folder: str) -> str:
+def _section(title: str, paths: tuple[str, ...], run_folder: str, hidden: int = 0) -> str:
     """Each path twice: as the tool takes it (project-relative) and as a
     script sees it (relative to the run folder, its cwd). BUG-009: with only
     the first form, every live run handed a script the tool path and lost
-    iterations to FileNotFoundError before guessing the '..' depth."""
-    if not paths:
-        return f"{title}:\n  (none)"
-    listed = "\n".join(
+    iterations to FileNotFoundError before guessing the '..' depth. A last
+    line counts the names the list leaves out (SPEC §12)."""
+    lines = [
         f"  {path}   (from a script: {posixpath.relpath(path, run_folder)})" for path in paths
-    )
+    ]
+    if hidden:
+        lines.append(f"  ({hidden_note(hidden)})")
+    listed = "\n".join(lines) or "  (none)"
     return f"{title}:\n{listed}"
 
 
-def _run_files(paths: tuple[str, ...], cut: bool, run_folder: str) -> str:
-    listed = _section("Already in this run's folder", paths, run_folder)
+def _run_files(paths: tuple[str, ...], cut: bool, hidden: int, run_folder: str) -> str:
+    listed = _section("Already in this run's folder", paths, run_folder, hidden)
     if not cut:
         return listed
     return (
@@ -210,10 +218,23 @@ def build_stage_context(
                         manifest.prior_outputs,
                         run_folder,
                     ),
-                    _run_files(manifest.run_files, manifest.run_files_cut, run_folder),
-                    _section("In your workspace", manifest.workspace_files, run_folder),
+                    _run_files(
+                        manifest.run_files,
+                        manifest.run_files_cut,
+                        manifest.run_files_hidden,
+                        run_folder,
+                    ),
                     _section(
-                        "Scripts attached to this stage", manifest.stage_scripts, run_folder
+                        "In your workspace",
+                        manifest.workspace_files,
+                        run_folder,
+                        manifest.workspace_hidden,
+                    ),
+                    _section(
+                        "Scripts attached to this stage",
+                        manifest.stage_scripts,
+                        run_folder,
+                        manifest.stage_scripts_hidden,
                     ),
                 ]
             ),

@@ -878,6 +878,10 @@
             "title": "Entries",
             "type": "array"
           },
+          "hidden": {
+            "title": "Hidden",
+            "type": "integer"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -890,6 +894,7 @@
         "required": [
           "path",
           "entries",
+          "hidden",
           "truncated"
         ],
         "title": "FolderListing",
@@ -2072,19 +2077,29 @@
             "title": "Not Declared",
             "type": "array"
           },
+          "not_declared_hidden": {
+            "title": "Not Declared Hidden",
+            "type": "integer"
+          },
           "not_on_canvas": {
             "items": {
               "type": "string"
             },
             "title": "Not On Canvas",
             "type": "array"
+          },
+          "not_on_canvas_hidden": {
+            "title": "Not On Canvas Hidden",
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "canvas",
           "not_on_canvas",
-          "not_declared"
+          "not_on_canvas_hidden",
+          "not_declared",
+          "not_declared_hidden"
         ],
         "title": "ProjectView",
         "type": "object"
@@ -2443,6 +2458,11 @@
             },
             "title": "Made",
             "type": "array"
+          },
+          "made_hidden": {
+            "default": 0,
+            "title": "Made Hidden",
+            "type": "integer"
           },
           "made_truncated": {
             "default": false,

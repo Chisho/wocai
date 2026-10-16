@@ -35,7 +35,7 @@ describe('useFolderListing', () => {
     expect(list.mock.calls.length).toBeGreaterThanOrEqual(3)
     expect(useToastStore.getState().toasts).toHaveLength(1)
 
-    list.mockResolvedValue({ path: 'files', entries: [], truncated: false })
+    list.mockResolvedValue({ path: 'files', entries: [], hidden: 0, truncated: false })
     changed('files/c.txt')
     await waitFor(() => expect(result.current.failed).toBe(false))
     list.mockRejectedValue(new ApiError(500, 'boom', 'the disk is gone again'))
@@ -44,7 +44,7 @@ describe('useFolderListing', () => {
   })
 
   it('reads again for a path at any depth', async () => {
-    const list = vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: [], truncated: false })
+    const list = vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: [], hidden: 0, truncated: false })
     const { result } = renderHook(() => useFolderListing('demo', 'files'))
     await waitFor(() => expect(result.current.listing).not.toBeNull())
     changed('files/notes/deep.md')
