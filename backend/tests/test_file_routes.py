@@ -296,6 +296,17 @@ async def test_a_length_of_four_bytes_and_up_gives_exactly_that_many(http, tmp_p
     assert (tail["offset"], tail["text"], tail["end"]) == (6, "", 6)
 
 
+async def test_a_lone_surrogate_from_json_is_an_invalid_name_not_a_crash(http, tmp_path):
+    put(project(tmp_path), "files/a.txt", b"a")
+    body = '{"path": "files/a.txt", "to": "files/\\ud800"}'
+    response = await http.post(
+        "/api/projects/demo/move", content=body, headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "invalid_name"
+    assert (project(tmp_path) / "files" / "a.txt").read_bytes() == b"a"
+
+
 @pytest.mark.parametrize("length", [-1, 0, 1, 3])
 async def test_a_length_below_four_bytes_is_refused(http, tmp_path, length):
     put(project(tmp_path), "files/a.txt", b"abcdef")

@@ -277,6 +277,7 @@ async def test_a_failed_start_does_not_leak_the_live_slot(world):
 
     assert first.value.code == second.value.code == "not_found"
     assert service.live_turn("demo") is None
+    assert not service.has_live_turn("demo")
 
 
 async def test_a_record_failure_still_ends_the_turn_visibly(world, monkeypatch):
@@ -449,6 +450,37 @@ async def test_cancel_ends_the_turn_and_keeps_what_landed(world):
     assert [c.command for c in cancelled.changes] == ["CreateAgent"]
     assert (store.project_root("demo") / "agents" / "a").is_dir()
     assert service.live_turn("demo") is None
+    gate.set()
+
+
+async def test_a_cancel_whose_record_fails_still_ends_the_turn_visibly(world, monkeypatch):
+    """The cancel branch of supervise() has the same fallback as the
+    failure branch: a terminal event, and no live turn left behind."""
+    store, config, make = world
+    events = []
+    gate = asyncio.Event()
+
+    class Held(ScriptedModel):
+        async def complete(self, messages, tools):
+            await gate.wait()
+            return await super().complete(messages, tools)
+
+    original = store.apply
+
+    async def spy(cmd, author):
+        if type(cmd).__name__ == "RecordAssistantTurn" and cmd.record.status == "cancelled":
+            raise RuntimeError("disk full")
+        return await original(cmd, author)
+
+    monkeypatch.setattr(store, "apply", spy)
+    service = make(Held([say("never")]), events=events)
+    view = await service.start("demo", "x", USER)
+    await asyncio.sleep(0.05)
+    await service.cancel("demo", view.turn_id, USER)
+    assert events[-1].status == "cancelled"
+    assert "could not record the turn" in events[-1].reason
+    assert service.live_turn("demo") is None
+    assert not service.has_live_turn("demo")
     gate.set()
 
 

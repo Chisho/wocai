@@ -58,7 +58,11 @@ class AssistantService:
         environments: EnvironmentManager,
         models,
         emit=None,
+        on_status=None,
     ) -> None:
+        """`emit(project, view)` gets every event of a turn. `on_status(project)`
+        is called when `has_live_turn(project)` changes: once when a turn
+        has started, and once after it has ended (the status line, R14)."""
         self._store = store
         self._config = config
         self._user_config = user_config
@@ -66,6 +70,10 @@ class AssistantService:
         self._environments = environments
         self._models = models
         self._emit = emit
+        self._on_status = on_status
+        self._claimed: set[str] = set()
+        """The projects with a turn, from the top of `start` until the turn's
+        task has ended: one turn per project."""
         self._live: dict[str, TurnView] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._inner: dict[str, asyncio.Task] = {}
@@ -74,13 +82,22 @@ class AssistantService:
     # -- public -------------------------------------------------------
 
     def live_turn(self, project: str) -> TurnView | None:
+        """The view of the project's turn, once `start` has made it."""
         return self._live.get(project)
 
+    def has_live_turn(self, project: str) -> bool:
+        """A turn of `project` is starting or running: from the top of
+        `start` until `_finish` has written the turn's terminal record. The
+        one rule for what a turn blocks (a rename, a delete, an undo) and
+        for the status line (`live_projects`, R14)."""
+        if project not in self._claimed:
+            return False
+        view = self._live.get(project)
+        return view is None or view.status == "running"
+
     def live_projects(self) -> set[str]:
-        """The projects whose live turn is `running` (R14). At a turn's end
-        `_finish` sets the terminal status before its last event, so the
-        status sent for that event says the Assistant is not working."""
-        return {project for project, view in self._live.items() if view.status == "running"}
+        """The projects with a live turn (`has_live_turn`)."""
+        return {project for project in self._claimed if self.has_live_turn(project)}
 
     def list_turns(self, project: str) -> list[TurnView]:
         """Every recorded turn, oldest first: `start` writes a `running`
@@ -123,12 +140,29 @@ class AssistantService:
         attachments: list[str] | None = None,
     ) -> TurnView:
         self._store.project_root(project)  # 404 before anything else
-        if project in self._live:
+        # Checked and claimed before the first await: a second start, a
+        # rename or an undo that comes while this one waits on a write sees
+        # the turn at once. Every way out of `_open` but a started turn
+        # gives the claim back.
+        if project in self._claimed:
             raise PathError(
                 "turn_in_progress",
                 "The Assistant is still working on the previous message. Wait for it "
                 "to finish, or cancel it.",
             )
+        self._claimed.add(project)
+        try:
+            view = await self._open(project, text, requested_by, attachments)
+        except BaseException:
+            self._release(project)
+            raise
+        return view
+
+    async def _open(
+        self, project: str, text: str, requested_by: Author, attachments: list[str] | None
+    ) -> TurnView:
+        """The checks, the turn's first records and its task. The caller
+        holds the project's claim."""
         label = self._user_config.settings(requested_by.id).assistant_model
         if not label:
             raise PathError(
@@ -224,21 +258,15 @@ class AssistantService:
             project_memory=project_memory,
             attachments=attachments,
         )
-        # Claimed BEFORE notify, not after: `_notify` awaits the hub, which
+        # Set BEFORE notify, not after: `_notify` awaits the hub, which
         # yields control, and a GET landing in that gap must see this turn
         # as `running` (it is on disk as `running` already, one line above)
         # rather than `interrupted` for want of a live entry (D10 delta 4).
+        # A hub failure in `_notify` lands in `start`, which releases both.
         self._live[project] = view
-        try:
-            await self._notify(view)
-        except Exception:
-            # Everything above this line that can raise (a corrupt
-            # canvas.json in snapshot()) already has, before the slot was
-            # taken — only a hub failure in `_notify` itself can land here,
-            # and it must not leave a phantom live turn for a retry to trip
-            # `turn_in_progress` on.
-            self._live.pop(project, None)
-            raise
+        await self._notify(view)
+        # The status before the task exists: the task's end sends the next one.
+        await self._status(project)
         self._spawn(view, toolset, adapter, label, messages, author, redact)
         return view
 
@@ -304,28 +332,14 @@ class AssistantService:
             except asyncio.CancelledError:
                 requester = self._cancel_requester.pop(key, None)
                 who = requester.id if requester is not None else "the user"
-                await self._finish(view, toolset, "cancelled", f"Cancelled by {who}", author)
+                await self._end(view, toolset, "cancelled", f"Cancelled by {who}", author)
             except BaseException as exc:  # noqa: BLE001 — last line of defence, as in RunManager
-                try:
-                    await self._finish(
-                        view, toolset, "failed", redact(f"{type(exc).__name__}: {exc}"), author
-                    )
-                except Exception as record_exc:
-                    # _finish itself could not land (RecordAssistantTurn
-                    # failed): update the view directly and notify without
-                    # going through the store, so the panel still ends the
-                    # turn instead of sitting on "working" forever.
-                    view.status = "failed"
-                    view.finished_at = _now()
-                    view.reason = f"could not record the turn: {type(record_exc).__name__}: {record_exc}"
-                    try:
-                        await self._notify(view)
-                    except Exception:
-                        pass
+                await self._end(view, toolset, "failed", redact(f"{type(exc).__name__}: {exc}"), author)
             finally:
                 self._inner.pop(key, None)
                 self._tasks.pop(key, None)
-                self._live.pop(view.project, None)
+                self._release(view.project)
+                await self._status(view.project)
 
         self._tasks[key] = asyncio.create_task(supervise())
 
@@ -424,14 +438,47 @@ class AssistantService:
             return Step(kind="end", iteration=event.iteration, text=_cap(event.detail))
         return None
 
+    async def _end(self, view: TurnView, toolset, status: str, reason: str, author: Author) -> None:
+        """`_finish` for supervise(). When `_finish` itself cannot land (the
+        RecordAssistantTurn failed), the view is ended here and sent without
+        the store, so the panel still ends the turn instead of sitting on
+        "working" forever."""
+        try:
+            await self._finish(view, toolset, status, reason, author)
+        except Exception as record_exc:
+            view.status = status  # type: ignore[assignment]
+            view.finished_at = _now()
+            view.reason = f"could not record the turn: {type(record_exc).__name__}: {record_exc}"
+            try:
+                await self._notify(view)
+            except Exception:
+                pass
+
     async def _finish(self, view: TurnView, toolset, status: str, reason: str | None, author: Author) -> None:
-        view.status = status  # type: ignore[assignment]
-        view.finished_at = _now()
-        view.reason = reason
-        view.changes = list(toolset.changes)
-        view.changelog = summarize(view.changes)
-        await self._persist(view, author)
+        """The terminal record lands first, from a copy of the view: until it
+        is on disk the turn is still running for `has_live_turn`, so a
+        rename, a delete or an undo waits for it. Then the view ends and its
+        last event goes out."""
+        changes = list(toolset.changes)
+        ended = {
+            "status": status,
+            "finished_at": _now(),
+            "reason": reason,
+            "changes": changes,
+            "changelog": summarize(changes),
+        }
+        await self._persist(view.model_copy(update=ended), author)
+        for field, value in ended.items():
+            setattr(view, field, value)
         await self._notify(view)
+
+    def _release(self, project: str) -> None:
+        self._claimed.discard(project)
+        self._live.pop(project, None)
+
+    async def _status(self, project: str) -> None:
+        if self._on_status is not None:
+            await self._on_status(project)
 
     async def _persist(self, view: TurnView, author: Author) -> None:
         """Write the record as `view` stands right now — a `running` line

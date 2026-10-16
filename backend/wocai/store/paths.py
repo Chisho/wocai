@@ -86,7 +86,15 @@ def validate_segment(segment: str) -> None:
             "invalid_name",
             f"Name is {len(segment)} characters; the limit is {MAX_SEGMENT_LENGTH}",
         )
-    size = len(segment.encode("utf-8", "surrogatepass"))
+    try:
+        size = len(segment.encode("utf-8"))
+    except UnicodeEncodeError:
+        # A Linux name that is not UTF-8 holds lone surrogates (Python's
+        # surrogateescape), and so can a JSON string ("\ud800"). Such a
+        # name cannot exist on Windows and cannot go into a JSON answer.
+        raise PathError(
+            "invalid_name", f"{segment!r} is not UTF-8 text; a name must be UTF-8"
+        ) from None
     if size > MAX_SEGMENT_BYTES:
         raise PathError(
             "invalid_name",
@@ -109,6 +117,19 @@ def normalize_relpath(relpath: str) -> PurePosixPath:
     for segment in candidate.parts:
         validate_segment(segment)
     return candidate
+
+
+def is_usable_relpath(relpath: str) -> bool:
+    """True when `relpath` passes `normalize_relpath`. A scan of the disk
+    leaves out a path that does not: a name the app cannot use (illegal on
+    Windows, over the name limit, not UTF-8) is not listed, not indexed and
+    not "Not on canvas", the same as the watcher records no history for it
+    (`commands/disk.py`). The folder around it still lists."""
+    try:
+        normalize_relpath(relpath)
+    except PathError:
+        return False
+    return True
 
 
 def relpath_for_model(value: str) -> str:
@@ -249,13 +270,22 @@ def slugify(name: str) -> str:
     """Fold a display name down to a safe folder name: [a-z0-9-], at most
     MAX_PROJECT_ID_LENGTH characters — a longer name is cut, with no "-"
     at the end."""
-    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
-    slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
-    slug = slug[:MAX_PROJECT_ID_LENGTH].rstrip("-")
+    slug = _fold(name)[:MAX_PROJECT_ID_LENGTH].rstrip("-")
     if not slug:
         raise PathError("invalid_name", f"{name!r} contains no usable characters")
     validate_segment(slug)
     return slug
+
+
+def slug_was_cut(name: str) -> bool:
+    """True when `slugify(name)` cut the name: for a message that must say
+    why two different names are one project id."""
+    return len(_fold(name)) > MAX_PROJECT_ID_LENGTH
+
+
+def _fold(name: str) -> str:
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
 
 
 def validate_project_id(project_id: str) -> str:

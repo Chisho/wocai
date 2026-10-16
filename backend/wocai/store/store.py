@@ -79,6 +79,7 @@ from wocai.store.paths import (
     assert_import_source,
     assert_import_target,
     is_store_owned,
+    is_usable_relpath,
     normalize_relpath,
     resolve_in_project,
     validate_project_id,
@@ -363,8 +364,10 @@ def _iso(ns: int) -> str:
 
 
 def _shown(relpath: str) -> bool:
-    """A name the Files panel shows: not store-owned, not a temp name."""
-    return not is_store_owned(relpath) and not is_temp_path(relpath)
+    """A name the Files panel shows: one the app can use
+    (`is_usable_relpath`), not store-owned, not a temp name. A name that
+    is not usable is left out, so one odd name never fails the folder."""
+    return is_usable_relpath(relpath) and not is_store_owned(relpath) and not is_temp_path(relpath)
 
 
 def _scoped(relpath: str) -> str:
@@ -642,6 +645,18 @@ def _as_read(state: RunState, live_key: str, live: set[str] | None) -> RunState:
     return state
 
 
+def _folders(root: Path, relpath: str) -> list[str]:
+    """The names of the real folders directly in `relpath`, less a name the
+    app cannot use (`is_usable_relpath`): an agent folder or a run folder
+    named "a:b" or not in UTF-8 is not an agent or a run, and must not fail
+    the project's view."""
+    return [
+        name
+        for name, what in confined.listdir(root, relpath)
+        if what == "dir" and is_usable_relpath(f"{relpath}/{name}")
+    ]
+
+
 def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[str]:
     """The newest run folder of each kind, oldest first; `runs` is the
     agent's run index, which gives each run's kind.
@@ -655,7 +670,7 @@ def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[s
     runs_root = runs_dir(agent)
     if not confined.is_dir(root, runs_root):
         return []
-    names = sorted(name for name, what in confined.listdir(root, runs_root) if what == "dir")
+    names = sorted(_folders(root, runs_root))
     newest: dict[str, str] = {}
     for name in names:
         state = runs.get(name)
@@ -858,7 +873,7 @@ class ProjectStore:
         return sorted(
             path
             for path in confined.walk_files(root, "files")
-            if path not in shown and not is_temp_path(path)
+            if path not in shown and not is_temp_path(path) and is_usable_relpath(path)
         )
 
     def _not_declared(
@@ -908,7 +923,11 @@ class ProjectStore:
         shown = {node.path for node in canvas.nodes} | {
             view.resolved_path for view in views if view.resolved_path is not None
         }
-        return sorted(path for path in found if path not in shown and not is_temp_path(path))
+        return sorted(
+            path
+            for path in found
+            if path not in shown and not is_temp_path(path) and is_usable_relpath(path)
+        )
 
     # -- the run index (D3a) -------------------------------------------
 
@@ -933,9 +952,8 @@ class ProjectStore:
             index = {}
             runs_root = runs_dir(agent)
             if confined.is_dir(root, runs_root):
-                for name, what in confined.listdir(root, runs_root):
-                    if what == "dir":
-                        index[name] = _read_indexed(root, agent, name)
+                for name in _folders(root, runs_root):
+                    index[name] = _read_indexed(root, agent, name)
             self._runs[key] = index
         else:
             for run_id, known in list(index.items()):
@@ -1611,7 +1629,7 @@ class ProjectStore:
     def _agent_slugs(self, root: Path) -> list[str]:
         if not confined.is_dir(root, "agents"):
             return []
-        return [name for name, what in confined.listdir(root, "agents") if what == "dir"]
+        return _folders(root, "agents")
 
     @asynccontextmanager
     async def _hold(self, project_ids: tuple[str, ...]):

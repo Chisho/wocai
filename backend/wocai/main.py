@@ -225,12 +225,6 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         poll_ms=settings.watch_poll_ms,
     )
 
-    # The projects whose Assistant turn is running, as last sent in a
-    # `project.status`. A turn's end removes its project, so the set holds
-    # live turns only; a rename or a delete waits for the turn to end
-    # (`api/projects.py`).
-    running_turns: set[str] = set()
-
     async def on_turn_change(project_id: str, view) -> None:
         # Whole TurnView, replace-not-reconcile — the run.changed discipline.
         await hub.broadcast(
@@ -239,20 +233,15 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             view.model_dump(),
             {"kind": "assistant", "id": view.turn_id},
         )
+
+    async def on_turn_status(project_id: str) -> None:
         # A turn's start and its end change the project's status line (R14);
-        # the events between them do not.
-        running = view.status == "running"
-        if running == (project_id in running_turns):
-            return
-        if running:
-            running_turns.add(project_id)
-        else:
-            running_turns.discard(project_id)
+        # the events between them do not. The service says when.
         await notify_project_status(app, project_id)
 
     assistant = AssistantService(
         store=store, config=config, user_config=user_config, runs=runs, environments=environments,
-        models=models, emit=on_turn_change,
+        models=models, emit=on_turn_change, on_status=on_turn_status,
     )
 
     @asynccontextmanager
@@ -295,7 +284,6 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.environments = environments
     app.state.watcher = watcher
     app.state.assistant = assistant
-    app.state.running_turns = running_turns
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)

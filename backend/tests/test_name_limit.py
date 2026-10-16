@@ -6,6 +6,7 @@ entry."""
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from pathlib import Path
 
@@ -194,3 +195,62 @@ async def test_a_number_on_a_name_of_255_bytes_keeps_the_byte_limit(store):
     assert len(numbered.encode("utf-8")) == 255
     assert (root / "files" / numbered).read_bytes() == b"A"
     assert result.renamed == {f"files/{numbered}": f"files/{name}"}
+
+
+# -- names on disk that the app cannot use ------------------------------------
+#
+# A Linux name that is not UTF-8 reaches Python with each bad byte as one lone
+# surrogate (surrogateescape). Such a name cannot go into a JSON answer and
+# cannot exist on Windows, so the name check refuses it, the same as "a:b".
+# A scan leaves out every name the check refuses: it is not listed, not
+# indexed, not "Not on canvas", and the folder around it still works — the
+# rule the watcher already keeps for history (`_under_disk_path`).
+
+NOT_UTF8 = (b"\xe9" * 100).decode("utf-8", "surrogateescape")  # 100 bytes on disk
+
+
+def test_a_name_that_is_not_utf8_or_holds_a_lone_surrogate_is_refused_cleanly():
+    from wocai.store.paths import validate_segment
+
+    for name in (NOT_UTF8, "\ud800", "a\udcffb"):
+        with pytest.raises(PathError) as exc:
+            validate_segment(name)
+        assert exc.value.code == "invalid_name"
+        assert "UTF-8" in exc.value.message
+        exc.value.message.encode("utf-8")  # the message itself can be sent
+
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="names Windows cannot hold")
+
+
+@posix_only
+async def test_a_scan_leaves_out_names_the_app_cannot_use_and_keeps_the_rest(store):
+    root = store.project_root("demo")
+    await store.apply(WriteFile(project="demo", path="files/a.txt", text="A"), USER)
+    await store.apply(WriteFile(project="demo", path="files/sub/b.txt", text="B"), USER)
+    files = os.fsencode(root / "files")
+    for odd in (b"\xe9" * 100, b"a:b"):
+        with open(files + b"/" + odd, "wb") as handle:
+            handle.write(b"odd")
+        os.mkdir(files + b"/sub/" + odd + b"-dir")
+        with open(files + b"/sub/" + odd + b"-dir/c.txt", "wb") as handle:
+            handle.write(b"c")
+    listing = store.list_folder("demo", "files")
+    assert [entry.name for entry in listing.entries] == ["a.txt", "sub"]
+    assert listing.entries[1].items == 1
+    assert listing.truncated is False
+    assert [entry.name for entry in store.list_folder("demo", "files/sub").entries] == ["b.txt"]
+    assert store.file_index("demo", "files").paths == ["files/a.txt", "files/sub/b.txt"]
+    assert store.get_project("demo").not_on_canvas == ["files/a.txt", "files/sub/b.txt"]
+    # An agent folder, a run folder and a run's file with such a name.
+    agents = os.fsencode(root / "agents")
+    os.makedirs(agents + b"/x/runs/20260101-000000")
+    for odd in (b"\xe9" * 100, b"a:b"):
+        os.mkdir(agents + b"/" + odd)
+        os.mkdir(agents + b"/x/runs/" + odd)
+        with open(agents + b"/x/runs/20260101-000000/" + odd, "wb") as handle:
+            handle.write(b"odd")
+    view = store.get_project("demo")
+    view.model_dump_json()  # the whole view can be sent
+    assert all("a:b" not in path for path in view.not_declared)
+    assert store.list_runs("demo") == []

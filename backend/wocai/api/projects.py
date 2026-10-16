@@ -58,7 +58,7 @@ def _refuse_during_turn(assistant: AssistantService, project_id: str) -> None:
     """A rename or a delete under a live Assistant turn would leave the
     turn writing its record and its changes into a folder that moved or is
     gone — the same rule as Undo."""
-    if assistant.live_turn(project_id) is not None:
+    if assistant.has_live_turn(project_id):
         raise PathError(
             "turn_in_progress",
             "The Assistant is still working in this project. Rename or delete it when the "

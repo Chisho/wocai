@@ -135,7 +135,7 @@ def _guard(
     the turn into two undo steps. Every other revert is allowed: the Sync
     that creating a project starts can take minutes. (A user's entries are
     one undo step each, so the author rule is for Assistant turns only.)"""
-    if assistant.live_turn(project_id) is not None:
+    if assistant.has_live_turn(project_id):
         raise PathError(
             "turn_in_progress",
             "The Assistant is still working — wait for it or cancel it before undoing.",

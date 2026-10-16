@@ -166,7 +166,7 @@ class OneModel(ModelManager):
 
 @pytest.fixture
 async def held(tmp_path: Path, monkeypatch):
-    """An app whose Assistant turn waits for `gate` before its one reply."""
+    """An app whose Assistant turns wait for `gate` before each reply."""
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     (tmp_path / "projects").mkdir()
@@ -183,7 +183,7 @@ async def held(tmp_path: Path, monkeypatch):
             await gate.wait()
             return await super().complete(messages, tools)
 
-    app = create_app(model_manager=OneModel(config, Held([say("done")])))
+    app = create_app(model_manager=OneModel(config, Held([say("one"), say("two")])))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
         await app.state.environments.wait_idle("demo")
@@ -212,15 +212,108 @@ async def test_a_rename_and_a_delete_during_a_live_turn_are_refused(held, tmp_pa
     assert (await http.patch("/api/projects/demo", json={"name": "demo two"})).status_code == 200
 
 
-async def test_the_running_turns_hold_a_live_turn_only(held):
+TURNS = "/api/projects/demo/assistant/turns"
+
+
+def record_status(app, monkeypatch, *, fail_terminal_turn_event: bool = False) -> list[bool]:
+    """The `assistant_working` of each `project.status` sent. With
+    `fail_terminal_turn_event`, no terminal `assistant.changed` of the first
+    turn can be sent (a socket that fails): the turn ends with no last
+    event."""
+    sent: list[bool] = []
+    original = app.state.hub.broadcast
+    first_turn: list[str] = []
+
+    async def broadcast(topic, kind, payload, author):
+        if kind == "project.status":
+            sent.append(payload["status"]["assistant_working"])
+        if kind == "assistant.changed":
+            if not first_turn:
+                first_turn.append(payload["turn_id"])
+            if (
+                fail_terminal_turn_event
+                and payload["status"] != "running"
+                and payload["turn_id"] == first_turn[0]
+            ):
+                raise RuntimeError("the socket failed")
+        await original(topic, kind, payload, author)
+
+    monkeypatch.setattr(app.state.hub, "broadcast", broadcast)
+    return sent
+
+
+@pytest.mark.parametrize("fail_terminal_turn_event", [False, True])
+async def test_each_turn_sends_working_at_its_start_and_not_working_at_its_end(
+    held, monkeypatch, fail_terminal_turn_event
+):
+    """One source of truth: the status is what `has_live_turn` says, sent
+    when a turn starts and after it has ended. A turn whose last event was
+    lost does not hide the start of the next one."""
     http, app, gate = held
-    await http.post("/api/projects/demo/assistant/turns", json={"text": "one"})
-    assert app.state.running_turns == {"demo"}
+    sent = record_status(app, monkeypatch, fail_terminal_turn_event=fail_terminal_turn_event)
+    for text in ("one", "two"):
+        gate.clear()
+        assert (await http.post(TURNS, json={"text": text})).status_code == 200
+        assert app.state.assistant.has_live_turn("demo")
+        assert app.state.assistant.live_projects() == {"demo"}
+        gate.set()
+        await settle(app)
+        assert not app.state.assistant.has_live_turn("demo")
+        assert app.state.assistant.live_projects() == set()
+    assert sent == [True, False, True, False]
+    assert not hasattr(app.state, "running_turns")
+
+
+async def test_two_turns_started_at_once_in_one_project_give_one_409(held, monkeypatch):
+    http, app, gate = held
+    store = app.state.store
+    original = store.apply
+
+    async def yielding_apply(cmd, author):
+        # A real write can wait (a lock, the disk): the other request runs then.
+        if type(cmd).__name__ == "AppendAssistantLog":
+            await asyncio.sleep(0.01)
+        return await original(cmd, author)
+
+    monkeypatch.setattr(store, "apply", yielding_apply)
+    first, second = await asyncio.gather(
+        http.post(TURNS, json={"text": "one"}), http.post(TURNS, json={"text": "two"})
+    )
+    assert sorted((first.status_code, second.status_code)) == [200, 409]
+    refused = first if first.status_code == 409 else second
+    assert refused.json()["error"]["code"] == "turn_in_progress"
     gate.set()
     await settle(app)
-    turns = (await http.get("/api/projects/demo/assistant/turns")).json()["turns"]
-    assert [turn["status"] for turn in turns] == ["finished"]
-    assert app.state.running_turns == set()
+    turns = (await http.get(TURNS)).json()["turns"]
+    assert len(turns) == 1
+
+
+async def test_a_rename_while_a_turn_is_starting_is_refused(held, monkeypatch):
+    """`start` claims the project before its first await: a rename that
+    comes while `start` waits inside its first write is refused."""
+    http, app, gate = held
+    store = app.state.store
+    original = store.apply
+    inside, release = asyncio.Event(), asyncio.Event()
+
+    async def held_apply(cmd, author):
+        if type(cmd).__name__ == "AppendAssistantLog" and not release.is_set():
+            inside.set()
+            await release.wait()
+        return await original(cmd, author)
+
+    monkeypatch.setattr(store, "apply", held_apply)
+    starting = asyncio.create_task(http.post(TURNS, json={"text": "one"}))
+    await asyncio.wait_for(inside.wait(), timeout=5)
+    assert app.state.assistant.live_turn("demo") is None, "the turn has no view yet"
+    assert app.state.assistant.has_live_turn("demo")
+    renamed = await http.patch("/api/projects/demo", json={"name": "demo two"})
+    assert renamed.status_code == 409
+    assert renamed.json()["error"]["code"] == "turn_in_progress"
+    release.set()
+    assert (await starting).status_code == 200
+    gate.set()
+    await settle(app)
 
 
 # -- the status event ----------------------------------------------------
@@ -333,6 +426,21 @@ async def test_a_project_id_of_251_characters_is_refused(http):
         response = await http.request(method, url, json=body)
         assert response.status_code == 400, (method, url)
         assert response.json()["error"]["code"] == "invalid_name", (method, url)
+
+
+async def test_a_conflict_of_a_cut_name_says_that_names_are_cut(http, app):
+    assert (await http.post("/api/projects", json={"name": "x" * 300})).json() == {"id": "x" * 250}
+    await app.state.environments.wait_idle("x" * 250)
+    again = await http.post("/api/projects", json={"name": "x" * 260})
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "name_conflict"
+    assert "cut to 250 characters" in again.json()["error"]["message"]
+    renamed = await http.patch("/api/projects/demo", json={"name": "x" * 270})
+    assert renamed.status_code == 409
+    assert "cut to 250 characters" in renamed.json()["error"]["message"]
+    short = await http.post("/api/projects", json={"name": "demo"})
+    assert short.status_code == 409
+    assert "cut" not in short.json()["error"]["message"]
 
 
 def test_a_slug_is_cut_to_250_characters_without_a_trailing_dash():

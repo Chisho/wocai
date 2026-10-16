@@ -24,6 +24,7 @@ from wocai.store.commands.base import (
 from wocai.store.history import sha256
 from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
+    MAX_PROJECT_ID_LENGTH,
     MAX_SEGMENT_BYTES,
     MAX_SEGMENT_LENGTH,
     PathError,
@@ -31,6 +32,7 @@ from wocai.store.paths import (
     assert_writable,
     normalize_relpath,
     resolve_in_project,
+    slug_was_cut,
     slugify,
     validate_project_id,
 )
@@ -68,11 +70,16 @@ class DeleteProject(Command):
     project: str
 
 
+def _project_exists(slug: str, name: str) -> PathError:
+    cut = f" (a name is cut to {MAX_PROJECT_ID_LENGTH} characters)" if slug_was_cut(name) else ""
+    return PathError("name_conflict", f"A project named {slug!r} already exists{cut}")
+
+
 def _create_project(projects_root: Path, cmd: CreateProject) -> CommandResult:
     slug = slugify(cmd.name)
     root = projects_root / slug
     if os.path.lexists(root):
-        raise PathError("name_conflict", f"A project named {slug!r} already exists")
+        raise _project_exists(slug, cmd.name)
     scaffold_project(root)
     return CommandResult(project_id=slug)
 
@@ -84,7 +91,7 @@ def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
     slug = slugify(cmd.name)
     new = projects_root / slug
     if os.path.lexists(new) and new != old:
-        raise PathError("name_conflict", f"A project named {slug!r} already exists")
+        raise _project_exists(slug, cmd.name)
     # Names in the projects root the app owns: a rename moves the name and
     # never follows a link.
     os.replace(old, new)
@@ -208,8 +215,8 @@ def _numbered(stem: str, suffix: str, number: int) -> str:
     name check then refuses the result."""
     tail = f" ({number}){suffix}"
     cut = stem[: max(1, MAX_SEGMENT_LENGTH - len(tail))]
-    room = MAX_SEGMENT_BYTES - len(tail.encode("utf-8", "surrogatepass"))
-    while len(cut) > 1 and len(cut.encode("utf-8", "surrogatepass")) > room:
+    room = MAX_SEGMENT_BYTES - len(tail.encode("utf-8"))
+    while len(cut) > 1 and len(cut.encode("utf-8")) > room:
         cut = cut[:-1]
     return f"{cut}{tail}"
 
