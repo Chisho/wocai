@@ -19,14 +19,15 @@ export interface RootsIndex {
 
 /**
  * The file index of each root, joined. A root that is not in the project
- * (404) has no file. Any other failure is thrown: an empty result must never
+ * (404 `not_found`) has no file. Any other failure is thrown, a project that
+ * is not there (404 `project_not_found`) too: an empty result must never
  * stand for a read that failed.
  */
 export async function readRootIndexes(projectId: string, roots: readonly string[]): Promise<RootsIndex> {
   const indexes = await Promise.all(
     roots.map((root) =>
       api.fileIndex(projectId, root).catch((failure: unknown) => {
-        if (failure instanceof ApiError && failure.status === 404) return { root, paths: [] as string[], truncated: false }
+        if (failure instanceof ApiError && failure.code === 'not_found') return { root, paths: [] as string[], truncated: false }
         throw failure
       }),
     ),

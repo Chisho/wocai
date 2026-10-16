@@ -6,7 +6,7 @@ import { useCanvasStore } from '../store/canvasStore'
 import { TAIL_MAX_LINES, useRunLogTail } from './useRunLogTail'
 
 const LOG = 'agents/a/runs/r1/run.log'
-const disk: { text: string | null } = { text: null }
+const disk: { text: string | null; failure: ApiError | null } = { text: null, failure: null }
 let seq = 0
 
 function change(path = LOG) {
@@ -26,8 +26,10 @@ beforeEach(() => {
   vi.useFakeTimers()
   useCanvasStore.getState().reset()
   seq = 0
+  disk.failure = null
   // ASCII only: one character is one byte.
   vi.spyOn(api, 'readRange').mockImplementation(async (_p, path, offset, length = RANGE_MAX_BYTES) => {
+    if (disk.failure) throw disk.failure
     if (disk.text === null) throw new ApiError(404, 'not_found', 'gone')
     const start = offset < 0 ? Math.max(0, disk.text.length + offset) : offset
     const text = disk.text.slice(start, start + length)
@@ -101,6 +103,17 @@ describe('useRunLogTail (R8)', () => {
     change('agents/a/runs/r1')
     await flush(250)
     expect(result.current).toEqual({ text: 'a\n', gone: true, cut: false })
+  })
+
+  it('a project that is not there (404 project_not_found) is not a gone log: it keeps what is shown', async () => {
+    disk.text = 'a\n'
+    const { result } = renderHook(() => useRunLogTail('demo', LOG))
+    await flush()
+    disk.failure = new ApiError(404, 'project_not_found', "No project named 'demo'")
+    change()
+    await flush(250)
+    expect(api.readRange).toHaveBeenCalledTimes(2)
+    expect(result.current).toEqual({ text: 'a\n', gone: false, cut: false })
   })
 
   it('gives nothing for no path', () => {

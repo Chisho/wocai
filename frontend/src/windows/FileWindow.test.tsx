@@ -897,6 +897,16 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
       expect(Object.keys(useWindowStore.getState().windows)).toEqual([RULES])
     })
 
+    it('a project that is not there (404 project_not_found) is not a file link: a toast, and nothing opens', async () => {
+      vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'project_not_found', "No project named 'demo'"))
+      useToastStore.setState({ toasts: [] })
+      openWithLink('../20-check/check.py')
+      fireEvent.click(await screen.findByRole('button', { name: 'the link' }))
+      await vi.waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1))
+      expect(useToastStore.getState().toasts[0]?.message).toBe("No project named 'demo'")
+      expect(Object.keys(useWindowStore.getState().windows)).toEqual([RULES])
+    })
+
     it('an answer that comes after a project switch is dropped', async () => {
       let answer: () => void = () => {}
       vi.spyOn(api, 'listFolder').mockReturnValue(new Promise((_resolve, reject) => (answer = () => reject(new ApiError(404, 'not_found', 'x')))))

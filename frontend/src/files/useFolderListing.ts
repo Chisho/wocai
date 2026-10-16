@@ -21,7 +21,8 @@ interface Result {
 
 export interface FolderState {
   listing: FolderListing | null
-  /** The folder is not there (404): it was deleted, or not made yet. */
+  /** The folder is not there (404 `not_found`): it was deleted, or not made
+   *  yet. A project that is not there (`project_not_found`) is a failure. */
   missing: boolean
   failed: boolean
   reload: () => void
@@ -58,7 +59,7 @@ export function useFolderListing(projectId: string, folder: string, report = tru
         },
         (failure: unknown) => {
           if (cancelled) return
-          if (failure instanceof ApiError && failure.status === 404) {
+          if (failure instanceof ApiError && failure.code === 'not_found') {
             toldFailure.current = null
             setResult({ key, listing: null, missing: true, failed: false })
             return

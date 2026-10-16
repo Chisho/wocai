@@ -5,7 +5,7 @@ import { ApiError, api } from '../api/client'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { LISTING_DEBOUNCE_MS, useFolderListing } from './useFolderListing'
-import { useScopeIndex } from './useScopeIndex'
+import { readRootIndexes, useScopeIndex } from './useScopeIndex'
 
 let seq = 0
 const changed = (path: string) =>
@@ -51,11 +51,43 @@ describe('useFolderListing', () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
   })
 
+  it('a folder that is not there (404 not_found) is missing, with no toast', async () => {
+    vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'not_found', 'files/x is not a folder in this project'))
+    const { result } = renderHook(() => useFolderListing('demo', 'files/x'))
+    await waitFor(() => expect(result.current.missing).toBe(true))
+    expect(result.current.failed).toBe(false)
+    expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+
+  it('a project that is not there (404 project_not_found) is a failure, not a missing folder', async () => {
+    vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'project_not_found', "No project named 'demo'"))
+    const { result } = renderHook(() => useFolderListing('demo', 'files'))
+    await waitFor(() => expect(result.current.failed).toBe(true))
+    expect(result.current.missing).toBe(false)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+  })
+
   it('a tree node (report false) pushes no toast', async () => {
     vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(500, 'boom', 'the disk is gone'))
     const { result } = renderHook(() => useFolderListing('demo', 'files', false))
     await waitFor(() => expect(result.current.failed).toBe(true))
     expect(useToastStore.getState().toasts).toHaveLength(0)
+  })
+})
+
+describe('readRootIndexes', () => {
+  it('takes a root that is not there (404 not_found) as a root with no file', async () => {
+    vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => {
+      if (root === 'agents') throw new ApiError(404, 'not_found', 'agents/ is not a folder in this project')
+      return { root, truncated: false, paths: [`${root}/a.txt`] }
+    })
+    await expect(readRootIndexes('demo', ['files', 'agents'])).resolves.toEqual({ paths: ['files/a.txt'], truncated: false })
+  })
+
+  it('throws for a project that is not there (404 project_not_found), and gives no empty list', async () => {
+    const gone = new ApiError(404, 'project_not_found', "No project named 'demo'")
+    vi.spyOn(api, 'fileIndex').mockRejectedValue(gone)
+    await expect(readRootIndexes('demo', ['files', 'agents'])).rejects.toBe(gone)
   })
 })
 

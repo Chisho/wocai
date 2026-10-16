@@ -77,8 +77,10 @@ async function readNew(projectId: string, path: string, from: number | null) {
  * The text of a growing log file (R8). The first read takes the last
  * 256 KiB. After that, each `file.changed` frame for the file, or for its
  * folder (a deleted run), starts a read from the last offset 250 ms later;
- * the changes in those 250 ms go into the same read. A 404 sets `gone` and
- * keeps the text that was shown. No new file, event or server state.
+ * the changes in those 250 ms go into the same read. A 404 `not_found` sets
+ * `gone` and keeps the text that was shown. A project that is not there
+ * (`project_not_found`) is a failure like any other: the log is not gone.
+ * No new file, event or server state.
  */
 export function useRunLogTail(projectId: string, path: string | null): { text: string; gone: boolean; cut: boolean } {
   const fileSeq = useCanvasStore(fileChangeSeq(path))
@@ -112,7 +114,7 @@ export function useRunLogTail(projectId: string, path: string | null): { text: s
             },
             (failure: unknown) => {
               if (generation !== current.generation) return
-              if (failure instanceof ApiError && failure.status === 404) {
+              if (failure instanceof ApiError && failure.code === 'not_found') {
                 setShown((before) =>
                   before.path === path ? { ...before, gone: true } : { path, gone: true, text: '', cut: false },
                 )
