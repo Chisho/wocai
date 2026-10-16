@@ -27,18 +27,22 @@ test.describe('Phase 9 redesign', () => {
     await page.getByRole('button', { name: 'Settings' }).click()
     // Settings opens on Appearance (the first section of its sidebar).
     await expect(page.getByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible()
-    await page.getByRole('radio', { name: 'Dark', exact: true }).click()
-    await page.getByRole('radio', { name: 'Purple', exact: true }).click()
-    const saved = page.waitForResponse((r) => r.url().endsWith('/api/me/settings') && r.request().method() === 'PATCH')
-    await page.getByRole('radio', { name: 'Larger', exact: true }).click()
+    // Each click sends one PATCH; the reload waits for all three answers.
+    let answered = 0
+    page.on('response', (r) => {
+      if (r.url().endsWith('/api/me/settings') && r.request().method() === 'PATCH') answered += 1
+    })
+    for (const choice of ['Dark', 'Purple', 'Larger']) {
+      await page.getByRole('radio', { name: choice, exact: true }).click()
+    }
     const html = page.locator('html')
     await expect(html).toHaveAttribute('data-theme', 'dark')
     await expect(html).toHaveAttribute('data-accent', 'purple')
     await expect(html).toHaveAttribute('data-text-size', 'larger')
 
     // The values are the user's settings on the server: a reload keeps them,
-    // once the last save has been answered.
-    await saved
+    // once every save has been answered.
+    await expect.poll(() => answered).toBe(3)
     await page.reload()
     await expect(html).toHaveAttribute('data-theme', 'dark')
     await expect(html).toHaveAttribute('data-accent', 'purple')

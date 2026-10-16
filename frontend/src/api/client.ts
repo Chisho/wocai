@@ -353,8 +353,10 @@ export const api = {
   // `config/users/<author id>/` on the server, never in a project and never
   // in history. The author id is `local` until Phase 10.
   getMySettings: () => request<UserSettings>('/api/me/settings'),
+  // `keepalive`: a change of the settings (a small body) is still sent when
+  // the page reloads or closes before the answer comes.
   patchMySettings: (patch: UserSettingsPatch) =>
-    request<UserSettings>('/api/me/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+    request<UserSettings>('/api/me/settings', { method: 'PATCH', body: JSON.stringify(patch), keepalive: true }),
   pinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'PUT' }),
   unpinProject: (project: string) => request<UserSettings>(`/api/me/pins/${seg(project)}`, { method: 'DELETE' }),
   getLayout: (project: string) => request<LayoutView>(`/api/me/layouts/${seg(project)}`),

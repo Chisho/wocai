@@ -796,7 +796,10 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
   it('raw edit, toggle to rendered and back, save: the write carries the sha this window loaded', async () => {
     const writeSpy = vi.spyOn(api, 'writeFile').mockResolvedValue(emptyMutation)
     openRules()
+    // A read on a toggle would get another sha; the save must not use it.
+    vi.mocked(api.readFile).mockResolvedValue(fileContent({ path: RULES, text: 'disk', sha: 'sha-2' }))
     await screen.findByRole('heading', { level: 1, name: 'Extract' })
+    expect(api.readFile).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', TOGGLE))
     fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: '# Changed' } })
     fireEvent.click(screen.getByRole('button', TOGGLE))
@@ -804,6 +807,7 @@ describe('FileWindow, a Markdown file (MarkdownViewer.md)', () => {
     fireEvent.click(screen.getByRole('button', TOGGLE))
     fireEvent.click(screen.getByText('Save'))
     await vi.waitFor(() => expect(writeSpy).toHaveBeenCalledWith('demo', RULES, '# Changed', 'sha-1'))
+    expect(api.readFile).toHaveBeenCalledTimes(2) // the first read, and the one after the save
   })
 
   it('a change on disk that comes while the rendered view shows a dirty draft still guards the save', async () => {

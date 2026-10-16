@@ -120,7 +120,7 @@ it('PATCHes the user settings with only the fields given', async () => {
   await api.patchMySettings({ assistant_model: null })
   expect(fetchMock).toHaveBeenCalledWith(
     '/api/me/settings',
-    expect.objectContaining({ method: 'PATCH', body: '{"assistant_model":null}' }),
+    expect.objectContaining({ method: 'PATCH', body: '{"assistant_model":null}', keepalive: true }),
   )
 })
 
