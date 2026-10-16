@@ -550,7 +550,17 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-*Tally: 14 total (3 open, 11 done)*
+### CR-015 — Request size limits and one name limit — **High**
+
+From TASK-080 (Pass 4). The user approved on 2026-10-17 (SPEC §4, §11, the
+amendment of 2026-10-17): a limit in front of the app refuses a request
+body over 257 MiB on the upload route and over 32 MiB on every other route
+before Starlette stores any of it (M1 of the Phase 9 security review, no
+longer a known limit); the temporary file of every write gets a name of
+fixed length, so every file name the app writes has the same limit of 255
+characters (the import's 250 goes). Built in TASK-080.
+
+*Tally: 15 total (4 open, 11 done)*
 
 ---
 

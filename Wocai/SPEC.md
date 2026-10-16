@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -179,6 +179,12 @@ research of the z.ai docs showed that GLM-5.3 always thinks, that its
 reasoning comes back in a separate field, and that the docs ask for it to be
 sent back with each tool-call message. The reasoning is recorded as CR-014
 in `.docs/todo.md`.
+
+Amended 2026-10-17, with the user's approval: a limit on the size of a
+request body, checked before the body is stored (§11), which removes the
+known limit of the upload size; and one name limit of 255 characters for
+every file the app writes (§4). The reasoning is recorded as CR-015 in
+`.docs/todo.md`.
 
 ---
 
@@ -549,8 +555,9 @@ An import goes only into `files/` and its sub-folders, and into the
 `workspace/` or the `workflow/` of an agent and their sub-folders; any other
 folder refuses it, and Import is disabled there. A folder dropped straight
 into `agents/<agent>/workflow` is refused. The caps are 100 MiB for a file,
-and 256 MiB and 1,000 files for one import; a file name has at most 250
-characters. An import copies; the source does not change. A name that
+and 256 MiB and 1,000 files for one import; a file name has at most 255
+characters, the same limit as for every file the app writes. An import
+copies; the source does not change. A name that
 exists gets a number (`notes (2).md`; for a dropped folder, only its
 top-level name), and a toast names the renamed files. One import is one
 history entry, so Undo removes the copies. The server checks every name and
@@ -1545,11 +1552,14 @@ remote-host work (§16).
   targets of §4, reads another project only through the sources of §4, and
   refuses a link in a source. The caps (§4) are checked while the upload is
   read. A 422 answer carries only `loc`, `msg` and `type` of each error,
-  never the input; a position must be a finite number. Known limits:
-  - The upload has no limit on the size of the request body. Starlette
-    keeps an upload in a temporary file before the caps are checked, so a
-    large request fills the disk of the app container. This must be fixed
-    before Phase 10 (a limit in front of the app, or a streaming read).
+  never the input; a position must be a finite number.
+- **Request size:** the app refuses a request body that is too large
+  before it stores any of it: for the upload route, the import cap of
+  256 MiB plus 1 MiB for the form encoding; for every other route, 32 MiB
+  (the editor cannot save a larger file; such a file is edited in VS
+  Code). A `Content-Length` over the limit gets 413 at once; a body with no
+  length is counted while it arrives and is refused at the limit. Known
+  limits:
   - A move checks the target and then renames. A script of an agent that
     runs at that moment can take the path between the two steps.
   - An import reads and writes on the event loop of the app, so a large
