@@ -183,7 +183,8 @@ in `.docs/todo.md`.
 Amended 2026-10-17, with the user's approval: a limit on the size of a
 request body, checked before the body is stored (§11), which removes the
 known limit of the upload size; and one name limit of 255 characters and
-255 bytes in UTF-8 for every file the app writes (§4). The reasoning is recorded as CR-015 in
+255 bytes in UTF-8 for every file the app writes (§4); and a project rename
+or delete refused while the project's Assistant turn runs (§5). The reasoning is recorded as CR-015 in
 `.docs/todo.md`.
 
 ---
@@ -993,7 +994,8 @@ The app derives the state from the files and one question to the worker
   "name what must run first" rule.
 - A project **rename** or **delete** removes the venv of the project (best
   effort — the venv is not state). Both are refused (`environment_busy`)
-  while a sync runs.
+  while a sync runs, and (`turn_in_progress`) while the project's
+  Assistant turn runs: the user stops the turn or waits for it.
 - The worker refuses a requirements file larger than 256 KiB
   (`requirements_too_large`), one that is not a regular file, for example
   a symbolic link (`requirements_not_a_file`), and one it cannot read
