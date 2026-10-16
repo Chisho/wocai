@@ -134,11 +134,15 @@ def is_usable_relpath(relpath: str) -> bool:
 
 def printable(relpath: str) -> str:
     """`relpath` as a message can show it: a byte that is not UTF-8 (held
-    as a lone surrogate) is written as `\\xe9`."""
+    as a lone surrogate) is written as `\\xe9`, a lone surrogate from JSON
+    as `\\ud800`, and a control character (0-31 and 127) as `\\x0a`."""
     try:
-        return relpath.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+        text = relpath.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
     except UnicodeEncodeError:
-        return relpath.encode("utf-8", "backslashreplace").decode("utf-8")
+        text = relpath.encode("utf-8", "backslashreplace").decode("utf-8")
+    return "".join(
+        f"\\x{ord(char):02x}" if ord(char) < 32 or ord(char) == 127 else char for char in text
+    )
 
 
 def refuse_unusable(relpaths: list[str]) -> None:
@@ -150,7 +154,7 @@ def refuse_unusable(relpaths: list[str]) -> None:
             raise PathError(
                 "invalid_name",
                 f"{printable(relpath)}: the app cannot use this name (not UTF-8, or a "
-                "character that Windows does not allow). Rename or remove it in VS Code, "
+                "name that Windows does not allow). Rename or remove it in VS Code, "
                 "then try again.",
             )
 

@@ -24,6 +24,7 @@ from wocai.store.paths import (
     PathError,
     assert_writable,
     normalize_relpath,
+    refuse_unusable,
     relpath_for_model,
     resolve_in_project,
     slugify,
@@ -73,6 +74,13 @@ def _apply_stage_order(tx: Tx, canvas: Canvas, agent: str, ordered: list[str]) -
     """
     targets = renumber([parse_stage_folder(name)[1] for name in ordered])
     prefix = workflow_relpath(agent)
+    # Every stage before the first move: `Tx.move` checks only the folder it
+    # moves, and a refusal of the second stage would leave the first under
+    # its temp name (SPEC §12). The rollback below is for OSErrors only.
+    folders = [f"{prefix}/{name}" for name in ordered]
+    refuse_unusable(folders)
+    for folder in folders:
+        refuse_unusable([rel for rel, _ in confined.walk(tx.root, folder)])
     staged: list[tuple[str, str]] = []
     finished: list[tuple[str, str]] = []
     try:

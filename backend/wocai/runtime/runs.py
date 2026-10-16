@@ -1105,9 +1105,11 @@ class RunManager:
         )
 
     def _list_run_folder(self, project: str, run_folder: str) -> FolderWalk:
-        """The run folder, breadth first, at most RUN_FILES_CAP entries; the
-        flag says whether the list stopped at the cap. `walk_dir` never
-        enters a symlinked folder."""
+        """The run folder, breadth first, at most RUN_FILES_CAP entries, as a
+        `FolderWalk`: `truncated` says the list stopped at the cap, and
+        `skipped` counts the names the app cannot use. `walk_dir` never
+        enters a symlinked folder. An empty walk when the folder cannot be
+        read."""
         try:
             return self._store.walk_dir(project, run_folder, max_entries=RUN_FILES_CAP)
         except PathError:

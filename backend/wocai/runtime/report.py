@@ -5,8 +5,8 @@ from typing import Literal
 
 from wocai.models.types import Usage
 from wocai.runtime.masking import describe
-from wocai.runtime.tools import hidden_note
 from wocai.store.runstate import MaskRecord
+from wocai.store.store import hidden_note
 
 _SUFFIX = {
     "failed": " (FAILED)",

@@ -522,6 +522,15 @@ class FolderNames(NamedTuple):
     """Names left out because the app cannot use them (`is_usable_relpath`)."""
 
 
+def hidden_note(count: int) -> str:
+    """How many names a list leaves out because the app cannot use them
+    (SPEC §12): the one wording of a tool result, the stage context and the
+    run report."""
+    if count == 1:
+        return "1 name hidden: the app cannot use it; rename it in VS Code"
+    return f"{count} names hidden: the app cannot use them; rename them in VS Code"
+
+
 class FolderWalk(NamedTuple):
     """`walk_dir`'s answer."""
 

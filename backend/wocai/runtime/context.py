@@ -5,8 +5,8 @@ import posixpath
 from pydantic import BaseModel
 
 from wocai.models.types import Message
-from wocai.runtime.tools import hidden_note
 from wocai.store.runstate import EndedBy
+from wocai.store.store import hidden_note
 
 
 class Deliverable(BaseModel):

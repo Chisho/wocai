@@ -266,13 +266,13 @@ def files_capped(
     try:
         with os.scandir(fd) as entries:
             for entry in entries:
-                if skip(entry.name):
-                    continue
                 try:
                     if _kind(entry.stat(follow_symlinks=False).st_mode) != "file":
                         continue
                 except FileNotFoundError:
                     continue  # gone between the listing and the stat
+                if skip(entry.name):
+                    continue
                 if len(found) == limit:
                     return sorted(found), True
                 found.append(entry.name)

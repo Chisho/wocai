@@ -12,7 +12,7 @@ from wocai.runtime.worker_client import WorkerClient
 from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
 from wocai.store.runstate import run_dir
-from wocai.store.store import FolderNames, ProjectStore
+from wocai.store.store import FolderNames, ProjectStore, hidden_note
 from wocai.worker.schema import ORPHAN_NOTE, TRUNCATION_NOTE_START, ScriptLimits, ScriptResult
 
 # A read that fills the context window becomes a provider 400 the agent cannot
@@ -335,14 +335,6 @@ their results are short, and they say what the agent did."""
 class _MissingArgument(PathError):
     """A tool called with the wrong shape. Carried as a PathError so `dispatch`
     turns it into a tool result through the same path as a scope refusal."""
-
-
-def hidden_note(count: int) -> str:
-    """How many names a list leaves out because the app cannot use them
-    (SPEC §12), for a tool result, the stage context and the run report."""
-    if count == 1:
-        return "1 name hidden: the app cannot use it; rename it in VS Code"
-    return f"{count} names hidden: the app cannot use them; rename them in VS Code"
 
 
 def list_files_result(path: str, listed: FolderNames) -> ToolResult:

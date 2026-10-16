@@ -27,7 +27,13 @@ from pydantic import BaseModel, ValidationError
 from wocai.store import confined
 from wocai.store.canvas import Canvas, Edge, Node, endpoint_exists
 from wocai.store.history import BlobStore, CanvasOp, HistoryEntry, canvas_diff, sha256
-from wocai.store.paths import CANVAS_FILE, PathError, assert_writable, resolve_in_project
+from wocai.store.paths import (
+    CANVAS_FILE,
+    PathError,
+    assert_writable,
+    refuse_unusable,
+    resolve_in_project,
+)
 from wocai.store.transcript import ASSISTANT_DIR
 from wocai.store.tx import Tx
 
@@ -92,11 +98,18 @@ class _View:
         actual = self.on_disk(folder)
         if not confined.is_dir(self.root, actual):
             return []
-        return [
-            name
-            for name, _ in confined.listdir(self.root, actual)
-            if self.exists(f"{folder}/{name}")
-        ]
+        names = [name for name, _ in confined.listdir(self.root, actual)]
+        refuse_unusable([f"{actual}/{name}" for name in names])
+        return [name for name in names if self.exists(f"{folder}/{name}")]
+
+    def refuse_unusable_in(self, logical: str) -> None:
+        """A folder the apply pass will move must hold no name the app
+        cannot use: `Tx.move` would refuse it after the moves before it had
+        changed the disk (SPEC §12). Raised, not a conflict: Force cannot
+        skip it."""
+        actual = self.on_disk(logical)
+        if confined.is_dir(self.root, actual):
+            refuse_unusable([rel for rel, _ in confined.walk(self.root, actual)])
 
     def move(self, src: str, dst: str) -> None:
         """Reverse of a recorded move: what is at `src` will sit at `dst`."""
@@ -246,6 +259,7 @@ def dry_run(
                 if not view.exists(op.to or "") or view.exists(op.path):
                     conflicts.append(Conflict(target=op.path, why=f"was expected at {op.to}"))
                     continue
+                view.refuse_unusable_in(op.to or "")
                 view.move(op.to or "", op.path)
         for op in entry.canvas:
             if op.kind == "node":

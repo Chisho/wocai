@@ -317,7 +317,8 @@ async def test_the_files_a_script_made_skip_a_name_the_app_cannot_use(store):
     with open(os.fsencode(folder) + b"/b:c.txt", "wb") as handle:
         handle.write(b"odd")
     made = store.list_script_made("demo", "x", "20260101-000000", max_entries=1)
-    assert (made.names, made.truncated, made.hidden) == (["out.csv"], False, 3)
+    # Only regular files count: the "a:b" folder is not a made file.
+    assert (made.names, made.truncated, made.hidden) == (["out.csv"], False, 2)
 
 
 # -- a folder command on a folder that holds an unusable name (SPEC §12) -----------
@@ -399,3 +400,117 @@ async def test_the_startup_scan_records_the_other_edits_when_a_name_is_unusable(
     last = store.history("demo").entries[-1]
     assert last.author.kind == "disk_edit"
     assert last.paths == ["files/a.txt"]
+
+
+def test_a_message_shows_bytes_that_are_not_utf8_and_control_characters_escaped():
+    from wocai.store.paths import printable
+
+    assert printable("files/a:b.txt") == "files/a:b.txt"
+    assert printable("files/" + (b"\xe9" * 2).decode("utf-8", "surrogateescape")) == "files/\\xe9\\xe9"
+    assert printable("files/a\nb\x7f\tc") == "files/a\\x0ab\\x7f\\x09c"
+    assert printable("files/\ud800") == "files/\\ud800"
+
+
+async def test_the_refusal_says_a_name_that_windows_does_not_allow(store):
+    from wocai.store.commands import DeleteAgent
+
+    with open(os.fsencode(store.project_root("demo") / "agents" / "x" / "workspace") + b"/CON.txt", "wb") as handle:
+        handle.write(b"odd")
+    with pytest.raises(PathError) as exc:
+        await store.apply(DeleteAgent(project="demo", agent="x"), USER)
+    assert "agents/x/workspace/CON.txt" in exc.value.message
+    assert "a name that Windows does not allow" in exc.value.message
+
+
+# -- C1: a stage reorder checks every stage before the first move ---------------------
+
+
+def canvas_bytes(store) -> bytes:
+    return (store.project_root("demo") / "canvas.json").read_bytes()
+
+
+async def three_stages(store) -> None:
+    from wocai.store.commands import CreateStage
+
+    for name in ("a", "b", "c"):
+        await store.apply(CreateStage(project="demo", agent="x", name=name), USER)
+    assert store.stage_folders("demo", "x") == ["10-a", "20-b", "30-c"]
+
+
+def put_in(store, relpath: str, odd: bytes) -> None:
+    with open(os.fsencode(store.project_root("demo") / relpath) + b"/" + odd, "wb") as handle:
+        handle.write(b"odd")
+
+
+@posix_only
+@pytest.mark.parametrize("odd", ODD_NAMES, ids=["colon", "not-utf8"])
+async def test_a_reorder_with_an_unusable_name_in_the_stage_that_moves_second_is_refused(store, odd):
+    from wocai.store.commands import ReorderStages
+
+    await three_stages(store)
+    put_in(store, "agents/x/workflow/10-a", odd)  # the order moves 30-c first, 10-a second
+    root = store.project_root("demo")
+    before = (disk(root), len(store.history("demo").entries), canvas_bytes(store))
+    with pytest.raises(PathError) as exc:
+        await store.apply(ReorderStages(project="demo", agent="x", order=["30-c", "10-a", "20-b"]), USER)
+    assert exc.value.code == "invalid_name"
+    assert f"agents/x/workflow/10-a/{shown(odd)}" in exc.value.message
+    assert (disk(root), len(store.history("demo").entries), canvas_bytes(store)) == before
+
+
+@posix_only
+async def test_a_new_stage_that_needs_a_renumber_is_refused_when_a_stage_holds_an_unusable_name(store):
+    from wocai.store.commands import CreateStage
+
+    await store.apply(CreateStage(project="demo", agent="x", name="a"), USER)
+    await store.apply(CreateStage(project="demo", agent="x", name="b"), USER)
+    for name in ("c", "d", "e"):
+        await store.apply(CreateStage(project="demo", agent="x", name=name, after=10), USER)
+    assert store.stage_folders("demo", "x") == ["10-a", "11-e", "12-d", "15-c", "20-b"]
+    put_in(store, "agents/x/workflow/20-b", b"a:b.txt")
+    root = store.project_root("demo")
+    before = (disk(root), len(store.history("demo").entries), canvas_bytes(store))
+    with pytest.raises(PathError) as exc:
+        await store.apply(CreateStage(project="demo", agent="x", name="f", after=10), USER)
+    assert exc.value.code == "invalid_name"
+    assert "agents/x/workflow/20-b/a:b.txt" in exc.value.message
+    assert (disk(root), len(store.history("demo").entries), canvas_bytes(store)) == before
+
+
+# -- I1: an undo or a redo checks every folder it moves before the first move ---------
+
+
+@posix_only
+@pytest.mark.parametrize("folder", ["10-c", "20-a", "30-b"])
+async def test_the_undo_of_a_reorder_is_refused_when_a_moved_stage_holds_an_unusable_name(store, folder):
+    from wocai.store.commands import ReorderStages
+
+    await three_stages(store)
+    await store.apply(ReorderStages(project="demo", agent="x", order=["30-c", "10-a", "20-b"]), USER)
+    put_in(store, f"agents/x/workflow/{folder}", b"a:b.txt")
+    root = store.project_root("demo")
+    before = (disk(root), len(store.history("demo").entries), canvas_bytes(store))
+    with pytest.raises(PathError) as exc:
+        await store.undo("demo", USER)
+    assert exc.value.code == "invalid_name"
+    assert "a:b.txt" in exc.value.message and "VS Code" in exc.value.message
+    assert (disk(root), len(store.history("demo").entries), canvas_bytes(store)) == before
+
+
+@posix_only
+@pytest.mark.parametrize("folder", ["10-a", "20-b", "30-c"])
+async def test_the_redo_of_a_reorder_is_refused_when_a_moved_stage_holds_an_unusable_name(store, folder):
+    from wocai.store.commands import ReorderStages
+
+    await three_stages(store)
+    await store.apply(ReorderStages(project="demo", agent="x", order=["30-c", "10-a", "20-b"]), USER)
+    await store.undo("demo", USER)
+    assert store.stage_folders("demo", "x") == ["10-a", "20-b", "30-c"]
+    put_in(store, f"agents/x/workflow/{folder}", b"a:b.txt")
+    root = store.project_root("demo")
+    before = (disk(root), len(store.history("demo").entries), canvas_bytes(store))
+    with pytest.raises(PathError) as exc:
+        await store.redo("demo", USER)
+    assert exc.value.code == "invalid_name"
+    assert "a:b.txt" in exc.value.message and "VS Code" in exc.value.message
+    assert (disk(root), len(store.history("demo").entries), canvas_bytes(store)) == before

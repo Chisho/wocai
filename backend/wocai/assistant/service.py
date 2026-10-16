@@ -158,8 +158,12 @@ class AssistantService:
         except BaseException:
             self._release(project)
             # A refusal after the claim: the status says again that no turn
-            # works, also when the start had sent "working" already.
-            await self._status(project)
+            # works, also when the start had sent "working" already. A hook
+            # that fails is logged and never hides the refusal itself.
+            try:
+                await self._status(project)
+            except Exception:  # noqa: BLE001
+                log.exception("the status of %s after a refused start could not be sent", project)
             raise
         return view
 

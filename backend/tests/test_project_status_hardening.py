@@ -502,3 +502,18 @@ async def test_a_start_refused_after_its_claim_sends_a_not_working_status(held, 
     assert refused.status_code == 400
     assert sent == [False]
     assert not app.state.assistant.has_live_turn("demo")
+
+
+async def test_a_status_hook_that_fails_does_not_hide_the_refusal(held, monkeypatch, caplog):
+    http, app, gate = held
+
+    async def broken(project: str) -> None:
+        raise RuntimeError("the hook failed")
+
+    monkeypatch.setattr(app.state.assistant, "_on_status", broken)
+    with caplog.at_level(logging.ERROR):
+        refused = await http.post(TURNS, json={"text": "my key is fake-api-key-1234567890"})
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "invalid_name"
+    assert "the hook failed" in caplog.text
+    assert not app.state.assistant.has_live_turn("demo")
