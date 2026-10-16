@@ -226,12 +226,15 @@ never modified).
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
 │   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C)
-│   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1)
+│   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1);
+│   │   │   │                  #   RequestSizeGuard (CR-015): a body over the route's limit gets 413 before it is stored
 │   │   │   ├── static.py      # SpaStaticFiles + mount_frontend: the built UI from the image, mounted after the routers
 │   │   │   ├── ws.py          # /ws endpoint: project id and Origin checked before accept; with no `project` it
 │   │   │   │                  #   follows the user's own topic (`project.status`); ends on the hub's sentinel
-│   │   │   └── schema.py      # build_schema(): app.openapi() + the WS-only payload shapes; `python -m
-│   │   │                      #   wocai.api.schema > backend/openapi.json` (TASK-051 A3)
+│   │   │   ├── openapi_doc.py # install_openapi(app): app.openapi() + the WS-only payload shapes, without
+│   │   │   │                  #   `input`/`ctx` in the 422 schema; built once, the served and the dumped document
+│   │   │   └── schema.py      # build_schema(): the dump; `python -m wocai.api.schema > backend/openapi.json`
+│   │   │                      #   (TASK-051 A3)
 │   │   ├── models/
 │   │   │   ├── types.py       # provider contract: Message, ToolSpec, ToolCall, Usage (+ cached_tokens,
 │   │   │   │                  #   figures()), ChatResponse (+ cache_reported), ModelError, and the one-method
@@ -1511,6 +1514,14 @@ both `read_file` tools refuse a file over 50 MB.
 
 `main.py` also translates a small set of `OSError` errnos onto the existing
 codes, because a project folder is a bind mount a human is invited to edit.
+
+Pass 4 (TASK-080, CR-015) added two: `project_not_found` (404) — the project
+id names no project folder (`project_root`, and a project rename or delete);
+a missing path inside a project stays `not_found`, and the frontend reads
+only `not_found` as "this path is missing" — and `request_too_large` (413)
+— `RequestSizeGuard` refused the body (see the security notes).
+`turn_in_progress` (409) is now also the answer to a project rename or
+delete while the project's Assistant turn is live.
 Anything else — EACCES, EIO, ENOSPC — is left to surface as a 500: that
 boundary translates, it does not swallow. Paths in messages are named relative
 to the projects root, never absolutely.
@@ -1548,6 +1559,16 @@ what a project's status line says (`main.notify_project_status`, fed by
 `RunManager.held_run_keys` and `AssistantService.live_projects`). A failure
 of that side channel is logged and never fails the run or the turn. The
 project list (`GET /projects`) carries the same `status` and `changed_at`.
+`AssistantService.has_live_turn` is the one answer to "does this project
+have a live turn": true from the top of `start` (the slot is claimed before
+the first await) until `_finish` has written the terminal record. The
+status line, the undo guard and the project rename and delete guard
+(`turn_in_progress`) all read it; the service's `on_status` hook pushes
+`project.status` at a turn's start and after its slot is released.
+`changed_at` comes from the loaded history index,
+or else from `LogFile.newest_at()`, which reads the end of the log only (64
+KiB first, doubled up to one line's cap) and falls back to the whole log
+when no line there parses.
 
 Phase 8C added **`environment.changed`** (payload `EnvironmentView`, at a
 sync's start and at its end) and **`environment.line`**
@@ -1692,14 +1713,52 @@ These are the load-bearing rules. Full statements live in
   project only through `assert_import_source` (`files/`, `workspace/`, run
   folders but no `run.json`); a link in a source is refused, and every name
   and path is checked before the first write. The caps (100 MiB a file, 256
-  MiB and 1,000 files an import, 250 characters a name) apply while the
-  upload is read. `MoveFile` refuses a path that another node owns. Listing,
-  index and range read go through `confined`, never list store-owned names
+  MiB and 1,000 files an import) apply while the upload is read.
+  `MoveFile` refuses a path that another node owns. Listing, index and range
+  read go through `confined`, never list store-owned names
   (`paths.is_store_owned`), and a folder listing stops at 5,000 entries with
-  a `truncated` flag. A 422 body carries only `loc`, `msg` and `type`, and a
-  position must be finite. Known limits (SPEC §11): no limit on the upload
-  body before the caps (to fix before Phase 10), a check-then-rename race on
-  a move, import I/O on the event loop.
+  a `truncated` flag; it examines at most 4 × 5,000 entries
+  (`LISTING_SCAN_FACTOR`), so `truncated` also means "not every entry was
+  examined". A range read asks for at least 4 bytes, so its `end` always
+  moves past one whole character. A 422 body carries only `loc`, `msg` and
+  `type`, and a position must be finite, in the dumped and the served
+  schema alike (`api/openapi_doc.install_openapi`). Known limits (SPEC
+  §11): a check-then-rename race on a move, import I/O on the event loop;
+  `file_index` and the list of script-made files still walk a whole folder.
+- **Request size and names (Pass 4, CR-015).** `RequestSizeGuard` is the
+  innermost middleware, after the Host and Origin guards. The upload route
+  (`POST /api/projects/{p}/files`, matched in full) accepts 256 MiB + 1 MiB
+  of body, every other route 32 MiB. A `Content-Length` over the limit gets
+  413 `request_too_large` and the app is not called; a body with no length
+  is counted as it arrives and refused at the limit (Starlette closes the
+  files it spooled). WebSocket and lifespan pass through. Every write the
+  store and the config store make goes through a temp file of fixed length,
+  `.wocai-<16 hex of sha256(name)>.tmp` (`confined.temp_name_for`), created
+  with O_EXCL and O_NOFOLLOW, and hidden like every `.tmp` name; so every
+  file name the app writes has one limit: 255 characters and 255 bytes in
+  UTF-8 (`paths.validate_segment`), checked before the first write. A
+  project id has at most 250 characters, so `layouts/<id>.json` fits in
+  that limit. Import numbering case-folds the names. A name already on
+  disk that the store cannot use (not UTF-8, or a name Windows does not
+  allow, such as `a:b`; `paths.is_usable_relpath`) is skipped by every
+  scan — the Files listing and index, "Not on canvas", "Not declared", the
+  agent and run folders, `list_dir` and `walk_dir`, the environment logs,
+  the script-made files — and such a folder is not entered; the agent's and
+  the Assistant's `list_files` add one line that counts the skipped names.
+  One odd name never fails a whole listing (before Pass 4 it gave a 400 or
+  a 500). The counts reach the user (SPEC §12): `FolderListing.hidden`,
+  `ProjectView.not_on_canvas_hidden` and `not_declared_hidden`,
+  `ScriptRecord.made_hidden` (in `run.json`), the report's "Made" line, the
+  stage context and `list_files` (`runtime/tools.hidden_note`, one
+  wording). A folder command checks before its first op
+  (`paths.refuse_unusable`): `Tx.rmtree` (DeleteRun, DeleteAgent,
+  DeleteStage, RemoveNode), `Tx.move` of a folder (RenameAgent,
+  RenameStage), the stage reorder and a renumbering CreateStage (every
+  stage is checked before the first move), and the dry run of an undo or
+  redo that moves a folder refuse with `invalid_name`, name the file, and
+  leave no op and no history entry; `Mirror.scan` and `update_from_ops`
+  skip the name. A project delete or rename is one whole-folder step and
+  is not refused.
 - **User config (Phase 9).** `UserConfigStore` writes under
   `config/users/<author id>/` with mode 0600, checks the id with
   `validate_segment`, caps a layout at 65,536 bytes, and answers a corrupt

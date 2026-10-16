@@ -177,37 +177,6 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
-#### TASK-080 — Pass 4: backend hardening and tests (before Phase 10) — **High**
-
-What Phase 10 builds on. M1 must be done before Phase 10 starts (TASK-075).
-
-- M1: a body-size limit on the upload route, before Starlette writes the
-  body to a temporary file (SPEC §11).
-- The 250-character name limit at the root: a temp file name of fixed
-  length, so that `WriteFile` and `MoveFile` agree with the import; the
-  numbering of an import case-folds the names; the listing cap also bounds
-  the scan.
-- `turn_status` is not pruned when a project is deleted or renamed; the
-  first `GET /projects` reads the full history of each project;
-  `hub.broadcast` is outside the try block of `notify_project_status`;
-  frames for an unknown project id start overlapping `load()` calls; the
-  user-config rename and forget run after the store commit (an OS error
-  gives a 5xx and a stale pin); a missing project reads as an empty root
-  (one `not_found` code for both).
-- Small code: the guard on `is_store_owned` in `_scoped` cannot be reached
-  (dead code); `read_range` returns at least 4 bytes for a length of 1 to
-  3; `_iso` goes through a float; `/raw?v=` with an empty value counts as
-  given; `openapi.json` still lists `input` and `ctx` in the 422 schema;
-  the `append_output: null` summary names the output template twice; the
-  React Flow `nodeTypes` warning in the e2e log.
-- Missing tests: `./canvas.json`, `History/x` and a link to a store-owned
-  file through a range read; a failed resume leaves no stale `_kinds` key;
-  remember and forget for a user other than "local"; a script run has no
-  Resume; the layout flush on a project switch and no PUT while a layout
-  load is pending; the first two tests of `App.test` call the real
-  `getLayout`; `%2e%2e`, entities, a backslash, `classifyLink` alone and
-  the raw-edit then toggle then save `base_sha` path in the Markdown links.
-
 #### TASK-081 — Pass R: the user's review and the last checks — **High**
 
 Work for the user, no code. Then Phase 9 closes.
@@ -245,11 +214,8 @@ when it ships, with their venvs in `wocai-envs`, and the app starts empty.
 The first allow list holds one address, `stefanchisozan@gmail.com`. The
 plan includes these steps for the user's machine, run only when Phase 10
 ships (each deletes data and cannot be undone; confirm the volume names
-with `docker volume ls` first), and the USER-GUIDE text for them. **Before
-Phase 10 ships, fix the upload body limit** (CR-011 X9, security finding M1:
-Starlette keeps an upload in a temporary file before the caps are checked):
-put a limit on the request body in front of the app, or read the body as a
-stream.
+with `docker volume ls` first), and the USER-GUIDE text for them. The
+upload body limit (security finding M1) is done: CR-015, TASK-080.
 
 ```
 docker compose down
@@ -316,7 +282,7 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 82 total (10 open, 72 done)*
+*Tally: 82 total (9 open, 73 done)*
 
 ---
 
@@ -523,15 +489,15 @@ has the full text of R1–R25.
   timeout or kill (SPEC §4).
 - **X5 The folder listing** stops at 5,000 entries with a `truncated` flag
   and a note in the panel (SPEC §4).
-- **X6 An imported file name** has at most 250 characters (the ` (n)` stem is
-  shortened); every name and path is checked before the first write; `rules.md`
+- **X6 An imported file name** has at most 255 characters and 255 bytes (the
+  ` (n)` stem is shortened; CR-015 replaced the 250 of Phase 9); every name and path is checked before the first write; `rules.md`
   is compared case-folded (SPEC §4, §11).
 - **X7 A 422 body** carries only `loc`, `msg` and `type`; a position must be
   finite (SPEC §11).
 - **X8 A Files-panel delete** of a file that a node shows removes the node in
   the same entry, after a confirmation (plan D5; SPEC §4).
 - **X9 Known limits** recorded by the security review (SPEC §11): M1, no limit
-  on the upload body before the caps (**fix before Phase 10**, TASK-075); L5, a
+  on the upload body before the caps (fixed in Pass 4, CR-015); L5, a
   move checks and then renames, so a script can take the path between the two
   steps; L6, import I/O on the event loop; L7, two places read the author id
   and change with Phase 10; L8, the browser walks a dropped folder fully before
@@ -550,19 +516,7 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-### CR-015 — Request size limits and one name limit — **High**
-
-From TASK-080 (Pass 4). The user approved on 2026-10-17 (SPEC §4, §11, the
-amendment of 2026-10-17): a limit in front of the app refuses a request
-body over 257 MiB on the upload route and over 32 MiB on every other route
-before Starlette stores any of it (M1 of the Phase 9 security review, no
-longer a known limit); the temporary file of every write gets a name of
-fixed length, so every file name the app writes has the same limit of 255
-characters (the import's 250 goes). Built in TASK-080. On 2026-10-17 the
-user also approved a byte limit (found by the reviews): a name has at most
-255 characters and 255 bytes in UTF-8, checked before the first write.
-
-*Tally: 15 total (4 open, 11 done)*
+*Tally: 15 total (3 open, 12 done)*
 
 ---
 

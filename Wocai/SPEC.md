@@ -1602,14 +1602,16 @@ remote-host work (§16).
   run of each kind (agent and script) that neither the output template nor
   any stage declared ("Not declared"); the first can be dragged onto the
   canvas, the second promoted to the template. A file or folder whose name
-  the app cannot use (not UTF-8, or a character that Windows does not
-  allow, such as `:` in `report 12:30.txt` from a script) is not listed,
+  the app cannot use (not UTF-8, or a name that Windows does not allow,
+  such as `report 12:30.txt` from a script, `CON.txt`, or a name that ends
+  with a dot) is not listed,
   and the app never fails a whole listing because of it: the folder in the
   Files panel, a script run's list of made files and its report, and an
   agent's or the Assistant's file list say how many names are hidden, and
   that they can be renamed in VS Code. A delete, a rename or a move of a
-  folder that holds such a name is refused before it changes anything, and
-  the refusal names the file.
+  folder inside a project that holds such a name is refused before it
+  changes anything, and the refusal names the file. (A whole project is
+  deleted or renamed in one step, so it is not refused.)
 - **The environment:** a failed sync makes the state `failed`, and its log
   gives the uv error. A run start that finds the environment not ready
   refuses (`environment_not_ready`) and names the action and the failed

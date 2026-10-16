@@ -182,7 +182,8 @@ the canvas):
 An import goes into `files/`, and into the `workspace/` and the `workflow/`
 folders of an agent, and into their sub-folders. In another folder, Import
 is disabled. A file is at most 100 MiB; one import is at most 256 MiB and
-1,000 files; a file name is at most 250 characters. When a name exists, the
+1,000 files; a file name is at most 255 characters (fewer with letters
+outside ASCII, because the limit is also 255 bytes). When a name exists, the
 copy is named `notes (2).md`, and a message tells you which. One import is
 one entry in the history, so **Undo** removes all the copies. The source
 project does not change.

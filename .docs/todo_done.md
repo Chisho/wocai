@@ -1120,6 +1120,47 @@ backend 1627 passed, 1 skipped; frontend 1244; lint; build; e2e 16 (new
   element rules removed from the classes (40 screenshots before and after:
   at most 4/255 in 29 pixels, inside the noise of identical runs; 0
   differences in the computed styles of 2,308 controls).
+
+#### TASK-080 — Pass 4: backend hardening and tests — *done 2026-10-17*
+
+CR-015 (SPEC §4, §5, §11, §12, amended 2026-10-17 with the user's
+approval). Built by the backend-developer and the frontend-developer; a
+security review and four code reviews, with four backend fix rounds.
+Commits: frontend `19b3a41`, `3f804f9`, `c39debd`, `2c70682`; backend
+`f2419be`, `217f241`, `36e2433`, `72443db`, `d26325e`, `84b0005`; SPEC
+`2c0a3d7`, `5473afb`, `b435503`, `0a21a6b`.
+
+- M1 done: `RequestSizeGuard` refuses a body over 257 MiB on the upload
+  route and over 32 MiB elsewhere before it is stored (413
+  `request_too_large`; a chunked body is counted).
+- One name limit: every write uses a temp file of fixed length
+  (`.wocai-<16 hex>.tmp`, also in the config store), so a name has at most
+  255 characters and 255 bytes in UTF-8, checked before the first write;
+  import numbering case-folds and cuts by bytes; a project id has at most
+  250 characters.
+- Names the app cannot use (not UTF-8, or not allowed on Windows) are
+  skipped by every scan and counted (Files panel, Not on canvas, Not
+  declared, a script run's made files and its report, the stage context,
+  `list_files`); a delete, rename, move, reorder, undo or redo of a folder
+  that holds one is refused before it changes anything and names the file.
+  Before, one such name failed a whole listing or left a delete halfway.
+- `project_not_found` (404) for a missing project; the frontend reads only
+  `not_found` as a missing path.
+- The Assistant: one live-turn predicate (`has_live_turn`); `start` claims
+  its slot before its first await; a project rename or delete during a
+  turn gets `turn_in_progress`; status pushes at start and end.
+- `newest_at` reads the tail of the history log; the listing scan is
+  bounded; `read_range` asks for at least 4 bytes; the served and the
+  dumped OpenAPI document are one; the 422 schema has no `input`/`ctx`;
+  small items and the missing tests of the task list.
+- Frontend: one project-list load at a time, the React Flow false alarm,
+  Markdown link checks, keepalive for a settings save, the hidden-name
+  notes.
+
+Suites at the end: backend 1735 passed, 1 skipped; frontend 1277; lint;
+build; e2e 16. Still open (not in this task): `file_index` and the
+script-made list walk a whole folder; a project delete or rename is not
+refused for an unusable name (one whole-folder step).
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -1915,6 +1956,26 @@ the label shows both.
 Fixed in TASK-055: `during_runs` holds `agent/run-id` strings from
 `RunManager.live_run_ids`; the run store and the delete-run check use the
 same qualified ids; the history panel's label names the agent and the run.
+
+### CR-015 — Request size limits and one name limit — *closed 2026-10-17, built*
+
+From TASK-080 (Pass 4). The user approved on 2026-10-17 (SPEC §4, §11, the
+amendment of 2026-10-17): a limit in front of the app refuses a request
+body over 257 MiB on the upload route and over 32 MiB on every other route
+before Starlette stores any of it (M1 of the Phase 9 security review, no
+longer a known limit); the temporary file of every write gets a name of
+fixed length, so every file name the app writes has the same limit of 255
+characters (the import's 250 goes). Built in TASK-080. On 2026-10-17 the
+user also approved a byte limit (found by the reviews): a name has at most
+255 characters and 255 bytes in UTF-8, checked before the first write. The
+user also approved (same day) that a project rename or delete is refused
+with `turn_in_progress` while the project's Assistant turn runs (before, the
+folder moved under the turn and the turn failed). And (same day, found by
+the review) a name the app cannot use (not UTF-8, or not allowed on
+Windows) is hidden with a count, and a delete, rename or move of a folder
+that holds one is refused and names it (SPEC §12). Derived, for the user's
+review in Pass R: a project id has at most 250 characters, so that
+`layouts/<id>.json` fits in 255.
 
 ### CR-012 — The Assistant puts files on the canvas — *closed 2026-10-16, built*
 
