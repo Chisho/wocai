@@ -151,6 +151,59 @@ describe('FileManager', () => {
     expect(screen.queryByText(LISTING_TRUNCATED_NOTE)).toBeNull()
   })
 
+  describe('names the app cannot use (SPEC §12)', () => {
+    const ONE = '1 name hidden: the app cannot use it; rename it in VS Code'
+    const TWO = '2 names hidden: the app cannot use them; rename them in VS Code'
+    const listWith = (hidden: number) =>
+      vi.spyOn(api, 'listFolder').mockResolvedValue({ path: 'files', entries: listings.files, hidden, truncated: false })
+
+    it('shows no note when the folder hides no name', async () => {
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      expect(screen.queryByTestId('files-hidden-note')).toBeNull()
+    })
+
+    it('says one name of the folder is hidden', async () => {
+      listWith(1)
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      expect((await screen.findByTestId('files-hidden-note')).textContent).toBe(ONE)
+    })
+
+    it('says two names of the folder are hidden', async () => {
+      listWith(2)
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      expect((await screen.findByTestId('files-hidden-note')).textContent).toBe(TWO)
+    })
+
+    it('the "Not on canvas" list gives its own count, not the count of the folder', async () => {
+      listWith(2)
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      await screen.findByTestId('files-hidden-note')
+      fireEvent.click(screen.getByRole('radio', { name: 'Not on canvas' }))
+      expect(screen.queryByTestId('files-hidden-note')).toBeNull()
+      act(() => useCanvasStore.setState({ notOnCanvasHidden: 1 }))
+      expect(screen.getByTestId('files-hidden-note').textContent).toBe(ONE)
+      act(() => useCanvasStore.setState({ notOnCanvasHidden: 2 }))
+      expect(screen.getByTestId('files-hidden-note').textContent).toBe(TWO)
+    })
+
+    it('the "Not declared" list gives its own count', async () => {
+      useFilesStore.setState({ folder: 'agents' })
+      useCanvasStore.setState({ notOnCanvasHidden: 2 })
+      render(<FileManager projectId="demo" />)
+      await screen.findByTestId('file-tile-agents/a')
+      fireEvent.click(screen.getByRole('radio', { name: 'Not declared' }))
+      expect(screen.queryByTestId('files-hidden-note')).toBeNull()
+      act(() => useCanvasStore.setState({ notDeclaredHidden: 1 }))
+      expect(screen.getByTestId('files-hidden-note').textContent).toBe(ONE)
+      act(() => useCanvasStore.setState({ notDeclaredHidden: 2 }))
+      expect(screen.getByTestId('files-hidden-note').textContent).toBe(TWO)
+    })
+  })
+
   it('a run folder is a record: Import, Rename and Delete are disabled; a file nothing declared is marked', async () => {
     useFilesStore.setState({ folder: 'agents/a/runs/r1' })
     render(<FileManager projectId="demo" />)

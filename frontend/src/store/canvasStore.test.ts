@@ -180,17 +180,19 @@ const fileChanged = (seq: number, path: string) => ({
 })
 
 describe('canvasStore — Phase 9', () => {
-  it('takes the two file marks from the server', () => {
+  it('takes the two file marks and their hidden counts from the server', () => {
     useCanvasStore.getState().replaceFromServer({
       id: 'demo',
       canvas: { nodes: [], edges: [] },
       not_on_canvas: ['files/a.csv'],
-      not_on_canvas_hidden: 0,
+      not_on_canvas_hidden: 1,
       not_declared: ['agents/a/runs/r1/x.py'],
-      not_declared_hidden: 0,
+      not_declared_hidden: 2,
     })
     expect(useCanvasStore.getState().notOnCanvas).toEqual(['files/a.csv'])
     expect(useCanvasStore.getState().notDeclared).toEqual(['agents/a/runs/r1/x.py'])
+    expect(useCanvasStore.getState().notOnCanvasHidden).toBe(1)
+    expect(useCanvasStore.getState().notDeclaredHidden).toBe(2)
   })
 
   it('moves the counter of a folder when a file in it or under it changes', () => {

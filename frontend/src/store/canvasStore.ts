@@ -10,9 +10,13 @@ interface CanvasState {
   edges: EdgeView[]
   /** Files under `files/` that no node shows: the "Not on canvas" mark. */
   notOnCanvas: string[]
+  /** How many names under `files/` the app cannot use (SPEC §12). */
+  notOnCanvasHidden: number
   /** Files of the latest run of each kind that nothing declared: the
    *  "Not declared" mark. */
   notDeclared: string[]
+  /** How many names in those runs the app cannot use (SPEC §12). */
+  notDeclaredHidden: number
   seq: number
   connection: Connection
   dragPositions: Record<string, XY>
@@ -58,7 +62,9 @@ const EMPTY = {
   nodes: [] as NodeView[],
   edges: [] as EdgeView[],
   notOnCanvas: [] as string[],
+  notOnCanvasHidden: 0,
   notDeclared: [] as string[],
+  notDeclaredHidden: 0,
   seq: 0,
   connection: 'closed' as Connection,
   dragPositions: {} as Record<string, XY>,
@@ -108,7 +114,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       nodes: view.canvas.nodes,
       edges: view.canvas.edges,
       notOnCanvas: view.not_on_canvas,
+      notOnCanvasHidden: view.not_on_canvas_hidden,
       notDeclared: view.not_declared,
+      notDeclaredHidden: view.not_declared_hidden,
       seq: seq ?? state.seq,
       dragPositions: pruneDragPositions(state.dragPositions, view.canvas.nodes),
       selectedNodeId: view.canvas.nodes.some((n) => n.id === state.selectedNodeId)

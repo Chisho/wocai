@@ -18,6 +18,7 @@ import { canImportInto, crumbs, isScopeRoot, MARK_LABELS, SCOPE_LABELS, scopeOf 
 import { useFilesStore } from './filesStore'
 import { FileTiles, type Marks, type TilesHandle } from './FileTiles'
 import { FileTree } from './FileTree'
+import { hiddenNamesNote } from './hiddenNames'
 import { checkImportCaps, collectDroppedFiles, filesToUploads, importedMessage } from './transfer'
 import { LISTING_TRUNCATED_NOTE, useFolderListing } from './useFolderListing'
 import { INDEX_TRUNCATED_NOTE, useScopeIndex } from './useScopeIndex'
@@ -41,6 +42,8 @@ export function FileManager({ projectId }: { projectId: string }) {
   const openFolder = useFilesStore((s) => s.openFolder)
   const notOnCanvas = useCanvasStore((s) => s.notOnCanvas)
   const notDeclared = useCanvasStore((s) => s.notDeclared)
+  const notOnCanvasHidden = useCanvasStore((s) => s.notOnCanvasHidden)
+  const notDeclaredHidden = useCanvasStore((s) => s.notDeclaredHidden)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const pushToast = useToastStore((s) => s.push)
   const openWindow = useOpenWindow()
@@ -78,6 +81,17 @@ export function FileManager({ projectId }: { projectId: string }) {
   const marked = useMemo(
     () => (scope === 'inputs' ? notOnCanvas : notDeclared.filter((path) => scopeOf(path) === 'workflow')),
     [scope, notOnCanvas, notDeclared],
+  )
+  // SPEC §12: the names the app cannot use are not listed; the list says how
+  // many. The folder view counts its own folder; a "marked" list, its scope.
+  const hiddenNote = hiddenNamesNote(
+    filter === 'marked'
+      ? scope === 'inputs'
+        ? notOnCanvasHidden
+        : notDeclaredHidden
+      : searching
+        ? 0
+        : (listing.listing?.hidden ?? 0),
   )
 
   // The folder went away (a deleted run, a moved file): go up to the
@@ -318,6 +332,11 @@ export function FileManager({ projectId }: { projectId: string }) {
         )}
         {!searching && filter === 'all' && listing.listing?.truncated && (
           <p className="wc-menu-label">{LISTING_TRUNCATED_NOTE}</p>
+        )}
+        {hiddenNote !== null && (
+          <p className="wc-menu-label" data-testid="files-hidden-note">
+            {hiddenNote}
+          </p>
         )}
         {dropCount !== null && (
           <div className="wc-dropzone" role="status">
