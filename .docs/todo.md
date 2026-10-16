@@ -558,7 +558,9 @@ body over 257 MiB on the upload route and over 32 MiB on every other route
 before Starlette stores any of it (M1 of the Phase 9 security review, no
 longer a known limit); the temporary file of every write gets a name of
 fixed length, so every file name the app writes has the same limit of 255
-characters (the import's 250 goes). Built in TASK-080.
+characters (the import's 250 goes). Built in TASK-080. On 2026-10-17 the
+user also approved a byte limit (found by the reviews): a name has at most
+255 characters and 255 bytes in UTF-8, checked before the first write.
 
 *Tally: 15 total (4 open, 11 done)*
 

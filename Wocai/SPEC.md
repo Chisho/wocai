@@ -182,8 +182,8 @@ in `.docs/todo.md`.
 
 Amended 2026-10-17, with the user's approval: a limit on the size of a
 request body, checked before the body is stored (§11), which removes the
-known limit of the upload size; and one name limit of 255 characters for
-every file the app writes (§4). The reasoning is recorded as CR-015 in
+known limit of the upload size; and one name limit of 255 characters and
+255 bytes in UTF-8 for every file the app writes (§4). The reasoning is recorded as CR-015 in
 `.docs/todo.md`.
 
 ---
@@ -556,7 +556,8 @@ An import goes only into `files/` and its sub-folders, and into the
 folder refuses it, and Import is disabled there. A folder dropped straight
 into `agents/<agent>/workflow` is refused. The caps are 100 MiB for a file,
 and 256 MiB and 1,000 files for one import; a file name has at most 255
-characters, the same limit as for every file the app writes. An import
+characters and 255 bytes in UTF-8 (the file system counts bytes), the same
+limit as for every file the app writes, checked before the first write. An import
 copies; the source does not change. A name that
 exists gets a number (`notes (2).md`; for a dropped folder, only its
 top-level name), and a toast names the renamed files. One import is one
