@@ -502,6 +502,21 @@ def _env_log_info(root: Path, name: str) -> EnvLogInfo | None:
     return EnvLogInfo(name=name, path=relpath, mode=mode, ok=ok)
 
 
+class FolderNames(NamedTuple):
+    """`list_dir`'s answer."""
+
+    paths: list[str]
+    skipped: int
+    """Names left out because the app cannot use them (`is_usable_relpath`)."""
+
+
+def skipped_note(skipped: int) -> str:
+    """The line a tool result adds when `list_dir` left names out, so the
+    model is not told a folder holds less than it does."""
+    names = "name" if skipped == 1 else "names"
+    return f"({skipped} {names} skipped: not usable, not UTF-8 or not allowed on Windows)"
+
+
 def _env_log_order(log: EnvLogInfo) -> tuple[str, int]:
     """Date and time, then the `-<n>` counter of logs of one second."""
     match = LOG_NAME.match(log.name)
@@ -1238,10 +1253,11 @@ class ProjectStore:
             )
         ]
 
-    def list_dir(self, project_id: str, relpath: str) -> list[str]:
+    def list_dir(self, project_id: str, relpath: str) -> FolderNames:
         """Project-relative paths of a folder's direct children, folders marked
         with a trailing slash. Not recursive: a listing the agent asked for
         should be one it can read, and a workspace after ten iterations is not.
+        A name the app cannot use is left out and counted in `skipped`.
         """
         root = self.project_root(project_id)
         resolve_in_project(root, relpath)
@@ -1251,10 +1267,14 @@ class ProjectStore:
         # `.` would otherwise yield `agents/a//x` and `./x`.
         normalized = normalize_relpath(relpath).as_posix()
         prefix = "" if normalized == "." else f"{normalized}/"
-        return sorted(
-            f"{prefix}{name}" + ("/" if what == "dir" else "")
-            for name, what in confined.listdir(root, relpath)
-        )
+        paths: list[str] = []
+        skipped = 0
+        for name, what in confined.listdir(root, relpath):
+            if is_usable_relpath(f"{prefix}{name}"):
+                paths.append(f"{prefix}{name}" + ("/" if what == "dir" else ""))
+            else:
+                skipped += 1
+        return FolderNames(paths=sorted(paths), skipped=skipped)
 
     def walk_dir(
         self, project_id: str, relpath: str, *, max_entries: int
@@ -1265,7 +1285,8 @@ class ProjectStore:
         its own name and never entered, so names from another scope never
         come back (security L-4). For a stage context's run-folder list.
         A link is listed without the folder mark: the store does not look
-        through it to see what it points at."""
+        through it to see what it points at. A name the app cannot use is
+        left out and, for a folder, not entered."""
         root = self.project_root(project_id)
         resolve_in_project(root, relpath)
         if not confined.is_dir(root, relpath):
@@ -1279,6 +1300,8 @@ class ProjectStore:
             except (PathError, FileNotFoundError, NotADirectoryError):
                 continue  # became a link or went away since it was listed
             for name, what in children:
+                if not is_usable_relpath(f"{prefix}/{name}"):
+                    continue
                 if len(listed) == max_entries:
                     return listed, True
                 listed.append(f"{prefix}/{name}" + ("/" if what == "dir" else ""))
@@ -1396,7 +1419,7 @@ class ProjectStore:
         directly in its run folder, less the runtime's records (run.json,
         run-report.md, run.log, stdout.txt, stderr.txt) — what the
         `not_declared` counts. At most `max_entries`, sorted; the flag
-        says there are more."""
+        says there are more. A name the app cannot use is left out."""
         validate_segment(agent)
         validate_segment(run_id)
         root = self.project_root(project_id)
@@ -1404,8 +1427,12 @@ class ProjectStore:
         resolve_in_project(root, folder)
         if not confined.is_dir(root, folder):
             raise PathError("not_found", f"No run {run_id!r} for agent {agent!r}")
+        hidden = RUNTIME_OWNED | SCRIPT_STREAM_FILES
         return confined.files_capped(
-            root, folder, skip=RUNTIME_OWNED | SCRIPT_STREAM_FILES, limit=max_entries
+            root,
+            folder,
+            skip=lambda name: name in hidden or not is_usable_relpath(f"{folder}/{name}"),
+            limit=max_entries,
         )
 
     def file_exists(self, project_id: str, relpath: str) -> bool:
@@ -1470,7 +1497,8 @@ class ProjectStore:
         logs: list[EnvLogInfo] = []
         if confined.is_dir(root, ENV_LOGS):
             for name, what in confined.listdir(root, ENV_LOGS):
-                info = _env_log_info(root, name) if what == "file" else None
+                usable = what == "file" and is_usable_relpath(f"{ENV_LOGS}/{name}")
+                info = _env_log_info(root, name) if usable else None
                 if info is not None:
                     logs.append(info)
         logs.sort(key=_env_log_order, reverse=True)

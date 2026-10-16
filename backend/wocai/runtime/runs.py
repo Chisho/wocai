@@ -1110,7 +1110,7 @@ class RunManager:
 
     def _safe_list(self, project: str, relpath: str) -> list[str]:
         try:
-            return self._store.list_dir(project, relpath)
+            return self._store.list_dir(project, relpath).paths
         except PathError:
             return []
 

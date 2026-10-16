@@ -253,9 +253,10 @@ def _scan(fd: int) -> list[tuple[str, Kind]]:
 
 
 def files_capped(
-    root: Path, relpath: str, *, skip: frozenset[str], limit: int
+    root: Path, relpath: str, *, skip: Callable[[str], bool], limit: int
 ) -> tuple[list[str], bool]:
-    """The names of the regular files directly in a folder, less `skip`,
+    """The names of the regular files directly in a folder, less the names
+    for which `skip` is true,
     at most `limit` of them, sorted; the flag says there are more. The
     scan stops at the first file past the limit, so a folder of a million
     files costs `limit` entries, not a million: which ones are named then
@@ -265,7 +266,7 @@ def files_capped(
     try:
         with os.scandir(fd) as entries:
             for entry in entries:
-                if entry.name in skip:
+                if skip(entry.name):
                     continue
                 try:
                     if _kind(entry.stat(follow_symlinks=False).st_mode) != "file":

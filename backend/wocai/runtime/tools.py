@@ -12,7 +12,7 @@ from wocai.runtime.worker_client import WorkerClient
 from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
 from wocai.store.runstate import run_dir
-from wocai.store.store import ProjectStore
+from wocai.store.store import ProjectStore, skipped_note
 from wocai.worker.schema import ORPHAN_NOTE, TRUNCATION_NOTE_START, ScriptLimits, ScriptResult
 
 # A read that fills the context window becomes a provider 400 the agent cannot
@@ -447,10 +447,11 @@ class AgentToolset:
     async def _tool_list_files(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "list_files")
         self._scope.resolve_read(path)
-        entries = self._store.list_dir(self._project, path)
-        if not entries:
-            return ToolResult(content=f"{path} is empty.")
-        return ToolResult(content="\n".join(entries))
+        listed = self._store.list_dir(self._project, path)
+        lines = listed.paths or [f"{path} is empty."]
+        if listed.skipped:
+            lines.append(skipped_note(listed.skipped))
+        return ToolResult(content="\n".join(lines))
 
     async def _tool_run_script(self, arguments: dict) -> ToolResult:
         path = _require(arguments, "path", "run_script")

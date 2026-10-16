@@ -1,4 +1,5 @@
 import asyncio
+import os
 import json
 import re
 from pathlib import Path
@@ -273,3 +274,16 @@ async def test_wait_timeout_is_capped_and_returns_a_running_run(world):
     assert still["status"] == "running"
     gate.set()
     await asyncio.gather(*list(runs._tasks.values()), return_exceptions=True)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="names Windows cannot hold")
+async def test_list_files_skips_names_the_app_cannot_use_and_says_so(world):
+    store, make = world
+    _, toolset = make(ScriptedModel([]))
+    raw = os.fsencode(store.project_root("demo") / "files")
+    os.makedirs(raw, exist_ok=True)
+    with open(raw + b"/a:b", "wb") as handle:
+        handle.write(b"odd")
+    result = await call(toolset, "list_files", path="files")
+    assert not result.is_error
+    assert result.content == "files is empty.\n(1 name skipped: not usable, not UTF-8 or not allowed on Windows)"

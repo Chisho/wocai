@@ -493,3 +493,18 @@ async def test_run_script_arguments_over_the_caps_are_a_tool_error(toolset, args
     assert result.is_error is True and result.terminal is None
     assert "at most 256 arguments" in result.content
     assert Spy.calls == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="names Windows cannot hold")
+async def test_listing_a_folder_skips_names_the_app_cannot_use_and_says_so(toolset):
+    await toolset.dispatch(call("write_file", {"path": f"{RUN}/a.txt", "text": "1"}))
+    raw = os.fsencode(toolset._scope.project_root / RUN)
+    with open(raw + b"/" + b"\xe9" * 100, "wb") as handle:
+        handle.write(b"odd")
+    os.mkdir(raw + b"/a:b")
+    result = await toolset.dispatch(call("list_files", {"path": RUN}))
+    assert result.is_error is False
+    lines = result.content.splitlines()
+    assert f"{RUN}/a.txt" in lines
+    assert lines[-1] == "(2 names skipped: not usable, not UTF-8 or not allowed on Windows)"
+    result.content.encode("utf-8")

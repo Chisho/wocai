@@ -254,3 +254,61 @@ async def test_a_scan_leaves_out_names_the_app_cannot_use_and_keeps_the_rest(sto
     view.model_dump_json()  # the whole view can be sent
     assert all("a:b" not in path for path in view.not_declared)
     assert store.list_runs("demo") == []
+
+
+def put_odd(folder: Path) -> None:
+    """One file named in bytes that are not UTF-8, and one folder "a:b"."""
+    raw = os.fsencode(folder)
+    os.makedirs(raw, exist_ok=True)
+    with open(raw + b"/" + b"\xe9" * 100, "wb") as handle:
+        handle.write(b"odd")
+    os.mkdir(raw + b"/a:b")
+    with open(raw + b"/a:b/c.txt", "wb") as handle:
+        handle.write(b"c")
+
+
+@posix_only
+async def test_list_dir_and_walk_dir_skip_names_the_app_cannot_use(store):
+    root = store.project_root("demo")
+    await store.apply(WriteFile(project="demo", path="agents/x/workspace/a.txt", text="A"), USER)
+    await store.apply(WriteFile(project="demo", path="agents/x/workspace/d/b.txt", text="B"), USER)
+    put_odd(root / "agents" / "x" / "workspace")
+    listed = store.list_dir("demo", "agents/x/workspace")
+    assert listed.paths == ["agents/x/workspace/a.txt", "agents/x/workspace/d/"]
+    assert listed.skipped == 2
+    walked, truncated = store.walk_dir("demo", "agents/x/workspace", max_entries=50)
+    assert sorted(walked) == [
+        "agents/x/workspace/a.txt", "agents/x/workspace/d/", "agents/x/workspace/d/b.txt"
+    ]
+    assert truncated is False
+
+
+@posix_only
+async def test_the_environment_logs_skip_a_name_the_app_cannot_use(store):
+    root = store.project_root("demo")
+    logs = root / "environment" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "20260101-000000-sync.log").write_text("sync ok\n", encoding="utf-8")
+    # "$" in the log name pattern also matches before a final newline.
+    (logs / "20260101-000001-sync.log\n").write_text("sync ok\n", encoding="utf-8")
+    put_odd(logs)
+    view = store.read_environment("demo")
+    assert [log.name for log in view.logs] == ["20260101-000000-sync.log"]
+    view.model_dump_json()
+
+
+@posix_only
+async def test_the_files_a_script_made_skip_a_name_the_app_cannot_use(store):
+    from wocai.store.commands import CreateRunFolder
+
+    await store.apply(
+        CreateRunFolder(project="demo", agent="x", run_id="20260101-000000"),
+        Author(kind="agent_run", id="r1"),
+    )
+    folder = store.project_root("demo") / "agents" / "x" / "runs" / "20260101-000000"
+    (folder / "out.csv").write_text("a\n", encoding="utf-8")
+    put_odd(folder)
+    with open(os.fsencode(folder) + b"/b:c.txt", "wb") as handle:
+        handle.write(b"odd")
+    made, truncated = store.list_script_made("demo", "x", "20260101-000000", max_entries=1)
+    assert (made, truncated) == (["out.csv"], False)

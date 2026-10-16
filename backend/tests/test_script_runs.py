@@ -435,7 +435,7 @@ async def test_a_key_in_the_command_line_refuses_the_script_run(world, path, arg
     assert refused.value.code == "invalid_name"
     assert KEY not in refused.value.message
     assert store.list_runs(PROJECT, "a") == []
-    assert store.list_dir(PROJECT, "agents/a/runs") == []
+    assert store.list_dir(PROJECT, "agents/a/runs").paths == []
 
 
 async def test_the_files_a_script_made_are_capped_and_say_there_are_more(world):
