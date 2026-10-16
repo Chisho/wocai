@@ -184,7 +184,8 @@ Amended 2026-10-17, with the user's approval: a limit on the size of a
 request body, checked before the body is stored (§11), which removes the
 known limit of the upload size; and one name limit of 255 characters and
 255 bytes in UTF-8 for every file the app writes (§4); and a project rename
-or delete refused while the project's Assistant turn runs (§5). The reasoning is recorded as CR-015 in
+or delete refused while the project's Assistant turn runs (§5); and names
+the app cannot use, hidden with a count (§12). The reasoning is recorded as CR-015 in
 `.docs/todo.md`.
 
 ---
@@ -1600,7 +1601,15 @@ remote-host work (§16).
   `files/` with no node ("Not on canvas"), and files in an agent's latest
   run of each kind (agent and script) that neither the output template nor
   any stage declared ("Not declared"); the first can be dragged onto the
-  canvas, the second promoted to the template.
+  canvas, the second promoted to the template. A file or folder whose name
+  the app cannot use (not UTF-8, or a character that Windows does not
+  allow, such as `:` in `report 12:30.txt` from a script) is not listed,
+  and the app never fails a whole listing because of it: the folder in the
+  Files panel, a script run's list of made files and its report, and an
+  agent's or the Assistant's file list say how many names are hidden, and
+  that they can be renamed in VS Code. A delete, a rename or a move of a
+  folder that holds such a name is refused before it changes anything, and
+  the refusal names the file.
 - **The environment:** a failed sync makes the state `failed`, and its log
   gives the uv error. A run start that finds the environment not ready
   refuses (`environment_not_ready`) and names the action and the failed
