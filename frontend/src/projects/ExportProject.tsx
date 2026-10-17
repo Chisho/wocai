@@ -42,6 +42,11 @@ export function ExportProjectButton({
   const tokenRef = useRef<string | null>(null)
   const attemptRef = useRef(0)
   const openRef = useRef(false)
+  // True from the mount to the unmount. StrictMode runs an effect's cleanup and
+  // setup once on a new button, which can fall after a click that is quick: a
+  // request in flight must live through that, so only a real unmount, seen
+  // when the answer comes, gives its slot back.
+  const mountedRef = useRef(true)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onOpenChangeRef = useRef(onOpenChange)
   useEffect(() => {
@@ -76,7 +81,7 @@ export function ExportProjectButton({
     setOpen(true)
     api.exportProject(projectId).then(
       (view) => {
-        if (attemptRef.current !== attempt) {
+        if (attemptRef.current !== attempt || !mountedRef.current) {
           giveBack(view.token)
           return
         }
@@ -84,7 +89,7 @@ export function ExportProjectButton({
         setPhase({ kind: 'ready', view })
       },
       (failure: unknown) => {
-        if (attemptRef.current !== attempt) return
+        if (attemptRef.current !== attempt || !mountedRef.current) return
         if (failure instanceof ApiError) {
           setPhase({ kind: 'refused', message: failure.message, detail: failure.code === 'export_refused' ? failure.detail : null })
         } else {
@@ -108,17 +113,17 @@ export function ExportProjectButton({
   }
 
   // Leaving the screen with a dialog open gives the slot back too.
-  useEffect(
-    () => () => {
-      attemptRef.current += 1
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current)
       const token = tokenRef.current
       tokenRef.current = null
       if (token) giveBack(token)
       setOpen(false)
-    },
-    [],
-  )
+    }
+  }, [])
 
   // Focus: into the dialog on each step (the primary choice when there is
   // one, else the one button), and back on the opener when it closes. The
