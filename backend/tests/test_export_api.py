@@ -378,3 +378,43 @@ async def test_the_zip_holds_no_author_id(app, client):
     with ZipFile(io.BytesIO(body)) as archive:
         for info in archive.infolist():
             assert b"zz-author-7f3a" not in archive.read(info)
+
+
+async def test_a_project_with_a_non_ascii_id_downloads_and_exports_again(app, client, tmp_path):
+    """A folder renamed by hand can hold a non-ASCII id. Its file name goes
+    out per RFC 6266: an ASCII fallback and the UTF-8 form."""
+    await _project(app)
+    root = app.state.store.projects_root
+    (root / "demo").rename(root / "日本")
+    token = (await _export(client, "日本"))["token"]
+    response = await client.get(f"/api/exports/{token}")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-disposition"] == (
+        "attachment; filename=\"__.zip\"; filename*=UTF-8''%E6%97%A5%E6%9C%AC.zip"
+    )
+    assert ZipFile(io.BytesIO(response.content)).testzip() is None
+    assert _area(tmp_path) == []
+    second = (await _export(client, "日本"))["token"]
+    assert (await client.get(f"/api/exports/{second}")).status_code == 200
+    assert _area(tmp_path) == []
+
+
+async def test_a_response_that_cannot_be_built_ends_its_ticket(app, client, monkeypatch, tmp_path):
+    """Any error after `take` removes the file and frees the project's slot:
+    a ticket never stays `streaming` with no stream."""
+    from wocai.api import transfer
+
+    await _project(app)
+    token = (await _export(client))["token"]
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the response cannot be built")
+
+    monkeypatch.setattr(transfer._OneShotDownload, "__init__", broken)
+    with pytest.raises(RuntimeError):
+        await client.get(f"/api/exports/{token}")
+    monkeypatch.undo()
+    assert _area(tmp_path) == []
+    assert app.state.exports._by_project == {}
+    again = (await _export(client))["token"]
+    assert (await client.get(f"/api/exports/{again}")).status_code == 200

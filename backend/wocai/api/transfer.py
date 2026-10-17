@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import BinaryIO, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
@@ -308,6 +309,24 @@ def _refuse_cross_site(request: Request, settings: Settings) -> None:
         )
 
 
+def _safe_filename_char(char: str) -> bool:
+    """Printable ASCII that needs no escape in a quoted string; "%" is out
+    too, as some browsers decode it in `filename`."""
+    return " " <= char <= "~" and char not in '"\\%'
+
+
+def _attachment(file_name: str) -> str:
+    """The `Content-Disposition` of a download (RFC 6266). A name of
+    printable ASCII goes out as it is. Another name (a project folder
+    renamed by hand can hold any letter) goes out twice: an ASCII fallback,
+    with "_" for each other character, and the UTF-8 form (RFC 8187).
+    A header is Latin-1, so the UTF-8 name cannot go out plain."""
+    if all(_safe_filename_char(char) for char in file_name):
+        return f'attachment; filename="{file_name}"'
+    fallback = "".join(char if _safe_filename_char(char) else "_" for char in file_name)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(file_name, safe='')}"
+
+
 @router.get(
     "/exports/{token}",
     response_class=Response,
@@ -327,23 +346,29 @@ async def download_export(
         raise PathError("not_found", NOT_AVAILABLE)
     _refuse_cross_site(request, settings)
     name, project = tickets.take(token, author.id)
+    # From `take` on, every error ends the ticket: a ticket that stays
+    # `streaming` with no stream would hold its project and an app slot
+    # until a restart.
+    handle: BinaryIO | None = None
     try:
         size = store.exports.size(name)
         handle = store.exports.open(name)
+        return _OneShotDownload(
+            tickets,
+            token,
+            handle,
+            headers={
+                "Content-Disposition": _attachment(f"{project}.zip"),
+                "Content-Length": str(size),
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
     except BaseException:
+        if handle is not None:
+            handle.close()
         tickets.finish(token)
         raise
-    return _OneShotDownload(
-        tickets,
-        token,
-        handle,
-        headers={
-            "Content-Disposition": f'attachment; filename="{project}.zip"',
-            "Content-Length": str(size),
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
 
 
 @router.delete("/exports/{token}", status_code=204)
