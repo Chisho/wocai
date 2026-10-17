@@ -149,6 +149,13 @@ def printable(relpath: str) -> str:
     )
 
 
+def printable_cut(relpath: str, limit: int = 200) -> str:
+    """`printable(relpath)` for a message about a name that may be very long:
+    cut to `limit` characters, with "…" at the end of a cut name."""
+    text = printable(relpath)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def refuse_unusable(relpaths: list[str]) -> None:
     """Refuse a command on a folder that holds a name the app cannot use
     (SPEC §12), before the command changes anything. The refusal names the
