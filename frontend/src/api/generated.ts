@@ -199,6 +199,28 @@ export interface paths {
         patch: operations["patch_my_settings_api_me_settings_patch"];
         trace?: never;
     };
+    "/api/project-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Project
+         * @description Import an export zip as a new project, and name each agent's model.
+         *     The import writes no history entry and starts no Sync (H1): the user
+         *     reads the requirements files, then presses Sync.
+         */
+        post: operations["import_project_api_project_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -1085,6 +1107,11 @@ export interface components {
             /** Y */
             y?: number | null;
         };
+        /** Body_import_project_api_project_imports_post */
+        Body_import_project_api_project_imports_post: {
+            /** Upload */
+            upload: string;
+        };
         /**
          * Budget
          * @description SPEC §11's two rails. App defaults, overridable per agent; `None` is
@@ -1433,6 +1460,15 @@ export interface components {
             /** Source */
             source: string;
         };
+        /** ImportedAgentView */
+        ImportedAgentView: {
+            /** Agent */
+            agent: string;
+            /** Configured */
+            configured: boolean;
+            /** Model */
+            model: string | null;
+        };
         /** LayoutView */
         LayoutView: {
             layout: components["schemas"]["ProjectLayout"] | null;
@@ -1767,6 +1803,13 @@ export interface components {
         };
         /** ProjectIdView */
         ProjectIdView: {
+            /** Id */
+            id: string;
+        };
+        /** ProjectImportView */
+        ProjectImportView: {
+            /** Agents */
+            agents: components["schemas"]["ImportedAgentView"][];
             /** Id */
             id: string;
         };
@@ -2814,6 +2857,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_project_api_project_imports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_project_api_project_imports_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectImportView"];
                 };
             };
             /** @description Validation Error */

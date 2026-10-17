@@ -80,8 +80,8 @@ class OriginGuard:
 
 
 REQUEST_MAX_BYTES = 32 * 1024 * 1024
-"""The largest request body of every route but the upload: 32 MiB (SPEC §11).
-The editor cannot save a larger file."""
+"""The largest request body of every route but the upload and the project
+import: 32 MiB (SPEC §11). The editor cannot save a larger file."""
 
 FORM_OVERHEAD_BYTES = 1024 * 1024
 """What the upload route accepts above the import cap, for the boundaries and
@@ -90,6 +90,9 @@ headers of the multipart form."""
 # Matched with `fullmatch`: a `$` also matches before a final newline, so a
 # request for `/files%0A` would get the upload limit.
 _UPLOAD_ROUTE = re.compile(r"/api/projects/[^/]+/files")
+# The project import (Pass 5, security L5): one exact path, POST only. It
+# holds no project id, so no name in the path can choose this limit.
+_PROJECT_IMPORT_ROUTE = re.compile(r"/api/project-imports")
 
 _MIB = 1024 * 1024
 
@@ -105,7 +108,8 @@ class _BodyTooLarge(Exception):
 
 class RequestSizeGuard:
     """Refuse a request body over the limit of its route before the app stores
-    any of it (security M1, SPEC §11).
+    any of it (security M1, SPEC §11). Three limits: the file upload, the
+    project import (security L5) and every other route.
 
     A `Content-Length` over the limit gets 413 at once and the app is not
     called. A body with no length (chunked) is counted as it arrives: at the
@@ -119,17 +123,25 @@ class RequestSizeGuard:
         app: ASGIApp,
         *,
         upload_limit: int,
+        project_import_limit: int,
         other_limit: int,
         refuse: Callable[[str], Response],
     ) -> None:
         self.app = app
         self.upload_limit = upload_limit
+        self.project_import_limit = project_import_limit
         self.other_limit = other_limit
         self.refuse = refuse
 
     def limit_for(self, scope: Scope) -> int:
-        is_upload = scope["method"] == "POST" and _UPLOAD_ROUTE.fullmatch(scope["path"]) is not None
-        return self.upload_limit if is_upload else self.other_limit
+        if scope["method"] != "POST":
+            return self.other_limit
+        path = scope["path"]
+        if _PROJECT_IMPORT_ROUTE.fullmatch(path) is not None:
+            return self.project_import_limit
+        if _UPLOAD_ROUTE.fullmatch(path) is not None:
+            return self.upload_limit
+        return self.other_limit
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

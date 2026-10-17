@@ -9,6 +9,13 @@ an export that was not downloaded. A token that is not downloaded expires,
 and its file is removed then; the startup sweep (`main.lifespan`) removes
 the files that a crash left.
 
+`POST /project-imports` makes a new project from an export (security L5,
+I6, H1, M5). Starlette keeps the upload in a temporary file, not in
+memory. The size guard has a limit for this one path: a declared length
+over it is refused before the app reads a byte, and a body with no length
+is cut when its count passes the limit. The import starts no Sync: the
+requirements files come from the sender.
+
 The tickets live in app memory: a token is a right to one download, not
 state. The files are the store's (`ExportArea`); this module never touches
 disk.
@@ -26,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from typing import BinaryIO, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.types import Receive, Scope, Send
@@ -382,3 +389,58 @@ async def cancel_export(
         raise PathError("not_found", NOT_AVAILABLE)
     tickets.discard(token, author.id)
     return Response(status_code=204)
+
+
+class ImportedAgentView(BaseModel):
+    agent: str
+    model: str | None
+    """The model label in the agent's `agent.json`, as the sender wrote it;
+    None: the agent has no model."""
+    configured: bool
+    """True when a model of this label is configured here (M5)."""
+
+
+class ProjectImportView(BaseModel):
+    id: str
+    """The id of the new project."""
+    agents: list[ImportedAgentView]
+    """Sorted by agent."""
+
+
+def _configured_labels(config: ConfigStore) -> set[str]:
+    """The labels of the configured models. Model settings that cannot be
+    read give none: the import never stops because of a model, and each
+    agent then reads as not configured."""
+    try:
+        return {model.label for model in config.list_models()}
+    except PathError:
+        return set()
+
+
+@router.post("/project-imports")
+async def import_project(
+    upload: UploadFile = File(...),
+    store: ProjectStore = Depends(get_store),
+    environments: EnvironmentManager = Depends(get_environments),
+    config: ConfigStore = Depends(get_config),
+    author: Author = Depends(current_author),
+) -> ProjectImportView:
+    """Import an export zip as a new project, and name each agent's model.
+    The import writes no history entry and starts no Sync (H1): the user
+    reads the requirements files, then presses Sync."""
+    result = await store.import_project(upload.file, author)
+    # I6: a venv can stay at this path from a project deleted by hand. The
+    # new project must not use it.
+    await environments.forget(store.project_root(result.project_id))
+    labels = _configured_labels(config)
+    return ProjectImportView(
+        id=result.project_id,
+        agents=[
+            ImportedAgentView(
+                agent=imported.agent,
+                model=imported.model,
+                configured=imported.model is not None and imported.model in labels,
+            )
+            for imported in result.agents
+        ],
+    )

@@ -163,6 +163,20 @@
         "title": "Body_import_files_api_projects__project_id__files_post",
         "type": "object"
       },
+      "Body_import_project_api_project_imports_post": {
+        "properties": {
+          "upload": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Upload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload"
+        ],
+        "title": "Body_import_project_api_project_imports_post",
+        "type": "object"
+      },
       "Budget": {
         "description": "SPEC \u00a711's two rails. App defaults, overridable per agent; `None` is\n\"no limit\" and the loop does not check that rail. Lives with the run\nrecord: run.json says what its stages ran under.",
         "properties": {
@@ -1020,6 +1034,36 @@
           "into"
         ],
         "title": "ImportFromProjectBody",
+        "type": "object"
+      },
+      "ImportedAgentView": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "required": [
+          "agent",
+          "model",
+          "configured"
+        ],
+        "title": "ImportedAgentView",
         "type": "object"
       },
       "LayoutView": {
@@ -1896,6 +1940,27 @@
           "id"
         ],
         "title": "ProjectIdView",
+        "type": "object"
+      },
+      "ProjectImportView": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedAgentView"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agents"
+        ],
+        "title": "ProjectImportView",
         "type": "object"
       },
       "ProjectLayout": {
@@ -3813,6 +3878,45 @@
           }
         },
         "summary": "Patch My Settings"
+      }
+    },
+    "/api/project-imports": {
+      "post": {
+        "description": "Import an export zip as a new project, and name each agent's model.\nThe import writes no history entry and starts no Sync (H1): the user\nreads the requirements files, then presses Sync.",
+        "operationId": "import_project_api_project_imports_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_project_api_project_imports_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectImportView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Project"
       }
     },
     "/api/projects": {

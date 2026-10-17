@@ -27,6 +27,7 @@ from wocai.runtime.environment import SYSTEM_AUTHOR, EnvironmentManager, Environ
 from wocai.runtime.runs import RunManager
 from wocai.runtime.worker_client import WorkerClient
 from wocai.settings import load_settings
+from wocai.store import transfer_format
 from wocai.store.commands import files as file_commands
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
@@ -267,6 +268,9 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         # The export files a crash left (L2): no ticket of this process
         # names them, so no download can reach them.
         store.exports.sweep()
+        # The staging folders that a crashed import left (L1). Before the
+        # startup scan, which never reads them as projects either.
+        store.sweep_staging()
         # Edits made while the backend was down get their entries first, so
         # the watcher's live events start from a mirror that matches disk.
         await watcher.reconcile_all()
@@ -312,6 +316,9 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.add_middleware(
         RequestSizeGuard,
         upload_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + FORM_OVERHEAD_BYTES,
+        # Security L5: the import cap of the uncompressed files plus a margin
+        # for the zip's own records and the form (264 MiB).
+        project_import_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + transfer_format.ZIP_MARGIN_BYTES,
         other_limit=REQUEST_MAX_BYTES,
         refuse=lambda message: _envelope("request_too_large", message),
     )

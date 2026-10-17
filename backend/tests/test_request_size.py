@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 import wocai.store.commands.files as file_commands
 from wocai.api.guard import REQUEST_MAX_BYTES, RequestSizeGuard
 from wocai.main import create_app
+from wocai.store import transfer_format
 
 MIB = 1024 * 1024
 
@@ -48,8 +49,16 @@ def refuse(message: str) -> JSONResponse:
     return JSONResponse(status_code=413, content={"error": {"code": "request_too_large", "message": message}})
 
 
-def client(inner: Recorder, upload: int = 100, other: int = 10) -> httpx.AsyncClient:
-    guard = RequestSizeGuard(inner, upload_limit=upload, other_limit=other, refuse=refuse)
+def client(
+    inner: Recorder, upload: int = 100, project_import: int = 50, other: int = 10
+) -> httpx.AsyncClient:
+    guard = RequestSizeGuard(
+        inner,
+        upload_limit=upload,
+        project_import_limit=project_import,
+        other_limit=other,
+        refuse=refuse,
+    )
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=guard), base_url="http://test")
 
 
@@ -111,7 +120,7 @@ async def test_the_answer_of_an_app_that_fails_on_the_cut_body_is_not_sent():
             await send({"type": "http.response.start", "status": 400, "headers": []})
             await send({"type": "http.response.body", "body": b"bad body"})
 
-    guard = RequestSizeGuard(failing, upload_limit=100, other_limit=10, refuse=refuse)
+    guard = RequestSizeGuard(failing, upload_limit=100, project_import_limit=50, other_limit=10, refuse=refuse)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=guard), base_url="http://test") as http:
         response = await http.post("/x", content=chunks(6, 6))
     assert response.status_code == 413
@@ -130,9 +139,32 @@ async def test_the_upload_route_has_its_own_limit():
         assert (await http.post("/api/projects/a/b/files", content=b"x" * 11)).status_code == 413
 
 
+async def test_the_project_import_route_has_its_own_limit():
+    inner = Recorder()
+    async with client(inner, upload=100, project_import=50, other=10) as http:
+        assert (await http.post("/api/project-imports", content=b"x" * 50)).status_code == 200
+        refused = await http.post("/api/project-imports", content=b"x" * 51)
+        assert refused.status_code == 413
+        assert "50 bytes" in refused.json()["error"]["message"]
+        # Only a POST to that exact path: no other method, no longer path,
+        # and the path is never read as a project id.
+        assert (await http.post("/api/project-imports/x", content=b"x" * 10)).status_code == 200
+        assert (await http.post("/api/project-imports/x", content=b"x" * 11)).status_code == 413
+        assert (await http.post("/api/project-imports/", content=b"x" * 11)).status_code == 413
+        assert (await http.put("/api/project-imports", content=b"x" * 11)).status_code == 413
+        assert (await http.post("/api/projects/project-imports/files", content=b"x" * 51)).status_code == 200
+
+
+def test_a_path_with_a_newline_after_the_import_route_has_the_general_limit():
+    guard = RequestSizeGuard(Recorder(), upload_limit=100, project_import_limit=50, other_limit=10, refuse=refuse)
+    assert guard.limit_for({"method": "POST", "path": "/api/project-imports"}) == 50
+    assert guard.limit_for({"method": "POST", "path": "/api/project-imports\n"}) == 10
+    assert guard.limit_for({"method": "GET", "path": "/api/project-imports"}) == 10
+
+
 async def test_websocket_and_lifespan_scopes_pass_through():
     inner = Recorder()
-    guard = RequestSizeGuard(inner, upload_limit=1, other_limit=1, refuse=refuse)
+    guard = RequestSizeGuard(inner, upload_limit=1, project_import_limit=1, other_limit=1, refuse=refuse)
 
     async def receive():
         return {"type": "websocket.connect"}
@@ -176,6 +208,22 @@ async def test_a_large_upload_is_refused_before_a_temp_file_is_made(app):
     assert response.json()["error"]["code"] == "request_too_large"
     assert "1048584 bytes" in response.json()["error"]["message"]
     assert temp_files() - before == set()
+
+
+async def test_a_large_project_import_is_refused_before_a_temp_file_is_made(app):
+    # The limit is the import cap (8 here) plus the zip margin of 8 MiB.
+    assert transfer_format.ZIP_MARGIN_BYTES == 8 * MIB
+    before = temp_files()
+    body = b"x" * (9 * MIB)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        response = await http.post(
+            "/api/project-imports", files={"upload": ("demo.zip", body, "application/zip")}
+        )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "request_too_large"
+    assert "8388616 bytes" in response.json()["error"]["message"]
+    assert temp_files() - before == set()
+    assert app.state.store.project_ids() == []
 
 
 async def test_a_large_upload_without_a_length_is_refused_too(app):
@@ -228,7 +276,7 @@ async def test_a_content_length_of_non_ascii_digits_is_not_a_length():
     """"²".isdigit() is true and int("²") fails: such a header is not a
     length, and the body is counted as it arrives."""
     inner = Recorder()
-    guard = RequestSizeGuard(inner, upload_limit=100, other_limit=10, refuse=refuse)
+    guard = RequestSizeGuard(inner, upload_limit=100, project_import_limit=50, other_limit=10, refuse=refuse)
     sent: list[dict] = []
     bodies = iter([{"type": "http.request", "body": b"x" * 5, "more_body": False}])
 
@@ -250,6 +298,6 @@ async def test_a_content_length_of_non_ascii_digits_is_not_a_length():
 
 
 def test_a_path_with_a_newline_after_the_upload_route_has_the_general_limit():
-    guard = RequestSizeGuard(Recorder(), upload_limit=100, other_limit=10, refuse=refuse)
+    guard = RequestSizeGuard(Recorder(), upload_limit=100, project_import_limit=50, other_limit=10, refuse=refuse)
     assert guard.limit_for({"method": "POST", "path": "/api/projects/demo/files"}) == 100
     assert guard.limit_for({"method": "POST", "path": "/api/projects/demo/files\n"}) == 10
