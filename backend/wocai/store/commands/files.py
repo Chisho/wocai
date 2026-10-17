@@ -124,20 +124,23 @@ class ImportCaps:
     """Counts one import against the three caps while its bytes are read,
     so a file over a cap is refused before the rest of it is held in
     memory. The caps are read when they are checked, not when this class
-    is made."""
+    is made. `max_files` replaces `IMPORT_MAX_FILES` (a project import
+    accepts more files); None reads `IMPORT_MAX_FILES` at check time."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_files: int | None = None) -> None:
         self.count = 0
         self.total = 0
         self._current = 0
+        self._max_files = max_files
 
     def next_file(self, name: str) -> None:
         self.count += 1
         self._current = 0
-        if self.count > IMPORT_MAX_FILES:
+        most = IMPORT_MAX_FILES if self._max_files is None else self._max_files
+        if self.count > most:
             raise PathError(
                 "import_too_many",
-                f"An import holds at most {IMPORT_MAX_FILES} files; {name!r} is file {self.count}",
+                f"An import holds at most {most} files; {name!r} is file {self.count}",
             )
 
     def add(self, name: str, size: int) -> None:
