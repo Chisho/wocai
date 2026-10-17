@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, ValidationError
 
 from wocai.store.confined import temp_name_for
+from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 
 MODELS_FILE = "models.json"
@@ -330,6 +331,12 @@ class ConfigStore:
         """True when `text` holds any configured key. The keys are resolved
         here and compared here; nothing but a bool leaves."""
         return any(key in text for key in self._keys())
+
+    def key_scanner(self) -> KeyScanner:
+        """A scanner for the configured keys, for streamed bytes (Pass 5,
+        M3). It holds inline keys and `api_key_file` keys. A `models.json`
+        that does not parse raises `PathError`: the scan fails closed."""
+        return KeyScanner(self._keys())
 
     def redactor(self) -> Callable[[str], str]:
         """A function that replaces every currently configured key with
