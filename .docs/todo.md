@@ -177,6 +177,17 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
+#### TASK-083 — Pass 5: export and import a project — **High**
+
+The user's request of 2026-10-17: share a project (and move it) from inside
+the app. Design approved the same day:
+`.docs/plans/pass-5-project-export-import-design.md` (one kind of export,
+only the app's parts, no history, chat or runs; an import makes a new
+project in one step and starts its first Sync). Before Phase 10. Steps: the
+security-expert reviews the design; the SPEC deltas as a CR for the user's
+approval; a plan; the build with reviews; the USER-GUIDE section "Share or
+move a project".
+
 #### TASK-081 — Pass R: the user's review and the last checks — **High**
 
 Work for the user, no code. Then Phase 9 closes.
@@ -282,7 +293,7 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 82 total (9 open, 73 done)*
+*Tally: 83 total (10 open, 73 done)*
 
 ---
 

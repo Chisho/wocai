@@ -1,8 +1,9 @@
 # Pass 5 — Export and import a project: design
 
-Status: draft for the user's review, 2026-10-17. Not approved. When it is
-approved, its SPEC deltas become a CR, then a plan, then the build. This
-pass comes before Phase 10 (the user's decision).
+Status: approved by the user on 2026-10-17. Next: the security-expert's
+review of this design, then its SPEC deltas as a CR for the user's
+approval, then a plan, then the build (TASK-083). This pass comes before
+Phase 10 (the user's decision).
 
 ## Intent
 
