@@ -18,6 +18,7 @@ from wocai.api.guard import FORM_OVERHEAD_BYTES, REQUEST_MAX_BYTES, OriginGuard,
 from wocai.api.openapi_doc import install_openapi
 from wocai.api.projects import ProjectStatusPayload
 from wocai.api.runs import run_view
+from wocai.api.transfer import ExportTickets
 from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub, user_topic
@@ -97,6 +98,10 @@ _STATUS_FOR_CODE = {
     "import_too_many": 413,
     # Pass 4 (CR-015, security M1).
     "request_too_large": 413,
+    # Pass 5 (security M2, L2).
+    "export_refused": 409,
+    "export_busy": 409,
+    "export_no_space": 507,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -137,7 +142,10 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     config = ConfigStore(config_root=settings.config_root)
     user_config = UserConfigStore(config)
     defaults = config.app_settings().defaults
-    store = ProjectStore(projects_root=settings.projects_root, defaults=defaults)
+    store = ProjectStore(
+        projects_root=settings.projects_root, defaults=defaults, exports_root=settings.exports_root
+    )
+    exports = ExportTickets(store.exports)
     models = model_manager or ModelManager(config=config)
     executor = WorkerClient(socket=settings.worker_socket)
 
@@ -251,6 +259,9 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             if settings.watch_force_polling
             else "file watcher: native events"
         )
+        # The export files a crash left (L2): no ticket of this process
+        # names them, so no download can reach them.
+        store.exports.sweep()
         # Edits made while the backend was down get their entries first, so
         # the watcher's live events start from a mirror that matches disk.
         await watcher.reconcile_all()
@@ -284,6 +295,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.environments = environments
     app.state.watcher = watcher
     app.state.assistant = assistant
+    app.state.exports = exports
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)

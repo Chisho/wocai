@@ -44,24 +44,27 @@ class ProjectStatusPayload(BaseModel):
     changed_at: str | None
 
 
-def _refuse_during_sync(environments: EnvironmentManager, project_id: str) -> None:
+def _refuse_during_sync(environments: EnvironmentManager, project_id: str, *, action: str) -> None:
     """A rename or a delete under a live sync would leave the sync writing
-    its pins and its log into a folder that moved or is gone."""
+    its pins and its log into a folder that moved or is gone; an export
+    would not be one moment of the project. `action` is what the user can
+    do after the sync, as a sentence start ("Export it")."""
     if environments.live_mode(project_id) is not None:
         raise PathError(
             "environment_busy",
-            "A sync is running in this project. Rename or delete it when the sync has ended.",
+            f"A sync is running in this project. {action} when the sync has ended.",
         )
 
 
-def _refuse_during_turn(assistant: AssistantService, project_id: str) -> None:
+def _refuse_during_turn(assistant: AssistantService, project_id: str, *, action: str) -> None:
     """A rename or a delete under a live Assistant turn would leave the
     turn writing its record and its changes into a folder that moved or is
-    gone — the same rule as Undo."""
+    gone — the same rule as Undo. An export would not be one moment of the
+    project. `action` as for `_refuse_during_sync`."""
     if assistant.has_live_turn(project_id):
         raise PathError(
             "turn_in_progress",
-            "The Assistant is still working in this project. Rename or delete it when the "
+            f"The Assistant is still working in this project. {action} when the "
             "turn has ended, or cancel the turn.",
         )
 
@@ -118,8 +121,8 @@ async def rename_project(
     rename has happened, so a config file that cannot be written is logged
     and is not an error."""
     assert_no_live_run(runs, project_id)
-    _refuse_during_sync(environments, project_id)
-    _refuse_during_turn(assistant, project_id)
+    _refuse_during_sync(environments, project_id, action="Rename or delete it")
+    _refuse_during_turn(assistant, project_id, action="Rename or delete it")
     old_root = store.project_root(project_id)
     result = await store.apply(RenameProject(project=project_id, name=body.name), author)
     if result.project_id != project_id:
@@ -141,8 +144,8 @@ async def delete_project(
     """The project's venv is removed too (R9), best effort. The users' pins
     and layouts of the project follow it (R1), best effort as well."""
     assert_no_live_run(runs, project_id)
-    _refuse_during_sync(environments, project_id)
-    _refuse_during_turn(assistant, project_id)
+    _refuse_during_sync(environments, project_id, action="Rename or delete it")
+    _refuse_during_turn(assistant, project_id, action="Rename or delete it")
     root = store.project_root(project_id)
     await store.apply(DeleteProject(project=project_id), author)
     await environments.forget(root)

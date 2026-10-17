@@ -75,6 +75,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/exports/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Export
+         * @description Stream the export file of `token` once. Then the file and the token
+         *     are gone: a second GET is 404.
+         */
+        get: operations["download_export_api_exports__token__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Export
+         * @description Cancel an export that was not downloaded: its file is removed.
+         */
+        delete: operations["cancel_export_api_exports__token__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -553,6 +578,28 @@ export interface paths {
          *     `environment.line` and `environment.changed` events.
          */
         post: operations["sync_environment_api_projects__project_id__environment_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Project
+         * @description Write one snapshot of the project and give its facts and the token
+         *     of its download. Nothing may work in the project during it: a run, a
+         *     sync or an Assistant turn refuses the export (409).
+         */
+        post: operations["export_project_api_projects__project_id__export_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1697,6 +1744,27 @@ export interface components {
          *     there is nothing left to describe.
          */
         ProjectDeletedPayload: Record<string, never>;
+        /** ProjectExportView */
+        ProjectExportView: {
+            /** Content Bytes */
+            content_bytes: number;
+            /** Expires At */
+            expires_at: string;
+            /** File Name */
+            file_name: string;
+            /** Files */
+            files: number;
+            /** Importable */
+            importable: boolean;
+            /** Left Out */
+            left_out: number;
+            /** Token */
+            token: string;
+            /** Warnings */
+            warnings: string[];
+            /** Zip Bytes */
+            zip_bytes: number;
+        };
         /** ProjectIdView */
         ProjectIdView: {
             /** Id */
@@ -2406,6 +2474,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TestConnectionResult"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_export_api_exports__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_export_api_exports__token__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -3645,6 +3773,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvironmentView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_project_api_projects__project_id__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectExportView"];
                 };
             };
             /** @description Validation Error */

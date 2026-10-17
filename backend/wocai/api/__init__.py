@@ -13,6 +13,7 @@ from wocai.api import (
     projects,
     runs,
     runtime,
+    transfer,
 )
 
 router = APIRouter()
@@ -27,6 +28,7 @@ router.include_router(assistant.router)
 router.include_router(history.router)
 router.include_router(runtime.router)
 router.include_router(environment.router)
+router.include_router(transfer.router)
 
 
 class HealthView(BaseModel):

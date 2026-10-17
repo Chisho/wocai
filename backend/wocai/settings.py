@@ -26,6 +26,9 @@ class Settings:
     that container with it. None outside Docker: the buttons are disabled."""
     worker_socket: Path
     """The script worker's Unix socket (Phase 8B), `WOCAI_WORKER_SOCKET`."""
+    exports_root: Path
+    """The export area (Pass 5, L2), `WOCAI_EXPORTS_ROOT`: a folder in the
+    app container only, never a shared volume."""
 
 
 # "[::1]" never matches in Starlette's TrustedHostMiddleware (it splits the
@@ -47,6 +50,7 @@ def load_settings() -> Settings:
         allowed_hosts=_hosts(os.environ.get("WOCAI_ALLOWED_HOSTS", "")),
         container_name=os.environ.get("WOCAI_CONTAINER_NAME", "").strip() or None,
         worker_socket=Path(os.environ.get("WOCAI_WORKER_SOCKET", "/run/wocai/worker.sock")),
+        exports_root=Path(os.environ.get("WOCAI_EXPORTS_ROOT", "/tmp/wocai-exports")),
     )
 
 
