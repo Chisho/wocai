@@ -1,0 +1,128 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+
+import { api, ApiError } from '../api/client'
+import type { ProjectExportView } from '../api/types'
+import { ExportProjectButton } from './ExportProject'
+
+const view: ProjectExportView = {
+  token: 'abc123',
+  file_name: 'demo.zip',
+  expires_at: '2026-10-18T10:10:00Z',
+  zip_bytes: 2048,
+  content_bytes: 5 * 1024 * 1024,
+  files: 12,
+  left_out: 2,
+  importable: true,
+  warnings: ['A file holds a URL with a user name.'],
+}
+
+let discard: MockInstance<typeof api.discardExport>
+
+beforeEach(() => {
+  discard = vi.spyOn(api, 'discardExport').mockResolvedValue(undefined)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const open = () => fireEvent.click(screen.getByRole('button', { name: 'Export project' }))
+
+describe('ExportProjectButton', () => {
+  it('names the project in a row and the action in the toolbar', () => {
+    render(<ExportProjectButton projectId="demo" variant="row" />)
+    expect(screen.getByRole('button', { name: 'Export demo' })).toBeTruthy()
+    cleanup()
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    expect(screen.getByRole('button', { name: 'Export project' })).toBeTruthy()
+  })
+
+  it('shows the size, the left-out names and a warning before the download', async () => {
+    let answer: (value: ProjectExportView) => void = () => {}
+    const post = vi.spyOn(api, 'exportProject').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    const dialog = screen.getByRole('dialog', { name: 'Export demo' })
+    expect(post).toHaveBeenCalledWith('demo')
+    expect(dialog.textContent).toContain('Preparing the export…')
+    expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+
+    answer(view)
+    expect(await screen.findByText('Size: 2.0 KB (12 files, 5.0 MB before compression)')).toBeTruthy()
+    expect(screen.getByText(/^2 names are left out: names that start with a dot/)).toBeTruthy()
+    expect(screen.getByText('A file holds a URL with a user name.')).toBeTruthy()
+    expect(screen.queryByText('Preparing the export…')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Download' }))
+  })
+
+  it('shows a refusal inline and offers no Download', async () => {
+    vi.spyOn(api, 'exportProject').mockRejectedValue(
+      new ApiError(409, 'export_refused', 'The export is refused: files/notes.md holds a configured API key.', 'line 3'),
+    )
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    expect(await screen.findByText('The export is refused: files/notes.md holds a configured API key.')).toBeTruthy()
+    expect(screen.getByText('line 3')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(discard).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(discard).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Export project' }))
+  })
+
+  it('shows a busy message of the server without a second line', async () => {
+    vi.spyOn(api, 'exportProject').mockRejectedValue(new ApiError(409, 'run_in_progress', 'A run is in progress. Wait for it.'))
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    expect(await screen.findByText('A run is in progress. Wait for it.')).toBeTruthy()
+  })
+
+  it('downloads from the token URL with the project file name', async () => {
+    vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    const link = await screen.findByRole('link', { name: 'Download' })
+    expect(link.getAttribute('href')).toBe('/api/exports/abc123')
+    expect(link.getAttribute('download')).toBe('demo.zip')
+    // jsdom cannot navigate; the click must not give the slot back.
+    link.addEventListener('click', (event) => event.preventDefault())
+    fireEvent.click(link)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(discard).not.toHaveBeenCalled()
+  })
+
+  it('Cancel and Escape give the slot back', async () => {
+    vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    await screen.findByRole('link', { name: 'Download' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(discard).toHaveBeenCalledWith('abc123')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Export project' }))
+
+    open()
+    const dialog = await screen.findByRole('dialog')
+    await screen.findByRole('link', { name: 'Download' })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(discard).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives the slot back when the user closes while the export is prepared', async () => {
+    let answer: (value: ProjectExportView) => void = () => {}
+    vi.spyOn(api, 'exportProject').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(discard).not.toHaveBeenCalled()
+    answer(view)
+    await waitFor(() => expect(discard).toHaveBeenCalledWith('abc123'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})

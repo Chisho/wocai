@@ -155,6 +155,12 @@ describe('App', () => {
     expect(api.getLayout).toHaveBeenCalledWith('demo')
   })
 
+  it('the canvas toolbar has Export project', async () => {
+    mockAppLoad()
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Export project' })).toBeTruthy()
+  })
+
   it('the View menu closes and opens a panel, expands the Palette, and resets the layout', async () => {
     mockAppLoad()
     render(<App />)

@@ -43,6 +43,11 @@ afterEach(() => {
 })
 
 describe('ProjectPicker', () => {
+  it('each project row has Export project', async () => {
+    render(<ProjectPicker onOpen={() => {}} onOpenSettings={() => {}} />)
+    for (const id of ['alpha', 'beta', 'gamma']) expect(await screen.findByRole('button', { name: `Export ${id}` })).toBeTruthy()
+  })
+
   it('Pinned lists the pinned projects with their status and an unpin button', async () => {
     render(<ProjectPicker onOpen={() => {}} onOpenSettings={() => {}} />)
     const pinned = await screen.findByRole('region', { name: 'Pinned' })

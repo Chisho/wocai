@@ -16,6 +16,10 @@ export type ProjectView = Wire<components['schemas']['ProjectView']>
 export type MutationResponse = Wire<components['schemas']['MutationResponse']>
 export type FileContent = components['schemas']['FileContent']
 
+/** `POST /projects/{p}/export` (Pass 5): the facts about the zip the server
+ *  made, and the single-use token that downloads it. */
+export type ProjectExportView = components['schemas']['ProjectExportView']
+
 /** `GET /projects`: each project with its status and its last change
  *  (Phase 9, R14), and the `{id}` a create or rename answers with. */
 export type ProjectListView = Wire<components['schemas']['ProjectListView']>

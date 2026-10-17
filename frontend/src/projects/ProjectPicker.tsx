@@ -8,6 +8,7 @@ import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
 import { formatWhen } from '../time'
 import { useNow } from '../useNow'
+import { ExportProjectButton } from './ExportProject'
 import { statusLine, statusTextTone, statusTone } from './status'
 
 /**
@@ -79,6 +80,7 @@ export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string)
       <button type="button" className="wc-icon-btn" aria-label={`Rename ${id}`} title="Rename" onClick={() => void rename(id)}>
         <Pencil className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
       </button>
+      <ExportProjectButton projectId={id} variant="row" />
       <button type="button" className="wc-icon-btn" aria-label={`Delete ${id}`} title="Delete" onClick={() => void remove(id)}>
         <Trash2 className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
       </button>

@@ -6,6 +6,7 @@ import { connectCanvasSocket, connectUserSocket } from './api/ws'
 import { useEnvironmentStore } from './environment/environmentStore'
 import { useFilesStore } from './files/filesStore'
 import { HistoryControls } from './history/HistoryControls'
+import { ExportProjectButton } from './projects/ExportProject'
 import { ProjectPicker } from './projects/ProjectPicker'
 import { ProjectSwitcher } from './projects/ProjectSwitcher'
 import { RunScriptHost } from './runs/RunScriptDialog'
@@ -252,6 +253,7 @@ export function App() {
           <span className="toolbar-spacer" />
           <ConnectionState connection={connection} />
           <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />
+          <ExportProjectButton projectId={projectId} variant="toolbar" />
           <span className="toolbar-sep" aria-hidden="true" />
           <HistoryControls
             projectId={projectId}

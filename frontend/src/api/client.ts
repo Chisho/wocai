@@ -8,6 +8,7 @@ import type {
   ImportFromProjectBody,
   ImportUpload,
   MutationResponse,
+  ProjectExportView,
   ProjectIdView,
   ProjectListView,
   ProjectView,
@@ -160,6 +161,12 @@ export const api = {
   renameProject: (id: string, name: string) =>
     request<ProjectIdView>(`/api/projects/${seg(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   deleteProject: (id: string) => request<void>(`/api/projects/${seg(id)}`, { method: 'DELETE' }),
+  exportProject: (id: string) => request<ProjectExportView>(`/api/projects/${seg(id)}/export`, { method: 'POST' }),
+  // The download is a same-origin navigation (`<a href download>`), not a
+  // `fetch`: the browser then sends `Sec-Fetch-Site: same-origin` and saves
+  // the zip itself. The token is single use.
+  exportUrl: (token: string) => `/api/exports/${seg(token)}`,
+  discardExport: (token: string) => request<void>(`/api/exports/${seg(token)}`, { method: 'DELETE' }),
 
   listModels: () => request<ModelListView>('/api/config/models'),
   createModel: (payload: ModelPayload) => request<ModelView>('/api/config/models', json(payload)),

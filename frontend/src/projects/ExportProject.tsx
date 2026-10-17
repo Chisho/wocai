@@ -1,0 +1,164 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Download } from 'lucide-react'
+
+import { api, ApiError } from '../api/client'
+import type { ProjectExportView } from '../api/types'
+import { onDialogKeyDown } from '../ui/dialog'
+import { exportFactsLines } from './transferText'
+
+type Phase =
+  | { kind: 'closed' }
+  | { kind: 'preparing' }
+  | { kind: 'ready'; view: ProjectExportView }
+  | { kind: 'refused'; message: string; detail: string | null }
+
+/**
+ * "Export project" (SPEC §4): an icon button, in a picker row or in the
+ * canvas toolbar, that opens a dialog. The server builds the zip first, so
+ * the user reads the size, the names left out and the warnings before the
+ * download. The download is a plain link to the single-use token URL — a
+ * same-origin navigation, which the browser saves itself. A dialog closed
+ * before the download gives the slot back; a refusal shows the server's
+ * words inline, with only Close.
+ */
+export function ExportProjectButton({ projectId, variant }: { projectId: string; variant: 'row' | 'toolbar' }) {
+  const [phase, setPhase] = useState<Phase>({ kind: 'closed' })
+  const openerRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  // The token that still holds a slot on the server, and the number of the
+  // request in flight: a request that answers after its dialog closed is
+  // given back at once.
+  const tokenRef = useRef<string | null>(null)
+  const attemptRef = useRef(0)
+
+  // A slot is best-effort given back: it expires on the server in 10 minutes
+  // anyway, so a failed DELETE has nothing to tell the user.
+  const giveBack = (token: string) => {
+    api.discardExport(token).catch(() => {})
+  }
+
+  const dismiss = () => {
+    attemptRef.current += 1
+    const token = tokenRef.current
+    tokenRef.current = null
+    if (token) giveBack(token)
+    setPhase({ kind: 'closed' })
+    openerRef.current?.focus()
+  }
+
+  const start = () => {
+    const attempt = attemptRef.current + 1
+    attemptRef.current = attempt
+    setPhase({ kind: 'preparing' })
+    api.exportProject(projectId).then(
+      (view) => {
+        if (attemptRef.current !== attempt) {
+          giveBack(view.token)
+          return
+        }
+        tokenRef.current = view.token
+        setPhase({ kind: 'ready', view })
+      },
+      (failure: unknown) => {
+        if (attemptRef.current !== attempt) return
+        if (failure instanceof ApiError) {
+          setPhase({ kind: 'refused', message: failure.message, detail: failure.code === 'export_refused' ? failure.detail : null })
+        } else {
+          setPhase({ kind: 'refused', message: failure instanceof Error ? failure.message : 'The export failed.', detail: null })
+        }
+      },
+    )
+  }
+
+  // The download uses the token: nothing to give back. The dialog closes
+  // after the click has finished, so the link is still in the page when the
+  // browser starts the download.
+  const downloaded = () => {
+    attemptRef.current += 1
+    tokenRef.current = null
+    setTimeout(() => {
+      setPhase({ kind: 'closed' })
+      openerRef.current?.focus()
+    }, 0)
+  }
+
+  // Leaving the screen with a dialog open gives the slot back too.
+  useEffect(
+    () => () => {
+      attemptRef.current += 1
+      const token = tokenRef.current
+      tokenRef.current = null
+      if (token) api.discardExport(token).catch(() => {})
+    },
+    [],
+  )
+
+  // Focus: the primary choice when there is one, else the one button.
+  const kind = phase.kind
+  useEffect(() => {
+    if (kind === 'closed') return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const target = kind === 'ready' ? dialog.querySelector<HTMLElement>('a[href]') : dialog.querySelector<HTMLElement>('button')
+    target?.focus()
+  }, [kind])
+
+  const label = variant === 'row' ? `Export ${projectId}` : 'Export project'
+
+  return (
+    <>
+      <button ref={openerRef} type="button" className="wc-icon-btn" aria-label={label} title="Export project" onClick={start}>
+        <Download className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
+      </button>
+      {phase.kind !== 'closed' &&
+        createPortal(
+          <div className="wc-scrim wc-export-scrim">
+            <div
+              ref={dialogRef}
+              className="wc-dialog wc-float wc-export"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="export-project-title"
+              onKeyDown={(event) => onDialogKeyDown(event, dialogRef.current, dismiss)}
+            >
+              <h2 id="export-project-title">{`Export ${projectId}`}</h2>
+              {phase.kind === 'preparing' && <p role="status">Preparing the export…</p>}
+              {phase.kind === 'ready' && (
+                <ul className="wc-export-facts">
+                  {exportFactsLines(phase.view).map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              {phase.kind === 'refused' && (
+                <div role="alert" className="wc-export-refusal">
+                  <p>{phase.message}</p>
+                  {phase.detail && <p className="wc-export-detail">{phase.detail}</p>}
+                </div>
+              )}
+              <div className="wc-actions">
+                {phase.kind === 'refused' ? (
+                  <button type="button" className="wc-btn lg" onClick={dismiss}>
+                    Close
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="wc-btn lg" onClick={dismiss}>
+                      Cancel
+                    </button>
+                    {phase.kind === 'ready' && (
+                      <a className="wc-btn lg primary" href={api.exportUrl(phase.view.token)} download={phase.view.file_name} onClick={downloaded}>
+                        Download
+                      </a>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
