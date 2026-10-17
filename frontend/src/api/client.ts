@@ -173,10 +173,11 @@ export const api = {
   // the zip itself. The token is single use.
   exportUrl: (token: string) => `/api/exports/${seg(token)}`,
   discardExport: (token: string) => request<void>(`/api/exports/${seg(token)}`, { method: 'DELETE' }),
-  importProject: (file: File) => {
+  // `signal` ends a call that never answers (a stalled upload): the user stops it.
+  importProject: (file: File, signal?: AbortSignal) => {
     const form = new FormData()
     form.append('upload', file, file.name)
-    return request<ProjectImportView>('/api/project-imports', { method: 'POST', body: form })
+    return request<ProjectImportView>('/api/project-imports', { method: 'POST', body: form, signal })
   },
 
   listModels: () => request<ModelListView>('/api/config/models'),

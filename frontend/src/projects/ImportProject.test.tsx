@@ -117,7 +117,7 @@ describe('ImportProjectButton', () => {
     await screen.findByRole('dialog')
     fireEvent.click(screen.getByRole('button', { name: 'Import' }))
     await waitFor(() => expect(onImported).toHaveBeenCalledWith('demo-2'))
-    expect(post).toHaveBeenCalledWith(file)
+    expect(post).toHaveBeenCalledWith(file, expect.any(AbortSignal))
     expect(order).toEqual(['load', 'open'])
     expect(useToastStore.getState().toasts).toEqual([
       expect.objectContaining({
@@ -181,20 +181,112 @@ describe('ImportProjectButton', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Import project…' }))
   })
 
-  it('keeps the dialog while the upload runs', async () => {
+  it('keeps the dialog on Escape while the upload runs and offers Stop', async () => {
     let answer: (value: ProjectImportView) => void = () => {}
     vi.spyOn(api, 'importProject').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     useProjectsStore.setState({ load: vi.fn().mockResolvedValue(undefined) })
     const onImported = vi.fn()
-    render(<ImportProjectButton onImported={onImported} />)
+    const outer = vi.fn()
+    render(
+      <div onKeyDown={outer}>
+        <ImportProjectButton onImported={onImported} />
+      </div>,
+    )
     choose(zipOf(['wocai-export.json']))
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(screen.getByRole('button', { name: 'Import' }))
     expect(screen.getByRole('status').textContent).toBe('Importing…')
     expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Stop' }))
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(outer).not.toHaveBeenCalled()
     answer(imported)
     await waitFor(() => expect(onImported).toHaveBeenCalledWith('demo-2'))
+  })
+
+  it('Stop aborts an upload that never answers, reloads the list and says so', async () => {
+    let signal: AbortSignal | undefined
+    vi.spyOn(api, 'importProject').mockImplementation((_file, given) => {
+      signal = given
+      return new Promise(() => {})
+    })
+    const load = vi.fn().mockResolvedValue(undefined)
+    useProjectsStore.setState({ load })
+    const onImported = vi.fn()
+    render(<ImportProjectButton onImported={onImported} />)
+    choose(zipOf(['wocai-export.json']))
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    expect(signal?.aborted).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(signal?.aborted).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({
+        kind: 'info',
+        message: 'The import was stopped. If the project shows in the list, the import had ended.',
+      }),
+    ])
+    expect(onImported).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Import project…' }))
+  })
+
+  it('shows no error when the aborted request fails', async () => {
+    vi.spyOn(api, 'importProject').mockImplementation(
+      (_file, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new ApiError(0, 'network', 'The operation was aborted.')))
+        }),
+    )
+    useProjectsStore.setState({ load: vi.fn().mockResolvedValue(undefined) })
+    render(<ImportProjectButton onImported={() => {}} />)
+    choose(zipOf(['wocai-export.json']))
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+  })
+
+  it('aborts the upload when the button unmounts', async () => {
+    let signal: AbortSignal | undefined
+    vi.spyOn(api, 'importProject').mockImplementation((_file, given) => {
+      signal = given
+      return new Promise(() => {})
+    })
+    const { unmount } = render(<ImportProjectButton onImported={() => {}} />)
+    choose(zipOf(['wocai-export.json']))
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    unmount()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('closes the dialog even when the list never loads', async () => {
+    vi.spyOn(api, 'importProject').mockResolvedValue(imported)
+    useProjectsStore.setState({ load: vi.fn().mockImplementation(() => new Promise(() => {})) })
+    render(<ImportProjectButton onImported={() => {}} />)
+    choose(zipOf(['wocai-export.json']))
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('ignores a second file chosen during an upload', async () => {
+    const post = vi.spyOn(api, 'importProject').mockImplementation(() => new Promise(() => {}))
+    render(<ImportProjectButton onImported={() => {}} />)
+    const first = zipOf(['wocai-export.json', 'demo/a.py'])
+    choose(first)
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    choose(new File(['x'], 'other.zip'))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(screen.getByRole('status').textContent).toBe('Importing…')
+    expect(screen.getByText('demo.zip')).toBeTruthy()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith(first, expect.any(AbortSignal))
   })
 })

@@ -2386,10 +2386,6 @@ button.wc-asset {
   text-decoration: none;
 }
 
-.wc-project-import:focus {
-  outline: none;
-}
-
 .wc-project-import-file {
   font-weight: 600;
   overflow-wrap: anywhere;
