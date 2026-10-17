@@ -7,9 +7,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from pathlib import Path, PurePosixPath
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from wocai.store import confined
 from wocai.store.canvas import Canvas, Node, Position, new_id
@@ -27,6 +28,7 @@ from wocai.store.paths import (
     MAX_PROJECT_ID_LENGTH,
     MAX_SEGMENT_BYTES,
     MAX_SEGMENT_LENGTH,
+    STAGING_DIR,
     PathError,
     assert_import_target,
     assert_writable,
@@ -108,9 +110,92 @@ def _delete_project(projects_root: Path, cmd: DeleteProject) -> CommandResult:
     return CommandResult(project_id=cmd.project)
 
 
+class ImportProject(Command):
+    """The last step of a project import (Pass 5, L1): move one staging
+    folder, which `ProjectStore.import_project` wrote and checked, to a new
+    project id. The staging folder is a name the store made, never a path."""
+
+    staging: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str
+    """The manifest's project name; the id comes from it through `slugify`."""
+
+    def locked_projects(self) -> tuple[str, ...]:
+        return (slugify(self.name),)
+
+
+def numbered_project_id(base: str, n: int) -> str:
+    """`base-n`, cut so that it keeps the project id limit."""
+    suffix = f"-{n}"
+    return base[: MAX_PROJECT_ID_LENGTH - len(suffix)].rstrip("-") + suffix
+
+
+_DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _staging_refused() -> PathError:
+    return PathError(
+        "path_outside_project", f"{STAGING_DIR} is not a folder. Remove it in VS Code."
+    )
+
+
+def _staging_gone() -> PathError:
+    return PathError(
+        "import_refused", "The staging folder of the import is gone. Import the file again."
+    )
+
+
+def _free_id(root_fd: int, base: str) -> str:
+    """The first of `base`, `base-2`, `base-3`, … with nothing at its name
+    (a link or a file included)."""
+    candidate, n = base, 1
+    while True:
+        try:
+            os.stat(candidate, dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return validate_project_id(candidate)
+        n += 1
+        candidate = numbered_project_id(base, n)
+
+
+def _import_project(projects_root: Path, cmd: ImportProject) -> CommandResult:
+    """Choose the id and move the staging folder onto it in one synchronous
+    step (L1): no `await` between the choice and the rename. Only the base
+    slug is locked (`locked_projects`); a numbered id is not. That is safe
+    because this handler is synchronous: no other command of the app runs
+    between the free-name check and the rename. Both folders are opened
+    O_NOFOLLOW, and the rename works relative to their descriptors, so a
+    link at the projects root's `.wocai-staging` or at the staging folder
+    refuses the import. Phase 10: the root is `apply`'s `projects_root`
+    (the current user's projects folder), and nothing else."""
+    base = slugify(cmd.name)
+    root_fd = os.open(projects_root, _DIR_NOFOLLOW)
+    try:
+        try:
+            staging_fd = os.open(STAGING_DIR, _DIR_NOFOLLOW, dir_fd=root_fd)
+        except FileNotFoundError as exc:
+            raise _staging_gone() from exc
+        except OSError as exc:  # ELOOP for a link, ENOTDIR for a file
+            raise _staging_refused() from exc
+        try:
+            try:
+                found = os.stat(cmd.staging, dir_fd=staging_fd, follow_symlinks=False)
+            except FileNotFoundError as exc:
+                raise _staging_gone() from exc
+            if not stat.S_ISDIR(found.st_mode):
+                raise _staging_refused()
+            project_id = _free_id(root_fd, base)
+            os.rename(cmd.staging, project_id, src_dir_fd=staging_fd, dst_dir_fd=root_fd)
+        finally:
+            os.close(staging_fd)
+    finally:
+        os.close(root_fd)
+    return CommandResult(project_id=project_id)
+
+
 PROJECT_HANDLERS[CreateProject] = _create_project
 PROJECT_HANDLERS[RenameProject] = _rename_project
 PROJECT_HANDLERS[DeleteProject] = _delete_project
+PROJECT_HANDLERS[ImportProject] = _import_project
 
 
 IMPORT_FILE_MAX_BYTES = 104_857_600

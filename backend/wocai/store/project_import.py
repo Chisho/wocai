@@ -1,4 +1,5 @@
-"""Import of a project (Pass 5): the plan. An attacker can write the zip.
+"""Import of a project (Pass 5): the plan and the writer. An attacker can
+write the zip.
 
 `plan_import` reads the zip directory that `ZipFile()` parsed (after
 `read_zip_directory` checked its size, M1) and the few files it must parse:
@@ -24,35 +25,49 @@ export cannot hold, with the same rules the export uses
   cap and UTF-8.
 
 Every name in a message goes through `printable_cut`. One error names the
-first problem."""
+first problem.
+
+`stage_import` writes the plan into a staging folder (H2) that only the
+import knows: through `confined` only, each file new (O_EXCL, O_NOFOLLOW),
+files 0644 and folders 0755 from `fchmod` (L3), each entry streamed in
+blocks, counted and read to its end (CRC). It writes `canvas.json` and each
+`agent.json` again from the parsed model, and never trusts the pins header
+of `requirements.txt` (H1). It fills the mirror, so the watcher records no
+entry for the import (I1)."""
 
 from __future__ import annotations
 
 import json
 import re
 import stat
+import threading
 import types
 import unicodedata
 import zipfile
 import zlib
+from pathlib import Path
 from typing import Literal, NamedTuple, TypeVar, Union, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
-from wocai.store import transfer_format
-from wocai.store.canvas import Canvas
+from wocai.store import confined, transfer_format
+from wocai.store.canvas import Canvas, canvas_text
 from wocai.store.commands import files as file_commands
-from wocai.store.commands.agents import AgentSettings
+from wocai.store.commands.agents import AgentSettings, settings_text
 from wocai.store.commands.base import shapes_the_canvas
-from wocai.store.layout import ENV_IN, ENV_TXT
+from wocai.store.history import HISTORY_DIR, BlobStore
+from wocai.store.layout import ENV_DIR, ENV_IN, ENV_TXT
+from wocai.store.mirror import Mirror, on_surface
 from wocai.store.paths import (
     CANVAS_FILE,
     PathError,
     printable_cut,
+    slugify,
     validate_project_id,
     validate_segment,
 )
 from wocai.store.transfer_format import ExportManifest
+from wocai.worker.schema import PINS_HEADER
 
 Kind = Literal["file", "dir"]
 Model = TypeVar("Model", bound=BaseModel)
@@ -540,3 +555,163 @@ def plan_import(zf: zipfile.ZipFile) -> ImportPlan:
         if relpath in files:
             checked[relpath] = _requirements(zf, files[relpath])
     return ImportPlan(manifest=manifest, entries=entries, agents=agents, checked=checked)
+
+
+# -- the writer (H1, H2, L3, I1) -----------------------------------------------
+
+_BLOCK = 64 * 1024
+_PINS_PREFIX = PINS_HEADER.encode("utf-8")
+
+
+class ImportCancelled(Exception):
+    """The coroutine of the import was cancelled. The thread that writes the
+    staging folder stops at its next block with this error."""
+
+
+class ImportedAgent(BaseModel):
+    agent: str
+    model: str | None
+    """The model label in the agent's `agent.json`, as the sender wrote it."""
+
+
+class ImportResult(BaseModel):
+    project_id: str
+    agents: list[ImportedAgent]
+    """Sorted by agent."""
+
+
+def project_slug(manifest: ExportManifest) -> str:
+    """The id that the manifest's project name gives (`slugify`), or an
+    import_refused that names it through `printable_cut`."""
+    try:
+        return slugify(manifest.project)
+    except PathError as exc:
+        raise _refused(
+            f"The project name {printable_cut(manifest.project)} has no letter or digit that "
+            "a project id can use. Nothing was imported."
+        ) from exc
+
+
+def drop_pins_header(data: bytes) -> bytes:
+    """requirements.txt without a first line that starts as the pins header
+    (H1). The sender can compute the hash of the header, so an import never
+    keeps it: the pins then read as not current, and the user presses Sync
+    after reading the files. Any first line that starts with the header
+    text goes, also one that the worker would not take as a header."""
+    if not data.startswith(_PINS_PREFIX):
+        return data
+    end = data.find(b"\n")
+    return b"" if end < 0 else data[end + 1 :]
+
+
+def _check(cancelled: threading.Event) -> None:
+    if cancelled.is_set():
+        raise ImportCancelled()
+
+
+def _checked_bytes(relpath: str, data: bytes) -> bytes:
+    """A file that the plan read and checked, as the import writes it:
+    canvas.json and agent.json from the parsed model (ruling R5), the
+    requirements files as they are, less the pins header (H1)."""
+    if relpath == CANVAS_FILE:
+        return canvas_text(Canvas.model_validate_json(data)).encode("utf-8")
+    if shapes_the_canvas(relpath):
+        return settings_text(AgentSettings.model_validate_json(data)).encode("utf-8")
+    if relpath == ENV_TXT:
+        return drop_pins_header(data)
+    return data
+
+
+def _stream(
+    staging: Path,
+    zf: zipfile.ZipFile,
+    entry: ImportEntry,
+    caps: file_commands.ImportCaps,
+    cancelled: threading.Event,
+) -> None:
+    """One entry, in blocks, into a new file. The bytes are counted while
+    they are written (the caps), read to the end (the CRC), and must be as
+    many as the zip directory says."""
+    relpath = entry.relpath
+    count = 0
+    try:
+        with zf.open(entry.info) as source, confined.create_file(staging, relpath) as out:
+            while True:
+                _check(cancelled)
+                block = source.read(_BLOCK)
+                if not block:
+                    break
+                count += len(block)
+                caps.add(relpath, len(block))
+                out.write(block)
+    except ZIP_READ_ERRORS as exc:
+        raise _refused(
+            f"{printable_cut(relpath)} cannot be read: the zip is damaged. Nothing was imported."
+        ) from exc
+    if count != entry.info.file_size:
+        raise _refused(
+            f"{printable_cut(relpath)} holds {count:,} bytes, but the zip directory says "
+            f"{entry.info.file_size:,}: the zip is damaged. Nothing was imported."
+        )
+
+
+def _folders(plan: ImportPlan) -> list[str]:
+    """Every folder of the plan: the folder entries and the folders that the
+    names imply, parents before their children."""
+    found: set[str] = set()
+    for entry in plan.entries:
+        parts = entry.relpath.split("/")
+        depth = len(parts) if entry.kind == "dir" else len(parts) - 1
+        for end in range(1, depth + 1):
+            found.add("/".join(parts[:end]))
+    return sorted(found, key=lambda folder: (folder.count("/"), folder))
+
+
+def stage_import(
+    staging: Path,
+    zf: zipfile.ZipFile,
+    plan: ImportPlan,
+    *,
+    mirror_cap: int,
+    cancelled: threading.Event,
+) -> None:
+    """Write the plan into `staging`, an empty folder that the store made
+    for this import only. Every write goes through `confined` and makes a
+    new name. Raises PathError (`import_refused`, `import_too_large`,
+    `import_too_many`) or ImportCancelled; the caller then removes the
+    staging folder. Writes no history entry and no `log.jsonl`."""
+    folders = _folders(plan)
+    for folder in folders:
+        _check(cancelled)
+        confined.make_folder(staging, folder)
+    caps = file_commands.ImportCaps(max_files=transfer_format.PROJECT_IMPORT_MAX_FILES)
+    written: list[str] = []
+    for entry in plan.entries:
+        if entry.kind != "file":
+            continue
+        _check(cancelled)
+        caps.next_file(entry.relpath)
+        checked = plan.checked.get(entry.relpath)
+        if checked is None:
+            _stream(staging, zf, entry, caps, cancelled)
+        else:
+            data = _checked_bytes(entry.relpath, checked)
+            caps.add(entry.relpath, len(data))
+            with confined.create_file(staging, entry.relpath) as out:
+                out.write(data)
+        written.append(entry.relpath)
+    made = set(folders)
+    for folder in ("files", "agents", ENV_DIR):
+        if folder not in made:
+            confined.make_folder(staging, folder)
+    confined.make_folder(staging, HISTORY_DIR)
+    for agent in sorted({folder.split("/")[1] for folder in made if folder.startswith("agents/")}):
+        confined.make_folder(staging, f"agents/{agent}/runs")
+    # I1: the mirror knows every imported surface file, so the watcher's
+    # events of the move and the next startup scan hash equal: no entry.
+    mirror = Mirror(staging, BlobStore(staging), mirror_cap)
+    for relpath in written:
+        _check(cancelled)
+        if on_surface(relpath):
+            mirror.refresh(relpath)
+    mirror.save()

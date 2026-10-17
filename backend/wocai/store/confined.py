@@ -482,6 +482,37 @@ def ensure_folder(root: Path, relpath: str) -> None:
         os.close(fd)
 
 
+@contextmanager
+def create_file(root: Path, relpath: str) -> Iterator[BinaryIO]:
+    """A new regular file, opened for writing in the verified parent folder
+    (Pass 5 import). O_EXCL | O_NOFOLLOW: it never replaces anything and
+    never writes through a link. The mode is 0644 from `fchmod`, not from
+    the umask or the caller."""
+    with _parent(root, relpath) as (dir_fd, name):
+        fd = _open_at(dir_fd, name, _CREATE, relpath)
+    try:
+        os.fchmod(fd, _FILE_MODE)
+        handle = os.fdopen(fd, "wb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        yield handle
+
+
+def make_folder(root: Path, relpath: str) -> None:
+    """One new folder in the verified parent folder, with the mode 0755 from
+    `fchmod` (Pass 5 import). Raises FileExistsError when anything (a link
+    included) is at the name."""
+    with _parent(root, relpath) as (dir_fd, name):
+        os.mkdir(name, _DIR_MODE, dir_fd=dir_fd)
+        fd = _open_at(dir_fd, name, _DIR, relpath)
+    try:
+        os.fchmod(fd, _DIR_MODE)
+    finally:
+        os.close(fd)
+
+
 def unlink(root: Path, relpath: str) -> None:
     """Remove the name. A link at the name is removed itself; its target
     is never touched."""

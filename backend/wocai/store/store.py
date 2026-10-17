@@ -6,8 +6,12 @@ import hashlib
 import logging
 import os
 import re
+import secrets
+import shutil
+import threading
+import zipfile
 from collections import defaultdict
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple
@@ -42,6 +46,7 @@ from wocai.store.commands import (
     DeleteRun,
     ImportedFile,
     ImportFiles,
+    ImportProject,
     OutputEntry,
     PinEdit,
     RecordAssistantTurn,
@@ -77,6 +82,7 @@ from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_st
 from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.paths import (
     CANVAS_FILE,
+    STAGING_DIR,
     PathError,
     assert_import_source,
     assert_import_target,
@@ -86,6 +92,16 @@ from wocai.store.paths import (
     resolve_in_project,
     validate_project_id,
     validate_segment,
+)
+from wocai.store.project_import import (
+    ZIP_READ_ERRORS,
+    ImportCancelled,
+    ImportedAgent,
+    ImportPlan,
+    ImportResult,
+    plan_import,
+    project_slug,
+    stage_import,
 )
 from wocai.store.runstate import (
     RUN_STATE_FILE,
@@ -99,6 +115,7 @@ from wocai.store.runstate import (
 )
 from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord, parse_turn_line
 from wocai.store.tx import Tx
+from wocai.store.zip_directory import read_zip_directory
 from wocai.worker.schema import PINS_HEADER, SyncMode
 
 ChangeListener = Callable[[str, dict], Awaitable[None]]
@@ -761,6 +778,10 @@ class ProjectStore:
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._history_index: dict[str, HistoryIndex] = {}
         self._mirrors: dict[str, Mirror] = {}
+        self._importing = False
+        """A project import runs (one at a time, L3). Set and cleared on
+        the event loop only; a cancelled import keeps it until its thread
+        has ended."""
         self._runs: dict[tuple[str, str], dict[str, _IndexedRun]] = {}
         """The run index (D3a): per (project, agent), every run folder's
         run.json as last read or written, by folder name, with the file's
@@ -1587,6 +1608,167 @@ class ProjectStore:
                 raise
         return ExportSnapshot(name, facts)
 
+    # -- the project import (Pass 5) ------------------------------------
+
+    async def import_project(self, upload: BinaryIO, author: Author) -> ImportResult:
+        """Import the export in `upload` as a new project (SPEC §3, Pass 5).
+        One import at a time. A thread reads the zip and writes a staging
+        folder that no lock covers (it is private to this import); then one
+        `ImportProject` through `apply` moves it to a new id in one step
+        (L1). The import writes no history entry and starts no Sync (H1).
+
+        A cancel (a dropped upload, a closed client) cannot stop a thread:
+        it sets `cancelled`, which the thread checks at each block, and the
+        import stays "running" until the thread has ended and its staging
+        folder is gone."""
+        if self._importing:
+            raise PathError(
+                "import_busy", "Another project import is running. Import this file when it has ended."
+            )
+        self._importing = True
+        cancelled = threading.Event()
+        name: str | None = None
+        handed_off = False
+        work = asyncio.ensure_future(asyncio.to_thread(self._stage, upload, cancelled))
+        try:
+            try:
+                name, plan = await asyncio.shield(work)
+            except asyncio.CancelledError:
+                cancelled.set()
+                work.add_done_callback(self._end_cancelled_import)
+                handed_off = True
+                raise
+            result = await self.apply(
+                ImportProject(staging=name, name=plan.manifest.project), author
+            )
+        finally:
+            if not handed_off:
+                if name is not None:
+                    self._remove_staging(name)  # nothing is left there after the move
+                self._importing = False
+        assert result.project_id is not None
+        return ImportResult(
+            project_id=result.project_id,
+            agents=[
+                ImportedAgent(agent=agent, model=model) for agent, model in sorted(plan.agents.items())
+            ],
+        )
+
+    def _end_cancelled_import(self, work: asyncio.Future) -> None:
+        """The done callback of a cancelled import's thread: remove the
+        staging folder when the thread made it with no error (the thread
+        removes its own on an error), then end the import."""
+        try:
+            if not work.cancelled() and work.exception() is None:
+                name, _ = work.result()
+                self._remove_staging(name)
+        finally:
+            self._importing = False
+
+    def _stage(self, upload: BinaryIO, cancelled: threading.Event) -> tuple[str, ImportPlan]:
+        """In a thread: check the zip directory (M1) before `ZipFile()`,
+        plan the import, then write the staging folder. Takes no lock and
+        touches no state of the store. Removes its own staging folder on
+        any error."""
+        read_zip_directory(upload)
+        try:
+            zf = zipfile.ZipFile(upload)
+        except (*ZIP_READ_ERRORS, zipfile.LargeZipFile) as exc:
+            raise PathError(
+                "import_refused", "This file is not a zip that the app can read. Nothing was imported."
+            ) from exc
+        with zf:
+            plan = plan_import(zf)
+            project_slug(plan.manifest)
+            if cancelled.is_set():
+                raise ImportCancelled()
+            name, staging = self._new_staging()
+            try:
+                stage_import(
+                    staging,
+                    zf,
+                    plan,
+                    mirror_cap=self.defaults.history_mirror_cap_bytes,
+                    cancelled=cancelled,
+                )
+            except BaseException:
+                self._remove_staging(name)
+                raise
+        return name, plan
+
+    def _new_staging(self) -> tuple[str, Path]:
+        """A new staging folder, `.wocai-staging/<128-bit hex>/` in the
+        projects root (H2): an exclusive `mkdir`, 0755. A project id never
+        starts with a dot, so neither the watcher nor the API nor the picker
+        takes it as a project."""
+        with suppress(FileExistsError):
+            confined.make_folder(self.projects_root, STAGING_DIR)
+        if not confined.folder_exists(self.projects_root / STAGING_DIR):
+            raise PathError(
+                "path_outside_project", f"{STAGING_DIR} is not a folder. Remove it in VS Code."
+            )
+        name = secrets.token_hex(16)
+        # `make_folder` opens .wocai-staging with O_NOFOLLOW: a link put
+        # there after the check above is refused.
+        confined.make_folder(self.projects_root, f"{STAGING_DIR}/{name}")
+        return name, self.projects_root / STAGING_DIR / name
+
+    @contextmanager
+    def _staging_fd(self) -> Iterator[int | None]:
+        """A descriptor of `.wocai-staging`, opened O_NOFOLLOW; None when
+        there is none, or when a link or a file is at its name (never
+        followed)."""
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        root_fd = os.open(self.projects_root, flags)
+        fd: int | None
+        try:
+            fd = os.open(STAGING_DIR, flags, dir_fd=root_fd)
+        except OSError:  # missing, a link (ELOOP) or a file (ENOTDIR)
+            fd = None
+        finally:
+            os.close(root_fd)
+        try:
+            yield fd
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def _remove_staging(self, name: str) -> None:
+        """Remove one staging folder; a missing one is fine. shutil's
+        descriptor-based walk never follows a link. It runs in a `finally`
+        or after an error, so a failed removal is logged, not raised: the
+        error of the import is what the caller must see, and the startup
+        sweep removes what stays."""
+        try:
+            with self._staging_fd() as fd:
+                if fd is None:
+                    return
+                with suppress(FileNotFoundError):
+                    shutil.rmtree(name, dir_fd=fd)
+        except OSError:
+            log.exception("could not remove the staging folder %s of an import", name)
+
+    def sweep_staging(self) -> int:
+        """At startup: remove what a crash left in `.wocai-staging` (every
+        name in it), and give how many names went. A link there is removed
+        as a link, never followed. Does nothing while an import runs."""
+        if self._importing:
+            return 0
+        removed = 0
+        with self._staging_fd() as fd:
+            if fd is None:
+                return 0
+            with os.scandir(fd) as entries:
+                found = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+            for name, is_folder in found:
+                with suppress(FileNotFoundError):
+                    if is_folder:
+                        shutil.rmtree(name, dir_fd=fd)
+                    else:
+                        os.unlink(name, dir_fd=fd)
+                    removed += 1
+        return removed
+
     # -- the environment (Phase 8C) -------------------------------------
 
     def read_environment(self, project_id: str) -> EnvironmentFiles:
@@ -1808,6 +1990,10 @@ class ProjectStore:
                     project_id = result.project_id or getattr(cmd, "project", None)
                     if isinstance(cmd, (RenameProject, DeleteProject)):
                         self.forget_history(cmd.project)
+                    if isinstance(cmd, ImportProject) and project_id is not None:
+                        # The import wrote the new folder's mirror itself
+                        # (I1); nothing cached for this id may stand in for it.
+                        self.forget_history(project_id)
                     if isinstance(cmd, CreateProject) and project_id is not None:
                         # The scaffold's canvas.json and requirements.in are the
                         # app's own writes: the mirror must know them, or the
