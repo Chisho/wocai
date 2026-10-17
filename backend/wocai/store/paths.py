@@ -43,6 +43,10 @@ project (`config/users/<user>/layouts/`), within one path segment."""
 CANVAS_FILE = "canvas.json"
 CANVAS_TMP_FILE = f".{CANVAS_FILE}.tmp"
 
+# The folder of an import in progress, inside the projects root. A project id
+# never starts with a dot (validate_project_id), so this name is never a project.
+STAGING_DIR = ".wocai-staging"
+
 # Top-level names the store owns; nothing else may write them. Compared
 # case-folded: projects/ is a Windows bind mount, where "Canvas.json" and
 # "canvas.json" are the same file, so a case-sensitive check is a bypass.
@@ -317,9 +321,15 @@ def _fold(name: str) -> str:
 
 def validate_project_id(project_id: str) -> str:
     """A project id is exactly one safe path segment — never a path — of at
-    most MAX_PROJECT_ID_LENGTH characters."""
+    most MAX_PROJECT_ID_LENGTH characters. It never starts with a dot: the
+    app keeps those names (STAGING_DIR) for itself."""
     if "/" in project_id:
         raise PathError("invalid_name", f"{project_id!r} is not a single path segment")
+    if project_id.startswith("."):
+        raise PathError(
+            "invalid_name",
+            f"{project_id!r} starts with a dot; the app keeps such names for itself",
+        )
     validate_segment(project_id)
     if len(project_id) > MAX_PROJECT_ID_LENGTH:
         raise PathError(

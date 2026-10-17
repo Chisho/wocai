@@ -766,13 +766,16 @@ class ProjectStore:
 
     def project_ids(self) -> list[str]:
         """The real folders of the projects root that hold a canvas.json,
-        sorted. A link in the projects root is not a project."""
+        sorted. A link in the projects root is not a project, and neither is
+        a name that starts with a dot (the import's staging folder)."""
         if not self.projects_root.is_dir():
             return []
         return [
             entry.name
             for entry in sorted(self.projects_root.iterdir(), key=lambda p: p.name)
-            if confined.folder_exists(entry) and confined.is_file(entry, CANVAS_FILE)
+            if not entry.name.startswith(".")
+            and confined.folder_exists(entry)
+            and confined.is_file(entry, CANVAS_FILE)
         ]
 
     def list_projects(

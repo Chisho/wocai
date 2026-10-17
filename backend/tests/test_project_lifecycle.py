@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from wocai.store.commands import Author, CreateProject, DeleteProject, RenameProject
-from wocai.store.paths import PathError
+from wocai.store.paths import STAGING_DIR, PathError
 from wocai.store.store import ProjectStore
 
 USER = Author()
@@ -46,6 +46,17 @@ async def test_listing_ignores_stray_files_next_to_projects(store):
     await store.apply(CreateProject(name="alpha"), USER)
     (store.projects_root / "README.txt").write_text("hi", encoding="utf-8")
     assert store.project_ids() == ["alpha"]
+
+
+async def test_project_ids_leave_out_a_folder_that_starts_with_a_dot(store):
+    await store.apply(CreateProject(name="alpha"), USER)
+    hidden = store.projects_root / STAGING_DIR
+    hidden.mkdir()
+    (hidden / "canvas.json").write_text('{"version": 2}', encoding="utf-8")
+    assert store.project_ids() == ["alpha"]
+    with pytest.raises(PathError) as exc:
+        store.project_root(STAGING_DIR)
+    assert exc.value.code == "invalid_name"
 
 
 async def test_renaming_a_project_renames_its_folder(store):
@@ -188,3 +199,8 @@ async def test_a_project_is_not_renamed_during_a_sync(client, app):
     assert response.status_code == 409 and response.json()["error"]["code"] == "environment_busy"
     await app.state.environments.wait_idle("busy")
     assert (await client.patch("/api/projects/busy", json={"name": "other"})).status_code == 200
+
+
+async def test_the_api_does_not_read_the_staging_folder_as_a_project(client):
+    response = await client.get("/api/projects/.wocai-staging")
+    assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_name"

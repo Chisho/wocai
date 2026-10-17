@@ -10,6 +10,7 @@ from wocai.store.paths import (
     assert_writable,
     resolve_in_project,
     slugify,
+    validate_project_id,
     validate_segment,
 )
 
@@ -248,3 +249,14 @@ def test_a_leaf_link_from_the_memory_name_to_the_transcript_is_refused(project):
     with pytest.raises(PathError) as exc:
         assert_writable(project, "assistant/memory.md")
     assert exc.value.code == "store_owned"
+
+
+@pytest.mark.parametrize("bad", [".wocai-staging", ".hidden", ".x-2"])
+def test_a_project_id_never_starts_with_a_dot(bad):
+    with pytest.raises(PathError) as exc:
+        validate_project_id(bad)
+    assert exc.value.code == "invalid_name"
+
+
+def test_slugify_never_makes_a_dot():
+    assert slugify(".hidden project") == "hidden-project"
