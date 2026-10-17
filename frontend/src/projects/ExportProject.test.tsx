@@ -114,6 +114,42 @@ describe('ExportProjectButton', () => {
     expect(discard).toHaveBeenCalledTimes(2)
   })
 
+  it('gives the slot back once when the button unmounts with a held token', async () => {
+    vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+    const { unmount } = render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    await screen.findByRole('link', { name: 'Download' })
+    unmount()
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(discard).toHaveBeenCalledWith('abc123')
+  })
+
+  it('does not close a dialog after the button unmounts from a Download click', async () => {
+    vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+    const onOpenChange = vi.fn()
+    const { unmount } = render(<ExportProjectButton projectId="demo" variant="toolbar" onOpenChange={onOpenChange} />)
+    open()
+    const link = await screen.findByRole('link', { name: 'Download' })
+    link.addEventListener('click', (event) => event.preventDefault())
+    fireEvent.click(link)
+    unmount()
+    onOpenChange.mockClear()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(discard).not.toHaveBeenCalled()
+  })
+
+  it('tells the parent when the dialog opens and closes', async () => {
+    vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+    const onOpenChange = vi.fn()
+    render(<ExportProjectButton projectId="demo" variant="toolbar" onOpenChange={onOpenChange} />)
+    open()
+    await screen.findByRole('link', { name: 'Download' })
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
   it('gives the slot back when the user closes while the export is prepared', async () => {
     let answer: (value: ProjectExportView) => void = () => {}
     vi.spyOn(api, 'exportProject').mockImplementation(() => new Promise((resolve) => (answer = resolve)))

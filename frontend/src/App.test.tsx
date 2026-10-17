@@ -6,6 +6,7 @@ import { App } from './App'
 import { api } from './api/client'
 import type { AppSettings, ModelView } from './api/runTypes'
 import type { UserSettings } from './api/userTypes'
+import { useHistoryStore } from './store/historyStore'
 import { useShellStore } from './store/shellStore'
 import { useUserStore } from './store/userStore'
 import { useWindowStore } from './store/windowStore'
@@ -159,6 +160,39 @@ describe('App', () => {
     mockAppLoad()
     render(<App />)
     expect(await screen.findByRole('button', { name: 'Export project' })).toBeTruthy()
+  })
+
+  it('keeps Ctrl+Z from undoing behind the Export dialog, and makes the shell inert', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'exportProject').mockResolvedValue({
+      token: 'abc123', file_name: 'demo.zip', expires_at: '2026-10-18T10:10:00Z', zip_bytes: 10, content_bytes: 20,
+      files: 1, left_out: 0, importable: true, warnings: [],
+    })
+    vi.spyOn(api, 'discardExport').mockResolvedValue(undefined)
+    const undo = vi.spyOn(api, 'undo').mockRejectedValue(new Error('stop'))
+    render(<App />)
+    await screen.findByTestId('canvas')
+    act(() =>
+      useHistoryStore.setState({
+        cursor: { undo: { id: 'e1', summary: 'add stage', command: 'CreateStage', during_runs: [], author: { kind: 'user', id: 'local' } } as never, redo: null },
+      }),
+    )
+    const shell = document.querySelector('.app-shell')!
+    const opener = screen.getByRole('button', { name: 'Export project' })
+    fireEvent.click(opener)
+    const cancel = await screen.findByRole('button', { name: 'Cancel' })
+    expect(shell.hasAttribute('inert')).toBe(true)
+    expect(document.querySelector('.window-layer')!.hasAttribute('inert')).toBe(true)
+
+    fireEvent.keyDown(cancel, { key: 'z', ctrlKey: true })
+    expect(undo).not.toHaveBeenCalled()
+
+    fireEvent.click(cancel)
+    expect(shell.hasAttribute('inert')).toBe(false)
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+    fireEvent.keyDown(opener, { key: 'z', ctrlKey: true })
+    expect(undo).toHaveBeenCalledTimes(1)
+    act(() => useHistoryStore.getState().resetHistory())
   })
 
   it('the View menu closes and opens a panel, expands the Palette, and resets the layout', async () => {

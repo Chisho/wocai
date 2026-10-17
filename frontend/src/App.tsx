@@ -42,6 +42,7 @@ function confirmLeave(): boolean {
 export function App() {
   const [projectId, setProjectId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SectionId>('appearance')
   const [setupPhase, setSetupPhase] = useState<SetupPhase>('pending')
   const connection = useCanvasStore((s) => s.connection)
@@ -242,7 +243,7 @@ export function App() {
 
   return (
     <>
-      <div className="app-shell" inert={showSettings || scriptDialogOpen}>
+      <div className="app-shell" inert={showSettings || scriptDialogOpen || exportOpen}>
         <header className="toolbar">
           <button type="button" className="toolbar-back" onClick={leaveProject}>
             <ChevronLeft aria-hidden="true" />
@@ -253,11 +254,11 @@ export function App() {
           <span className="toolbar-spacer" />
           <ConnectionState connection={connection} />
           <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />
-          <ExportProjectButton projectId={projectId} variant="toolbar" />
+          <ExportProjectButton projectId={projectId} variant="toolbar" onOpenChange={setExportOpen} />
           <span className="toolbar-sep" aria-hidden="true" />
           <HistoryControls
             projectId={projectId}
-            shortcuts={!showSettings && !scriptDialogOpen}
+            shortcuts={!showSettings && !scriptDialogOpen && !exportOpen}
             onOpenHistory={() => layoutRef.current?.openPanel('history')}
           />
           <span className="toolbar-sep" aria-hidden="true" />
@@ -268,7 +269,7 @@ export function App() {
         </header>
         <Layout ref={layoutRef} projectId={projectId} onOpenSettings={openSettings} />
       </div>
-      <WindowLayer projectId={projectId} inert={showSettings || scriptDialogOpen} />
+      <WindowLayer projectId={projectId} inert={showSettings || scriptDialogOpen || exportOpen} />
       <RunScriptHost projectId={projectId} />
       {settingsOverlay}
       <Toasts />

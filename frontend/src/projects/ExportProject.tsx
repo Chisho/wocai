@@ -22,7 +22,17 @@ type Phase =
  * before the download gives the slot back; a refusal shows the server's
  * words inline, with only Close.
  */
-export function ExportProjectButton({ projectId, variant }: { projectId: string; variant: 'row' | 'toolbar' }) {
+export function ExportProjectButton({
+  projectId,
+  variant,
+  onOpenChange,
+}: {
+  projectId: string
+  variant: 'row' | 'toolbar'
+  /** Called when the dialog opens and when it closes, in the same render as
+   *  the change, so the parent can make the screen under it inert. */
+  onOpenChange?: (open: boolean) => void
+}) {
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' })
   const openerRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -31,6 +41,18 @@ export function ExportProjectButton({ projectId, variant }: { projectId: string;
   // given back at once.
   const tokenRef = useRef<string | null>(null)
   const attemptRef = useRef(0)
+  const openRef = useRef(false)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onOpenChangeRef = useRef(onOpenChange)
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange
+  })
+
+  const setOpen = (open: boolean) => {
+    if (openRef.current === open) return
+    openRef.current = open
+    onOpenChangeRef.current?.(open)
+  }
 
   // A slot is best-effort given back: it expires on the server in 10 minutes
   // anyway, so a failed DELETE has nothing to tell the user.
@@ -44,13 +66,14 @@ export function ExportProjectButton({ projectId, variant }: { projectId: string;
     tokenRef.current = null
     if (token) giveBack(token)
     setPhase({ kind: 'closed' })
-    openerRef.current?.focus()
+    setOpen(false)
   }
 
   const start = () => {
     const attempt = attemptRef.current + 1
     attemptRef.current = attempt
     setPhase({ kind: 'preparing' })
+    setOpen(true)
     api.exportProject(projectId).then(
       (view) => {
         if (attemptRef.current !== attempt) {
@@ -77,9 +100,10 @@ export function ExportProjectButton({ projectId, variant }: { projectId: string;
   const downloaded = () => {
     attemptRef.current += 1
     tokenRef.current = null
-    setTimeout(() => {
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
       setPhase({ kind: 'closed' })
-      openerRef.current?.focus()
+      setOpen(false)
     }, 0)
   }
 
@@ -87,17 +111,27 @@ export function ExportProjectButton({ projectId, variant }: { projectId: string;
   useEffect(
     () => () => {
       attemptRef.current += 1
+      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current)
       const token = tokenRef.current
       tokenRef.current = null
-      if (token) api.discardExport(token).catch(() => {})
+      if (token) giveBack(token)
+      setOpen(false)
     },
     [],
   )
 
-  // Focus: the primary choice when there is one, else the one button.
+  // Focus: into the dialog on each step (the primary choice when there is
+  // one, else the one button), and back on the opener when it closes. The
+  // parent's `inert` is gone in the same commit, so the focus call works.
   const kind = phase.kind
+  const wasOpenRef = useRef(false)
   useEffect(() => {
-    if (kind === 'closed') return
+    if (kind === 'closed') {
+      if (wasOpenRef.current) openerRef.current?.focus()
+      wasOpenRef.current = false
+      return
+    }
+    wasOpenRef.current = true
     const dialog = dialogRef.current
     if (!dialog) return
     const target = kind === 'ready' ? dialog.querySelector<HTMLElement>('a[href]') : dialog.querySelector<HTMLElement>('button')
