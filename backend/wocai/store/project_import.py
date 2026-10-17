@@ -593,15 +593,19 @@ def project_slug(manifest: ExportManifest) -> str:
 
 
 def drop_pins_header(data: bytes) -> bytes:
-    """requirements.txt without a first line that starts as the pins header
-    (H1). The sender can compute the hash of the header, so an import never
-    keeps it: the pins then read as not current, and the user presses Sync
-    after reading the files. Any first line that starts with the header
-    text goes, also one that the worker would not take as a header."""
-    if not data.startswith(_PINS_PREFIX):
-        return data
-    end = data.find(b"\n")
-    return b"" if end < 0 else data[end + 1 :]
+    """requirements.txt without the lines at its start that start as the
+    pins header (H1). The sender can compute the hash of the header, so an
+    import never keeps one: the pins then read as not current (stale), and
+    the user presses Sync after reading the files. The lines go in a loop:
+    with one removal only, a second header line would become the first
+    line and make the sender's pins current. Any such line goes, also one
+    that the worker would not take as a header (CRLF, a bad hash)."""
+    while data.startswith(_PINS_PREFIX):
+        end = data.find(b"\n")
+        if end < 0:
+            return b""
+        data = data[end + 1 :]
+    return data
 
 
 def _check(cancelled: threading.Event) -> None:
@@ -667,6 +671,11 @@ def _folders(plan: ImportPlan) -> list[str]:
     return sorted(found, key=lambda folder: (folder.count("/"), folder))
 
 
+def _make_folder(staging: Path, relpath: str) -> None:
+    with file_commands.import_os_errors(relpath):
+        confined.make_folder(staging, relpath)
+
+
 def stage_import(
     staging: Path,
     zf: zipfile.ZipFile,
@@ -678,12 +687,14 @@ def stage_import(
     """Write the plan into `staging`, an empty folder that the store made
     for this import only. Every write goes through `confined` and makes a
     new name. Raises PathError (`import_refused`, `import_too_large`,
-    `import_too_many`) or ImportCancelled; the caller then removes the
-    staging folder. Writes no history entry and no `log.jsonl`."""
+    `import_too_many`; `import_no_space` or `import_blocked` for a disk
+    error, through `import_os_errors`, with the path) or ImportCancelled;
+    the caller then removes the staging folder. Writes no history entry
+    and no `log.jsonl`."""
     folders = _folders(plan)
     for folder in folders:
         _check(cancelled)
-        confined.make_folder(staging, folder)
+        _make_folder(staging, folder)
     caps = file_commands.ImportCaps(max_files=transfer_format.PROJECT_IMPORT_MAX_FILES)
     written: list[str] = []
     for entry in plan.entries:
@@ -692,26 +703,28 @@ def stage_import(
         _check(cancelled)
         caps.next_file(entry.relpath)
         checked = plan.checked.get(entry.relpath)
-        if checked is None:
-            _stream(staging, zf, entry, caps, cancelled)
-        else:
-            data = _checked_bytes(entry.relpath, checked)
-            caps.add(entry.relpath, len(data))
-            with confined.create_file(staging, entry.relpath) as out:
-                out.write(data)
+        with file_commands.import_os_errors(entry.relpath):
+            if checked is None:
+                _stream(staging, zf, entry, caps, cancelled)
+            else:
+                data = _checked_bytes(entry.relpath, checked)
+                caps.add(entry.relpath, len(data))
+                with confined.create_file(staging, entry.relpath) as out:
+                    out.write(data)
         written.append(entry.relpath)
     made = set(folders)
     for folder in ("files", "agents", ENV_DIR):
         if folder not in made:
-            confined.make_folder(staging, folder)
-    confined.make_folder(staging, HISTORY_DIR)
+            _make_folder(staging, folder)
+    _make_folder(staging, HISTORY_DIR)
     for agent in sorted({folder.split("/")[1] for folder in made if folder.startswith("agents/")}):
-        confined.make_folder(staging, f"agents/{agent}/runs")
+        _make_folder(staging, f"agents/{agent}/runs")
     # I1: the mirror knows every imported surface file, so the watcher's
     # events of the move and the next startup scan hash equal: no entry.
-    mirror = Mirror(staging, BlobStore(staging), mirror_cap)
-    for relpath in written:
-        _check(cancelled)
-        if on_surface(relpath):
-            mirror.refresh(relpath)
-    mirror.save()
+    with file_commands.import_os_errors(HISTORY_DIR):
+        mirror = Mirror(staging, BlobStore(staging), mirror_cap)
+        for relpath in written:
+            _check(cancelled)
+            if on_surface(relpath):
+                mirror.refresh(relpath)
+        mirror.save()

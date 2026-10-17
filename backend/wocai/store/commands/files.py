@@ -4,11 +4,14 @@ commands that write the Assistant's own trail (`assistant/`)."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
 import stat
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
+from typing import Iterator
 
 from pydantic import BaseModel, Field
 
@@ -116,11 +119,59 @@ class ImportProject(Command):
     project id. The staging folder is a name the store made, never a path."""
 
     staging: str = Field(pattern=r"^[0-9a-f]{32}$")
+    staging_identity: tuple[int, int]
+    """`(st_dev, st_ino)` of the staging folder when the store made it: a
+    folder that a script put at the same name is not moved."""
     name: str
     """The manifest's project name; the id comes from it through `slugify`."""
 
     def locked_projects(self) -> tuple[str, ...]:
         return (slugify(self.name),)
+
+
+_NO_SPACE = frozenset({errno.ENOSPC, errno.EDQUOT})
+_NO_WRITE = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+
+
+def import_os_error(exc: OSError, where: str) -> PathError | None:
+    """A disk error of a project import as a coded error, with `where` (a
+    path) through `printable_cut`: no space (`import_no_space`), no
+    permission or a name already there (`import_blocked`: the state of the
+    projects folder stops the import, and the user corrects it). The app
+    and the worker are one user on one volume, so a script can cause each
+    one. None for any other error: a fault of the system, raised as it is."""
+    shown = printable_cut(where)
+    if exc.errno in _NO_SPACE:
+        return PathError(
+            "import_no_space",
+            f"There is not enough free space to write {shown}. "
+            "Free space in the projects folder, then import again.",
+        )
+    if exc.errno in _NO_WRITE:
+        return PathError(
+            "import_blocked",
+            f"The app cannot write {shown}: permission denied. Correct the permissions "
+            f"of {STAGING_DIR} in the projects folder in VS Code, or remove it, then import again.",
+        )
+    if exc.errno == errno.EEXIST:
+        return PathError(
+            "import_blocked",
+            f"{shown} was already there: another program writes in the staging folder "
+            "of the import. Nothing was imported. Import the file again.",
+        )
+    return None
+
+
+@contextmanager
+def import_os_errors(where: str) -> Iterator[None]:
+    """`import_os_error` for the disk calls in the block."""
+    try:
+        yield
+    except OSError as exc:
+        mapped = import_os_error(exc, where)
+        if mapped is None:
+            raise
+        raise mapped from exc
 
 
 def numbered_project_id(base: str, n: int) -> str:
@@ -157,6 +208,24 @@ def _free_id(root_fd: int, base: str) -> str:
         candidate = numbered_project_id(base, n)
 
 
+def _move(staging_fd: int, staging: str, root_fd: int, project_id: str) -> None:
+    """The rename onto the new id. A folder that holds a name, or a file, at
+    the id now (a script made it after `_free_id`) is not replaced."""
+    try:
+        os.rename(staging, project_id, src_dir_fd=staging_fd, dst_dir_fd=root_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
+            raise PathError(
+                "name_conflict",
+                f"A project folder {printable_cut(project_id)} appeared while the import ran. "
+                "Nothing was imported. Import the file again.",
+            ) from exc
+        mapped = import_os_error(exc, project_id)
+        if mapped is None:
+            raise
+        raise mapped from exc
+
+
 def _import_project(projects_root: Path, cmd: ImportProject) -> CommandResult:
     """Choose the id and move the staging folder onto it in one synchronous
     step (L1): no `await` between the choice and the rename. Only the base
@@ -165,26 +234,34 @@ def _import_project(projects_root: Path, cmd: ImportProject) -> CommandResult:
     between the free-name check and the rename. Both folders are opened
     O_NOFOLLOW, and the rename works relative to their descriptors, so a
     link at the projects root's `.wocai-staging` or at the staging folder
-    refuses the import. Phase 10: the root is `apply`'s `projects_root`
+    refuses the import, and so does a folder that is not the one the store
+    made (`staging_identity`: a script swapped it). Phase 10: the root is `apply`'s `projects_root`
     (the current user's projects folder), and nothing else."""
     base = slugify(cmd.name)
     root_fd = os.open(projects_root, _DIR_NOFOLLOW)
     try:
         try:
-            staging_fd = os.open(STAGING_DIR, _DIR_NOFOLLOW, dir_fd=root_fd)
+            with import_os_errors(STAGING_DIR):
+                staging_fd = os.open(STAGING_DIR, _DIR_NOFOLLOW, dir_fd=root_fd)
         except FileNotFoundError as exc:
             raise _staging_gone() from exc
-        except OSError as exc:  # ELOOP for a link, ENOTDIR for a file
+        except OSError as exc:
+            if exc.errno not in (errno.ELOOP, errno.ENOTDIR):  # a link, a file
+                raise
             raise _staging_refused() from exc
         try:
             try:
                 found = os.stat(cmd.staging, dir_fd=staging_fd, follow_symlinks=False)
             except FileNotFoundError as exc:
                 raise _staging_gone() from exc
-            if not stat.S_ISDIR(found.st_mode):
-                raise _staging_refused()
+            if not stat.S_ISDIR(found.st_mode) or (found.st_dev, found.st_ino) != cmd.staging_identity:
+                raise PathError(
+                    "import_blocked",
+                    "The staging folder of the import was replaced while the import ran: another "
+                    "program changed it. Nothing was imported. Import the file again.",
+                )
             project_id = _free_id(root_fd, base)
-            os.rename(cmd.staging, project_id, src_dir_fd=staging_fd, dst_dir_fd=root_fd)
+            _move(staging_fd, cmd.staging, root_fd, project_id)
         finally:
             os.close(staging_fd)
     finally:

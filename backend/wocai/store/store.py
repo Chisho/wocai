@@ -59,7 +59,7 @@ from wocai.store.commands import (
     read_agent_settings,
 )
 from wocai.store.commands.environment import LOG_NAME
-from wocai.store.commands.files import ImportCaps
+from wocai.store.commands.files import ImportCaps, import_os_errors
 from wocai.store.config import Defaults
 from wocai.store.export import ExportArea, ExportSnapshot, plan_export, write_export
 from wocai.store.history import (
@@ -1628,24 +1628,29 @@ class ProjectStore:
         self._importing = True
         cancelled = threading.Event()
         name: str | None = None
-        handed_off = False
+        handed_off = moved = False
         work = asyncio.ensure_future(asyncio.to_thread(self._stage, upload, cancelled))
         try:
             try:
-                name, plan = await asyncio.shield(work)
+                name, identity, plan = await asyncio.shield(work)
             except asyncio.CancelledError:
                 cancelled.set()
                 work.add_done_callback(self._end_cancelled_import)
                 handed_off = True
                 raise
             result = await self.apply(
-                ImportProject(staging=name, name=plan.manifest.project), author
+                ImportProject(staging=name, staging_identity=identity, name=plan.manifest.project),
+                author,
             )
+            moved = True
         finally:
             if not handed_off:
-                if name is not None:
-                    self._remove_staging(name)  # nothing is left there after the move
-                self._importing = False
+                try:
+                    if name is not None and not moved:
+                        # Up to 5,000 files: never on the event loop.
+                        await asyncio.shield(asyncio.to_thread(self._remove_staging, name))
+                finally:
+                    self._importing = False
         assert result.project_id is not None
         return ImportResult(
             project_id=result.project_id,
@@ -1655,21 +1660,34 @@ class ProjectStore:
         )
 
     def _end_cancelled_import(self, work: asyncio.Future) -> None:
-        """The done callback of a cancelled import's thread: remove the
-        staging folder when the thread made it with no error (the thread
-        removes its own on an error), then end the import."""
+        """The done callback of a cancelled import's thread. When the thread
+        made its staging folder with no error (on an error it removes its
+        own), a second thread removes the folder, and the import ends when
+        that removal has ended. Else the import ends now."""
         try:
             if not work.cancelled() and work.exception() is None:
-                name, _ = work.result()
-                self._remove_staging(name)
-        finally:
+                name = work.result()[0]
+                removal = asyncio.ensure_future(asyncio.to_thread(self._remove_staging, name))
+                removal.add_done_callback(self._end_import)
+                return
+        except BaseException:
             self._importing = False
+            raise
+        self._importing = False
 
-    def _stage(self, upload: BinaryIO, cancelled: threading.Event) -> tuple[str, ImportPlan]:
+    def _end_import(self, removal: asyncio.Future) -> None:
+        self._importing = False
+        if not removal.cancelled() and removal.exception() is not None:
+            log.error("the removal of a staging folder failed", exc_info=removal.exception())
+
+    def _stage(
+        self, upload: BinaryIO, cancelled: threading.Event
+    ) -> tuple[str, tuple[int, int], ImportPlan]:
         """In a thread: check the zip directory (M1) before `ZipFile()`,
         plan the import, then write the staging folder. Takes no lock and
         touches no state of the store. Removes its own staging folder on
-        any error."""
+        any error. Gives the staging folder's name, its `(st_dev, st_ino)`
+        and the plan."""
         read_zip_directory(upload)
         try:
             zf = zipfile.ZipFile(upload)
@@ -1682,7 +1700,8 @@ class ProjectStore:
             project_slug(plan.manifest)
             if cancelled.is_set():
                 raise ImportCancelled()
-            name, staging = self._new_staging()
+            with import_os_errors(STAGING_DIR):
+                name, staging, identity = self._new_staging()
             try:
                 stage_import(
                     staging,
@@ -1694,13 +1713,14 @@ class ProjectStore:
             except BaseException:
                 self._remove_staging(name)
                 raise
-        return name, plan
+        return name, identity, plan
 
-    def _new_staging(self) -> tuple[str, Path]:
+    def _new_staging(self) -> tuple[str, Path, tuple[int, int]]:
         """A new staging folder, `.wocai-staging/<128-bit hex>/` in the
         projects root (H2): an exclusive `mkdir`, 0755. A project id never
         starts with a dot, so neither the watcher nor the API nor the picker
-        takes it as a project."""
+        takes it as a project. Gives its name, its path and its
+        `(st_dev, st_ino)`, which the final move checks."""
         with suppress(FileExistsError):
             confined.make_folder(self.projects_root, STAGING_DIR)
         if not confined.folder_exists(self.projects_root / STAGING_DIR):
@@ -1710,8 +1730,8 @@ class ProjectStore:
         name = secrets.token_hex(16)
         # `make_folder` opens .wocai-staging with O_NOFOLLOW: a link put
         # there after the check above is refused.
-        confined.make_folder(self.projects_root, f"{STAGING_DIR}/{name}")
-        return name, self.projects_root / STAGING_DIR / name
+        made = confined.make_folder(self.projects_root, f"{STAGING_DIR}/{name}")
+        return name, self.projects_root / STAGING_DIR / name, (made.st_dev, made.st_ino)
 
     @contextmanager
     def _staging_fd(self) -> Iterator[int | None]:
@@ -1751,22 +1771,34 @@ class ProjectStore:
     def sweep_staging(self) -> int:
         """At startup: remove what a crash left in `.wocai-staging` (every
         name in it), and give how many names went. A link there is removed
-        as a link, never followed. Does nothing while an import runs."""
+        as a link, never followed. A name that it cannot remove is logged
+        and stays; the sweep goes on. It never raises an OSError: it runs at
+        startup. Does nothing while an import runs."""
         if self._importing:
             return 0
         removed = 0
-        with self._staging_fd() as fd:
-            if fd is None:
-                return 0
-            with os.scandir(fd) as entries:
-                found = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
-            for name, is_folder in found:
-                with suppress(FileNotFoundError):
-                    if is_folder:
-                        shutil.rmtree(name, dir_fd=fd)
-                    else:
-                        os.unlink(name, dir_fd=fd)
+        try:
+            with self._staging_fd() as fd:
+                if fd is None:
+                    return 0
+                with os.scandir(fd) as entries:
+                    found = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+                for name, is_folder in found:
+                    try:
+                        if is_folder:
+                            shutil.rmtree(name, dir_fd=fd)
+                        else:
+                            os.unlink(name, dir_fd=fd)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        # A script can make a folder that the app cannot
+                        # empty (mode 0555): the app must start all the same.
+                        log.exception("the sweep could not remove %s/%r", STAGING_DIR, name)
+                        continue
                     removed += 1
+        except OSError:
+            log.exception("the sweep of %s failed", STAGING_DIR)
         return removed
 
     # -- the environment (Phase 8C) -------------------------------------

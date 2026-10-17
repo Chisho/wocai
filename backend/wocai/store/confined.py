@@ -500,15 +500,18 @@ def create_file(root: Path, relpath: str) -> Iterator[BinaryIO]:
         yield handle
 
 
-def make_folder(root: Path, relpath: str) -> None:
+def make_folder(root: Path, relpath: str) -> os.stat_result:
     """One new folder in the verified parent folder, with the mode 0755 from
-    `fchmod` (Pass 5 import). Raises FileExistsError when anything (a link
-    included) is at the name."""
+    `fchmod` (Pass 5 import), and its stat from the same descriptor (the
+    caller can keep `st_dev` and `st_ino` to see later whether the folder
+    was replaced). Raises FileExistsError when anything (a link included)
+    is at the name."""
     with _parent(root, relpath) as (dir_fd, name):
         os.mkdir(name, _DIR_MODE, dir_fd=dir_fd)
         fd = _open_at(dir_fd, name, _DIR, relpath)
     try:
         os.fchmod(fd, _DIR_MODE)
+        return os.fstat(fd)
     finally:
         os.close(fd)
 

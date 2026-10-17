@@ -7,6 +7,7 @@ surface: each test looks at the real folders in a temp projects root."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import json
@@ -22,13 +23,17 @@ from typing import Callable
 import pytest
 
 from tests.transfer_fixtures import USER, demo, export_zip  # noqa: F401  (pytest fixture)
+from tests.worker_harness import worker_client
 from tests.zip_helpers import DEFAULT_MANIFEST, ZipSpec, make_zip, patch_bytes
 from wocai.store import transfer_format
 from wocai.store.commands import CreateProject, WriteFile
-from wocai.store.commands.files import ImportProject, numbered_project_id
+from wocai.runtime.environment import EnvironmentManager
+from wocai.store.commands import files as file_commands
+from wocai.store.commands.files import ImportProject, import_os_errors, numbered_project_id
+from wocai.store.config import ConfigStore
 from wocai.store.paths import MAX_PROJECT_ID_LENGTH, STAGING_DIR, PathError
 from wocai.store.project_import import ImportedAgent, drop_pins_header
-from wocai.store.store import ProjectStore
+from wocai.store.store import _PINS_HEAD, ProjectStore
 from wocai.store.watcher import _WATCHER, ProjectWatcher
 from wocai.worker.schema import PINS_HEADER
 
@@ -137,6 +142,25 @@ async def refused(store: ProjectStore, data: bytes, code: str = "import_refused"
         await store.import_project(io.BytesIO(data), USER)
     assert exc.value.code == code, exc.value.message
     return exc.value
+
+
+def staged_whole(store: ProjectStore) -> bool:
+    """One staging folder, and the writer has saved its mirror (its last step)."""
+    left = staging_left(store)
+    return len(left) == 1 and (staging_area(store) / left[0] / "history" / "mirror.json").is_file()
+
+
+def removal_threads(store: ProjectStore) -> list[threading.Thread]:
+    """Record the thread of each `_remove_staging` call of `store`."""
+    threads: list[threading.Thread] = []
+    original = store._remove_staging
+
+    def recorded(name: str) -> None:
+        threads.append(threading.current_thread())
+        original(name)
+
+    store._remove_staging = recorded  # type: ignore[method-assign]
+    return threads
 
 
 def assert_nothing_left(store: ProjectStore) -> None:
@@ -250,11 +274,14 @@ def test_numbered_project_id_cuts_the_base_and_no_dash_doubles():
 
 
 def test_the_import_command_takes_only_a_staging_name():
-    ImportProject(staging="0" * 32, name="demo")
+    ImportProject(staging="0" * 32, staging_identity=(1, 2), name="demo")
     for bad in ("../demo", "A" * 32, "0" * 31, "0" * 33, "0" * 31 + "/"):
         with pytest.raises(ValueError):
-            ImportProject(staging=bad, name="demo")
-    assert ImportProject(staging="0" * 32, name="My Demo").locked_projects() == ("my-demo",)
+            ImportProject(staging=bad, staging_identity=(1, 2), name="demo")
+    with pytest.raises(ValueError):
+        ImportProject(staging="0" * 32, name="demo")  # the identity is required
+    command = ImportProject(staging="0" * 32, staging_identity=(1, 2), name="My Demo")
+    assert command.locked_projects() == ("my-demo",)
 
 
 async def test_the_new_project_has_an_empty_history_and_no_chat_or_runs(store):
@@ -493,11 +520,12 @@ async def test_a_cancelled_import_stops_its_thread_and_leaves_no_staging_folder(
 
 async def test_a_cancel_after_the_thread_ended_removes_the_staging_folder(store, demo_zip):
     upload = GatedUpload(demo_zip, when=lambda: False)
+    threads = removal_threads(store)
     lock = store._locks["demo"]
     await lock.acquire()  # the final move waits for the lock
     try:
         task = asyncio.create_task(store.import_project(upload, USER))
-        await wait_for(lambda: len(staging_left(store)) == 1)
+        await wait_for(lambda: staged_whole(store))
         await asyncio.sleep(0.2)  # the thread ends; apply waits at the lock
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -505,19 +533,24 @@ async def test_a_cancel_after_the_thread_ended_removes_the_staging_folder(store,
     finally:
         lock.release()
     assert_nothing_left(store)
+    assert threads and threading.main_thread() not in threads  # never on the event loop
 
 
 async def test_a_cancel_that_comes_as_the_thread_ends_removes_its_staging_folder(store):
     # The done callback of a cancelled import: the thread made its staging
     # folder and ended with no error, so the callback removes the folder.
-    name, staging = store._new_staging()
+    name, staging, identity = store._new_staging()
     (staging / "canvas.json").write_bytes(CANVAS)
+    threads = removal_threads(store)
     store._importing = True
     loop = asyncio.get_running_loop()
     work = loop.create_future()
-    work.set_result((name, None))
+    work.set_result((name, identity, None))
     store._end_cancelled_import(work)
+    assert store._importing  # until the removal in its thread has ended
+    await wait_for(lambda: not store._importing)
     assert_nothing_left(store)
+    assert threads and threading.main_thread() not in threads
     failed = loop.create_future()
     failed.set_exception(PathError("import_refused", "damaged"))
     store._importing = True
@@ -588,3 +621,159 @@ async def test_the_sweep_follows_no_link_at_the_staging_folder(store, tmp_path):
     staging_area(store).symlink_to(outside, target_is_directory=True)
     assert store.sweep_staging() == 0
     assert (outside / ("a" * 32)).is_dir()
+
+
+# -- fix round 1 -----------------------------------------------------------------
+
+
+def header_line(sha: str, ending: str) -> str:
+    return f"{PINS_HEADER}{sha}{ending}"
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["LF", "CRLF"])
+@pytest.mark.parametrize("count", [2, 3])
+async def test_a_requirements_txt_with_several_header_lines_reads_stale(store, count, ending):
+    # H1: every header line at the start goes, so no later one becomes the
+    # first line and makes the sender's pins current.
+    demo_root = store.project_root("demo")
+    in_sha = hashlib.sha256((demo_root / "environment" / "requirements.in").read_bytes()).hexdigest()
+    pins = header_line(in_sha, "\n") + header_line(in_sha, ending) * (count - 1) + "six==1.16.0\n"
+    (demo_root / "environment" / "requirements.txt").write_bytes(pins.encode())
+
+    result = await store.import_project(io.BytesIO(await export_zip(store)), USER)
+
+    pid = result.project_id
+    written = (store.project_root(pid) / "environment" / "requirements.txt").read_bytes()
+    assert written == b"six==1.16.0\n"
+    assert _PINS_HEAD.match(written) is None
+    facts = store.read_environment(pid)
+    assert facts.in_sha256 == in_sha and facts.txt_in_sha256 is None
+    manager = EnvironmentManager(
+        store=store, worker=worker_client(),
+        config=ConfigStore(config_root=store.projects_root.parent / "config"), busy=lambda p: None,
+    )
+    assert (await manager.view(pid)).state == "stale"
+
+
+def test_drop_pins_header_removes_every_header_line_at_the_start():
+    sha = "0" * 64
+    head = f"{PINS_HEADER}{sha}\n".encode()
+    assert drop_pins_header(head + head + b"requests==2.0\n") == b"requests==2.0\n"
+    assert drop_pins_header(head * 3) == b""
+    assert drop_pins_header(head + f"{PINS_HEADER}{sha}\r\n".encode() + b"six\n") == b"six\n"
+    assert drop_pins_header(head + b"six\n" + head) == b"six\n" + head
+
+
+async def test_the_sweep_goes_on_past_a_folder_it_cannot_remove(store):
+    area = staging_area(store)
+    locked = area / ("c" * 32)
+    locked.mkdir(parents=True)
+    (locked / "x.txt").write_text("x")
+    other = area / ("d" * 32)
+    other.mkdir()
+    (other / "y.txt").write_text("y")
+    locked.chmod(0o555)  # a script can do this: the app and the worker are one uid
+    try:
+        assert store.sweep_staging() == 1
+        assert sorted(p.name for p in area.iterdir()) == ["c" * 32]
+    finally:
+        locked.chmod(0o755)
+
+
+async def test_a_staging_folder_swapped_before_the_move_refuses_the_import(store, demo_zip):
+    area = staging_area(store)
+    lock = store._locks["demo"]
+    await lock.acquire()  # the final move waits for the lock
+    try:
+        task = asyncio.create_task(store.import_project(io.BytesIO(demo_zip), USER))
+        await wait_for(lambda: staged_whole(store))
+        await asyncio.sleep(0.2)  # the thread ends; apply waits at the lock
+        [name] = staging_left(store)
+        os.rename(area / name, area / "moved")  # a script swaps the folder
+        (area / name).mkdir()
+        (area / name / "canvas.json").write_bytes(CANVAS)
+    finally:
+        lock.release()
+    with pytest.raises(PathError) as exc:
+        await task
+    assert exc.value.code == "import_blocked", exc.value.message
+    assert "replaced" in exc.value.message
+    assert store.project_ids() == ["demo"]
+    assert staging_left(store) == ["moved"]  # the swapped-in folder is removed
+    assert not store._importing
+
+
+async def test_a_staging_area_the_app_cannot_write_refuses_the_import(store, demo_zip):
+    area = staging_area(store)
+    area.mkdir()
+    area.chmod(0o555)
+    try:
+        error = await refused(store, demo_zip, code="import_blocked")
+    finally:
+        area.chmod(0o755)
+    assert STAGING_DIR in error.message and "permission" in error.message
+    assert_nothing_left(store)
+
+
+async def test_a_name_a_script_put_in_the_staging_folder_refuses_the_import(store, demo_zip):
+    area = staging_area(store)
+    upload = GatedUpload(demo_zip, when=lambda: area.is_dir() and any(area.iterdir()))
+    task = asyncio.create_task(store.import_project(upload, USER))
+    assert await asyncio.to_thread(upload.reached.wait, 10)
+    [name] = staging_left(store)
+    planted = 0
+    for relpath in zip_files(demo_zip):
+        target = area / name / relpath
+        if target.parent.is_dir() and not target.exists():
+            target.write_text("a script was here")
+            planted += 1
+    assert planted
+    upload.release.set()
+    with pytest.raises(PathError) as exc:
+        await task
+    assert exc.value.code == "import_blocked", exc.value.message
+    assert "another program" in exc.value.message
+    assert_nothing_left(store)
+
+
+@pytest.mark.parametrize(
+    ("number", "code"),
+    [
+        (errno.ENOSPC, "import_no_space"),
+        (errno.EDQUOT, "import_no_space"),
+        (errno.EACCES, "import_blocked"),
+        (errno.EPERM, "import_blocked"),
+        (errno.EROFS, "import_blocked"),
+        (errno.EEXIST, "import_blocked"),
+    ],
+)
+def test_import_os_errors_gives_each_errno_a_code(number, code):
+    with pytest.raises(PathError) as exc:
+        with import_os_errors("files/bad\x7fname.txt"):
+            raise OSError(number, os.strerror(number))
+    assert exc.value.code == code
+    assert "\x7f" not in exc.value.message
+
+
+def test_import_os_errors_lets_other_errors_through():
+    with pytest.raises(OSError) as exc:
+        with import_os_errors("files/a.txt"):
+            raise OSError(errno.EIO, "I/O error")
+    assert exc.value.errno == errno.EIO
+
+
+async def test_a_folder_that_appears_at_the_new_id_is_a_name_conflict(store, demo_zip, monkeypatch):
+    # The L1 limit: a script makes a folder at the id between the check and
+    # the rename. A folder with a file in it is not replaced.
+    monkeypatch.setattr(file_commands, "_free_id", lambda root_fd, base: "demo")
+    error = await refused(store, demo_zip, code="name_conflict")
+    assert "demo" in error.message
+    assert_nothing_left(store)
+
+
+def test_the_new_status_codes_are_mapped():
+    from wocai.main import _STATUS_FOR_CODE
+
+    assert _STATUS_FOR_CODE["import_busy"] == 409
+    assert _STATUS_FOR_CODE["import_blocked"] == 409
+    assert _STATUS_FOR_CODE["import_no_space"] == 507

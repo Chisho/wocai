@@ -103,6 +103,10 @@ _STATUS_FOR_CODE = {
     "export_refused": 409,
     "export_busy": 409,
     "export_no_space": 507,
+    # Pass 5 Task 8 (L3, the import writer).
+    "import_busy": 409,
+    "import_blocked": 409,
+    "import_no_space": 507,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
