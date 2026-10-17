@@ -521,9 +521,16 @@ WebSocket.
 
 - **Export project** first shows what will go out: the size, how many
   names are left out (§3) and any refusal (a file that holds a configured
-  key; a live run, sync or Assistant turn, §5). A project over 256 MiB
-  exports with a warning that another Wocai cannot import it. Then the
-  browser downloads `<project id>.zip`.
+  key; a live run, sync or Assistant turn, §5). **Every export can be
+  imported:** an export refuses what an import refuses because of content
+  (a `canvas.json` or `agent.json` that is not valid, two names equal after
+  NFC and case folding, a path too deep or too long, a requirements file
+  too large or not UTF-8, §11), and it writes `canvas.json` and each
+  `agent.json` again from the parsed data, so an unknown field never goes
+  out. Only the size and count limits warn: a project over 256 MiB or 5,000
+  files exports with a warning that another Wocai cannot import it. An
+  export refuses more than 50,000 files and folders in the parts that go
+  out. Then the browser downloads `<project id>.zip`.
 - **Import project…** opens the file dialog for one `.zip`. Before the
   import writes, the dialog says in one sentence that an imported project
   is code from its sender (its scripts can read the other projects and
@@ -534,6 +541,7 @@ WebSocket.
   runs. The answer names, for each agent, the configured model it will
   use, or that its model label is not configured (the agent then asks for
   a model; the import does not stop). The import starts **no** Sync (§5).
+  After the import the app opens the new project, as after Create.
 
 **Palette:** collapsed by default: a small capsule of icons in the
 canvas's top-left corner — "Expand palette", then Input, Agent, Stage and
@@ -998,7 +1006,9 @@ package" action. An **imported** project (§4) starts no Sync: the sender
 wrote its `requirements.in` and `requirements.txt`, which can name any
 package, index or file, so the Environment panel shows that a sync is
 needed and the two files, and the user presses Sync. The pins header of
-an imported `requirements.txt` is not trusted. **Export** of a project is
+an imported `requirements.txt` is not trusted: the import removes that
+first line, so the state is `stale` and a run start refuses until the user
+presses Sync. **Export** of a project is
 refused (409) while a run of the project is live, its environment syncs,
 or its Assistant turn runs; the message names what to wait for. One export
 of a project at a time, and two for the app.
@@ -1673,7 +1683,12 @@ remote-host work (§16).
     a person you trust.
   - Known limits: the key check does not find a key inside a compressed or
     encoded file, cut over two lines, or a secret of another service; the
-    snapshot lock does not stop a script or an edit in VS Code; an empty
+    snapshot lock does not stop a script or an edit in VS Code; an export
+    reads and packs the project on the event loop of the app, under the
+    project lock, so a large export stops other requests for its duration
+    (about 1–3 s for a project an import accepts); an import has no
+    free-space check, so a full disk ends it with an error and removes the
+    staging folder; an empty
     folder that a script makes at the new id in the moment of the final
     move is replaced (as for a project rename).
 

@@ -574,6 +574,14 @@ is written when the feature is built. Open until the build is done:
 - **D10 §16** The database item no longer says that file import/export
   becomes the portability path: export and import exist before it.
 - **D11 USER-GUIDE** A section "Share or move a project".
+- **S1, S3, S4, S5, S12** (from the plan's review, approved by the user on
+  2026-10-17, in SPEC): the import removes the pins header of
+  `requirements.txt`; an export packs under the project lock on the event
+  loop (a known limit); an export refuses more than 50,000 files and
+  folders; every export can be imported (content refusals, `canvas.json`
+  and `agent.json` written again from the parsed data; size and count only
+  warn); after an import the app opens the new project. The plan is
+  `.docs/plans/pass-5-project-export-import.md`.
 
 *Tally: 16 total (4 open, 12 done)*
 
