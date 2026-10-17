@@ -45,7 +45,8 @@ export function ExportProjectButton({
   // True from the mount to the unmount. StrictMode runs an effect's cleanup and
   // setup once on a new button, which can fall after a click that is quick: a
   // request in flight must live through that, so only a real unmount, seen
-  // when the answer comes, gives its slot back.
+  // when the answer comes, gives its slot back. The setup tells the parent
+  // again that the dialog is open (`openRef`), which the cleanup told it is not.
   const mountedRef = useRef(true)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onOpenChangeRef = useRef(onOpenChange)
@@ -107,21 +108,27 @@ export function ExportProjectButton({
     tokenRef.current = null
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null
+      // A real unmount has told the parent already; a cleanup that StrictMode
+      // runs on a live button leaves the timer to close the dialog.
+      if (!mountedRef.current) return
       setPhase({ kind: 'closed' })
       setOpen(false)
     }, 0)
   }
 
-  // Leaving the screen with a dialog open gives the slot back too.
+  // Leaving the screen with a dialog open gives the slot back too. The cleanup
+  // does not change `openRef` and does not stop the close timer: when it is
+  // a StrictMode cleanup on a live button, the setup that follows restores
+  // what the parent was told, and the timer still closes the dialog.
   useEffect(() => {
     mountedRef.current = true
+    if (openRef.current) onOpenChangeRef.current?.(true)
     return () => {
       mountedRef.current = false
-      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current)
       const token = tokenRef.current
       tokenRef.current = null
       if (token) giveBack(token)
-      setOpen(false)
+      if (openRef.current) onOpenChangeRef.current?.(false)
     }
   }, [])
 

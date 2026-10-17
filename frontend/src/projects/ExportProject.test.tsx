@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Activity, StrictMode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 
 import { api, ApiError } from '../api/client'
@@ -160,5 +161,69 @@ describe('ExportProjectButton', () => {
     answer(view)
     await waitFor(() => expect(discard).toHaveBeenCalledWith('abc123'))
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  describe('under StrictMode', () => {
+    it('works: one answer, the slot given back once on Cancel, the parent told true and not false while the dialog is open', async () => {
+      vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+      const onOpenChange = vi.fn()
+      render(
+        <StrictMode>
+          <ExportProjectButton projectId="demo" variant="toolbar" onOpenChange={onOpenChange} />
+        </StrictMode>,
+      )
+      open()
+      await screen.findByText(/^Size:/)
+      expect(onOpenChange).toHaveBeenCalledWith(true)
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(discard).toHaveBeenCalledTimes(1)
+      expect(discard).toHaveBeenCalledWith('abc123')
+      expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    })
+
+    // A late cleanup and setup on the same instance (what StrictMode does to a new button when its
+    // passive effects are late) fall here between the click and the answer. An Activity boundary
+    // that is hidden and shown again makes the same pair.
+    it('lives through a late cleanup between the click and the answer', async () => {
+      let answer: (value: ProjectExportView) => void = () => {}
+      vi.spyOn(api, 'exportProject').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+      const onOpenChange = vi.fn()
+      const tree = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <ExportProjectButton projectId="demo" variant="toolbar" onOpenChange={onOpenChange} />
+        </Activity>
+      )
+      const { rerender } = render(tree('visible'))
+      open()
+      expect(screen.getByRole('dialog', { name: 'Export demo' })).toBeTruthy()
+      rerender(tree('hidden'))
+      rerender(tree('visible'))
+      // The parent was told false by the cleanup and true again by the setup.
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
+
+      await act(async () => answer(view))
+      expect(discard).not.toHaveBeenCalled()
+      expect(await screen.findByText(/^Size:/)).toBeTruthy()
+      expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    })
+
+    it('still closes a Download dialog after a late cleanup in the window of the click', async () => {
+      vi.spyOn(api, 'exportProject').mockResolvedValue(view)
+      const tree = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <ExportProjectButton projectId="demo" variant="toolbar" />
+        </Activity>
+      )
+      const { rerender } = render(tree('visible'))
+      open()
+      const link = await screen.findByRole('link', { name: 'Download' })
+      link.addEventListener('click', (event) => event.preventDefault())
+      fireEvent.click(link)
+      rerender(tree('hidden'))
+      rerender(tree('visible'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(discard).not.toHaveBeenCalled()
+    })
   })
 })
