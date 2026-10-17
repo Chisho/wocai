@@ -99,6 +99,7 @@ _STATUS_FOR_CODE = {
     # Pass 4 (CR-015, security M1).
     "request_too_large": 413,
     # Pass 5 (security M2, L2).
+    "import_refused": 400,
     "export_refused": 409,
     "export_busy": 409,
     "export_no_space": 507,
