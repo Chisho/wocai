@@ -131,6 +131,15 @@ def read_canvas(project_root: Path) -> Canvas:
         ) from exc
 
 
+def canvas_text(canvas: Canvas) -> str:
+    """canvas.json as the app writes it. The export writes it the same way
+    (Pass 5), so an exported canvas.json holds no field the model does not
+    know. model_dump_json writes LF only: a project folder is meant to be
+    zipped, copied and git-ed between machines (SPEC §3), so its files must
+    not change line endings depending on where they were written."""
+    return canvas.model_dump_json(indent=2, exclude_none=True)
+
+
 def write_canvas(project_root: Path, canvas: Canvas) -> None:
     """Write canvas.json atomically: temp file in the same directory, then replace.
 
@@ -140,15 +149,7 @@ def write_canvas(project_root: Path, canvas: Canvas) -> None:
     observes a partially written canvas.json. `confined` writes both relative
     to the project folder's descriptor, so neither follows a link.
     """
-    # model_dump_json writes LF only: a project folder is meant to be zipped,
-    # copied and git-ed between machines (SPEC §3), so its files must not
-    # change line endings depending on where they were written.
-    confined.write_text(
-        project_root,
-        CANVAS_FILE,
-        canvas.model_dump_json(indent=2, exclude_none=True),
-        tmp_name=CANVAS_TMP_FILE,
-    )
+    confined.write_text(project_root, CANVAS_FILE, canvas_text(canvas), tmp_name=CANVAS_TMP_FILE)
 
 
 def endpoint_exists(canvas: Canvas, endpoint: str) -> bool:

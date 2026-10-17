@@ -56,6 +56,7 @@ from wocai.store.commands import (
 from wocai.store.commands.environment import LOG_NAME
 from wocai.store.commands.files import ImportCaps
 from wocai.store.config import Defaults
+from wocai.store.export import ExportArea, ExportSnapshot, plan_export, write_export
 from wocai.store.history import (
     UNDOABLE_KINDS,
     BlobStore,
@@ -71,6 +72,7 @@ from wocai.store.history import (
     sha256,
     undone_ids,
 )
+from wocai.store.keyscan import KeyScanner
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
 from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.paths import (
@@ -104,6 +106,11 @@ ChangeListener = Callable[[str, dict], Awaitable[None]]
 log = logging.getLogger(__name__)
 
 TRANSCRIPT = f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
+
+DEFAULT_EXPORTS_ROOT = Path("/tmp/wocai-exports")
+"""The export area: in the app container, never a shared volume (L2)."""
+EXPORT_ENTRY_OVERHEAD_BYTES = 4096
+EXPORT_SPACE_MARGIN_BYTES = 64 * 1024 * 1024
 
 # Commands whose writes are the trail itself. Logging them would be a log of
 # the log (CR-004 delta 1).
@@ -745,10 +752,12 @@ class ProjectStore:
         projects_root: Path,
         on_change: ChangeListener | None = None,
         defaults: Defaults | None = None,
+        exports_root: Path = DEFAULT_EXPORTS_ROOT,
     ) -> None:
         self.projects_root = projects_root
         self.on_change = on_change
         self.defaults = defaults or Defaults()
+        self.exports = ExportArea(exports_root)
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._history_index: dict[str, HistoryIndex] = {}
         self._mirrors: dict[str, Mirror] = {}
@@ -1539,6 +1548,44 @@ class ProjectStore:
         return await self.apply(
             ImportFiles(project=target, into=into, files=files, source=source), author
         )
+
+    async def export_snapshot(
+        self, project_id: str, scanner: KeyScanner, *, app_version: str
+    ) -> ExportSnapshot:
+        """Write the export zip of a project into the export area (SPEC §3,
+        Pass 5) and give its file name and facts. The zip is one moment of
+        the project: it is written under the project lock, so no command of
+        the app changes the project during it. Raises export_refused (a key,
+        a user-info URL, a content an import would refuse) or
+        export_no_space; then no export file stays."""
+        async with self._hold((project_id,)):
+            # The _hold rule (I2): nothing below suspends. The walk, the
+            # free-space check, the reads, the key scan and the zip write
+            # are synchronous, so no other command waits at this lock and
+            # no undo or redo works from a stale read.
+            root = self.project_root(project_id)
+            plan = plan_export(root)
+            needed = (
+                plan.content_bytes
+                + EXPORT_ENTRY_OVERHEAD_BYTES * len(plan.entries)
+                + EXPORT_SPACE_MARGIN_BYTES
+            )
+            if self.exports.free_bytes() < needed:
+                raise PathError(
+                    "export_no_space",
+                    "There is not enough free space for the export file. "
+                    "Free space in the app container, then export.",
+                )
+            name, out = self.exports.create()
+            try:
+                with out:
+                    facts = write_export(
+                        root, project_id, plan, out, scanner, app_version=app_version, now=_now()
+                    )
+            except BaseException:
+                self.exports.remove(name)
+                raise
+        return ExportSnapshot(name, facts)
 
     # -- the environment (Phase 8C) -------------------------------------
 

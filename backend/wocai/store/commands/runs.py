@@ -6,7 +6,7 @@ their pin when the canvas is read (SPEC §5 step 5)."""
 from __future__ import annotations
 
 from wocai.store import confined
-from wocai.store.commands.agents import read_agent_settings
+from wocai.store.commands.agents import read_agent_settings, settings_text
 from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 from wocai.store.runstate import RUN_STATE_FILE, TERMINAL_STATUSES, RunState, run_dir
@@ -103,7 +103,7 @@ def _delete_run(tx: Tx, cmd: DeleteRun) -> CommandResult:
             }
         )
         settings_path = f"agents/{cmd.agent}/agent.json"
-        tx.write_text(settings_path, unpinned.model_dump_json(indent=2) + "\n")
+        tx.write_text(settings_path, settings_text(unpinned))
         changed.append(settings_path)
     return CommandResult(changed_paths=changed, canvas_changed=True)
 
