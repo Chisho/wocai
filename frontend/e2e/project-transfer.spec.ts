@@ -59,6 +59,7 @@ test('export a project, import it, the new project opens and is not synced', asy
 
   // The new project opens; the import starts no Sync, so its environment is not synced.
   await expect(page.getByTestId('canvas')).toBeVisible()
+  await expect(page.getByTestId('project-switcher-button')).toHaveText('share-me-2')
   await page.locator('.dv-tab', { hasText: 'Environment' }).click()
   await expect(page.getByTestId('environment-badge')).toHaveText('Not synced')
 })
