@@ -527,7 +527,53 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-*Tally: 15 total (3 open, 12 done)*
+### CR-016 — Export and import a project — **High**
+
+From TASK-083 (Pass 5). The design is approved
+(`.docs/plans/pass-5-project-export-import-design.md`, with its security
+review). **Open until the user approves these SPEC deltas:**
+
+- **D1 §3** What an export holds (only the app's parts: `canvas.json`,
+  `files/`, each agent's `soul.md`, `agent.json`, `workflow/`,
+  `workspace/`, `environment/requirements.in` and `.txt`; no name that
+  starts with ".", no `__pycache__`) and what it never holds (`history/`,
+  `assistant/` with `memory.md`, `runs/`, `environment/logs/`, `config/`).
+  Output pins are `null` in an export.
+- **D2 §3** A project id never starts with "." (the app keeps such names
+  for itself).
+- **D3 §4** The project picker: Export project on each project row and in
+  the canvas toolbar; Import project… on the picker. Export shows the size,
+  the hidden names and any refusal before the download; a project over 256
+  MiB exports with a warning that another Wocai cannot import it.
+- **D4 §4** An import makes a new project (the id gets `-2`, `-3`… when it
+  exists), in one step, with an empty history, no chat and no runs; the
+  dialog says first that an imported project is code from its sender and
+  how many scripts it holds; the answer names, for each agent, its model or
+  the missing label.
+- **D5 §4/§5** An import starts no Sync; the Environment panel shows "Sync
+  needed" and the requirements files. (Not like a project create.)
+- **D6 §5/§12** Export is refused while a run, a sync or an Assistant turn
+  of the project is live (409, the message names it); one export per
+  project and two for the app.
+- **D7 §11 "Project export and import rails"**: the rules H2, H3, M1–M4,
+  L1–L6 of the design's security section (no link followed, the key check
+  on the bytes, the two-step export with a token, the zip directory caps,
+  the name rules and the exact allow-list, entry types, modes, limits of
+  5,000 files, 100 MiB a file, 256 MiB in all, the staging folder, the size
+  guard for the import route).
+- **D8 §11** An imported project is code from its sender: when it runs,
+  its scripts and its Sync can read and change every project and reach the
+  internet (the worker's known limits). Known limit: the key check does not
+  find a key in a compressed or encoded file, or a secret of another
+  service; the snapshot lock does not stop a script or a VS Code edit.
+- **D9 §12** The import's errors: not a Wocai export, a format version it
+  does not know, a refused entry (named), a limit, a model label that is
+  missing (a note, not an error).
+- **D10 §16** The database item no longer says that file import/export
+  becomes the portability path: export and import exist before it.
+- **D11 USER-GUIDE** A section "Share or move a project".
+
+*Tally: 16 total (4 open, 12 done)*
 
 ---
 

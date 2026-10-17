@@ -45,7 +45,7 @@ project" copies files only, not agents, the canvas or the history.
 - An import that writes outside the new project folder, follows a link,
   or leaves a half-made project after it fails.
 - An import that the other person cannot run without hand edits other than
-  "choose a model".
+  "choose a model" and "press Sync".
 
 ## What an export holds
 
@@ -161,11 +161,12 @@ Changed on the way out:
   removed at startup.
 - **After the import** the project is like a new one: an empty history
   (no entry for the import — a project create has none either), no
-  Assistant chat, no runs. Like a project create (ruling R2 of Phase 8C),
-  the import starts the first Sync in the background (my call, after the
-  builder check), so the project is ready to run when it ends; the
-  Environment panel shows the sync, and a failed sync shows there as for a
-  new project.
+  Assistant chat, no runs. **The import starts no Sync** (changed by the
+  security review, H1: `requirements.in` and `requirements.txt` come from
+  the sender and can name any package URL, index or file, so an automatic
+  Sync would run the sender's code with no action from the user). The
+  Environment panel shows "Sync needed" and the two requirements files;
+  the user reads them and presses Sync.
 - **Models.** An agent keeps its model label. If the other person has no
   model with that label, the agent shows "Model '<label>' is not
   configured" and the Run button says to choose a model; the import never
@@ -180,6 +181,98 @@ zip bombs (ratio and size, a lying directory), name rules, the staging
 folder (no other request can see or use it; two imports at the same time),
 the request size guard, and that an export can never read `config/`,
 `history/` or `assistant/`.
+
+## Security review (2026-10-17)
+
+The security-expert reviewed this design before the SPEC text and the
+plan: no Critical; H1–H3, M1–M5, L1–L6, I1–I7. The plan must apply every
+rule below; the SPEC text (CR-016) states them.
+
+- **H1 No automatic Sync** (see Import). The import never trusts the pins
+  header of `requirements.txt`: the sender can compute the hash.
+- **H2 A project id never starts with "."**: `validate_project_id`
+  refuses it and `project_ids()` leaves such folders out (no real project
+  is lost: `slugify` never makes a dot). Staging folders are
+  `/data/projects/.wocai-staging/<128-bit random hex>/`, made with an
+  exclusive `mkdir`, written only through `confined`; the watcher, the
+  API and the picker never see them. The Phase 10 user folder name must
+  never start with "." either.
+- **H3 The export follows no link**: it reads each file only through
+  `confined` (O_NOFOLLOW at each component, regular files only) and writes
+  each zip entry from those bytes, never from a path. A link, FIFO, device
+  or socket in a part that goes out is left out and counted. Test: links
+  from a workspace to `/data/config/...` and to another project.
+- **M1 Zip directory first**: before `ZipFile()`, read the
+  end-of-central-directory record (and zip64) and refuse more than 10,000
+  entries, a directory over 8 MiB, or a spanned archive.
+- **M2 Export in two steps**: `POST /api/projects/{id}/export` (the Origin
+  guard covers it; the busy check; the snapshot; the facts — size, hidden
+  count, refusals — and a single-use token of 128 bits, valid 10 minutes,
+  bound to the author), then `GET /api/exports/{token}` streams the file
+  once and deletes it; a `Sec-Fetch-Site: cross-site` GET is refused. At
+  most one export per project and two for the app (409 above). This also
+  gives "one snapshot" and "a check before the download".
+- **M3 The key check on the bytes that go out**: in the same read that
+  writes an entry, search the raw bytes for each configured key (inline or
+  from `api_key_file`), with an overlap of the key length minus one between
+  blocks. A hit refuses the export, names the file (never the key) and
+  deletes the temporary file. A URL with user information in a
+  requirements file also refuses it. Known limit: a key inside a compressed
+  or encoded file, cut over two lines, or a secret of another service is
+  not found ("that the app can recognize").
+- **M4 Name rules for zip entries**: use `orig_filename`; refuse NUL or a
+  name that differs from `filename`; UTF-8 only with flag bit 11, else pure
+  ASCII; refuse duplicates after NFC and case folding, a path that is a
+  file and a folder, a folder entry with data; the exact allow-list (root:
+  `canvas.json`, `files/`, `agents/`, `environment/`; `agents/<a>/`:
+  `soul.md`, `agent.json`, `workflow/`, `workspace/`; `environment/`:
+  `requirements.in`, `requirements.txt`); refuse a segment that starts with
+  ".", `__pycache__`, a temp name, or one that fails `normalize_relpath`; at
+  most 32 levels and 1,024 UTF-8 bytes per project-relative path, checked
+  against the final root; names in messages only through `printable()`,
+  cut. The export refuses (or warns about) names equal after folding.
+- **M5 An imported project is code from its sender**: the import dialog
+  says so in one sentence with the number of scripts before the import
+  writes; the answer lists, for each agent, the configured model it will
+  use or that its label is missing. SPEC §11 and the USER-GUIDE say it.
+- **L1 The final rename**: choose the id and rename in one synchronous
+  step under the store lock, no `await` between; a `finally` removes the
+  staging folder. Known limit: an empty folder that a script makes at that
+  moment is replaced (as for a project rename today).
+- **L2 The export's temporary file**: only in `/tmp/wocai-exports/` in the
+  app container (never a shared volume), `mkstemp` (0600); deleted at the
+  end of the stream, on a client disconnect (tested), at token expiry and
+  in a startup sweep; refused (507) when free space is too small.
+- **L3 Entry types and modes**: refuse an entry whose `external_attr >> 16`
+  type is not a regular file or a folder, an encrypted entry, and a method
+  other than stored or deflate; read each entry to its end (CRC); count the
+  bytes while writing; never extract a nested archive; stream each entry
+  in blocks through a confined write; files 0644, folders 0755 (the zip's
+  modes and times are not used); one import at a time (409).
+- **L4 The manifest**: read with a 64 KiB cap and `extra="forbid"`;
+  `project` equals the one root folder name and is used only through
+  `slugify`; no author id, email or absolute path in it.
+- **L5 The size guard**: a second exact pattern, POST only, for the import
+  route, with the import cap plus an 8 MiB zip margin plus the form
+  overhead; the upload streams to a temporary file, never memory; the route
+  path is never read as a project id (`/api/project-imports`).
+- **L6 Content**: parse `agent.json`, `canvas.json` and the manifest with
+  `extra="forbid"` (import only) or write them again from the parsed model;
+  a pin that is not null is refused; a requirements file over 256 KiB or
+  not UTF-8 is refused.
+- **I1** refresh the mirror for each imported surface file, as
+  `CreateProject` does, so the next startup scan writes no entry. **I2**
+  the architect confirms that the export may hold the project lock across
+  the snapshot thread. **I3** the lock does not stop a script or a VS Code
+  edit (say so in the SPEC). **I4** dot names under `files/` count in the
+  hidden count. **I5** the import, the extraction and the mirror are store
+  functions. **I6** call `environments.forget(new_root)` before the first
+  Sync. **I7** call the new rail "project import" in SPEC §11.
+- **Phase 10**: the root comes only from the store's projects root of
+  `current_author()`; the `-n` number never shows another user's project;
+  staging folders and export files are global and swept for all users; a
+  token is bound to its author; the zip holds no author id (a test searches
+  for it); H1 is a must before Phase 10.
 
 ## Phase 10
 
@@ -226,4 +319,6 @@ root), not from a second path.
    temporary file under the project lock, then streamed.
 10. A check before the download shows the size warning, the hidden names
     and a key refusal first.
-11. An import starts the first Sync, like a project create.
+11. ~~An import starts the first Sync, like a project create.~~ Replaced
+    by the security review (H1): an import starts no Sync; the user
+    presses Sync after reading the requirements files.
