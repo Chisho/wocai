@@ -23,7 +23,11 @@ const dockTab = (page: Page, name: string) => page.locator('.dv-tab', { hasText:
 
 test.describe('Phase 9 redesign', () => {
   test('appearance applies at once and persists across a reload', async ({ page }) => {
+    // A choice made before the user settings are loaded builds on the defaults and loses the
+    // earlier choices; a busy backend (the specs run side by side) makes that load slow.
+    const settingsLoaded = page.waitForResponse((r) => r.url().endsWith('/api/me/settings') && r.request().method() === 'GET')
     await page.goto('/')
+    await settingsLoaded
     await page.getByRole('button', { name: 'Settings' }).click()
     // Settings opens on Appearance (the first section of its sidebar).
     await expect(page.getByRole('heading', { level: 1, name: 'Appearance' })).toBeVisible()
