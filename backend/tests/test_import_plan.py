@@ -22,7 +22,7 @@ from wocai.store.commands import files as file_commands
 from wocai.store.commands.agents import AgentSettings
 from wocai.store.commands.files import ImportCaps
 from wocai.store.paths import PathError
-from wocai.store.project_import import ImportPlan, forbid_unknown, plan_import
+from wocai.store.project_import import ZIP_READ_ERRORS, ImportPlan, forbid_unknown, plan_import
 
 CANVAS = ZipSpec("demo/canvas.json", b'{"version": 2, "nodes": [], "edges": []}')
 SETTINGS = {
@@ -580,3 +580,49 @@ def test_import_caps_read_the_default_limit_when_they_check(monkeypatch):
     with pytest.raises(PathError) as exc:
         caps.next_file("b")
     assert exc.value.code == "import_too_many"
+
+
+def test_import_caps_show_names_through_printable_cut(monkeypatch):
+    name = "files/\x1b[31m" + "a" * 300
+    caps = ImportCaps(max_files=0)
+    with pytest.raises(PathError) as exc:
+        caps.next_file(name)
+    assert readable(exc.value.message) and "\\x1b" in exc.value.message and "'" not in exc.value.message
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 1)
+    caps = ImportCaps()
+    caps.next_file(name)
+    with pytest.raises(PathError) as exc:
+        caps.add(name, 2)
+    assert readable(exc.value.message) and "\\x1b" in exc.value.message and "'" not in exc.value.message
+    assert "…" in exc.value.message
+
+
+# -- a hostile local header (fix round 1) ----------------------------------------
+
+
+def bad_local_name(data: bytes, name: str, at: int = 10) -> bytes:
+    """`data` with the LOCAL header of `name` marked UTF-8 (flag 0x800) and
+    the byte `at` of its local name set to 0xff, which is not UTF-8. The
+    central directory does not change, so `ZipFile()` opens the zip and
+    only `ZipFile.open` reads the local name."""
+    with open_zip(data) as zf:
+        offset = zf.getinfo(name).header_offset
+    patched = bytearray(data)
+    flags = struct.unpack_from("<H", patched, offset + 6)[0] | 0x800
+    patched[offset + 6 : offset + 8] = struct.pack("<H", flags)
+    patched[offset + 30 + at] = 0xFF
+    return bytes(patched)
+
+
+@pytest.mark.parametrize("name", [transfer_format.EXPORT_MANIFEST, "demo/canvas.json"])
+def test_a_local_name_that_is_not_utf8_is_refused(name):
+    data = bad_local_name(make_zip([CANVAS]), name)
+    with open_zip(data) as zf:
+        with pytest.raises(UnicodeDecodeError):
+            zf.open(name)
+    assert "damaged" in refused(data).message
+
+
+def test_the_zip_read_errors_are_one_public_tuple():
+    assert UnicodeDecodeError in ZIP_READ_ERRORS or ValueError in ZIP_READ_ERRORS
+    assert zipfile.BadZipFile in ZIP_READ_ERRORS and EOFError in ZIP_READ_ERRORS

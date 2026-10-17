@@ -31,6 +31,7 @@ from wocai.store.paths import (
     assert_import_target,
     assert_writable,
     normalize_relpath,
+    printable_cut,
     resolve_in_project,
     slug_was_cut,
     slugify,
@@ -140,7 +141,7 @@ class ImportCaps:
         if self.count > most:
             raise PathError(
                 "import_too_many",
-                f"An import holds at most {most} files; {name!r} is file {self.count}",
+                f"An import holds at most {most} files; {printable_cut(name)} is file {self.count}",
             )
 
     def add(self, name: str, size: int) -> None:
@@ -149,7 +150,8 @@ class ImportCaps:
         if self._current > IMPORT_FILE_MAX_BYTES:
             raise PathError(
                 "import_too_large",
-                f"{name!r} is larger than {IMPORT_FILE_MAX_BYTES} bytes, the limit for one imported file",
+                f"{printable_cut(name)} is larger than {IMPORT_FILE_MAX_BYTES} bytes, "
+                "the limit for one imported file",
             )
         if self.total > IMPORT_TOTAL_MAX_BYTES:
             raise PathError(

@@ -65,6 +65,20 @@ central directory)."""
 _PATCHED = 0x20
 _METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _DRIVE = re.compile(r"^[A-Za-z]:")
+ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    NotImplementedError,
+    RuntimeError,
+    UnicodeDecodeError,
+)
+"""What `ZipFile.open` and a read of an entry raise for a damaged or hostile
+zip: a bad local header or CRC, a bad deflate stream, a cut file, a feature
+or a password the reader does not have, and a LOCAL name marked UTF-8 that
+is not UTF-8 (the central directory can say otherwise). The plan and the
+writer of the import catch these and refuse the import (`import_refused`)."""
+
 _BAD_SEGMENT = (
     'a name in the path is empty, "." or "..", longer than 255 characters or bytes, '
     "or a name or a character that Windows does not allow"
@@ -189,7 +203,7 @@ def _read_capped(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int, relpath: 
     try:
         with zf.open(info) as handle:
             data = handle.read(cap + 1)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
+    except ZIP_READ_ERRORS as exc:
         raise _refused(
             f"{printable_cut(relpath)} cannot be read: the zip is damaged. Nothing was imported."
         ) from exc
