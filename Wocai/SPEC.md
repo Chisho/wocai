@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17 (two amendments)**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -187,6 +187,14 @@ known limit of the upload size; and one name limit of 255 characters and
 or delete refused while the project's Assistant turn runs (§5); and names
 the app cannot use, hidden with a count (§12). The reasoning is recorded as CR-015 in
 `.docs/todo.md`.
+
+Amended 2026-10-17 (a second amendment), with the user's approval: export
+and import of a project inside the app — what an export holds (§3), the
+buttons and the steps (§4), no Sync after an import and no export while
+the project is busy (§5), the project export and import rails (§11), the
+errors (§12), and §16. The design is
+`.docs/plans/pass-5-project-export-import-design.md`; the reasoning is
+recorded as CR-016 in `.docs/todo.md`.
 
 ---
 
@@ -428,6 +436,22 @@ user's projects in `projects/<email>/`.
 - A project folder is self-contained and portable: zip it, copy it,
   git it, move it between home and work. It contains **no secrets** —
   model API keys live in app config, never in projects (§8).
+- **An export** (§4) is a `.zip` with one manifest, `wocai-export.json`
+  (`format` "wocai-project", `version` 1, `project`, `exported_at`, the app
+  version; no author), and one folder `<project id>/` that holds **only the
+  app's parts**: `canvas.json`, `files/`, and for each agent `soul.md`,
+  `agent.json`, `workflow/` and `workspace/`, and
+  `environment/requirements.in` and `requirements.txt`. Inside those parts
+  it leaves out every name that starts with "." (`.git`, `.env`, `.venv`),
+  every `__pycache__` folder, temp names, names the app cannot use (§12),
+  and every link or special file. It never holds `history/`, `assistant/`
+  (the project memory included), `runs/`, `environment/logs/`, or anything
+  of `config/`. Every Output pin is `null` in an export, because the runs
+  do not go out; the source project does not change. One kind of export
+  serves a share and a move: a move loses the history, the chat and the
+  runs.
+- A project id never starts with ".": the app keeps such names in the
+  projects root for itself (an import's staging folder, §11).
 - The **project store** component (§9) is the only code that touches
   disk. This is the seam for the planned future migration to a
   database-backed store (§16): the storage interface is defined by what
@@ -485,13 +509,31 @@ line, then the Assistant, then the last run that ended. On the right: the connec
 when it is not normal), Open in VS Code, Undo and Redo (their tooltips name
 the action), History, View and Settings.
 
-**Project picker:** create a project; **Pinned** projects with their status
-and an unpin button; **All projects** with a pin button, newest change
-first. Pins are the user's settings, never in a project. Settings and the
+**Project picker:** create a project; **Import project…**; **Pinned**
+projects with their status and an unpin button; **All projects** with a
+pin button, newest change first. Each project row has Rename, Delete and
+**Export project**, and the canvas toolbar has Export project for the open
+project. Pins are the user's settings, never in a project. Settings and the
 account menu (the email and Sign out, §9) are in the top right; until
 Phase 10 the account menu is an empty slot. The status of each project
 changes live, with a `project.status` event on the user's topic of the
 WebSocket.
+
+- **Export project** first shows what will go out: the size, how many
+  names are left out (§3) and any refusal (a file that holds a configured
+  key; a live run, sync or Assistant turn, §5). A project over 256 MiB
+  exports with a warning that another Wocai cannot import it. Then the
+  browser downloads `<project id>.zip`.
+- **Import project…** opens the file dialog for one `.zip`. Before the
+  import writes, the dialog says in one sentence that an imported project
+  is code from its sender (its scripts can read the other projects and
+  reach the internet when they run) and how many scripts it holds. The
+  import makes a **new** project in one step: its id is the slug of the
+  manifest's `project`, with `-2`, `-3`… when that project exists; it has
+  an empty history (no entry for the import), no Assistant chat and no
+  runs. The answer names, for each agent, the configured model it will
+  use, or that its model label is not configured (the agent then asks for
+  a model; the import does not stop). The import starts **no** Sync (§5).
 
 **Palette:** collapsed by default: a small capsule of icons in the
 canvas's top-left corner — "Expand palette", then Input, Agent, Stage and
@@ -641,7 +683,8 @@ of an agent shows both kinds: Delete on each run, Resume on agent runs only.
   connect ports to wire; delete with confirmation.
 - Creating a project scaffolds `environment/requirements.in` with the
   default list and starts the first Sync in the background, authored by
-  the creator (§5).
+  the creator (§5). An imported project does not: its requirements come
+  from its sender, so the user reads them and presses Sync.
 - Creating an agent scaffolds its folder: a `soul.md` stub, an
   `agent.json` with no model, no budgets and an empty output template, and
   empty `workflow/`, `workspace/` and `runs/` folders. Creating a stage scaffolds its numbered folder + `rules.md`
@@ -951,7 +994,14 @@ Each project has one Python environment. All agents of the project and the
 Assistant use it. The human and the Assistant change it; agents do not. The
 files control it (§3): `requirements.in` says what is wanted, and a
 **Sync** applies it with uv in the worker. There is no "install one
-package" action.
+package" action. An **imported** project (§4) starts no Sync: the sender
+wrote its `requirements.in` and `requirements.txt`, which can name any
+package, index or file, so the Environment panel shows that a sync is
+needed and the two files, and the user presses Sync. The pins header of
+an imported `requirements.txt` is not trusted. **Export** of a project is
+refused (409) while a run of the project is live, its environment syncs,
+or its Assistant turn runs; the message names what to wait for. One export
+of a project at a time, and two for the app.
 
 | State | Rule |
 |---|---|
@@ -1573,6 +1623,59 @@ remote-host work (§16).
     user id as a path segment of the config (an email must be checked
     before it is a path segment).
   - The browser walks a dropped folder fully before it checks the caps.
+- **Project export and import rails** (the design's security section has
+  the full list):
+  - An export reads each file through the store and follows no link; it
+    writes each zip entry from the bytes it read, never from a path. It
+    never reads `config/`, `history/`, `assistant/`, `runs/` or
+    `environment/logs/`, or another project.
+  - An export searches the bytes of each file it puts in the zip for each
+    configured key (inline or from `api_key_file`). A hit refuses the
+    export and names the file, never the key. A URL with a user name or a
+    password in a requirements file also refuses it.
+  - An export is two steps: a POST (the Origin guard; the busy check; the
+    snapshot under the project lock; the facts) gives a single-use token
+    of 128 bits, valid for 10 minutes and bound to its author; one GET
+    with that token downloads the file, which is then deleted. A
+    cross-site GET is refused. The temporary file is only in the app
+    container (`/tmp/wocai-exports/`, mode 0600), deleted after the
+    download, on a disconnect, at the end of the token and at startup; an
+    export is refused when the free space is too small.
+  - An import reads the zip directory before it opens the zip, and refuses
+    more than 10,000 entries, a directory larger than 8 MiB, or a spanned
+    archive. It accepts at most 5,000 files, 100 MiB a file and 256 MiB in
+    all, checked in the directory and again while it writes. Its upload
+    route has its own body limit: the import cap plus 8 MiB for the zip
+    and the form encoding; the body goes to a temporary file, not memory.
+  - An import refuses a name that is absolute, holds `..`, a backslash, a
+    drive letter, NUL or a control character; that is not UTF-8 (UTF-8 only
+    with the zip's flag, else pure ASCII); that fails the name rule (§4);
+    that starts with "."; `__pycache__`; a temp name; a path deeper than 32
+    levels or longer than 1,024 bytes; two names equal after NFC and case
+    folding; a path that is a file in one entry and a folder in another.
+    It accepts only the entries that an export can hold, with exact names,
+    and a manifest that is valid, version 1, and names the one root folder.
+  - An import refuses a link, a device or any other special entry, an
+    encrypted entry, and a method other than stored or deflate; it reads
+    each entry to its end (the CRC); it never extracts a nested archive.
+    Imported files get mode 0644 and folders 0755; the zip's modes and
+    times are not used. A pin that is not null, an unknown field in
+    `agent.json`, `canvas.json` or the manifest, and a requirements file
+    over 256 KiB or not UTF-8 are refused.
+  - An import writes through the store into a staging folder with a random
+    name in `/data/projects/.wocai-staging/`, which the project list, the
+    API and the watcher never see, then moves it to the new id in one step
+    under the store lock. A failure removes the folder; startup removes a
+    folder that a crash left. One import at a time.
+  - **An imported project is code from its sender.** When it runs, its
+    scripts and its Sync can read and change every project and reach the
+    internet (the worker's known limits above). Import a project only from
+    a person you trust.
+  - Known limits: the key check does not find a key inside a compressed or
+    encoded file, cut over two lines, or a secret of another service; the
+    snapshot lock does not stop a script or an edit in VS Code; an empty
+    folder that a script makes at the new id in the moment of the final
+    move is replaced (as for a project rename).
 
 ---
 
@@ -1619,6 +1722,13 @@ remote-host work (§16).
   worker unavailable" (`worker_unavailable`).
 - **Save conflicts:** a save over a file that changed since the editor
   loaded it is refused, never merged silently (§4).
+- **Project import:** a file that is not a Wocai export, a format version
+  the app does not know, a refused entry (named, through the same printable
+  form as other refused names), or a limit stops the import before it
+  writes anything, with one error that names the first problem. A model
+  label that is not configured is a note in the answer, not an error.
+  **Project export:** a refusal names the file that holds a key, or what
+  is live (§5).
 - **Assistant mistakes** are handled by the undo system, not by
   restricting the Assistant.
 - **Recovery escalation ladder:** the agent self-recovers inside its
@@ -1760,8 +1870,8 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
 
 - **Database phase:** swap the project store's file backend for a
   database with application-only access, once the app matures. The
-  project store interface (§9) is the migration seam; file import/export
-  becomes the portability path.
+  project store interface (§9) is the migration seam. Export and import of
+  a project (§3, §4) already exist and stay the portability path.
 - **A container set per user:** a manager container that starts one set
   of containers (app, worker, egress) for each user — each user's own
   slice of the app — so a user's scripts cannot reach another user's

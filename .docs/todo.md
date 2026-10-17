@@ -531,7 +531,9 @@ has the full text of R1–R25.
 
 From TASK-083 (Pass 5). The design is approved
 (`.docs/plans/pass-5-project-export-import-design.md`, with its security
-review). **Open until the user approves these SPEC deltas:**
+review). The user approved D1–D11 on 2026-10-17; D1–D10 are in
+`Wocai/SPEC.md` (the second amendment of 2026-10-17). D11 (the USER-GUIDE)
+is written when the feature is built. Open until the build is done:
 
 - **D1 §3** What an export holds (only the app's parts: `canvas.json`,
   `files/`, each agent's `soul.md`, `agent.json`, `workflow/`,
