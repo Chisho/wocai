@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ProjectExportView } from '../api/types'
-import { exportFactsLines, leftOutNote } from './transferText'
+import { exportFactsLines, importedMessage, leftOutNote } from './transferText'
 
 const view = (over: Partial<ProjectExportView> = {}): ProjectExportView => ({
   token: 't',
@@ -35,5 +35,24 @@ describe('transferText', () => {
       'w1',
       'w2',
     ])
+  })
+
+  it('names the new project and each agent model', () => {
+    expect(
+      importedMessage({
+        id: 'demo-2',
+        agents: [
+          { agent: 'extractor', model: 'glm', configured: true },
+          { agent: 'writer', model: 'gpt', configured: false },
+          { agent: 'reviewer', model: null, configured: false },
+        ],
+      }),
+    ).toBe(
+      'Imported as "demo-2". extractor uses glm. writer: model "gpt" is not configured; choose a model in its settings. reviewer: no model is chosen.',
+    )
+  })
+
+  it('names only the project when it has no agent', () => {
+    expect(importedMessage({ id: 'demo', agents: [] })).toBe('Imported as "demo".')
   })
 })

@@ -9,6 +9,7 @@ import { useUserStore } from '../store/userStore'
 import { formatWhen } from '../time'
 import { useNow } from '../useNow'
 import { ExportProjectButton } from './ExportProject'
+import { ImportProjectButton } from './ImportProject'
 import { statusLine, statusTextTone, statusTone } from './status'
 
 /**
@@ -124,6 +125,9 @@ export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string)
             Create project
           </button>
         </form>
+        <div className="wc-picker-import">
+          <ImportProjectButton onImported={onOpen} />
+        </div>
 
         {pinned.length > 0 && (
           <section className="wc-picker-card" aria-labelledby="picker-pinned">

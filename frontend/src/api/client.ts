@@ -10,6 +10,7 @@ import type {
   MutationResponse,
   ProjectExportView,
   ProjectIdView,
+  ProjectImportView,
   ProjectListView,
   ProjectView,
   XY,
@@ -128,6 +129,11 @@ const seg = encodeURIComponent
 /** The most bytes one range read gives (the server's `RANGE_MAX_BYTES`). */
 export const RANGE_MAX_BYTES = 262_144
 
+/** The most bytes the body of `POST /project-imports` can have (the server's
+ *  import cap of 256 MiB plus 8 MiB): a larger file is refused before the
+ *  upload. The server is the authority. */
+export const PROJECT_IMPORT_BODY_MAX = 276_824_064
+
 /**
  * A raster image's bytes (D8's raw-file route): the one call in this module
  * whose success response is not JSON, so it cannot reuse `request<T>`. The
@@ -167,6 +173,11 @@ export const api = {
   // the zip itself. The token is single use.
   exportUrl: (token: string) => `/api/exports/${seg(token)}`,
   discardExport: (token: string) => request<void>(`/api/exports/${seg(token)}`, { method: 'DELETE' }),
+  importProject: (file: File) => {
+    const form = new FormData()
+    form.append('upload', file, file.name)
+    return request<ProjectImportView>('/api/project-imports', { method: 'POST', body: form })
+  },
 
   listModels: () => request<ModelListView>('/api/config/models'),
   createModel: (payload: ModelPayload) => request<ModelView>('/api/config/models', json(payload)),

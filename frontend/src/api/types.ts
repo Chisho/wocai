@@ -20,6 +20,11 @@ export type FileContent = components['schemas']['FileContent']
  *  made, and the single-use token that downloads it. */
 export type ProjectExportView = components['schemas']['ProjectExportView']
 
+/** `POST /project-imports` (Pass 5): the id of the new project, and the
+ *  model of each agent in it. The names come from the sender's zip. */
+export type ProjectImportView = components['schemas']['ProjectImportView']
+export type ImportedAgentView = components['schemas']['ImportedAgentView']
+
 /** `GET /projects`: each project with its status and its last change
  *  (Phase 9, R14), and the `{id}` a create or rename answers with. */
 export type ProjectListView = Wire<components['schemas']['ProjectListView']>
