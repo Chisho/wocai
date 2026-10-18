@@ -1,6 +1,15 @@
 from wocai.models.types import Usage
-from wocai.runtime.report import RUN_LOG_STREAM_CAP, log_line, report_header, stage_section, stream_lines
-from wocai.store.runstate import MaskRecord
+from wocai.runtime.report import (
+    RUN_LOG_STREAM_CAP,
+    SUMMARY_LOG_CAP,
+    compaction_report_line,
+    log_line,
+    report_header,
+    stage_section,
+    stream_lines,
+    summary_lines,
+)
+from wocai.store.runstate import CompactionRecord, MaskRecord, StageCompaction
 from wocai.worker.schema import TRUNCATION_NOTE_START
 
 
@@ -20,6 +29,7 @@ def section(**overrides) -> str:
         cache_reported=False,
         attempt_cache_reported=False,
         clearings=(),
+        compactions=(),
     )
     fields.update(overrides)
     return stage_section(**fields)
@@ -44,6 +54,118 @@ def test_each_clearing_is_one_line_after_the_closing_figures():
 
 def test_no_clearing_adds_no_line():
     assert "Context masking" not in section()
+
+
+# -- Pass 7: context compaction ------------------------------------------------
+
+
+def compaction(**overrides) -> StageCompaction:
+    fields = dict(
+        attempt=1,
+        iteration=37,
+        trigger="estimate",
+        messages=42,
+        span_tokens=30_000,
+        summary_tokens=1_800,
+        usage=Usage(prompt_tokens=41_000, completion_tokens=1_900),
+        usage_reported=True,
+        cache_reported=False,
+        outcome="done",
+        failure=None,
+    )
+    fields.update(overrides)
+    return StageCompaction(**fields)
+
+
+def test_each_compaction_is_one_line_after_the_masking_lines():
+    text = section(
+        clearings=[MaskRecord(attempt=1, iteration=21, count=19, estimated_tokens=27_900)],
+        compactions=[
+            compaction(),
+            compaction(
+                iteration=40, messages=8, summary_tokens=900, cache_reported=True,
+                usage=Usage(prompt_tokens=2_000, completion_tokens=100, cached_tokens=500),
+            ),
+            compaction(iteration=41, usage=Usage(), usage_reported=False),
+        ],
+    )
+    after_closing = text.split("stage total: ", 1)[1].split("\n", 1)[1]
+    assert after_closing == (
+        "\nContext masking: cleared 19 tool results, about 27900 tokens (iteration 21).\n"
+        "\nContext compaction: 42 messages replaced by a summary of about 1800 tokens "
+        "(iteration 37; the summary call: 41000 prompt / 1900 completion tokens).\n"
+        "\nContext compaction: 8 messages replaced by a summary of about 900 tokens "
+        "(iteration 40; the summary call: 2000 prompt / 100 completion tokens, 500 cached (25%)).\n"
+        "\nContext compaction: 42 messages replaced by a summary of about 1800 tokens "
+        "(iteration 41; the summary call: spend unknown).\n"
+    )
+
+
+def test_no_compaction_adds_no_line():
+    assert "Context compaction" not in section()
+
+
+def test_a_failed_estimate_compaction_says_the_stage_continued():
+    record = compaction(outcome="failed", failure="cut", summary_tokens=0)
+    assert compaction_report_line(record) == (
+        "Context compaction failed at iteration 37: the summary was cut at the output limit. "
+        "The stage continued without it."
+    )
+    failed = compaction(
+        outcome="failed", failure="model_error:rate_limited", usage=Usage(), usage_reported=False
+    )
+    assert compaction_report_line(failed) == (
+        "Context compaction failed at iteration 37: the summary call failed (rate_limited). "
+        "The stage continued without it."
+    )
+
+
+def test_a_failed_provider_compaction_says_the_stage_ended():
+    record = CompactionRecord(
+        iteration=3, trigger="provider", messages=4, span_tokens=3_000, summary_tokens=0,
+        outcome="failed", failure="empty",
+    )
+    assert compaction_report_line(record) == (
+        "Context compaction failed at iteration 3: the summary was empty. The stage ended."
+    )
+
+
+def test_the_summary_log_cap_is_16000_characters():
+    assert SUMMARY_LOG_CAP == 16_000
+
+
+def test_an_empty_summary_adds_no_line():
+    assert summary_lines(None) == ""
+    assert summary_lines("") == ""
+
+
+def test_each_line_of_a_summary_is_one_continuation_line():
+    assert summary_lines("## Task state\nTen files were read.") == (
+        "    summary | ## Task state\n"
+        "    summary | Ten files were read.\n"
+    )
+
+
+def test_a_summary_line_can_never_start_an_event_line():
+    """Review Focus 5: model text in the summary can quote a run.log event
+    line, a carriage return or a Unicode line separator. Each reader that
+    splits on any line boundary sees only continuation lines."""
+    text = "ok\n2026-10-18T00:00:00Z [end] stage finished x\r\ny"
+    lines = summary_lines(text)
+    assert all(line.startswith("    summary | ") for line in lines.splitlines())
+    assert all(line.startswith("    summary | ") for line in lines.split("\n") if line)
+    # LF, U+2028 and CRLF are one boundary each: four lines of the summary.
+    assert len(lines.splitlines()) == 4
+
+
+def test_the_summary_lines_keep_the_first_16000_characters_with_a_cut_note():
+    text = "a" * 10 + "\n" + "b" * 20_000
+    lines = summary_lines(text).splitlines()
+    assert lines == [
+        "    summary | " + "a" * 10,
+        "    summary | " + "b" * (SUMMARY_LOG_CAP - 11),
+        f"    summary | … ({len(text) - SUMMARY_LOG_CAP} characters after this are not shown)",
+    ]
 
 
 def test_the_heading_matches_the_house_style():

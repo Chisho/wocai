@@ -5,7 +5,7 @@ from typing import Literal
 
 from wocai.models.types import Usage
 from wocai.runtime.masking import describe
-from wocai.store.runstate import MaskRecord
+from wocai.store.runstate import CompactionRecord, MaskRecord, compaction_failure_words
 from wocai.store.store import hidden_note
 
 _SUFFIX = {
@@ -40,6 +40,7 @@ def stage_section(
     cache_reported: bool,
     attempt_cache_reported: bool,
     clearings: Sequence[MaskRecord],
+    compactions: Sequence[CompactionRecord],
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
 
@@ -54,7 +55,9 @@ def stage_section(
     cached share of the prompt (Phase 8D): the attempt figure when a call of
     this attempt reported them (`attempt_cache_reported`), the stage total
     when a call of any attempt did (`cache_reported`). Then one line for each clearing
-    of old tool results in this attempt (`clearings`, Phase 8D).
+    of old tool results in this attempt (`clearings`, Phase 8D), and after
+    them one line for each compaction of this attempt (`compactions`, Pass
+    7). The summary text is never in the report: it is in run.log.
     """
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
@@ -71,6 +74,32 @@ def stage_section(
             f"(iteration {record.iteration}).\n"
             for record in clearings
         )
+        + "".join("\n" + compaction_report_line(record) + "\n" for record in compactions)
+    )
+
+
+def compaction_report_line(record: CompactionRecord) -> str:
+    """The report line of one compaction (Pass 7). A done one gives the
+    messages it replaced, the summary's size and the spend of the summary
+    call ("spend unknown" when the provider reported none). A failed one
+    gives the failure in words and what the stage did then: on the proactive
+    path (`estimate`) the stage continued; on the reactive path (`provider`)
+    a failed summary ended the stage."""
+    if record.outcome == "failed":
+        words = compaction_failure_words(record.failure or "")
+        then = (
+            "The stage ended."
+            if record.trigger == "provider"
+            else "The stage continued without it."
+        )
+        return f"Context compaction failed at iteration {record.iteration}: {words}. {then}"
+    spend = (
+        record.usage.figures(record.cache_reported) if record.usage_reported else "spend unknown"
+    )
+    return (
+        f"Context compaction: {record.messages} messages replaced by a summary of about "
+        f"{record.summary_tokens} tokens (iteration {record.iteration}; the summary call: "
+        f"{spend})."
     )
 
 
@@ -181,3 +210,30 @@ def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool
     elif truncated:
         head.append(_CUT_BY_WORKER)
     return "".join(f"{prefix}{line}\n" for line in [*head, *shown.splitlines()])
+
+
+SUMMARY_LOG_CAP = 16_000
+"""The characters of a compaction summary that run.log keeps (Pass 7): the
+start, where the task state is."""
+
+
+def summary_lines(text: str | None) -> str:
+    """The continuation lines of a compaction summary in run.log (Pass 7),
+    under its `[compact]` line: `    summary | ` before each line.
+
+    `text` must be redacted already. Empty or None gives "". Else the first
+    SUMMARY_LOG_CAP characters, one line for each line of the summary.
+    `str.splitlines` breaks on every line boundary that a reader can use
+    (CR, LF, CRLF, U+2028 and the others), so no line of a summary can start
+    a line of run.log that looks like an event. When this cap cut the end, a
+    last line gives the number of characters that are not shown.
+    """
+    if not text:
+        return ""
+    prefix = "    summary | "
+    shown = text[:SUMMARY_LOG_CAP]
+    lines = shown.splitlines()
+    hidden = len(text) - len(shown)
+    if hidden:
+        lines.append(f"… ({hidden} characters after this are not shown)")
+    return "".join(f"{prefix}{line}\n" for line in lines)

@@ -199,12 +199,14 @@ async def run_loop(
     reply after a forced compaction, the cap is reached, the budget is used
     up (then `budget_exhausted`), there is no earlier step to summarize, or
     the forced summary fails. With compaction off, the refusal ends the loop
-    at once and its advice also names the Compaction switch.
+    at once and its advice also names the Compaction switch. One iteration
+    can hold two "compact" events: a proactive one before the main call,
+    then a forced one after the provider refused that call.
 
     `compaction` None: no compaction, and every request is the one that
-    masking alone makes; a refusal ends the loop with the text of before
-    Pass 7. `unit` names a stage or an Assistant turn in the end reasons of
-    compaction.
+    masking alone makes; a refusal ends the loop at once with the
+    `stop_reason` text, which gives no Compaction advice. `unit` names a
+    stage or an Assistant turn in the end reasons of compaction.
     """
     usage = Usage()
     usage_known = True
