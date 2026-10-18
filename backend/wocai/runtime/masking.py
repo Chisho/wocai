@@ -76,7 +76,7 @@ def describe(count: int, estimated_tokens: int) -> str:
     return f"cleared {count} {noun}, about {estimated_tokens} tokens"
 
 
-def _chars(messages: list[Message], send_reasoning: bool) -> int:
+def message_chars(messages: list[Message], send_reasoning: bool) -> int:
     """The characters of messages, for the chars ÷ 4 estimate.
 
     For each message: the length of its content, plus the length of the name
@@ -94,6 +94,15 @@ def _chars(messages: list[Message], send_reasoning: bool) -> int:
     return total
 
 
+def _sent(view: list[Message], head: int, cut: int | None) -> list[Message]:
+    """The messages a request sends when a compaction cut is set: the head,
+    then the messages from the cut. The summary message is not in `view`; the
+    caller counts it with `summary_chars`. Without a cut: the whole view."""
+    if cut is None:
+        return view
+    return view[:head] + view[cut:]
+
+
 def estimate(
     view: list[Message],
     tools: list[ToolSpec],
@@ -101,24 +110,33 @@ def estimate(
     last_prompt_tokens: int,
     sent_upto: int,
     send_reasoning: bool = False,
+    head: int = 0,
+    cut: int | None = None,
+    summary_chars: int = 0,
 ) -> int:
     """The estimated size, in tokens, of the request that sends `view` (R5).
 
-    `sent_upto` is the number of messages in the previous request's view (0
+    `sent_upto` is the number of stored messages in the previous request (0
     on the first call). `last_prompt_tokens` is the `prompt_tokens` the
     provider reported for that call (0 when it reported none).
 
     With a reported count: that count plus chars ÷ 4 of the messages added
     since. Without one: chars ÷ 4 of the whole view and of the JSON of the
-    tool specs.
+    tool specs. With a compaction `cut` and no reported count, the request
+    is the head, the summary (`summary_chars` characters) and the messages
+    from the cut (Pass 7, §4.3); the reported count already covers the
+    composed request and is not changed by a cut.
 
     `send_reasoning`: the request carries each reply's reasoning, so its
     characters count (CR-014). Masking never clears or edits a reply's
     reasoning: only old tool results, so the cached prefix stays stable."""
     if last_prompt_tokens > 0:
-        return last_prompt_tokens + _chars(view[sent_upto:], send_reasoning) // 4
+        return last_prompt_tokens + message_chars(view[sent_upto:], send_reasoning) // 4
     tools_chars = len(json.dumps([tool.model_dump() for tool in tools]))
-    return (_chars(view, send_reasoning) + tools_chars) // 4
+    chars = message_chars(_sent(view, head, cut), send_reasoning)
+    if cut is not None:
+        chars += summary_chars
+    return (chars + tools_chars) // 4
 
 
 SAVED_PATH_FIELDS = ("stdout_path", "stderr_path", "log_path")
@@ -159,7 +177,7 @@ def stub(kind: StubKind, tool: str, length: int, paths: list[str] | None = None)
     return f"{head} The full output is in {', '.join(paths or [])}; read it with read_file.]"
 
 
-def _call_name(messages: list[Message], index: int) -> str | None:
+def call_name(messages: list[Message], index: int) -> str | None:
     """The name of the tool whose result is `messages[index]`.
 
     Walks back over the tool results before it to the assistant message
@@ -198,6 +216,8 @@ def build_request_view(
     trigger: int,
     clearable: Mapping[str, StubKind],
     send_reasoning: bool = False,
+    cut: int | None = None,
+    summary_chars: int = 0,
 ) -> tuple[list[Message], MaskState, Clearing | None]:
     """The view to send, the new state, and the clearing made now (or None).
 
@@ -215,7 +235,14 @@ def build_request_view(
     current view is above `trigger` and the saving of all eligible results
     is at least `min_clear_tokens`, all of them are cleared in this step.
     `send_reasoning` only changes the estimate (it counts the reasoning of
-    the replies); no reasoning is ever cleared."""
+    the replies); no reasoning is ever cleared.
+
+    `cut` is the stored index where a compaction's tail starts (Pass 7). An
+    index below `max(head, cut)` is never eligible: the summary replaces
+    those messages in the request. Without a reported prompt count, the
+    estimate is then of the composed request: the head, `summary_chars`
+    characters of summary, and the messages from the cut. With `cut=None`
+    the result is the same as it was before compaction."""
     if not settings.enabled:
         return list(messages), state, None
 
@@ -226,6 +253,9 @@ def build_request_view(
         last_prompt_tokens=last_prompt_tokens,
         sent_upto=sent_upto,
         send_reasoning=send_reasoning,
+        head=head,
+        cut=cut,
+        summary_chars=summary_chars,
     )
     if size <= trigger:
         return view, state, None
@@ -234,10 +264,11 @@ def build_request_view(
     kept = set(tool_indices[-settings.keep_recent :]) if settings.keep_recent > 0 else set()
     new: dict[int, str] = {}
     saving = 0
+    first = max(head, cut or 0)
     for index in tool_indices:
-        if index < head or index >= sent_upto or index in state.cleared or index in kept:
+        if index < first or index >= sent_upto or index in state.cleared or index in kept:
             continue
-        name = _call_name(messages, index)
+        name = call_name(messages, index)
         if name is None or name not in clearable:
             continue
         content = messages[index].content
