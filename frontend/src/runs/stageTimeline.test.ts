@@ -15,6 +15,7 @@ const stage = (over: Partial<StageState>): StageState => ({
   cache_reported: false,
   attempt_cache_reported: false,
   masking: [],
+  compactions: [],
   attempt_iterations: 0,
   attempt_usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   outputs: [],

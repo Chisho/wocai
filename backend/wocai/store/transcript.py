@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
 from wocai.store.author import Author
+from wocai.store.runstate import CompactionRecord
 
 ASSISTANT_DIR = "assistant"
 TRANSCRIPT_MD = "transcript.md"
@@ -49,7 +50,7 @@ class Change(BaseModel):
 class Step(BaseModel):
     """One loop event as the panel renders it. Live only, never persisted."""
 
-    kind: Literal["reply", "tool_call", "tool_result", "end"]
+    kind: Literal["reply", "tool_call", "tool_result", "end", "compact"]
     iteration: int
     text: str
     tool: str | None = None
@@ -94,6 +95,9 @@ class TurnRecord(BaseModel):
     usage (Phase 9, R6): the size of the last request. The context meter
     shows it as a share of the model's `context_window`. None while no call
     of the turn has reported usage."""
+    compactions: list[CompactionRecord] = Field(default_factory=list)
+    """Every compaction of the turn, in order (Pass 7). Numbers and codes
+    only; the summary text is in assistant.log."""
     iterations: int = 0
     reason: str | None = None
 

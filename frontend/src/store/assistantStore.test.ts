@@ -20,6 +20,7 @@ const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => (
   usage: { prompt_tokens: 100, completion_tokens: 10, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
+  compactions: [],
   context_tokens: null,
   iterations: 2,
   reason: null,

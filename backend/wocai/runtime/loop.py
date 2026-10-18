@@ -17,6 +17,7 @@ from wocai.runtime.masking import (
     describe,
 )
 from wocai.runtime.tools import ScriptStreams, Toolset
+from wocai.store.runstate import CompactionRecord
 from wocai.store.runstate import Budget  # re-exported: `run_loop`'s signature uses it,
 # and `from wocai.runtime.loop import Budget` keeps working for every caller.
 
@@ -37,7 +38,7 @@ NUDGE = (
 
 
 class LoopEvent(BaseModel):
-    kind: Literal["iteration", "tool_call", "tool_result", "nudge", "cut", "end", "mask"]
+    kind: Literal["iteration", "tool_call", "tool_result", "nudge", "cut", "end", "mask", "compact"]
     iteration: int
     detail: str
     usage: Usage | None = None
@@ -62,6 +63,12 @@ class LoopEvent(BaseModel):
     """On a "tool_result" event of a call that ran a script only (Phase 9,
     R4): the two streams of the script, redacted by this loop, for run.log.
     The model never gets them. The Assistant's observer does not use them."""
+    compaction: CompactionRecord | None = None
+    """On a "compact" event only: the numbers and the outcome of the summary
+    call (Pass 7)."""
+    summary: str | None = None
+    """On a "compact" event only: the redacted summary text, for the log. Never
+    on a step, never in a record."""
 
 
 Observer = Callable[[LoopEvent], Awaitable[None]]
@@ -176,6 +183,8 @@ async def run_loop(
         cache_reported: bool = False,
         mask: Clearing | None = None,
         streams: ScriptStreams | None = None,
+        compaction: CompactionRecord | None = None,
+        summary: str | None = None,
     ) -> None:
         if observer is not None:
             await observer(
@@ -189,6 +198,8 @@ async def run_loop(
                     cache_reported=cache_reported,
                     mask=mask,
                     streams=streams,
+                    compaction=compaction,
+                    summary=summary,
                 )
             )
 

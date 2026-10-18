@@ -45,6 +45,7 @@ const lastTurn = (modelLabel: string | null): TurnView => ({
   usage: { prompt_tokens: 50_000, completion_tokens: 10, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
+  compactions: [],
   iterations: 1,
   reason: null,
   model: modelLabel,

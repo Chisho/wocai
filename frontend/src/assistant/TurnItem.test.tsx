@@ -24,6 +24,7 @@ const turn = (overrides: Partial<TurnView> = {}): TurnView => ({
   usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
+  compactions: [],
   iterations: 3,
   reason: null,
   model: 'glm',

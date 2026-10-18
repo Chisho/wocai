@@ -348,6 +348,78 @@
         "title": "Change",
         "type": "object"
       },
+      "CompactionRecord": {
+        "description": "One compaction attempt: the summary call that replaced a span of old\nmessages (Pass 7). Numbers and short codes only. The summary text is in\nthe log, never here.",
+        "properties": {
+          "cache_reported": {
+            "default": false,
+            "title": "Cache Reported",
+            "type": "boolean"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "pattern": "^(model_error:[a-z_]+|cut|stopped|empty|too_long)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "messages": {
+            "title": "Messages",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "span_tokens": {
+            "title": "Span Tokens",
+            "type": "integer"
+          },
+          "summary_tokens": {
+            "title": "Summary Tokens",
+            "type": "integer"
+          },
+          "trigger": {
+            "enum": [
+              "estimate",
+              "provider"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          },
+          "usage_reported": {
+            "default": true,
+            "title": "Usage Reported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iteration",
+          "trigger",
+          "messages",
+          "span_tokens",
+          "summary_tokens",
+          "outcome"
+        ],
+        "title": "CompactionRecord",
+        "type": "object"
+      },
       "Defaults": {
         "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\nThe two loop rails are off by default: `None` is \"no limit\", so a stage\nends only through finish_stage, fail_stage, a model error or a cancel.\nA number is a real cap. Every set rail is bounded (security M-5): a\nzero or negative rail is a rail that lies \u2014 a timeout of 0 kills every\nscript \"after the time limit\", a negative budget ends every stage at\nits first check \u2014 so the API refuses it with the field named. The\nmemory cap alone accepts 0, which `_memory_cap_hook` documents as\n\"no cap\".",
         "properties": {
@@ -2625,6 +2697,83 @@
         "title": "ScriptRunBody",
         "type": "object"
       },
+      "StageCompaction": {
+        "description": "A compaction of a stage: the attempt it happened in (Pass 7).",
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "cache_reported": {
+            "default": false,
+            "title": "Cache Reported",
+            "type": "boolean"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "pattern": "^(model_error:[a-z_]+|cut|stopped|empty|too_long)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "messages": {
+            "title": "Messages",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "span_tokens": {
+            "title": "Span Tokens",
+            "type": "integer"
+          },
+          "summary_tokens": {
+            "title": "Summary Tokens",
+            "type": "integer"
+          },
+          "trigger": {
+            "enum": [
+              "estimate",
+              "provider"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          },
+          "usage_reported": {
+            "default": true,
+            "title": "Usage Reported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "iteration",
+          "trigger",
+          "messages",
+          "span_tokens",
+          "summary_tokens",
+          "outcome",
+          "attempt"
+        ],
+        "title": "StageCompaction",
+        "type": "object"
+      },
       "StageOrder": {
         "properties": {
           "order": {
@@ -2665,6 +2814,13 @@
             "default": false,
             "title": "Cache Reported",
             "type": "boolean"
+          },
+          "compactions": {
+            "items": {
+              "$ref": "#/components/schemas/StageCompaction"
+            },
+            "title": "Compactions",
+            "type": "array"
           },
           "ended_by": {
             "anyOf": [
@@ -2789,7 +2945,8 @@
               "reply",
               "tool_call",
               "tool_result",
-              "end"
+              "end",
+              "compact"
             ],
             "title": "Kind",
             "type": "string"
@@ -2962,6 +3119,13 @@
               "$ref": "#/components/schemas/Change"
             },
             "title": "Changes",
+            "type": "array"
+          },
+          "compactions": {
+            "items": {
+              "$ref": "#/components/schemas/CompactionRecord"
+            },
+            "title": "Compactions",
             "type": "array"
           },
           "context_tokens": {

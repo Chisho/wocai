@@ -106,7 +106,7 @@ describe('RunsPanel', () => {
             usage: { prompt_tokens: 10, completion_tokens: 1, cached_tokens: 0 },
             attempt_usage: { prompt_tokens: 10, completion_tokens: 1, cached_tokens: 0 },
             usage_known: true, cache_reported: false, attempt_cache_reported: false, ended_by: 'finish_stage',
-            reason: null, started_at: null, finished_at: null, outputs: [], masking: [],
+            reason: null, started_at: null, finished_at: null, outputs: [], masking: [], compactions: [],
           },
         ],
       },

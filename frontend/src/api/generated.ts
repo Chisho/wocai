@@ -1175,6 +1175,45 @@ export interface components {
             summary: string;
         };
         /**
+         * CompactionRecord
+         * @description One compaction attempt: the summary call that replaced a span of old
+         *     messages (Pass 7). Numbers and short codes only. The summary text is in
+         *     the log, never here.
+         */
+        CompactionRecord: {
+            /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
+            /** Failure */
+            failure?: string | null;
+            /** Iteration */
+            iteration: number;
+            /** Messages */
+            messages: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "done" | "failed";
+            /** Span Tokens */
+            span_tokens: number;
+            /** Summary Tokens */
+            summary_tokens: number;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "estimate" | "provider";
+            usage?: components["schemas"]["Usage"];
+            /**
+             * Usage Reported
+             * @default true
+             */
+            usage_reported: boolean;
+        };
+        /**
          * Defaults
          * @description App-level rails (SPEC §11). `agent.json` may override the first two.
          *
@@ -2050,6 +2089,45 @@ export interface components {
             /** Path */
             path: string;
         };
+        /**
+         * StageCompaction
+         * @description A compaction of a stage: the attempt it happened in (Pass 7).
+         */
+        StageCompaction: {
+            /** Attempt */
+            attempt: number;
+            /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
+            /** Failure */
+            failure?: string | null;
+            /** Iteration */
+            iteration: number;
+            /** Messages */
+            messages: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "done" | "failed";
+            /** Span Tokens */
+            span_tokens: number;
+            /** Summary Tokens */
+            summary_tokens: number;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "estimate" | "provider";
+            usage?: components["schemas"]["Usage"];
+            /**
+             * Usage Reported
+             * @default true
+             */
+            usage_reported: boolean;
+        };
         /** StageOrder */
         StageOrder: {
             /** Order */
@@ -2078,6 +2156,8 @@ export interface components {
              * @default false
              */
             cache_reported: boolean;
+            /** Compactions */
+            compactions?: components["schemas"]["StageCompaction"][];
             /** Ended By */
             ended_by?: ("finish_stage" | "fail_stage" | "budget" | "iterations" | "model_error" | "internal_error" | "infrastructure" | "cancelled") | null;
             /** Finished At */
@@ -2126,7 +2206,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "reply" | "tool_call" | "tool_result" | "end";
+            kind: "reply" | "tool_call" | "tool_result" | "end" | "compact";
             /** Text */
             text: string;
             /** Tool */
@@ -2197,6 +2277,8 @@ export interface components {
             changelog: string;
             /** Changes */
             changes?: components["schemas"]["Change"][];
+            /** Compactions */
+            compactions?: components["schemas"]["CompactionRecord"][];
             /** Context Tokens */
             context_tokens?: number | null;
             /** Created At */

@@ -67,6 +67,7 @@ const stageState = (folder: string, status: StageState['status'], outputs: strin
   cache_reported: false,
   attempt_cache_reported: false,
   masking: [],
+  compactions: [],
   attempt_iterations: 0,
   attempt_usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   outputs,

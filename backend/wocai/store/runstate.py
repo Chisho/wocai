@@ -69,6 +69,57 @@ class MaskRecord(BaseModel):
     estimated_tokens: int
 
 
+CompactionTrigger = Literal["estimate", "provider"]
+"""What started a compaction: the size estimate (the proactive path) or the
+provider's refusal of the request (the reactive path)."""
+CompactionOutcome = Literal["done", "failed"]
+
+
+class CompactionRecord(BaseModel):
+    """One compaction attempt: the summary call that replaced a span of old
+    messages (Pass 7). Numbers and short codes only. The summary text is in
+    the log, never here."""
+
+    iteration: int
+    trigger: CompactionTrigger
+    messages: int
+    """How many stored messages the summary replaces."""
+    span_tokens: int
+    summary_tokens: int
+    usage: Usage = Field(default_factory=Usage)
+    usage_reported: bool = True
+    cache_reported: bool = False
+    outcome: CompactionOutcome
+    failure: str | None = Field(
+        None, pattern=r"^(model_error:[a-z_]+|cut|stopped|empty|too_long)$"
+    )
+
+
+class StageCompaction(CompactionRecord):
+    """A compaction of a stage: the attempt it happened in (Pass 7)."""
+
+    attempt: int
+
+
+def compaction_failure_words(code: str) -> str:
+    """The words for a failure code, as the log, the report and the chat show
+    them. Raises ValueError for a code outside the list."""
+    if code.startswith("model_error:") and len(code) > len("model_error:"):
+        return f"the summary call failed ({code.removeprefix('model_error:')})"
+    words = _FAILURE_WORDS.get(code)
+    if words is None:
+        raise ValueError(f"unknown compaction failure code: {code!r}")
+    return words
+
+
+_FAILURE_WORDS = {
+    "cut": "the summary was cut at the output limit",
+    "stopped": "the provider stopped the summary call",
+    "empty": "the summary was empty",
+    "too_long": "the summary was longer than half of the messages that it replaces",
+}
+
+
 class StageState(BaseModel):
     folder: str
     status: StageStatus = "pending"
@@ -97,6 +148,9 @@ class StageState(BaseModel):
     masking: list[MaskRecord] = Field(default_factory=list)
     """Every clearing of the stage, in all attempts, in order. Kept live, so
     a section written at resume lists the clearings of its attempt."""
+    compactions: list[StageCompaction] = Field(default_factory=list)
+    """Every compaction of the stage, in all attempts, in order. Kept live, so
+    a section written at resume lists the compactions of its attempt."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None

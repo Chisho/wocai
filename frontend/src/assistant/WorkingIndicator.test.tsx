@@ -21,6 +21,7 @@ const turn = (steps: Step[], overrides: Partial<TurnView> = {}): TurnView => ({
   usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
+  compactions: [],
   iterations: 0,
   reason: null,
   model: 'glm',
