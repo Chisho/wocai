@@ -1,12 +1,68 @@
-"""Helpers that more than one loop test uses (Pass 7): the points where the
-loop calls the model, and the check that a request keeps each tool call with
-its result."""
+"""Helpers that more than one loop test uses (Pass 7): a toolset with results
+of a fixed size, replies that report the size of the request they got, the
+points where the loop calls the model, and the check that a request keeps
+each tool call with its result."""
 
 from __future__ import annotations
 
-from wocai.models.types import Message
+import json
+from collections.abc import Callable
+
+from wocai.models.types import ChatResponse, Message, ToolCall, ToolSpec, Usage
+from wocai.runtime.masking import message_chars
+from wocai.runtime.tools import ToolResult
 
 TERMINAL_TOOLS = ("finish_stage", "fail_stage")
+RESULT_CHARS = 6_000
+
+
+class SizedToolset:
+    """read_file and run_script answer with a fixed-size text; finish_stage
+    ends the stage. No disk, no worker: the sizes are exact."""
+
+    def __init__(self, filler: str = "x") -> None:
+        self.filler = filler
+
+    def specs(self) -> list[ToolSpec]:
+        return [
+            ToolSpec(name=name, description=f"The {name} tool.", parameters={"type": "object"})
+            for name in ("read_file", "run_script", "finish_stage")
+        ]
+
+    async def dispatch(self, call: ToolCall) -> ToolResult:
+        if call.name == "finish_stage":
+            return ToolResult(content="Stage finished.", terminal="finish", report="Done.")
+        head = f"{call.name} {call.id}: "
+        body = (self.filler * RESULT_CHARS)[: RESULT_CHARS - len(head)]
+        return ToolResult(content=head + body)
+
+
+def metered(make: ChatResponse) -> Callable[[list[Message]], ChatResponse]:
+    """A reply whose prompt_tokens is what a provider would report for the
+    view it got: chars ÷ 4 of that view (the estimate's count, with no
+    reasoning). Deterministic."""
+
+    def reply(messages: list[Message]) -> ChatResponse:
+        return make.model_copy(
+            update={
+                "usage": Usage(
+                    prompt_tokens=message_chars(messages, False) // 4, completion_tokens=5
+                )
+            }
+        )
+
+    return reply
+
+
+def seeded() -> list[Message]:
+    return [
+        Message(role="system", content="You are the agent. Do the stage."),
+        Message(role="user", content="Run stage 10."),
+    ]
+
+
+def canonical(message: Message) -> str:
+    return json.dumps(message.model_dump(), sort_keys=True)
 
 
 def reachable_prefixes(messages: list[Message], *, head: int = 2) -> list[list[Message]]:

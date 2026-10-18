@@ -33,6 +33,7 @@ from wocai.runtime.compaction import (
     request_size,
     should_compact,
     span_tokens,
+    summary_chars,
     summary_failure,
     summary_request,
 )
@@ -422,6 +423,23 @@ def test_span_tokens_count_the_span_and_the_earlier_frame():
     assert span_tokens(reasoned, CompactState(), Span(2, 6), send_reasoning=True) == (
         message_chars(view[2:6], False) + 800
     ) // 4
+
+
+def test_summary_chars_is_the_frame_message_and_masking_counts_it_the_same_way():
+    """Ruling R5: one count of the summary message, for compaction and for
+    masking."""
+    assert summary_chars(CompactState()) == 0
+    assert summary_chars(CompactState(calls=1)) == 0
+    state = CompactState(cut=6, summary="facts", calls=1)
+    assert summary_chars(state) == len(frame("facts").content) == len(SUMMARY_FRAME) + 2 + 5
+    view = steps(4)
+    assert estimate(
+        view, TOOLS, last_prompt_tokens=0, sent_upto=0, head=2, cut=state.cut,
+        summary_chars=summary_chars(state),
+    ) == request_size(
+        view, TOOLS, head=2, state=state, last_prompt_tokens=0, sent_upto=0, saving=0,
+        send_reasoning=False,
+    )
 
 
 # -- the state --------------------------------------------------------

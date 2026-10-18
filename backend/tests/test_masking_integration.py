@@ -10,20 +10,20 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from tests.env_helpers import ready_env, run_manager, run_managers
 from tests.fake_llm import ScriptedModel, fail, finish, say, tool
+from tests.loop_helpers import RESULT_CHARS, SizedToolset, canonical, metered, seeded
 from tests.user_helpers import set_assistant_model
 from tests.worker_harness import worker_client
 from wocai.assistant.service import AssistantService
-from wocai.models.types import ChatResponse, Message, ToolCall, ToolSpec, Usage
+from wocai.models.types import Message, ToolCall, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings
-from wocai.runtime.tools import CLEARABLE, ToolResult
+from wocai.runtime.tools import CLEARABLE
 from wocai.store.canvas import Position
 from wocai.store.commands import (
     Author,
@@ -39,7 +39,6 @@ from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 
 USER = Author()
-RESULT_CHARS = 6_000
 STUB_OPENING = "[Old tool result cleared:"
 KEY = "sk-masking-leak-0123456789"
 
@@ -47,63 +46,10 @@ KEY = "sk-masking-leak-0123456789"
 # -- the loop alone ---------------------------------------------------
 
 
-class SizedToolset:
-    """read_file and run_script answer with a fixed-size text; finish_stage
-    ends the stage. No disk, no worker: the sizes are exact."""
-
-    def __init__(self, filler: str = "x") -> None:
-        self.filler = filler
-
-    def specs(self) -> list[ToolSpec]:
-        return [
-            ToolSpec(name=name, description=f"The {name} tool.", parameters={"type": "object"})
-            for name in ("read_file", "run_script", "finish_stage")
-        ]
-
-    async def dispatch(self, call: ToolCall) -> ToolResult:
-        if call.name == "finish_stage":
-            return ToolResult(content="Stage finished.", terminal="finish", report="Done.")
-        head = f"{call.name} {call.id}: "
-        body = (self.filler * RESULT_CHARS)[: RESULT_CHARS - len(head)]
-        return ToolResult(content=head + body)
-
-
-def _chars(messages: list[Message]) -> int:
-    """The same count the estimate makes: content, and each call's name and
-    arguments."""
-    return sum(
-        len(m.content or "") + sum(len(c.name) + len(c.arguments) for c in m.tool_calls)
-        for m in messages
-    )
-
-
-def metered(make: ChatResponse) -> Callable[[list[Message]], ChatResponse]:
-    """A reply whose prompt_tokens is what a provider would report for the
-    view it got: chars ÷ 4 of that view. Deterministic."""
-
-    def reply(messages: list[Message]) -> ChatResponse:
-        return make.model_copy(
-            update={"usage": Usage(prompt_tokens=_chars(messages) // 4, completion_tokens=5)}
-        )
-
-    return reply
-
-
-def seeded() -> list[Message]:
-    return [
-        Message(role="system", content="You are the agent. Do the stage."),
-        Message(role="user", content="Run stage 10."),
-    ]
-
-
 def settings(**overrides) -> MaskingSettings:
     values = {"enabled": True, "trigger_ratio": 0.5, "keep_recent": 1, "min_clear_tokens": 1_000}
     values.update(overrides)
     return MaskingSettings(**values)
-
-
-def canonical(message: Message) -> str:
-    return json.dumps(message.model_dump(), sort_keys=True)
 
 
 async def _run(model, *, messages=None, masking=None, trigger=30_000, toolset=None, redact=None):

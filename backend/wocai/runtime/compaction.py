@@ -167,15 +167,23 @@ def _frame_message(summary: str) -> Message:
     return Message(role="user", content=f"{SUMMARY_FRAME}\n\n{summary}")
 
 
+def summary_chars(state: CompactState) -> int:
+    """The characters of the summary message's content (the frame, a blank
+    line and the summary), for the chars ÷ 4 estimate; 0 with no summary.
+    Masking (`build_request_view(summary_chars=...)`) and `span_tokens` both
+    use this count, so they agree on the size of that message."""
+    if state.summary is None:
+        return 0
+    return len(_frame_message(state.summary).content or "")
+
+
 def span_tokens(
     view: list[Message], state: CompactState, span: Span, *, send_reasoning: bool
 ) -> int:
     """The estimate, in tokens (chars ÷ 4), of what the new summary
     replaces in the request: the span's messages, and the earlier summary
     message when there is one."""
-    chars = message_chars(view[span.start : span.end], send_reasoning)
-    if state.summary is not None:
-        chars += len(_frame_message(state.summary).content or "")
+    chars = message_chars(view[span.start : span.end], send_reasoning) + summary_chars(state)
     return chars // 4
 
 
