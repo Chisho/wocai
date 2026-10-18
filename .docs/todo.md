@@ -544,7 +544,49 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-*Tally: 17 total (3 open, 14 done)*
+### CR-018 — Context compaction — **Medium**
+
+From TASK-071 (Pass 7). The design is
+`.docs/plans/pass-7-context-compaction-design.md`; the user approved it on
+2026-10-18, with these answers: **Q1** compaction is on by default; **Q2**
+the summary is a separate request (a fixed summary prompt and the rendered
+span, no tools; C1); **Q3** at the cap the stage or the turn stops at the
+provider's next refusal. Applied to `Wocai/SPEC.md` on 2026-10-18 (the
+second amendment of that day). **Open until the user approves this SPEC
+text and the build is done.**
+
+- **S1 §3** — `run.json` records each stage's compactions (numbers and codes
+  only), and the compaction settings and trigger of its latest stage.
+- **S2 §5 Run lifecycle, item 4** — after the masking lines, one report line
+  for each compaction of the attempt.
+- **S3 §5 "Prompt caching and masking"** — a new **Compaction** part (the
+  trigger, the span and the tail, the summary request, the prompt's facts,
+  the frame, the reply checks, "a view, never an edit", "mask first, then
+  compact", the cap of 3, "a summary call is not an iteration; its tokens
+  count", the record); the masking "Known limit" sentence changes.
+- **S4 §5 "The run fails loudly…"** — with compaction on, a refusal first
+  gives one forced compaction; at the cap, after a compaction or when the
+  summary fails, the refusal ends the stage as `model_error` with a named
+  reason; with compaction off, the reason adds "or turn on Compaction".
+- **S5 §5 "The model's reasoning"** — the summary request carries no
+  reasoning; the summary reply's reasoning is dropped.
+- **S6 §6** — "Compaction in a long turn" (the same engine, the head never
+  summarized, the `compact` chat step, `assistant.log`, the turn's record);
+  the context meter counts the last main call only; the tooltip line.
+- **S7 §8** — with no `context_window`, compaction starts only when the
+  provider refuses; the summary call uses the same model entry; the usage
+  includes the summary calls.
+- **S8 §11** — the Compaction rails (`enabled` true, `trigger_ratio` 0.8,
+  above 0, at most 0.95 and at least `masking.trigger_ratio`, `keep_recent`
+  4, at least 1, `max_per_attempt` 3, 1 to 20); the budget counts the
+  summary calls; the summary is redacted, its text only in
+  `run.log`/`assistant.log`.
+- **S9 §16** — the compaction item is removed (the words "in the
+  request-view function" are not kept: the view function is pure and makes
+  no model call).
+- **S10 §13** — the compaction tests with the fake LLM and the mock server.
+
+*Tally: 18 total (4 open, 14 done)*
 
 ---
 
