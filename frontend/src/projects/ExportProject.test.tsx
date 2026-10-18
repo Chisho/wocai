@@ -55,7 +55,7 @@ describe('ExportProjectButton', () => {
     expect(screen.getByText(/^2 names are left out: names that start with a dot/)).toBeTruthy()
     expect(screen.getByText('A file holds a URL with a user name.')).toBeTruthy()
     expect(screen.queryByText('Preparing the export…')).toBeNull()
-    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Download' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Download' })))
   })
 
   it('shows a refusal inline and offers no Download', async () => {
