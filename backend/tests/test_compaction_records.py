@@ -70,6 +70,24 @@ def test_a_failure_code_outside_the_list_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
+    ("outcome", "failure"),
+    [("failed", None), ("done", "cut"), ("done", "model_error:auth")],
+)
+def test_a_failed_outcome_holds_exactly_when_a_failure_is_set(
+    outcome: str, failure: str | None
+) -> None:
+    with pytest.raises(ValidationError):
+        CompactionRecord(**_record(outcome=outcome, failure=failure))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        StageCompaction(attempt=1, **_record(outcome=outcome, failure=failure))  # type: ignore[arg-type]
+
+
+def test_a_done_record_with_no_failure_and_a_failed_record_with_one_load() -> None:
+    assert CompactionRecord(**_record(outcome="done", failure=None)).failure is None  # type: ignore[arg-type]
+    assert CompactionRecord(**_record(outcome="failed", failure="empty")).outcome == "failed"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
     ("code", "words"),
     [
         ("model_error:auth", "the summary call failed (auth)"),

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from wocai.models.types import Usage
 from wocai.store import confined
@@ -93,6 +93,13 @@ class CompactionRecord(BaseModel):
     failure: str | None = Field(
         None, pattern=r"^(model_error:[a-z_]+|cut|stopped|empty|too_long)$"
     )
+
+    @model_validator(mode="after")
+    def _failure_matches_outcome(self) -> CompactionRecord:
+        # A failed record names its failure; a done record has none.
+        if (self.outcome == "failed") != (self.failure is not None):
+            raise ValueError("a compaction failure is set exactly when the outcome is 'failed'")
+        return self
 
 
 class StageCompaction(CompactionRecord):
