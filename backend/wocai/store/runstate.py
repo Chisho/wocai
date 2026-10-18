@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
 from wocai.store import confined
-from wocai.store.config import Masking
+from wocai.store.config import Compaction, Masking
 from wocai.store.paths import PathError
 from wocai.worker.schema import ScriptLimits
 
@@ -203,10 +203,14 @@ class RunState(BaseModel):
     script_limits: ScriptLimits | None = None
     masking_settings: Masking | None = None
     masking_trigger_tokens: int | None = None
+    compaction_settings: Compaction | None = None
+    compaction_trigger_tokens: int | None = None
     """The rails the latest stage ran under (`budget`, `script_limits`,
     `masking_settings` and `masking_trigger_tokens`, the request size in
     tokens that starts a clearing, from the model entry's context window or
-    the flat trigger), resolved from agent.json and the
+    the flat trigger; `compaction_settings` and `compaction_trigger_tokens`,
+    the request size in tokens that starts a compaction, or None when the
+    model has no context window), resolved from agent.json and the
     app defaults at that stage's start and written here at that moment, so
     the spend counter's denominator is what the loop enforces. A record,
     like `model`: a later edit of the settings does not rewrite it."""

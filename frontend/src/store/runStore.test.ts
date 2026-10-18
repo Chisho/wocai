@@ -49,7 +49,7 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
-  masking_settings: null, masking_trigger_tokens: null,
+  masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null,
   reason: null,
   budget: null,
   script_limits: null,

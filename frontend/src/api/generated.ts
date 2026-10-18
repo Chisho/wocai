@@ -1175,6 +1175,39 @@ export interface components {
             summary: string;
         };
         /**
+         * Compaction
+         * @description The compaction rails (Pass 7). The tool loop reads these to find out when
+         *     to replace old messages of a request with a model-written summary.
+         *
+         *     An `app.json` with no `compaction` key gets these values through the
+         *     pydantic default on `Defaults.compaction`. The rule that `trigger_ratio`
+         *     is at least the masking trigger is a check at save
+         *     (`Defaults.compaction_conflict`), not a rule at load: Settings must open
+         *     on a file that breaks it, to fix it.
+         */
+        Compaction: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Keep Recent
+             * @default 4
+             */
+            keep_recent: number;
+            /**
+             * Max Per Attempt
+             * @default 3
+             */
+            max_per_attempt: number;
+            /**
+             * Trigger Ratio
+             * @default 0.8
+             */
+            trigger_ratio: number;
+        };
+        /**
          * CompactionRecord
          * @description One compaction attempt: the summary call that replaced a span of old
          *     messages (Pass 7). Numbers and short codes only. The summary text is in
@@ -1227,6 +1260,7 @@ export interface components {
          *     "no cap".
          */
         Defaults: {
+            compaction?: components["schemas"]["Compaction"];
             /**
              * History Blob Cap Bytes
              * @default 8388608
@@ -1982,6 +2016,9 @@ export interface components {
              * @default false
              */
             cache_reported: boolean;
+            compaction_settings?: components["schemas"]["Compaction"] | null;
+            /** Compaction Trigger Tokens */
+            compaction_trigger_tokens?: number | null;
             /** Created At */
             created_at: string;
             /** Finished At */

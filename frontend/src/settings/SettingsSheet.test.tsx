@@ -21,6 +21,7 @@ const SHARED: AppSettings = {
     history_blob_cap_bytes: 10485760,
     history_mirror_cap_bytes: 1048576,
     masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
+    compaction: { enabled: true, trigger_ratio: 0.8, keep_recent: 4, max_per_attempt: 3 },
   },
 }
 
