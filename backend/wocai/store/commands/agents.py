@@ -439,6 +439,11 @@ class AgentSettings(BaseModel):
         return self
 
 
+def settings_text(settings: AgentSettings) -> str:
+    """agent.json as the app writes it, and as the export writes it."""
+    return settings.model_dump_json(indent=2) + "\n"
+
+
 def _invalid_settings(code: str, agent: str, exc: ValidationError) -> PathError:
     first = exc.errors()[0]
     location = ".".join(str(part) for part in first["loc"])
@@ -566,7 +571,7 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
         merged = AgentSettings.model_validate({**current.model_dump(), **changes})
     except ValidationError as exc:
         raise _invalid_settings("invalid_name", cmd.agent, exc) from exc
-    tx.write_text(relpath, merged.model_dump_json(indent=2) + "\n")
+    tx.write_text(relpath, settings_text(merged))
     removed = {e.name for e in current.outputs} - {e.name for e in merged.outputs}
     agent_id = _agent_node_id(canvas, cmd.agent)
     if removed and agent_id is not None:

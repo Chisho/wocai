@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import Request
 from starlette.requests import HTTPConnection
 
@@ -13,6 +15,10 @@ from wocai.store.commands import Author
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
+
+if TYPE_CHECKING:
+    # The tickets' module includes this one: a run-time import would be a loop.
+    from wocai.api.transfer import ExportTickets
 
 
 def current_author() -> Author:
@@ -55,6 +61,11 @@ def get_environments(request: Request) -> EnvironmentManager:
 
 def get_assistant(request: Request) -> AssistantService:
     return request.app.state.assistant
+
+
+def get_exports(request: Request) -> ExportTickets:
+    """The export tickets (Pass 5, M2): app memory, not state."""
+    return request.app.state.exports
 
 
 def get_hub(connection: HTTPConnection) -> EventHub:

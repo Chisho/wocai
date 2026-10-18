@@ -286,10 +286,15 @@ the app itself.
 
 ## Back up and move projects
 
-Run the commands below in PowerShell or in a POSIX shell (bash, zsh).
-cmd.exe does not know `${PWD}`.
+To share one project with another person, or to move it to another
+computer, use Export project and Import project… in the app. See
+[Share or move a project](#share-or-move-a-project).
 
-Copy one project out of the container:
+The commands below work on the volume. Run them in PowerShell or in a POSIX
+shell (bash, zsh). cmd.exe does not know `${PWD}`.
+
+Copy one project out of the container (this copies every file of the
+project, the history included):
 
 ```
 docker cp wocai:/data/projects/<project> ./<project>
@@ -310,6 +315,112 @@ done:
 docker run --rm -u 1000:1000 -v wocai-projects:/data -v "${PWD}:/backup" alpine tar xzf /backup/wocai-projects.tgz -C /data
 docker compose start
 ```
+
+## Share or move a project
+
+Use **Export project** to make one `.zip` file of a project. Use **Import
+project…** to make a new project from such a file. Both work inside the app.
+You do not need Docker commands.
+
+### Export a project
+
+Export project is a button on each project in the project picker, and in the
+toolbar of the open project. Wocai builds the file first. The dialog then
+shows the size of the file, the number of files, and how many names Wocai
+left out. When you press **Download**, the browser saves `<project>.zip`. The
+project does not change.
+
+An export holds only the parts of a project that the app owns:
+
+- `canvas.json` and the `files/` folder,
+- for each agent: `soul.md`, `agent.json`, `workflow/` and `workspace/`,
+- `environment/requirements.in` and `environment/requirements.txt`.
+
+An export does **not** hold:
+
+- the history (so the undo list), the Assistant chat and the Assistant memory
+  of the project,
+- the runs and the sync logs,
+- the models and the keys (they are in `config/`, never in a project),
+- names that start with a dot (`.git`, `.env`, `.venv`), `__pycache__`
+  folders, temporary files, links, and names that the app cannot use.
+
+The pin of each Output is cleared, because the runs do not go with the file.
+
+The same file serves to share a project and to move it. A **move** loses the
+history, the chat and the runs. If you need them, copy the whole project with
+`docker cp` (see the section above) or make the backup.
+
+Wocai warns you in the dialog when another Wocai could not import the file:
+
+- the files of the project are over 256 MiB in all,
+- the project has more than 5,000 files,
+- the project has more than 10,000 files and folders,
+- one file is over 100 MiB,
+- the export file (the zip) is over 264 MiB.
+
+You can still download the file.
+
+Wocai refuses an export in these cases, and the dialog says why:
+
+- A run, a Sync or an Assistant turn works in the project. Wait until it ends.
+- A file holds one of your configured API keys. The dialog names the file,
+  never the key. Remove the key from the file, then export again. A URL with
+  a user name or a password in a requirements file is refused in the same way.
+- A file that the app cannot read as valid, for example a damaged
+  `canvas.json`.
+- The parts of the project that go out have more than 50,000 files and
+  folders. Remove files, then export again.
+- Two names are the same when Wocai ignores the case and the accents, for
+  example `Report.md` and `report.md`. Rename one, then export again.
+- A path is deeper than 32 levels or longer than 1,024 bytes. Rename or
+  remove it, then export again.
+- A requirements file is larger than 256 KiB, or it is not UTF-8 text.
+- The name of the project has no letter or digit, for example a folder that
+  you renamed to `日本語`. Rename the project with letters or digits, then
+  export again.
+
+The export file stays in the app container for 10 minutes at most. Wocai
+deletes it after the download.
+
+### Import a project
+
+Press **Import project…** on the project picker and choose a `.zip` file that
+an export made. A dialog opens before anything is written. It tells you that
+an imported project is code from its sender, and how many scripts the file
+holds. Press **Import** to go on. During the upload, **Stop** ends it.
+
+An import makes a **new** project. It never changes a project that exists. The
+name comes from the file. When that name is in use, Wocai adds `-2`, `-3` and
+so on. The new project has an empty history, no Assistant chat and no runs.
+Wocai opens it when the import ends. A message names, for each agent, the
+model it uses, or says that the model of the sender is not configured on your
+computer. In that case, choose a model for that agent.
+
+An import starts **no Sync**. The environment of the new project shows "Not
+synced".
+
+**An imported project is code from its sender.** When its scripts run, and
+when you press Sync, they can read and change all your other projects, and
+they can reach the internet (see "Scripts and the network"). Before you run
+anything:
+
+1. Read `environment/requirements.in` and `environment/requirements.txt`.
+2. Read the scripts of the agents.
+3. Then press Sync.
+
+Import a project only from a person you trust.
+
+Wocai refuses a file that is not a Wocai export, a file with a format that
+this version does not know, and a file over the limits: 5,000 files, 10,000
+entries (files and folders), 100 MiB for one file, 256 MiB in all. The message names the first problem. Nothing is
+written in that case. If you press Stop and the new project is in the list
+after all, the import had already ended.
+
+### The backup of all projects
+
+An export is not a backup. The backup of all projects is still the `tar` of
+the volume (see "Back up and move projects").
 
 ## Move an old `./projects` folder into the volume
 

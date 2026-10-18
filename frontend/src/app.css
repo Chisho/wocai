@@ -2355,6 +2355,46 @@ button.wc-asset {
   z-index: 30;
 }
 
+.wc-export-scrim,
+.wc-project-import-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.wc-export-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+}
+
+.wc-export-refusal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.wc-export-detail {
+  font-size: var(--fs-caption);
+}
+
+.wc-dialog a.wc-btn {
+  text-decoration: none;
+}
+
+.wc-project-import-file {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.wc-project-import-failure {
+  color: var(--status-danger);
+}
+
 .wc-import-scrim {
   position: fixed;
   inset: 0;
@@ -2438,6 +2478,7 @@ button.wc-asset {
 .wc-picker-hint { margin: 0; font-size: var(--fs-secondary); color: var(--status-warning); }
 .wc-picker-new { display: flex; gap: var(--space-4); }
 .wc-picker-new .wc-field { flex: 1; }
+.wc-picker-import { display: flex; }
 .wc-picker-card { background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-panel); padding: var(--space-2) 0; }
 .wc-picker-label { margin: 0; padding: var(--space-3) var(--space-5) var(--space-1); font-size: var(--fs-caption); font-weight: 400; color: var(--text-tertiary); }
 .wc-project-open { font: inherit; font-size: var(--fs-body); font-weight: 600; border: 0; padding: 0; background: transparent; color: var(--text-primary); text-align: left; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

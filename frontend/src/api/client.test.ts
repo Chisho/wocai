@@ -192,3 +192,16 @@ it('builds the range read and the cached raw URL', async () => {
     '/api/projects/demo/raw?path=files%2Fa%20b.png&v=2026-10-01T10%3A00%3A00Z',
   )
 })
+
+it('sends the import as the form field upload, with the signal that can stop it', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'demo', agents: [] }), { status: 200 }))
+  vi.stubGlobal('fetch', fetchMock)
+  const controller = new AbortController()
+  const file = new File(['zip'], 'demo.zip')
+  await api.importProject(file, controller.signal)
+  const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+  expect(path).toBe('/api/project-imports')
+  expect(init.method).toBe('POST')
+  expect(init.signal).toBe(controller.signal)
+  expect((init.body as FormData).get('upload')).toBeInstanceOf(File)
+})

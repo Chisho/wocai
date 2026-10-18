@@ -43,6 +43,26 @@ afterEach(() => {
 })
 
 describe('ProjectPicker', () => {
+  it('has Import project…', () => {
+    render(<ProjectPicker onOpen={() => {}} onOpenSettings={() => {}} />)
+    expect(screen.getByRole('button', { name: 'Import project…' })).toBeTruthy()
+    expect(screen.getByTestId('project-import-input')).toBeTruthy()
+  })
+
+  it('opens the project that an import made', async () => {
+    vi.spyOn(api, 'importProject').mockResolvedValue({ id: 'demo-2', agents: [] })
+    const onOpen = vi.fn()
+    render(<ProjectPicker onOpen={onOpen} onOpenSettings={() => {}} />)
+    fireEvent.change(screen.getByTestId('project-import-input'), { target: { files: [new File(['not a zip'], 'demo.zip')] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('demo-2'))
+  })
+
+  it('each project row has Export project', async () => {
+    render(<ProjectPicker onOpen={() => {}} onOpenSettings={() => {}} />)
+    for (const id of ['alpha', 'beta', 'gamma']) expect(await screen.findByRole('button', { name: `Export ${id}` })).toBeTruthy()
+  })
+
   it('Pinned lists the pinned projects with their status and an unpin button', async () => {
     render(<ProjectPicker onOpen={() => {}} onOpenSettings={() => {}} />)
     const pinned = await screen.findByRole('region', { name: 'Pinned' })

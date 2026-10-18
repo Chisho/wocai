@@ -163,6 +163,20 @@
         "title": "Body_import_files_api_projects__project_id__files_post",
         "type": "object"
       },
+      "Body_import_project_api_project_imports_post": {
+        "properties": {
+          "upload": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Upload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload"
+        ],
+        "title": "Body_import_project_api_project_imports_post",
+        "type": "object"
+      },
       "Budget": {
         "description": "SPEC \u00a711's two rails. App defaults, overridable per agent; `None` is\n\"no limit\" and the loop does not check that rail. Lives with the run\nrecord: run.json says what its stages ran under.",
         "properties": {
@@ -1022,6 +1036,36 @@
         "title": "ImportFromProjectBody",
         "type": "object"
       },
+      "ImportedAgentView": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "required": [
+          "agent",
+          "model",
+          "configured"
+        ],
+        "title": "ImportedAgentView",
+        "type": "object"
+      },
       "LayoutView": {
         "properties": {
           "layout": {
@@ -1829,6 +1873,62 @@
         "title": "ProjectDeletedPayload",
         "type": "object"
       },
+      "ProjectExportView": {
+        "properties": {
+          "content_bytes": {
+            "title": "Content Bytes",
+            "type": "integer"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "importable": {
+            "title": "Importable",
+            "type": "boolean"
+          },
+          "left_out": {
+            "title": "Left Out",
+            "type": "integer"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "zip_bytes": {
+            "title": "Zip Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token",
+          "file_name",
+          "expires_at",
+          "zip_bytes",
+          "content_bytes",
+          "files",
+          "left_out",
+          "importable",
+          "warnings"
+        ],
+        "title": "ProjectExportView",
+        "type": "object"
+      },
       "ProjectIdView": {
         "properties": {
           "id": {
@@ -1840,6 +1940,27 @@
           "id"
         ],
         "title": "ProjectIdView",
+        "type": "object"
+      },
+      "ProjectImportView": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedAgentView"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agents"
+        ],
+        "title": "ProjectImportView",
         "type": "object"
       },
       "ProjectLayout": {
@@ -3378,6 +3499,73 @@
         "summary": "Test Model"
       }
     },
+    "/api/exports/{token}": {
+      "delete": {
+        "description": "Cancel an export that was not downloaded: its file is removed.",
+        "operationId": "cancel_export_api_exports__token__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Export"
+      },
+      "get": {
+        "description": "Stream the export file of `token` once. Then the file and the token\nare gone: a second GET is 404.",
+        "operationId": "download_export_api_exports__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Export"
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
@@ -3690,6 +3878,45 @@
           }
         },
         "summary": "Patch My Settings"
+      }
+    },
+    "/api/project-imports": {
+      "post": {
+        "description": "Import an export zip as a new project, and name each agent's model.\nThe import writes no history entry and starts no Sync (H1): the user\nreads the requirements files, then presses Sync.",
+        "operationId": "import_project_api_project_imports_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_project_api_project_imports_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectImportView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Project"
       }
     },
     "/api/projects": {
@@ -5135,6 +5362,46 @@
           }
         },
         "summary": "Sync Environment"
+      }
+    },
+    "/api/projects/{project_id}/export": {
+      "post": {
+        "description": "Write one snapshot of the project and give its facts and the token\nof its download. Nothing may work in the project during it: a run, a\nsync or an Assistant turn refuses the export (409).",
+        "operationId": "export_project_api_projects__project_id__export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectExportView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Project"
       }
     },
     "/api/projects/{project_id}/file": {

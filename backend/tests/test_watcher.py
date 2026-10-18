@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 
 import pytest
+from watchfiles import Change
 
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import CreateAgent, CreateProject, CreateStage, ReconcileDiskChange, WriteFile
 from wocai.store.config import Defaults
+from wocai.store.paths import STAGING_DIR
 from wocai.store.store import ProjectStore
 from wocai.store.watcher import ProjectWatcher
 
@@ -77,6 +79,17 @@ async def test_an_external_edit_becomes_a_disk_edit_entry_with_before_content(wo
     assert op.before == sha(old) and op.captured and entry.reversible
     assert store.history("demo").blobs.get(op.before) == old
     assert any(i["command"] == "ReconcileDiskChange" and "agents/x/workflow/10-a/rules.md" in i["changed_paths"] for i in events)
+
+
+async def test_an_edit_in_the_staging_folder_is_no_entry(world):
+    store, root, events, _, watcher, _ = world
+    path = root.parent / STAGING_DIR / ("ab" * 16) / "files" / "a.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text("staged", encoding="utf-8")
+    before = len(events)
+    await watcher._handle({(Change.added, str(path))})
+    assert len(events) == before
+    assert store.project_ids() == ["demo"]
 
 
 async def test_the_apps_own_write_is_not_echoed_as_a_disk_edit(world):

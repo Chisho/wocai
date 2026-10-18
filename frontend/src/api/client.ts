@@ -8,7 +8,9 @@ import type {
   ImportFromProjectBody,
   ImportUpload,
   MutationResponse,
+  ProjectExportView,
   ProjectIdView,
+  ProjectImportView,
   ProjectListView,
   ProjectView,
   XY,
@@ -127,6 +129,11 @@ const seg = encodeURIComponent
 /** The most bytes one range read gives (the server's `RANGE_MAX_BYTES`). */
 export const RANGE_MAX_BYTES = 262_144
 
+/** The most bytes the body of `POST /project-imports` can have (the server's
+ *  import cap of 256 MiB plus 8 MiB): a larger file is refused before the
+ *  upload. The server is the authority. */
+export const PROJECT_IMPORT_BODY_MAX = 276_824_064
+
 /**
  * A raster image's bytes (D8's raw-file route): the one call in this module
  * whose success response is not JSON, so it cannot reuse `request<T>`. The
@@ -160,6 +167,18 @@ export const api = {
   renameProject: (id: string, name: string) =>
     request<ProjectIdView>(`/api/projects/${seg(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   deleteProject: (id: string) => request<void>(`/api/projects/${seg(id)}`, { method: 'DELETE' }),
+  exportProject: (id: string) => request<ProjectExportView>(`/api/projects/${seg(id)}/export`, { method: 'POST' }),
+  // The download is a same-origin navigation (`<a href download>`), not a
+  // `fetch`: the browser then sends `Sec-Fetch-Site: same-origin` and saves
+  // the zip itself. The token is single use.
+  exportUrl: (token: string) => `/api/exports/${seg(token)}`,
+  discardExport: (token: string) => request<void>(`/api/exports/${seg(token)}`, { method: 'DELETE' }),
+  // `signal` ends a call that never answers (a stalled upload): the user stops it.
+  importProject: (file: File, signal?: AbortSignal) => {
+    const form = new FormData()
+    form.append('upload', file, file.name)
+    return request<ProjectImportView>('/api/project-imports', { method: 'POST', body: form, signal })
+  },
 
   listModels: () => request<ModelListView>('/api/config/models'),
   createModel: (payload: ModelPayload) => request<ModelView>('/api/config/models', json(payload)),

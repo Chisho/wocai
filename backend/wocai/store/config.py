@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, ValidationError
 
 from wocai.store.confined import temp_name_for
+from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 
 MODELS_FILE = "models.json"
@@ -223,9 +224,12 @@ class ConfigStore:
         path = self._models_path()
         if not path.is_file():
             return ModelFile()
+        # A file that cannot be read, or is not UTF-8, is the same case as
+        # one that is not valid: every caller that handles a broken
+        # models.json (the export's key scan fails closed) handles it too.
         try:
             return ModelFile.model_validate_json(path.read_text(encoding="utf-8"))
-        except ValidationError as exc:
+        except (ValidationError, UnicodeDecodeError, OSError) as exc:
             raise PathError("not_found", f"{MODELS_FILE} is not valid model config") from exc
 
     def list_models(self) -> list[ModelView]:
@@ -330,6 +334,13 @@ class ConfigStore:
         """True when `text` holds any configured key. The keys are resolved
         here and compared here; nothing but a bool leaves."""
         return any(key in text for key in self._keys())
+
+    def key_scanner(self) -> KeyScanner:
+        """A scanner for the configured keys, for streamed bytes (Pass 5,
+        M3). It holds inline keys and `api_key_file` keys. A `models.json`
+        that cannot be read, is not UTF-8 or does not parse raises
+        `PathError`: the scan fails closed."""
+        return KeyScanner(self._keys())
 
     def redactor(self) -> Callable[[str], str]:
         """A function that replaces every currently configured key with
