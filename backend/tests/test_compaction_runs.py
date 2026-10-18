@@ -627,6 +627,24 @@ async def test_an_assistant_turn_compacts_and_shows_a_compact_step(world):
     assert all("Part 0 was read" not in s.text for s in live_steps)
 
 
+async def test_a_key_in_a_turn_summary_is_redacted_in_assistant_log_and_never_in_the_transcript(world):
+    leaked = f"## Task state\nThe key is {KEY} in part0."
+    model = ScriptedModel(turn_script(), summaries=[summary(leaked)])
+    turns = Turns(world, model)
+    turn = await turns.turn()
+
+    assert turn.status == "finished", turn.reason
+    assert turn.compactions[0].outcome == "done"
+    assistant_log = turns.assistant_file("assistant.log")
+    assert "    summary | The key is [redacted] in part0." in assistant_log
+    assert KEY not in assistant_log
+    for name in ("transcript.jsonl", "transcript.md"):
+        assert KEY not in turns.assistant_file(name), name
+    (step,) = [s for s in turns.live_steps() if s.kind == "compact"]
+    assert KEY not in step.text
+    assert files_holding(turns.store.project_root("demo"), KEY) == []
+
+
 async def test_the_summary_call_never_sets_the_context_meter(world):
     model = ScriptedModel(
         turn_script(last_prompt=1_234), summaries=[summary(SHORT, prompt=99_999, completion=40)]
