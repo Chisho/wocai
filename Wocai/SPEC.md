@@ -432,7 +432,10 @@ directly in `projects/<project>/`, and the user's config is in
   and `stdout | ` or `stderr | `. The log keeps the last 4,000 characters
   of each stream; when it cut the start, the first line says how many
   characters are not shown. The tool result and the `stdout.txt` and
-  `stderr.txt` of a script run do not change.
+  `stderr.txt` of a script run do not change. After the `[compact]` line of
+  a done compaction, the summary text follows as continuation lines that
+  start with four spaces and `summary | ` (§5). The Console shows the
+  three kinds of continuation lines under the event above them.
 - A user's own settings are **config**, not project state, and are not in a
   project. `config/users/<author id>/` holds `settings.json` (the
   appearance, the Assistant's model and the pins), `layouts/<project>.json`
@@ -1073,7 +1076,9 @@ then compact.**
 - **The record: never silent.** No record holds reasoning, and each text
   is redacted. Each summary call writes one `[compact]` line to `run.log`
   (for example `10-extract #37 42 messages → summary of about 1800 tokens
-  [41000p/1900c]`, or `… failed: summary cut at 8192 tokens`); under a
+  [41000p/1900c]`, or, for a failed call, `10-extract #37 42 messages →
+  compaction failed: the summary was cut at the output limit
+  [41000p/8192c]`); under a
   done line, the summary text follows as continuation lines
   `    summary | …`, at most 16,000 characters, with a cut note. That is the
   only place where the summary text is written. Each summary call also
@@ -1087,10 +1092,14 @@ then compact.**
   `Context compaction: N messages replaced by a summary of about T tokens
   (iteration I; the summary call: P prompt / C completion tokens).`, or
   `Context compaction failed at iteration I: <the failure in words>.`,
-  then `The stage continued without it.` when it did. The summary text is
+  then `The stage continued without it.` on the proactive path, or
+  `The stage ended.` on the reactive path (a failed forced compaction ends
+  the stage, below). The summary text is
   not in `run.json` or `run-report.md`. The stage timeline shows a chip
-  `Compacted N×` beside the masking figures, with the messages, the
-  summary tokens and the failures in its tooltip. For the Assistant, see
+  beside the masking figures: `Compacted N×` (N is the number of done
+  compactions), or `Compaction failed` when every compaction of the stage
+  failed. Its tooltip gives the messages, the summary tokens and the
+  failures. For the Assistant, see
   §6.
 
 ### Self-recovery: free reign in the workspace
@@ -1143,7 +1152,9 @@ set) and points to the Masking settings (§5) and to the entry, "or turn on
 Compaction in Settings". With compaction on, a refusal gives one forced
 compaction and one more call when a compaction can run (above). The refusal ends the stage or the turn
 as a model error when no compaction can run, or when it is the second
-refusal with no complete reply after a compaction. The reason then names the
+refusal after a compaction with no other reply between the two. Each reply
+that the provider does not stop resets this rule, also a reply cut at the
+output limit. The reason then names the
 model's label and its `context_window` as above, and says which case it is
 (for the Assistant, "stage" becomes "turn"):
 
@@ -1153,9 +1164,12 @@ model's label and its `context_window` as above, and says which case it is
 - *Refused again after a compaction:* the request is too large also after
   compaction, because the start of the stage and its last step are too
   large alone; shorten `soul.md` or the rules, or make the step smaller.
-- *The summary failed* on the reactive path, or no span exists (there are
-  no older messages to summarize): compaction could not help, and the
-  reason gives the failure in words.
+- *The summary failed* on the reactive path: compaction could not help,
+  and the reason gives the failure in words.
+- *No span exists:* there is no earlier step to summarize. Compaction
+  could not help, because the start of the stage and its last step are
+  too large alone; shorten `soul.md` or the rules, or make the step
+  smaller.
 
 **The model's reasoning.** Some models return their reasoning in a field of
 its own (`reasoning_content`) next to the reply. The loop keeps it on the
@@ -1390,8 +1404,11 @@ cached tokens, and the turn footer shows the cache hit rate by the rule of
 as an agent (§5), with the same settings, read at the start of each turn.
 Each turn has its own compaction state. The head — the system message, the
 earlier turns and the current user message — is never summarized, so the
-cache across turns stays safe; a head that is too large alone is not
-helped, and the turn ends with the reason "also after compaction" (§5). The
+cache across turns stays safe. A head that is too large alone is not
+helped: when there is no earlier step to summarize, the turn ends with the
+reason "… there is no earlier step to summarize. The start of the turn and
+its last step are too large alone …" (§5). The reason "also after
+compaction" comes only after a done compaction. The
 trigger uses the `context_window` of the Assistant's model, and the summary
 call uses the same model entry as the turn. A compaction writes its
 `[compact]` line, and under a done line the summary text, to
@@ -1798,8 +1815,11 @@ remote-host work (§16).
 - **Compaction rails:** app-level, in `app.json` `defaults.compaction`,
   edited in Settings below the masking fields: `enabled` (default true),
   `trigger_ratio` (default 0.8; above 0, at most 0.95, and at least
-  `masking.trigger_ratio` — a value that breaks this rule is refused, and
-  the error names `compaction.trigger_ratio`), `keep_recent` (default 4
+  `masking.trigger_ratio` — this rule is checked when the settings are
+  saved: `PUT /config/app` refuses a value that breaks it with a 422 that
+  names `compaction.trigger_ratio`; an `app.json` that breaks it still
+  loads, and Settings shows the problem and blocks the save until it is
+  fixed), `keep_recent` (default 4
   steps; at least 1) and `max_per_attempt` (default 3; 1 to 20). An
   `app.json` with no `compaction` gets the defaults. They are read at the
   start of each stage and each Assistant turn, and `run.json` records the

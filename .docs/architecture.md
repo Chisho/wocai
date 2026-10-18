@@ -569,7 +569,7 @@ never modified).
         ├── runs/
         │   ├── RunsPanel.tsx, runActions.ts, runStatus.ts  # the runs of the project, newest first; Resume, Delete, Show in Files; the state dot and words
         │   ├── RunScriptDialog.tsx, splitArgs.ts, scriptRun.ts, ScriptDetail.tsx  # the Run dialog for a script, the shell-like split, a script run's command line and detail
-        │   └── StageTimelineView.tsx, stageTimeline.ts, CacheRate.tsx, RunLinks.tsx  # one row per stage with spend, cache rate, masking, the "Compacted N×" chip and hard stop; report and log links
+        │   └── StageTimelineView.tsx, stageTimeline.ts, CacheRate.tsx, RunLinks.tsx  # one row per stage with spend, cache rate, masking, the "Compacted N×" (or "Compaction failed") chip and hard stop; report and log links
         ├── assistant/
         │   ├── AssistantPanel.tsx, TurnItem.tsx, ToolCard.tsx, AttachmentChip.tsx, Greeting.tsx  # the docked chat: turns, replies as Markdown, tool cards, attachments, first-run state
         │   ├── Composer.tsx, mention.ts, ModelPicker.tsx, provider.ts  # the message box: text, @ file list, + menu, the model picker (provider = URL host), Send / Stop

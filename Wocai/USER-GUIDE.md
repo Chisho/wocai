@@ -637,8 +637,10 @@ restart is necessary.
   `assistant/assistant.log`. This is the only place that holds the summary
   text.
 - `run.json` has the numbers of each summary call (not the text).
-- The stage timeline shows **Compacted N×** on the row of the stage. Its
-  tooltip gives the messages, the summary tokens and the failures.
+- The stage timeline shows **Compacted N×** on the row of the stage (N is
+  the number of summaries that were made), or **Compaction failed** when
+  every summary call of the stage failed. Its tooltip gives the messages,
+  the summary tokens and the failures.
 - In the Assistant chat, a step shows "Context compacted: 42 messages →
   summary of about 1,800 tokens", or the failure. The tooltip of the context
   meter says "Compacted N× in this turn". The size on the meter is the size of

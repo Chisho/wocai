@@ -538,7 +538,83 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-*Tally: 18 total (3 open, 15 done)*
+### CR-018 — Context compaction — **Medium** — *built 2026-10-18; open until the user reviews the seven SPEC alignments (R8)*
+
+From TASK-071 (Pass 7). The design is
+`.docs/plans/pass-7-context-compaction-design.md`; the user approved it on
+2026-10-18, with these answers: **Q1** compaction is on by default; **Q2**
+the summary is a separate request (a fixed summary prompt and the rendered
+span, no tools; C1); **Q3** at the cap the stage or the turn stops at the
+provider's next refusal. Applied to `Wocai/SPEC.md` on 2026-10-18 (the
+second amendment of that day). Built in TASK-071 (Pass 7); the SPEC text
+is the user's to review. At the end of the build, one wording of the SPEC was
+aligned with the code (the cap reason: "compaction was tried N times in this
+attempt, the limit").
+
+**Open (controller ruling R9):** the final whole-branch review found seven
+places where the SPEC text and the built code were different. Controller
+ruling R8: the SPEC follows the code. The seven alignments are applied to
+`Wocai/SPEC.md` (2026-10-18), and this entry stays open until the user
+reviews them:
+
+- **A1 §5, the record** — the example of a failed `[compact]` line is now
+  `10-extract #37 42 messages → compaction failed: the summary was cut at
+  the output limit [41000p/8192c]` (the words of `describe_compaction`), not
+  "… failed: summary cut at 8192 tokens".
+- **A2 §5, "The run fails loudly…"** — the second refusal ends the stage
+  only when no other reply came between the two refusals. Each reply that
+  the provider does not stop resets the rule, also a reply cut at the output
+  limit (it was "no complete reply").
+- **A3 §5, the record** — the report line of a failed compaction ends
+  "The stage ended." on the reactive path, and "The stage continued without
+  it." on the proactive path.
+- **A4 §5, the record** — the stage timeline chip shows "Compaction failed"
+  when every compaction of the stage failed, and "Compacted N×" (N done
+  compactions) otherwise. USER-GUIDE "Compaction" says the same.
+- **A5 §4, `run.log`** — the continuation lines also include `summary | `
+  lines under a done `[compact]` line, and the Console shows them.
+- **A6 §11, the compaction rails** — the rule `compaction.trigger_ratio` ≥
+  `masking.trigger_ratio` is checked when the settings are saved (a 422 on
+  `PUT /config/app`); an `app.json` that breaks it still loads, and Settings
+  shows the problem and blocks the save (ruling R1).
+- **A7 §6, compaction in a long turn (and the §5 list of reasons)** — a head
+  that is too large alone gives the `nothing` reason ("… there is no earlier
+  step to summarize. The start of the turn and its last step are too large
+  alone …"); the reason "also after compaction" comes only after a done
+  compaction.
+
+- **S1 §3** — `run.json` records each stage's compactions (numbers and codes
+  only), and the compaction settings and trigger of its latest stage.
+- **S2 §5 Run lifecycle, item 4** — after the masking lines, one report line
+  for each compaction of the attempt.
+- **S3 §5 "Prompt caching and masking"** — a new **Compaction** part (the
+  trigger, the span and the tail, the summary request, the prompt's facts,
+  the frame, the reply checks, "a view, never an edit", "mask first, then
+  compact", the cap of 3, "a summary call is not an iteration; its tokens
+  count", the record); the masking "Known limit" sentence changes.
+- **S4 §5 "The run fails loudly…"** — with compaction on, a refusal first
+  gives one forced compaction; at the cap, after a compaction or when the
+  summary fails, the refusal ends the stage as `model_error` with a named
+  reason; with compaction off, the reason adds "or turn on Compaction".
+- **S5 §5 "The model's reasoning"** — the summary request carries no
+  reasoning; the summary reply's reasoning is dropped.
+- **S6 §6** — "Compaction in a long turn" (the same engine, the head never
+  summarized, the `compact` chat step, `assistant.log`, the turn's record);
+  the context meter counts the last main call only; the tooltip line.
+- **S7 §8** — with no `context_window`, compaction starts only when the
+  provider refuses; the summary call uses the same model entry; the usage
+  includes the summary calls.
+- **S8 §11** — the Compaction rails (`enabled` true, `trigger_ratio` 0.8,
+  above 0, at most 0.95 and at least `masking.trigger_ratio`, `keep_recent`
+  4, at least 1, `max_per_attempt` 3, 1 to 20); the budget counts the
+  summary calls; the summary is redacted, its text only in
+  `run.log`/`assistant.log`.
+- **S9 §16** — the compaction item is removed (the words "in the
+  request-view function" are not kept: the view function is pure and makes
+  no model call).
+- **S10 §13** — the compaction tests with the fake LLM and the mock server.
+
+*Tally: 18 total (4 open, 14 done)*
 
 ---
 
