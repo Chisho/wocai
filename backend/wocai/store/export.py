@@ -5,7 +5,8 @@ lists only the parts of a project the app owns (`transfer_format.app_part`).
 A name in those parts that cannot go out (a dot name, a temp name, a name the
 app cannot use, a link, a FIFO) is left out and counted; a name in no part is
 not counted. The plan refuses the export when the archive could not be
-imported again (`export_refused`).
+imported again (`export_refused`), also when the project id cannot be the
+zip's root folder (`transfer_format.root_refusal`, ruling R9).
 
 The writer makes the zip from the bytes it reads through `confined`, never
 from a path (H3). The same read feeds the key scan (M3). It writes
@@ -20,7 +21,6 @@ import re
 import shutil
 import stat
 import tempfile
-import unicodedata
 import zipfile
 from collections.abc import Iterable, Iterator
 from datetime import datetime
@@ -58,8 +58,9 @@ def _refused(message: str) -> PathError:
 
 
 class _Walk:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, project_id: str) -> None:
         self.root = root
+        self.project_id = project_id
         self.entries: list[ExportEntry] = []
         self.left_out = 0
         self.content_bytes = 0
@@ -68,6 +69,8 @@ class _Walk:
         self.folded: dict[str, str] = {}
 
     def run(self) -> ExportPlan:
+        if transfer_format.root_refusal(self.project_id) is not None:
+            raise _refused("Rename the project with letters or digits, then export.")
         found = confined.kind(self.root, CANVAS_FILE)
         if found is None:
             raise _refused(f"{CANVAS_FILE} is missing; this folder is not a project")
@@ -86,7 +89,6 @@ class _Walk:
                 raise
             # The folder turned into a link or went away during the walk.
             self.drop("/".join(parent))
-            self.left_out += 1
             return
         for name, kind in names:
             parts = (*parent, name)
@@ -113,8 +115,7 @@ class _Walk:
         reason = transfer_format.path_refusal(relpath)
         if reason is not None:
             raise _refused(f"{printable_cut(relpath)}: {reason}. Rename or remove it, then export.")
-        key = unicodedata.normalize("NFC", relpath).casefold()
-        earlier = self.folded.setdefault(key, relpath)
+        earlier = self.folded.setdefault(transfer_format.fold_key(relpath), relpath)
         if earlier != relpath:
             raise _refused(
                 f"{printable_cut(earlier)} and {printable_cut(relpath)} are the same name on a "
@@ -133,25 +134,19 @@ class _Walk:
         self.files += 1
 
     def drop(self, folder: str) -> None:
-        """Remove a folder and what the walk listed in it."""
-        prefix = folder + "/"
-        kept: list[ExportEntry] = []
-        for entry in self.entries:
-            if entry.relpath == folder or entry.relpath.startswith(prefix):
-                self.folded.pop(
-                    unicodedata.normalize("NFC", entry.relpath).casefold(), None
-                )
-                if entry.kind == "file":
-                    self.content_bytes -= entry.size
-                    self.files -= 1
-            else:
-                kept.append(entry)
-        self.entries[:] = kept
+        """Leave out a folder that the walk cannot list. `add` listed the
+        folder last and then called `visit`, so the folder is the last entry
+        and nothing in it is listed yet."""
+        entry = self.entries.pop()
+        assert entry.relpath == folder and entry.kind == "dir"
+        del self.folded[transfer_format.fold_key(folder)]
+        self.left_out += 1
 
 
-def plan_export(root: Path) -> ExportPlan:
-    """The files and folders of the project at `root` that an export holds."""
-    return _Walk(root).run()
+def plan_export(root: Path, project_id: str) -> ExportPlan:
+    """The files and folders of the project `project_id` at `root` that an
+    export holds."""
+    return _Walk(root, project_id).run()
 
 
 # -- the writer ----------------------------------------------------------------
@@ -186,10 +181,11 @@ def import_warnings(
 ) -> list[str]:
     """Why another Wocai cannot import the export: the size and count limits
     of an import (SPEC delta S5). They warn; they never refuse. The limits
-    are read at call time from their modules. `content_bytes` is the sum the
-    import checks (every file of the zip, the manifest too); `entries`
-    counts the project's files and folders, and the manifest is one more
-    entry of the zip."""
+    are read at call time from their modules. `content_bytes` and `files`
+    are the sum and the count that the import checks: the files under the
+    root folder only, not the manifest (ruling R3). `entries` counts the
+    project's files and folders, and the manifest is one more entry of the
+    zip (the import's entry limit counts every entry)."""
     total = file_commands.IMPORT_TOTAL_MAX_BYTES
     found: list[str] = []
     if content_bytes > total:
@@ -396,7 +392,7 @@ def write_export(
                 big_file = entry.relpath
     zip_bytes = out.seek(0, os.SEEK_END)
     warnings = import_warnings(
-        content_bytes=content_bytes + len(manifest_bytes),
+        content_bytes=content_bytes,
         files=plan.files,
         entries=len(plan.entries),
         big_file=big_file,

@@ -110,7 +110,9 @@ class ExportTickets:
 
     def reserve(self, project: str, author: str) -> None:
         """Hold a place for a new export of `project`. A pending export of
-        the project is discarded: the new one replaces it."""
+        the project is discarded: the new one replaces it. The expired
+        pending exports go first, so that none holds a place."""
+        self.purge()
         held = self._by_project.get(project)
         if held is not None and held.state == "pending":
             self._drop(held)

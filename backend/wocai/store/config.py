@@ -224,9 +224,12 @@ class ConfigStore:
         path = self._models_path()
         if not path.is_file():
             return ModelFile()
+        # A file that cannot be read, or is not UTF-8, is the same case as
+        # one that is not valid: every caller that handles a broken
+        # models.json (the export's key scan fails closed) handles it too.
         try:
             return ModelFile.model_validate_json(path.read_text(encoding="utf-8"))
-        except ValidationError as exc:
+        except (ValidationError, UnicodeDecodeError, OSError) as exc:
             raise PathError("not_found", f"{MODELS_FILE} is not valid model config") from exc
 
     def list_models(self) -> list[ModelView]:
@@ -335,7 +338,8 @@ class ConfigStore:
     def key_scanner(self) -> KeyScanner:
         """A scanner for the configured keys, for streamed bytes (Pass 5,
         M3). It holds inline keys and `api_key_file` keys. A `models.json`
-        that does not parse raises `PathError`: the scan fails closed."""
+        that cannot be read, is not UTF-8 or does not parse raises
+        `PathError`: the scan fails closed."""
         return KeyScanner(self._keys())
 
     def redactor(self) -> Callable[[str], str]:

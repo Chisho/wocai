@@ -16,6 +16,7 @@ from wocai.store.transfer_format import (
     ExportManifest,
     app_part,
     path_refusal,
+    root_refusal,
     segment_refusal,
 )
 
@@ -44,7 +45,7 @@ async def test_the_plan_holds_only_the_apps_parts(demo):
         "environment/extra.txt",
     ):
         put(root, rel)
-    plan = plan_export(root)
+    plan = plan_export(root, "demo")
     rels = {e.relpath for e in plan.entries}
     assert {
         "canvas.json",
@@ -66,7 +67,7 @@ async def test_the_plan_holds_only_the_apps_parts(demo):
 async def test_parents_come_before_children_and_the_totals_match(demo):
     root = demo.project_root("demo")
     put(root, "files/sub/deep/a.txt", b"12345")
-    plan = plan_export(root)
+    plan = plan_export(root, "demo")
     seen: set[str] = set()
     for entry in plan.entries:
         parent = entry.relpath.rpartition("/")[0]
@@ -89,7 +90,7 @@ async def test_dot_names_pycache_and_temp_names_are_left_out_and_counted(demo):
     put(root, "files/a.txt~")
     put(root, "files/b.tmp")
     put(root, "files/d" + chr(127) + ".txt")
-    plan = plan_export(root)
+    plan = plan_export(root, "demo")
     assert plan.left_out == 6  # .git counts once (I4)
     assert not any(".git" in e.relpath or "pycache" in e.relpath for e in plan.entries)
 
@@ -97,7 +98,7 @@ async def test_dot_names_pycache_and_temp_names_are_left_out_and_counted(demo):
 async def test_a_name_the_app_cannot_use_is_left_out_and_counted(demo):
     root = demo.project_root("demo")
     put(root, "files/a:b.txt")
-    assert plan_export(root).left_out == 1
+    assert plan_export(root, "demo").left_out == 1
 
 
 @posix_only
@@ -119,7 +120,7 @@ async def test_a_link_or_a_special_file_is_left_out_and_never_entered(demo, tmp_
         (root / "agents/x/workspace").symlink_to(config)
     else:
         os.mkfifo(root / "files/pipe")
-    plan = plan_export(root)
+    plan = plan_export(root, "demo")
     assert plan.left_out == 1
     assert all("keys" not in e.relpath and "other" not in e.relpath for e in plan.entries)
     if make == "folder_link":
@@ -141,7 +142,7 @@ async def test_a_folder_that_goes_away_during_the_walk_is_left_out(demo, monkeyp
         return real(folder, relpath)
 
     monkeypatch.setattr(confined, "listdir", listdir)
-    plan = plan_export(root)
+    plan = plan_export(root, "demo")
     rels = {e.relpath for e in plan.entries}
     assert "files/gone" not in rels and "files/stays/b.txt" in rels
     assert plan.left_out == 1
@@ -156,7 +157,7 @@ async def test_names_equal_after_folding_refuse_the_export(demo):
     put(root, "files/Report.md")
     put(root, "files/report.md")
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused" and "files/Report.md" in exc.value.message
     assert "files/report.md" in exc.value.message
 
@@ -166,7 +167,7 @@ async def test_names_equal_after_nfc_refuse_the_export(demo):
     put(root, "files/é.txt")
     put(root, "files/é.txt")
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused"
 
 
@@ -174,21 +175,21 @@ async def test_a_path_deeper_than_32_levels_refuses_the_export(demo):
     root = demo.project_root("demo")
     put(root, "files/" + "/".join(["d"] * 31) + "/f.txt")  # 33 parts
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused" and "32" in exc.value.message
 
 
 async def test_a_path_of_32_levels_goes_out(demo):
     root = demo.project_root("demo")
     put(root, "files/" + "/".join(["d"] * 30) + "/f.txt")  # 32 parts
-    assert any(e.relpath.endswith("/f.txt") for e in plan_export(root).entries)
+    assert any(e.relpath.endswith("/f.txt") for e in plan_export(root, "demo").entries)
 
 
 async def test_a_path_longer_than_1024_bytes_refuses_the_export(demo):
     root = demo.project_root("demo")
     put(root, "files/" + "/".join(c * 200 for c in "abcdef") + "/f.txt")
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused" and "1,024" in exc.value.message
     assert len(exc.value.message) < 400  # the name is cut (printable_cut)
 
@@ -197,7 +198,7 @@ async def test_too_many_entries_refuse_the_export(demo, monkeypatch):
     root = demo.project_root("demo")
     monkeypatch.setattr(transfer_format, "EXPORT_MAX_ENTRIES", 5)
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused" and "5" in exc.value.message
 
 
@@ -205,7 +206,7 @@ async def test_a_missing_canvas_json_refuses_the_export(demo):
     root = demo.project_root("demo")
     (root / "canvas.json").unlink()
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused" and "canvas.json" in exc.value.message
 
 
@@ -214,7 +215,7 @@ async def test_a_canvas_json_that_is_a_folder_refuses_the_export(demo):
     (root / "canvas.json").unlink()
     (root / "canvas.json").mkdir()
     with pytest.raises(PathError) as exc:
-        plan_export(root)
+        plan_export(root, "demo")
     assert exc.value.code == "export_refused"
 
 
@@ -267,6 +268,16 @@ def test_segment_refusal_lets_a_usable_name_pass(name):
 )
 def test_segment_refusal_gives_a_reason(name):
     assert isinstance(segment_refusal(name), str)
+
+
+@pytest.mark.parametrize("name", ["demo", "notes.tmp", "draft~", "__pycache__", "Résumé", "a" * 250])
+def test_root_refusal_lets_a_usable_project_id_pass(name):
+    assert root_refusal(name) is None
+
+
+@pytest.mark.parametrize("name", ["日本語", "---", ".hidden", "a/b", "CON", "a" * 251, ""])
+def test_root_refusal_gives_a_reason(name):
+    assert isinstance(root_refusal(name), str)
 
 
 def test_path_refusal():

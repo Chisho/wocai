@@ -10,8 +10,9 @@ export cannot hold, with the same rules the export uses
 
 - the names (M4): `orig_filename`, no NUL, UTF-8 only with the zip's flag,
   no absolute path, backslash or drive letter, one root folder that the
-  manifest names, each segment and the whole path as the export checks
-  them, no two names equal after NFC and case folding, no path that is a
+  manifest names and that `transfer_format.root_refusal` takes (ruling R9:
+  the root is not a path inside the project), each segment and the whole
+  path below it as the export checks them, no two names equal after NFC and case folding, no path that is a
   file and a folder, no folder entry with data, the exact allow-list for
   each entry and each folder above it;
 - the types (L3): a regular file or a folder only, a mode that agrees
@@ -42,7 +43,6 @@ import re
 import stat
 import threading
 import types
-import unicodedata
 import zipfile
 import zlib
 from pathlib import Path
@@ -58,14 +58,7 @@ from wocai.store.commands.base import shapes_the_canvas
 from wocai.store.history import HISTORY_DIR, BlobStore
 from wocai.store.layout import ENV_DIR, ENV_IN, ENV_TXT
 from wocai.store.mirror import Mirror, on_surface
-from wocai.store.paths import (
-    CANVAS_FILE,
-    PathError,
-    printable_cut,
-    slugify,
-    validate_project_id,
-    validate_segment,
-)
+from wocai.store.paths import CANVAS_FILE, PathError, printable_cut, validate_segment
 from wocai.store.transfer_format import ExportManifest
 from wocai.worker.schema import PINS_HEADER
 
@@ -285,12 +278,7 @@ def _root(folder: str, manifest: ExportManifest) -> str:
             f"The manifest names the project {printable_cut(manifest.project)}, but the zip "
             f"holds the folder {printable_cut(folder)}. They must be the same. Nothing was imported."
         )
-    try:
-        validate_project_id(folder)
-    except PathError:
-        reason: str | None = "a project folder name that the app cannot use"
-    else:
-        reason = _segment_reason(folder)
+    reason = transfer_format.root_refusal(folder)
     if reason is not None:
         raise _entry_refused(folder + "/", reason)
     return folder
@@ -372,7 +360,7 @@ class _Names:
         return printable_cut(f"{self.root}/{relpath}")
 
     def add(self, relpath: str, kind: Kind, explicit: bool) -> None:
-        key = unicodedata.normalize("NFC", relpath).casefold()
+        key = transfer_format.fold_key(relpath)
         earlier = self.seen.get(key)
         if earlier is None:
             self.seen[key] = (relpath, kind, explicit)
@@ -578,18 +566,6 @@ class ImportResult(BaseModel):
     project_id: str
     agents: list[ImportedAgent]
     """Sorted by agent."""
-
-
-def project_slug(manifest: ExportManifest) -> str:
-    """The id that the manifest's project name gives (`slugify`), or an
-    import_refused that names it through `printable_cut`."""
-    try:
-        return slugify(manifest.project)
-    except PathError as exc:
-        raise _refused(
-            f"The project name {printable_cut(manifest.project)} has no letter or digit that "
-            "a project id can use. Nothing was imported."
-        ) from exc
 
 
 def drop_pins_header(data: bytes) -> bytes:

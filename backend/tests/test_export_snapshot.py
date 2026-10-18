@@ -259,6 +259,19 @@ async def test_the_facts_warn_when_another_wocai_cannot_import_it(demo, monkeypa
     assert facts.warnings[4] == "The export file is larger than 10 bytes. Another Wocai cannot import it."
 
 
+async def test_the_size_warning_counts_the_project_files_only(demo, monkeypatch):
+    # Ruling R3: the import's total counts only the files under <id>/, not
+    # the manifest. A project of exactly the limit imports, so no warning.
+    first = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", first.content_bytes)
+    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    assert facts.content_bytes == first.content_bytes
+    assert facts.warnings == [] and facts.importable is True
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", first.content_bytes - 1)
+    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    assert facts.warnings[0].startswith("This project is larger than")
+
+
 def test_the_warnings_name_the_limits_of_an_import():
     mib = 1024 * 1024
     assert import_warnings(content_bytes=1, files=1, entries=2, big_file=None, zip_bytes=1) == []

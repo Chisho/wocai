@@ -106,11 +106,12 @@ async def test_an_import_answers_the_new_id_and_each_agents_model(client, app, t
     assert staging_left(tmp_path) == []
 
 
+@pytest.mark.parametrize("content", [b"{not json", b'{"models": []}\xff\xfe'], ids=["not JSON", "not UTF-8"])
 async def test_an_import_with_unreadable_model_settings_names_no_model_as_configured(
-    client, app, tmp_path
+    client, app, tmp_path, content
 ):
     data = await sender_zip(tmp_path, {"x": "glm"})
-    (tmp_path / "config" / "models.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "config" / "models.json").write_bytes(content)
     r = await post_import(client, data)
     assert r.status_code == 200, r.text
     assert r.json()["agents"] == [{"agent": "x", "model": "glm", "configured": False}]

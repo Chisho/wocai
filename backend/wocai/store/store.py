@@ -100,7 +100,6 @@ from wocai.store.project_import import (
     ImportPlan,
     ImportResult,
     plan_import,
-    project_slug,
     stage_import,
 )
 from wocai.store.runstate import (
@@ -1585,7 +1584,7 @@ class ProjectStore:
             # are synchronous, so no other command waits at this lock and
             # no undo or redo works from a stale read.
             root = self.project_root(project_id)
-            plan = plan_export(root)
+            plan = plan_export(root, project_id)
             needed = (
                 plan.content_bytes
                 + EXPORT_ENTRY_OVERHEAD_BYTES * len(plan.entries)
@@ -1697,7 +1696,6 @@ class ProjectStore:
             ) from exc
         with zf:
             plan = plan_import(zf)
-            project_slug(plan.manifest)
             if cancelled.is_set():
                 raise ImportCancelled()
             with import_os_errors(STAGING_DIR):

@@ -168,9 +168,10 @@ async def test_an_export_is_refused_during_an_assistant_turn(client, app, monkey
     assert _area(tmp_path) == []
 
 
-async def test_an_unreadable_model_settings_file_refuses_the_export(client, app, tmp_path):
+@pytest.mark.parametrize("content", [b"{not json", b'{"models": []}\xff\xfe'], ids=["not JSON", "not UTF-8"])
+async def test_an_unreadable_model_settings_file_refuses_the_export(client, app, tmp_path, content):
     await _project(app)
-    (tmp_path / "config" / "models.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "config" / "models.json").write_bytes(content)
     response = await client.post("/api/projects/demo/export")
     assert response.status_code == 409
     error = response.json()["error"]
@@ -246,6 +247,19 @@ async def test_an_expired_token_is_gone_and_its_file_removed(app, client, monkey
     tickets.purge()
     assert _area(tmp_path) == []
     assert (await client.get(f"/api/exports/{token}")).status_code == 404
+
+
+async def test_an_expired_export_holds_no_app_slot_before_the_purge(app, client, monkeypatch, tmp_path):
+    for name in ("a", "b", "c"):
+        await _project(app, name)
+    tickets = app.state.exports
+    start = tickets.clock()
+    await _export(client, "a")
+    await _export(client, "b")
+    monkeypatch.setattr(tickets, "clock", lambda: start + 601)  # the purge timer has not run
+    token = (await _export(client, "c"))["token"]
+    assert len(_area(tmp_path)) == 1
+    assert (await client.get(f"/api/exports/{token}")).status_code == 200
 
 
 async def test_an_expired_token_is_not_found_before_the_purge(app, client, monkeypatch, tmp_path):
@@ -382,19 +396,20 @@ async def test_the_zip_holds_no_author_id(app, client):
 
 async def test_a_project_with_a_non_ascii_id_downloads_and_exports_again(app, client, tmp_path):
     """A folder renamed by hand can hold a non-ASCII id. Its file name goes
-    out per RFC 6266: an ASCII fallback and the UTF-8 form."""
+    out per RFC 6266: an ASCII fallback and the UTF-8 form. The id has a
+    letter that a project id can use, so the export is not refused."""
     await _project(app)
     root = app.state.store.projects_root
-    (root / "demo").rename(root / "日本")
-    token = (await _export(client, "日本"))["token"]
+    (root / "demo").rename(root / "日本-notes")
+    token = (await _export(client, "日本-notes"))["token"]
     response = await client.get(f"/api/exports/{token}")
     assert response.status_code == 200, response.text
     assert response.headers["content-disposition"] == (
-        "attachment; filename=\"__.zip\"; filename*=UTF-8''%E6%97%A5%E6%9C%AC.zip"
+        "attachment; filename=\"__-notes.zip\"; filename*=UTF-8''%E6%97%A5%E6%9C%AC-notes.zip"
     )
     assert ZipFile(io.BytesIO(response.content)).testzip() is None
     assert _area(tmp_path) == []
-    second = (await _export(client, "日本"))["token"]
+    second = (await _export(client, "日本-notes"))["token"]
     assert (await client.get(f"/api/exports/{second}")).status_code == 200
     assert _area(tmp_path) == []
 

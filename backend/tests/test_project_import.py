@@ -144,10 +144,10 @@ async def refused(store: ProjectStore, data: bytes, code: str = "import_refused"
     return exc.value
 
 
-def staged_whole(store: ProjectStore) -> bool:
-    """One staging folder, and the writer has saved its mirror (its last step)."""
-    left = staging_left(store)
-    return len(left) == 1 and (staging_area(store) / left[0] / "history" / "mirror.json").is_file()
+def waits_at(lock: asyncio.Lock) -> bool:
+    """True when a coroutine waits to acquire `lock`. asyncio keeps the
+    waiters in `_waiters` (None until the first one)."""
+    return bool(lock._waiters)
 
 
 def removal_threads(store: ProjectStore) -> list[threading.Thread]:
@@ -241,6 +241,33 @@ async def test_every_export_of_an_odd_but_valid_project_imports(store):
     # The imported project exports and imports again; its export names it "demo-2".
     again = await store.import_project(io.BytesIO(await export_zip(store, result.project_id)), USER)
     assert again.project_id == "demo-2-2"
+
+
+@pytest.mark.parametrize(
+    ("folder", "new_id"),
+    [("notes.tmp", "notes-tmp"), ("draft~", "draft"), ("__pycache__", "pycache")],
+)
+async def test_a_project_folder_renamed_by_hand_round_trips(store, folder, new_id):
+    # Ruling R9: the zip root is not a path inside the project, so the temp
+    # and __pycache__ rules of a name inside it do not apply to the root.
+    os.rename(store.projects_root / "demo", store.projects_root / folder)
+    (store.project_root(folder) / "files" / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    data = await export_zip(store, folder)
+
+    result = await store.import_project(io.BytesIO(data), USER)
+
+    assert result.project_id == new_id
+    assert (store.project_root(new_id) / "files" / "notes.md").read_text(encoding="utf-8") == "# Notes\n"
+    assert staging_left(store) == []
+
+
+async def test_a_project_name_with_no_letter_or_digit_refuses_the_export(store):
+    os.rename(store.projects_root / "demo", store.projects_root / "日本語")
+    with pytest.raises(PathError) as exc:
+        await export_zip(store, "日本語")
+    assert exc.value.code == "export_refused"
+    assert exc.value.message == "Rename the project with letters or digits, then export."
+    assert not store.exports.root.exists() or list(store.exports.root.iterdir()) == []
 
 
 async def test_the_id_gets_the_next_free_number(store, demo_zip):
@@ -525,8 +552,7 @@ async def test_a_cancel_after_the_thread_ended_removes_the_staging_folder(store,
     await lock.acquire()  # the final move waits for the lock
     try:
         task = asyncio.create_task(store.import_project(upload, USER))
-        await wait_for(lambda: staged_whole(store))
-        await asyncio.sleep(0.2)  # the thread ends; apply waits at the lock
+        await wait_for(lambda: waits_at(lock))  # the thread ended; apply waits at the lock
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -686,8 +712,7 @@ async def test_a_staging_folder_swapped_before_the_move_refuses_the_import(store
     await lock.acquire()  # the final move waits for the lock
     try:
         task = asyncio.create_task(store.import_project(io.BytesIO(demo_zip), USER))
-        await wait_for(lambda: staged_whole(store))
-        await asyncio.sleep(0.2)  # the thread ends; apply waits at the lock
+        await wait_for(lambda: waits_at(lock))  # the thread ended; apply waits at the lock
         [name] = staging_left(store)
         os.rename(area / name, area / "moved")  # a script swaps the folder
         (area / name).mkdir()

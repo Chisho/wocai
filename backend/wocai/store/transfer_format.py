@@ -4,13 +4,20 @@ constants; no disk access."""
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from wocai.store.layout import ENV_DIR, WORKFLOW_DIR
 from wocai.store.mirror import is_temp_path
-from wocai.store.paths import CANVAS_FILE, PathError, validate_segment
+from wocai.store.paths import (
+    CANVAS_FILE,
+    PathError,
+    slugify,
+    validate_project_id,
+    validate_segment,
+)
 from wocai.worker.schema import REQUIREMENTS_CAP_BYTES
 
 EXPORT_MANIFEST = "wocai-export.json"
@@ -63,6 +70,29 @@ def segment_refusal(segment: str) -> str | None:
     if chr(127) in segment:
         return "the name holds a control character"
     return None
+
+
+def root_refusal(project_id: str) -> str | None:
+    """Why a project id cannot be the root folder of an export, or None
+    when it can. The root is not a path inside the project (ruling R9): the
+    rules of `segment_refusal` for a temp name or `__pycache__` do not apply
+    to it. The name must be a project id, and `slugify` must give the import
+    an id from it. The reason is a fixed text: it never shows the name."""
+    try:
+        validate_project_id(project_id)
+    except PathError:
+        return "a project folder name that the app cannot use"
+    try:
+        slugify(project_id)
+    except PathError:
+        return "the name has no letter or digit that a project id can use"
+    return None
+
+
+def fold_key(relpath: str) -> str:
+    """The key under which two paths are the same name on a system that
+    ignores case or accents: NFC, then case folding."""
+    return unicodedata.normalize("NFC", relpath).casefold()
 
 
 def path_refusal(relpath: str) -> str | None:
