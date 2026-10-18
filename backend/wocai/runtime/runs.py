@@ -900,7 +900,7 @@ class RunManager:
         self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
         previous: PreviousAttempt | None, redact: Callable[[str], str],
         masking: MaskingSettings, trigger: int,
-        compaction: CompactionSettings, compaction_trigger: int | None,
+        compaction: CompactionSettings, compaction_at: int | None,
     ) -> LoopOutcome:
         """`settings` is the agent's settings `_drive` already read for this
         stage's budget — passed in rather than re-read, so one stage is
@@ -908,7 +908,7 @@ class RunManager:
         `redact` is the run's redactor, resolved once in `_drive`.
         `masking` is the masking rails `_drive` read for this attempt, and
         `trigger` the request size, in tokens, that starts a clearing.
-        `compaction` and `compaction_trigger` are the same for compaction
+        `compaction` and `compaction_at` are the same for compaction
         (Pass 7); a trigger of None: no proactive compaction."""
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
@@ -1041,7 +1041,7 @@ class RunManager:
             clearable=CLEARABLE,
             context_window=self._config.context_window(state.model["label"]),
             compaction=compaction,
-            compaction_trigger=compaction_trigger,
+            compaction_trigger=compaction_at,
             unit="stage",
         )
 

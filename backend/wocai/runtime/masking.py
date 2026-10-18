@@ -242,7 +242,8 @@ def build_request_view(
     those messages in the request. Without a reported prompt count, the
     estimate is then of the composed request: the head, `summary_chars`
     characters of summary, and the messages from the cut. With `cut=None`
-    the result is the same as it was before compaction."""
+    there is no summary: every index from `head` can be eligible, and the
+    estimate is of the stored messages only."""
     if not settings.enabled:
         return list(messages), state, None
 
