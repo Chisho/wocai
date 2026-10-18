@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17 (two amendments)**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17 (two amendments), 2026-10-18**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -196,6 +196,18 @@ errors (§12), and §16. The design is
 `.docs/plans/pass-5-project-export-import-design.md`; the reasoning is
 recorded as CR-016 in `.docs/todo.md`.
 
+Amended 2026-10-18, with the user's approval, for two points. First, users
+and sign-in (Phase 10) are deferred: v1 has one user, whose author id is
+`local`, and each person runs their own set of Wocai containers and reaches
+their projects through VS Code (§1, §10). The users design moved out of §1,
+§3, §4, §6, §8, §9, §10, §11, §13 and §14 into one item of §16, which keeps
+its essential points; §15 marks Phase 10 as deferred. Second, the limits of
+a project export and import: an import holds at most 1 GiB in all and
+256 MiB for one file, and its route takes 1 GiB plus 8 MiB; an export over
+these size limits is refused, not warned, and only the count limits still
+warn (§4, §11, §12). The Files panel's import does not change. The
+reasoning is recorded as CR-017 in `.docs/todo.md`.
+
 ---
 
 ## 1. Vision
@@ -232,9 +244,11 @@ folders between them (copy them out of the volume, §10).
 
 ### Non-goals (v1)
 
-- Not a multi-user collaboration platform. Users sign in, and each user
-  has separate projects (§9, Phase 10); there is no sharing and no
-  concurrent editing of one project.
+- Not a multi-user collaboration platform. Wocai has one user and no
+  sign-in: each person runs their own set of Wocai containers (§10) and
+  reaches their projects through the app and VS Code (§4). There is no
+  sharing and no concurrent editing of one project. Users and sign-in are
+  future work (§16).
 - Not a hardened multi-tenant sandbox (scripts run in the worker container
   `wocai-worker`, with rails and no keys, §10, §11; per-script isolation is
   deferred hardening, §16).
@@ -321,16 +335,15 @@ template — and is never a node of its own.
 
 ## 3. A project on disk (the file-first contract)
 
-A project is one folder in its user's folder of the mounted `projects/`
-volume: `projects/<email>/<project>/`, where `<email>` is the signed-in
-user's email in lower case (§9). In production that volume is the named
+A project is one folder of the mounted `projects/` volume:
+`projects/<project>/`. In production that volume is the named
 Docker volume `wocai-projects` (§10). The app owns `canvas.json`,
 `history/`, the `assistant/` folder (except `memory.md`) and each run's
 `run.json` (see the contract below). Everything else is plain,
 human-editable content.
 
 ```
-projects/<email>/<project>/
+projects/<project>/
   canvas.json              # node positions, wiring, object registry — no workflow or output nodes
   files/                   # user-dropped input files
   agents/<agent>/
@@ -357,10 +370,9 @@ projects/<email>/<project>/
   history/                 # undo/redo log + before-content blobs (app-managed)
 ```
 
-Until Phase 10 (§15) Wocai has one user, whose author id is `local`. The
-projects are directly in `projects/<project>/`, and the user's config is in
-`config/users/local/`. Phase 10 makes the author id the email and puts each
-user's projects in `projects/<email>/`.
+Wocai has one user, whose author id is `local` (§1, §9). The projects are
+directly in `projects/<project>/`, and the user's config is in
+`config/users/local/`.
 
 **The contract:**
 
@@ -426,7 +438,7 @@ user's projects in `projects/<email>/`.
 - The **venv** that holds the installed packages is not state and is not
   in the project. It is in the worker's volume `wocai-envs` (§10), at
   `/data/envs/venvs/<key>/`. The key is the project's path under the
-  projects root (`<email>/<project>`), with `%` and `/` escaped, so each
+  projects root (the project id), with `%` and `/` escaped, so each
   venv is one folder. The uv cache is
   `/data/envs/cache/`. uv copies each package into the venv (no hard
   links): an edit in one venv cannot change the cache or the venv of a
@@ -461,8 +473,8 @@ user's projects in `projects/<email>/`.
 
 ## 4. Canvas and UI
 
-Single-page web app, opened at `localhost:8700`. A user signs in first
-(§9); the project picker then lists only that user's projects.
+Single-page web app, opened at `localhost:8700`. There is no sign-in (§1):
+the app opens on the project picker (or on the setup screen, §14).
 
 **Look:** a compact pro-app style. Panels are rounded cards on the window
 surface, with small gaps between them; only floating parts (file windows,
@@ -496,7 +508,7 @@ Inspector and the canvas, the **Files** panel on the left and one group on
 the right with the **Console**, **Runs**, **Environment** and **History**
 panels. Every panel can be resized, moved to another dock position, closed
 and reopened from the View menu, and "Reset layout" returns to the
-default. The layout is kept per user and project. A panel group with one
+default. The layout is kept for each project, in the user's config (§3). A panel group with one
 panel shows its title; a group with more shows its tabs as a segmented
 control.
 
@@ -514,8 +526,8 @@ projects with their status and an unpin button; **All projects** with a
 pin button, newest change first. Each project row has Rename, Delete and
 **Export project**, and the canvas toolbar has Export project for the open
 project. Pins are the user's settings, never in a project. Settings and the
-account menu (the email and Sign out, §9) are in the top right; until
-Phase 10 the account menu is an empty slot. The status of each project
+account slot are in the top right; the account slot is empty, because there
+is no sign-in (§1, §16). The status of each project
 changes live, with a `project.status` event on the user's topic of the
 WebSocket.
 
@@ -525,10 +537,13 @@ WebSocket.
   imported:** an export refuses what an import refuses because of content
   (a `canvas.json` or `agent.json` that is not valid, two names equal after
   NFC and case folding, a path too deep or too long, a requirements file
-  too large or not UTF-8, §11), and it writes `canvas.json` and each
-  `agent.json` again from the parsed data, so an unknown field never goes
-  out. Only the size and count limits warn: a project over 256 MiB or 5,000
-  files exports with a warning that another Wocai cannot import it. An
+  too large or not UTF-8, §11) and because of size: a project whose files
+  total more than 1 GiB, a file larger than 256 MiB, or an export file
+  larger than the body limit of the import route (1 GiB plus 8 MiB, §11).
+  It writes `canvas.json` and each `agent.json` again from the parsed data,
+  so an unknown field never goes out. Only the count limits warn: a project
+  with more than 5,000 files, or more than 10,000 files and folders, exports
+  with a warning that another Wocai cannot import it. An
   export refuses more than 50,000 files and folders in the parts that go
   out, and a project whose name has no letter or digit from which a
   project id can be made ("Rename the project with letters or digits, then
@@ -639,8 +654,8 @@ on agent runs.
 
 **Settings:** a sheet with a sidebar of sections: Appearance, Models,
 Assistant (the user's Assistant model and app-wide memory), Run defaults,
-Masking and History. The bottom of the sidebar has a place for the signed-in
-user and Sign out; it is empty until Phase 10.
+Masking and History. The bottom of the sidebar has a place for an account;
+it is empty, because there is no sign-in (§1, §16).
 
 **Inspector and file windows:** the inspector is a summary of the selected
 object — its name, path and status, its settings (an agent's model, budgets
@@ -1103,7 +1118,7 @@ of that agent; a link to the script of a different agent is refused.
 ## 6. The Assistant
 
 A chat panel docked beside the canvas, powered by one of the configured
-models. Each user chooses the Assistant's model, in Settings → Assistant or
+models. The user chooses the Assistant's model, in Settings → Assistant or
 in the message box. The Assistant needs a configured model and a chosen
 Assistant model; until then the chat panel says so and offers Settings
 (§14). It uses the **same
@@ -1199,8 +1214,7 @@ after it, so history stays linear; the chat says how many.
 Assistant edit; edited by the user in the chat panel or in an editor) and
 the user's `assistant-memory.md` in the app's config folder,
 `config/users/<author id>/` (app-wide across that user's projects; not
-undoable; never inside a project; the author id is `local` until Phase 10,
-§3). The Assistant reads both
+undoable; never inside a project; the author id is `local`, §3). The Assistant reads both
 at the start of every turn and keeps them with `remember` and `forget`:
 preferences, corrections, what worked, decisions — never what the files
 already say, and never a key, token or password; a memory write that
@@ -1341,8 +1355,8 @@ works even on edits made in VS Code.
 
 App-level registry of configured models, stored in app config on the
 mounted `config/` volume — **never inside a project** (sharing a project
-must never leak keys). The models and their keys are shared by all users;
-there is no admin role, so every signed-in user can edit them in Settings.
+must never leak keys). The user edits the models and their keys in
+Settings.
 
 **A model entry:** label (what agents reference; it cannot be changed —
 delete the entry and add it again), base URL, model name, one key source —
@@ -1373,10 +1387,10 @@ later without touching the runtime.
 
 **Behavior:**
 
-- Agents reference models by label; each user's Assistant model is a
-  setting of that user, in `config/users/<author id>/settings.json` (§3).
-  After the upgrade to Phase 9, each user chooses it once more. Deleting a
-  model in use (by an agent or by a user's Assistant) prompts for a
+- Agents reference models by label; the Assistant's model is a setting of
+  the user, in `config/users/<author id>/settings.json` (§3).
+  After the upgrade to Phase 9, the user chooses it once more. Deleting a
+  model in use (by an agent or by the user's Assistant) prompts for a
   replacement; with the replacement, the user's setting changes to it.
 - Keys are masked in the UI and **never sent to the frontend**; all model
   calls originate in the backend.
@@ -1399,7 +1413,7 @@ problem off the shelf.
 
 | Component | Responsibility | Tech |
 |---|---|---|
-| **Frontend** | sign-in, project picker, canvas editor, inspector, Assistant chat, Files, Console, Runs, settings | React + TypeScript, React Flow (canvas), dockview (panel shell), react-rnd (file windows), CodeMirror 6 (editor), react-markdown + remark-gfm (Assistant replies and the Markdown viewer), lucide-react (icons), Zustand (state), Vite (build); design tokens from `.docs/design-system/`; API types generated from the backend's OpenAPI schema |
+| **Frontend** | project picker, setup screen, canvas editor, inspector, Assistant chat, Files, Console, Runs, settings | React + TypeScript, React Flow (canvas), dockview (panel shell), react-rnd (file windows), CodeMirror 6 (editor), react-markdown + remark-gfm (Assistant replies and the Markdown viewer), lucide-react (icons), Zustand (state), Vite (build); design tokens from `.docs/design-system/`; API types generated from the backend's OpenAPI schema |
 | **API layer** | REST endpoints for all mutations/queries + WebSocket hub for live events (canvas changes, run progress, Assistant stream, watcher updates). The Assistant stream is per event — each reply, tool call and result reaches the panel as it happens, over the same WebSocket as canvas and run events; token-level streaming is not in v1. | FastAPI, uvicorn |
 | **Project store** | the file-first layer: project folders, `canvas.json`, path-safety validation, file watcher, history log. *The only component that touches disk.* Serving the built frontend from the image is a read of the image's own files, not of project or config state, and is not covered by this rule. The seam for the future database swap. | Python, watchfiles |
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant (different toolsets, same engine). | Python (async) |
@@ -1414,33 +1428,12 @@ imports are installed per project from `requirements.in`. The default list
 of a new project is numpy, pandas, openpyxl, Pillow and pypdf. The image
 has no C compiler, so a package must come as a wheel.
 
-**Users (Phase 10).** The API layer's auth middleware is active: every API
-route and the WebSocket need a session, except the sign-in routes.
-
-- **Sign-in:** the user gives an email. An email on the allow list gets a
-  one-time code by email; an email not on it gets "No access for this
-  email". The allow list is `config/allowed-emails.txt`, one address per
-  line, edited by the person who runs Wocai; addresses are compared in
-  lower case, and a line with a character outside letters, digits and
-  `.`, `_`, `%`, `+`, `-` and `@` is refused when the list is read.
-- **The code:** it works once and for 10 minutes; five wrong codes end it;
-  "Send again" waits 60 s. Until an email sender is configured, the code
-  is always `DEMO`, and the code step says so.
-- **The session** is an HttpOnly, SameSite=Strict cookie. Sign out (the
-  account menu on the project picker, the bottom of the Settings sidebar)
-  ends it.
-- **The author** of every history entry, run and Assistant turn is the
-  signed-in user's email.
-- **Separate folders:** each user's projects are in `projects/<email>/`.
-  The project store confines every path to the signed-in user's folder;
-  no route reads, lists, imports from or pins another user's project.
-  There is no sharing. Phase 10 starts with no projects: the projects made
-  before it are deleted, not moved into a user's folder.
-- **Settings:** shared by all users — the models and their keys
-  (`config/models.json`), the run defaults, script limits and masking
-  (`config/app.json`). Each user's own, in `config/users/<email>/` — the
-  Assistant's model, the app-wide Assistant memory, the appearance, the
-  pins and the panel layout. No key is ever in a user's folder.
+**One user, an inert auth seam.** v1 has no sign-in and no session. Every
+API route carries an author identity, and in v1 it is always the one user,
+`local` (§3). The auth seam is built but inert, so that users can come later without a
+change to the routes (§16). The app settings (`config/models.json`,
+`config/app.json`) and the user's own settings (`config/users/local/`,
+§3) are separate already.
 
 **Data flow in one line:** UI or Assistant → REST mutation → project
 store writes files + history entry → WebSocket event → canvas updates.
@@ -1493,15 +1486,17 @@ canvas.
 - Browser to `http://localhost:8700`.
 - The backend's Python dependencies are pinned in a lockfile the image
   installs from; it is refreshed on purpose, not on every build.
-- Before the first start, put the users' emails in
-  `config/allowed-emails.txt` (§9). First run: a user signs in, and with
-  no model configured the app walks through configuring one model and
-  selecting the Assistant's model (§14).
+- **One person, one set of containers.** Each person runs their own set
+  of Wocai containers on their own computer, and reaches their projects
+  through the app and through VS Code ("Open in VS Code", §4). Two persons
+  do not share one set: it has one user and no sign-in (§1, §9).
+- First run: with no model configured, the app walks through configuring
+  one model and selecting the Assistant's model (§14).
 - To reach the app from another machine, publish on `0.0.0.0` AND name that
   host in `WOCAI_ALLOWED_HOSTS` — the Host and Origin checks (§11) refuse
-  everything else. Sign-in (§9) is the only authentication, there is no
-  HTTPS, and while the code is `DEMO` it does not protect the app (§11):
-  keep the app on `127.0.0.1` until real codes are sent.
+  everything else. There is no authentication and no HTTPS: each person
+  who reaches the port uses the app and its configured keys. Keep the app
+  on `127.0.0.1` unless every person on the network is trusted.
 
 ### Development (building Wocai)
 
@@ -1545,9 +1540,7 @@ remote-host work (§16).
   Known
   limits: a script can read every project in the
   volume and reach public internet addresses; it is not further isolated
-  inside the worker (§16). With separate users (§9) this limit crosses
-  users: a script can read every user's projects, because one worker
-  serves them all, until each user has their own containers (§16).
+  inside the worker (§16).
 - **Environment rails:** scripts and syncs reach the internet only
   through the egress proxy. A sync takes at most 900 s. The requirements
   files are read with a cap of 256 KiB and must be regular files. A script
@@ -1596,18 +1589,6 @@ remote-host work (§16).
 - **Secrets:** keys only in `config/`, masked in UI, never in projects,
   never sent to the frontend. Every tool result and every run-log line is
   redacted: a configured key becomes `[redacted]`.
-- **Sign-in rails (§9):** every route but sign-in needs a session; a code
-  works once, for 10 minutes, and five wrong codes end it; a request for a
-  new code waits 60 s; the session cookie is HttpOnly and SameSite=Strict.
-  Known limits:
-  - The answer "No access for this email" shows which emails are on the
-    allow list. The user chose this for clarity.
-  - While the code is `DEMO`, anyone who knows an allowed email can sign
-    in as that user. Keep the app on `127.0.0.1` until real codes are sent.
-  - There is no HTTPS: on a network, the session cookie travels in clear
-    text (§16).
-  - There is no admin role: every user can edit the shared models and
-    keys (§8).
 - **Network:** the app binds to localhost by default; container exposes
   one port. The backend refuses a request whose `Host` is not loopback or
   in `WOCAI_ALLOWED_HOSTS` (a comma list, added to loopback), and refuses a
@@ -1621,7 +1602,9 @@ remote-host work (§16).
   never the input; a position must be a finite number.
 - **Request size:** the app refuses a request body that is too large
   before it stores any of it: for the upload route, the import cap of
-  256 MiB plus 1 MiB for the form encoding; for every other route, 32 MiB
+  256 MiB plus 1 MiB for the form encoding; for the project import route,
+  its own limit (the project export and import rails, below); for every
+  other route, 32 MiB
   (the editor cannot save a larger file; such a file is edited in VS
   Code). A `Content-Length` over the limit gets 413 at once; a body with no
   length is counted while it arrives and is refused at the limit. Known
@@ -1630,10 +1613,6 @@ remote-host work (§16).
     runs at that moment can take the path between the two steps.
   - An import reads and writes on the event loop of the app, so a large
     import stops other requests for its duration.
-  - Two places read the author id and must change with Phase 10: the topic
-    of the `project.status` events (made from the current author), and the
-    user id as a path segment of the config (an email must be checked
-    before it is a path segment).
   - The browser walks a dropped folder fully before it checks the caps.
 - **Project export and import rails** (the design's security section has
   the full list):
@@ -1655,10 +1634,16 @@ remote-host work (§16).
     export is refused when the free space is too small.
   - An import reads the zip directory before it opens the zip, and refuses
     more than 10,000 entries, a directory larger than 8 MiB, or a spanned
-    archive. It accepts at most 5,000 files, 100 MiB a file and 256 MiB in
-    all, checked in the directory and again while it writes. Its upload
-    route has its own body limit: the import cap plus 8 MiB for the zip
-    and the form encoding; the body goes to a temporary file, not memory.
+    archive. It accepts at most 5,000 files, 256 MiB a file and 1 GiB in
+    all (the files under `<id>/`, before compression), checked in the
+    directory and again while it writes. These are the limits of a project
+    import only; the Files panel's import keeps its own caps (§4). Its
+    upload route has its own body limit: 1 GiB plus 8 MiB for the zip and
+    the form encoding (1,032 MiB); the body goes to a temporary file, not
+    memory.
+  - An export refuses a project that an import refuses because of its size
+    (§4): files that total more than 1 GiB, a file larger than 256 MiB, or
+    an export file larger than the body limit of the import route.
   - An import refuses a name that is absolute, holds `..`, a backslash, a
     drive letter, NUL or a control character; that is not UTF-8 (UTF-8 only
     with the zip's flag, else pure ASCII); that fails the name rule (§4);
@@ -1691,7 +1676,8 @@ remote-host work (§16).
     snapshot lock does not stop a script or an edit in VS Code; an export
     reads and packs the project on the event loop of the app, under the
     project lock, so a large export stops other requests for its duration
-    (about 1–3 s for a project an import accepts); an import has no
+    (about 5–10 s for a project of 1 GiB, the largest that an export
+    accepts; the user accepted this cost on 2026-10-18); an import has no
     free-space check, so a full disk ends it with an error and removes the
     staging folder; an empty
     folder that a script makes at the new id in the moment of the final
@@ -1747,8 +1733,9 @@ remote-host work (§16).
   form as other refused names), or a limit stops the import before it
   writes anything, with one error that names the first problem. A model
   label that is not configured is a note in the answer, not an error.
-  **Project export:** a refusal names the file that holds a key, or what
-  is live (§5).
+  **Project export:** a refusal names the file that holds a key or is
+  larger than 256 MiB, the size limit that the project or the export file
+  passes, or what is live (§5).
 - **Assistant mistakes** are handled by the undo system, not by
   restricting the Assistant.
 - **Recovery escalation ladder:** the agent self-recovers inside its
@@ -1786,9 +1773,6 @@ browser test runs against a separate backend on a
   temporary root, with a scripted OpenAI-compatible endpoint standing in
   for the model; it is started by `npm run e2e`, not by the unit suites,
   and it never reads the repository's `config/`.
-- **Users (Phase 10):** sign-in with the allow list and the code rules,
-  the session on every route, and isolation: one user's session cannot
-  read, list, import from or pin another user's project.
 - **Design (Phase 9):** the contrast test checks every text and surface
   pair that `.docs/design-system/brand.md` names, in both themes and with
   every accent, and the color-literal test keeps every color in the
@@ -1806,13 +1790,13 @@ browser test runs against a separate backend on a
 
 ## 14. First-run experience
 
-1. Put the users' emails in `config/allowed-emails.txt`, `docker compose
-   up`, open `localhost:8700`, and sign in (§9).
-2. Setup screen, when no model is configured yet: add one model (label,
+1. `docker compose up`, then open `localhost:8700`.
+2. Setup screen, when no model is configured yet or no Assistant's model
+   is chosen: add one model (label,
    base URL, model name, and a key or a key file), test connection, set it as the Assistant's
    model. The three steps show on one screen, numbered; a done step shows
-   a check. A user who signs in when a model already exists only chooses
-   their Assistant's model.
+   a check. When a model already exists, the user only chooses the
+   Assistant's model.
 3. Create the first project (the setup screen asks for a name) and land
    on its empty canvas with the Assistant greeting; either drag from the
    palette or tell the Assistant what to build. The new project starts its
@@ -1876,13 +1860,11 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
    dragged onto the canvas and run; the Console follows the run; the
    rendered run report opens from Files; the contrast test passes for
    every accent.
-10. **Users** — sign-in with the allow list and the one-time code (`DEMO`
-   until an email sender exists), sessions, a projects folder per user,
-   per-user settings, the author of every change (§9). The projects made
-   before this phase are deleted, not migrated. Exit test: two
-   users on the allow list sign in, each sees only their own projects and
-   settings, an email not on the list gets "No access", and a script run
-   by one user cannot be started by the other's session.
+10. **Users** — *deferred 2026-10-18 by the user; not built.* Each person
+   runs their own set of Wocai containers and reaches their projects
+   through VS Code (§10). The design (sign-in, a projects folder per user,
+   the author of every change) and its exit test are kept in §16, "Users
+   and sign-in".
 
 ---
 
@@ -1892,14 +1874,63 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
   database with application-only access, once the app matures. The
   project store interface (§9) is the migration seam. Export and import of
   a project (§3, §4) already exist and stay the portability path.
-- **A container set per user:** a manager container that starts one set
-  of containers (app, worker, egress) for each user — each user's own
-  slice of the app — so a user's scripts cannot reach another user's
-  projects (§11).
+- **Users and sign-in (Phase 10, TASK-075; specified 2026-10-01 as
+  CR-010 U1–U10, deferred 2026-10-18 by the user).** Until then each
+  person runs their own set of containers (§10). The design to keep:
+  - *The auth middleware* is active: every API route and the WebSocket
+    need a session, except the sign-in routes.
+  - *Sign-in:* the user gives an email. An email on the allow list gets a
+    one-time code by email; an email not on it gets "No access for this
+    email". The allow list is `config/allowed-emails.txt`, one address per
+    line, edited by the person who runs Wocai; addresses are compared in
+    lower case, and a line with a character outside letters, digits and
+    `.`, `_`, `%`, `+`, `-` and `@` is refused when the list is read.
+  - *The code* works once and for 10 minutes; five wrong codes end it;
+    "Send again" waits 60 s. Until an email sender is configured, the code
+    is always `DEMO`, and the code step says so.
+  - *The session* is an HttpOnly, SameSite=Strict cookie. Sign out, in the
+    account menu of the project picker (the email and Sign out) and at the
+    bottom of the Settings sidebar, ends it.
+  - *The author id* is the signed-in user's email in lower case: the author
+    of every history entry, run and Assistant turn.
+  - *Separate folders:* each user's projects are in
+    `projects/<email>/<project>/`, and the venv key becomes
+    `<email>/<project>`. The project store confines every path to the
+    signed-in user's folder; no route reads, lists, imports from or pins
+    another user's project. There is no sharing.
+  - *Settings:* shared by all users — the models and their keys
+    (`config/models.json`), the run defaults, script limits and masking
+    (`config/app.json`); there is no admin role, so every signed-in user
+    can edit the shared models. Each user's own, in
+    `config/users/<email>/` — the Assistant's model, the app-wide Assistant
+    memory, the appearance, the pins and the panel layout. No key is ever
+    in a user's folder.
+  - *No migration* (the user's ruling of 2026-10-01): the phase starts with
+    no projects; the projects made before it are deleted, not moved into a
+    user's folder.
+  - *Known limits:* the answer "No access for this email" shows which
+    emails are on the allow list (the user chose this for clarity); while
+    the code is `DEMO`, each person who knows an allowed email can sign in
+    as that user; with no HTTPS the session cookie travels in clear text on
+    a network; and one worker serves all users, so a script can read every
+    user's projects.
+  - *Two places read the author id* and must change: the topic of the
+    `project.status` events (made from the current author), and the user
+    id as a path segment of the config (an email must be checked before it
+    is a path segment).
+  - *Tests and exit test:* sign-in with the allow list and the code rules,
+    the session on every route, and isolation: one user's session cannot
+    read, list, import from or pin another user's project. Exit test: two
+    users on the allow list sign in, each sees only their own projects and
+    settings, an email not on the list gets "No access", and a script run
+    by one user cannot be started by the other's session.
+  - *Later steps:* a manager container that starts one set of containers
+    (app, worker, egress) for each user, so that a user's scripts cannot
+    reach another user's projects; an email sender that sends real codes
+    and retires `DEMO`; an admin role for the shared models and the allow
+    list.
 - **Team mode:** shared projects and concurrent canvas editing between
   users.
-- **Email sender:** send real one-time codes and retire `DEMO` (§9); an
-  admin role for the shared models and the allow list.
 - **Sandbox hardening** (the worker container is the first step):
   per-script isolated execution (subcontainers or microVMs), resource
   quotas per project.
