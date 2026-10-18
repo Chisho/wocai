@@ -135,3 +135,12 @@ describe('ModelForm, the prices (R3)', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
+
+describe('ModelForm, the context window hint', () => {
+  it('the context-window hint names masking and compaction', () => {
+    renderEdit()
+    expect(
+      screen.getByText(/Set this for a model with a small window, or masking and compaction start too late\./),
+    ).toBeTruthy()
+  })
+})

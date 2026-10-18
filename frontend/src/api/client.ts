@@ -77,7 +77,18 @@ function toError(status: number, statusText: string, body: unknown): ApiError {
   if (envelope?.code && envelope?.message) {
     return new ApiError(status, envelope.code, envelope.message, envelope.detail ?? null)
   }
-  return new ApiError(status, `http_${status}`, statusText)
+  return new ApiError(status, `http_${status}`, validationMessage(body) ?? statusText)
+}
+
+/** The `msg` of the first error in FastAPI's validation shape, or null. A
+ *  rule that the server checks across fields (the compaction trigger against
+ *  the masking trigger) names the fields in this text, so a screen shows the
+ *  rule and not "Unprocessable Entity". */
+function validationMessage(body: unknown): string | null {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (!Array.isArray(detail)) return null
+  const msg = (detail[0] as { msg?: unknown } | undefined)?.msg
+  return typeof msg === 'string' && msg !== '' ? msg : null
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

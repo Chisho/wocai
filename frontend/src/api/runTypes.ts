@@ -52,6 +52,18 @@ export type Masking = Wire<components['schemas']['Masking']>
 /** One clearing of old tool results in a stage (Phase 8D). */
 export type MaskRecord = Wire<components['schemas']['MaskRecord']>
 
+/** The compaction rails (Pass 7): when the tool loop replaces old messages of
+ *  a request with a model-written summary. Under `defaults.compaction` in
+ *  app.json; a run records the ones its latest stage ran under. */
+export type Compaction = Wire<components['schemas']['Compaction']>
+
+/** One compaction attempt in a stage: numbers and short codes, never the
+ *  summary text. */
+export type CompactionRecord = Wire<components['schemas']['CompactionRecord']>
+
+/** A compaction of a stage, with the attempt it happened in. */
+export type StageCompaction = Wire<components['schemas']['StageCompaction']>
+
 export type StageState = Wire<components['schemas']['StageState']>
 export type RunView = Wire<components['schemas']['RunView']>
 

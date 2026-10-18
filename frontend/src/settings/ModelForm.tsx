@@ -159,7 +159,7 @@ export function ModelForm({
         />
         <small className="settings-hint">
           A whole number, at least {MIN_CONTEXT_WINDOW}, or blank. Set this for a model with a small
-          window, or masking starts too late.
+          window, or masking and compaction start too late.
         </small>
       </label>
 
