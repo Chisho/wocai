@@ -194,14 +194,15 @@ never modified).
 │   ├── wocai/
 │   │   ├── __init__.py
 │   │   ├── settings.py      # env-driven roots, the watcher's polling switch, WOCAI_STATIC_ROOT, WOCAI_ALLOWED_HOSTS,
-│   │   │                    #   WOCAI_CONTAINER_NAME
+│   │   │                    #   WOCAI_CONTAINER_NAME, WOCAI_EXPORTS_ROOT (the export area, default /tmp/wocai-exports; Pass 5)
 │   │   ├── main.py          # app factory, routers then the static mount, TrustedHost + Origin guards, error envelope,
-│   │   │                    #   event fan-out, the watcher's lifespan, the hub's close and RunManager.stop at shutdown
+│   │   │                    #   event fan-out, the watcher's lifespan (at startup: the export sweep and the staging sweep), the hub's close and
+│   │   │                    #   RunManager.stop at shutdown
 │   │   ├── hub.py           # WebSocket connection registry, per-topic seq, broadcast; a topic is a project id
 │   │   │                    #   or `user:<author id>` (user_topic, Phase 9)
 │   │   ├── api/
 │   │   │   ├── __init__.py    # router, /health
-│   │   │   ├── deps.py        # current_author() — the inert auth seam — plus settings/store/config/models/runs
+│   │   │   ├── deps.py        # current_author() — the inert auth seam — plus settings/store/config/models/runs/exports
 │   │   │   ├── projects.py    # project lifecycle routes; create starts the first Sync, rename and delete refuse
 │   │   │   │                  #   during a sync and forget the venv (Phase 8C)
 │   │   │   ├── environment.py # GET /environment, POST /environment/sync ({update}), DELETE /environment/logs/{name}
@@ -222,12 +223,15 @@ never modified).
 │   │   │   │                  #   settings incl. the output template (PATCH .../agents/{a}/settings, also
 │   │   │   │                  #   `append_output`)
 │   │   │   ├── runtime.py     # GET /runtime: the container name and the projects root (Phase 8A)
+│   │   │   ├── transfer.py    # export and import of a project (Pass 5, CR-016): POST /projects/{id}/export, GET and DELETE
+│   │   │   │                  #   /exports/{token} (ExportTickets: single-use tokens, app memory), POST /project-imports
 │   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs; RunView
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
 │   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C)
 │   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1);
-│   │   │   │                  #   RequestSizeGuard (CR-015): a body over the route's limit gets 413 before it is stored
+│   │   │   │                  #   RequestSizeGuard (CR-015): a body over the route's limit gets 413 before it is stored;
+│   │   │   │                  #   three limits since Pass 5: upload, project import, every other route
 │   │   │   ├── static.py      # SpaStaticFiles + mount_frontend: the built UI from the image, mounted after the routers
 │   │   │   ├── ws.py          # /ws endpoint: project id and Origin checked before accept; with no `project` it
 │   │   │   │                  #   follows the user's own topic (`project.status`); ends on the hub's sentinel
@@ -302,9 +306,11 @@ never modified).
 │   │   └── store/
 │   │       ├── __init__.py
 │   │       ├── paths.py       # path resolution + confinement, store-owned names (is_store_owned), assert_import_target and
-│   │       │                  #   assert_import_source — the security gate
+│   │       │                  #   assert_import_source — the security gate;
+│   │       │                  #   STAGING_DIR (`.wocai-staging`), printable_cut; a project id never starts with "." (Pass 5)
 │   │       ├── confined.py    # every store read and write of a project path: descriptor-relative, O_NOFOLLOW
-│   │       │                  #   at each component, a link anywhere refused (security C1)
+│   │       │                  #   at each component, a link anywhere refused (security C1);
+│   │       │                  #   create_file and make_folder (O_EXCL, fixed modes) for an import (Pass 5)
 │   │       ├── canvas.py      # canvas.json v2 models (input|agent|stage|script nodes, data_in|chain|attach
 │   │       │                  #   edges; Node.path validated at read), atomic read/write, edge legality
 │   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position; ENV_IN, ENV_TXT,
@@ -324,6 +330,16 @@ never modified).
 │   │       │                  #   cache_reported, attempt_cache_reported, MaskRecord, masking_settings,
 │   │       │                  #   masking_trigger_tokens (Phase 8D)
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
+│   │       ├── transfer_format.py # Pass 5: the manifest, the limits an export and an import share, the allow-list of the parts that go
+│   │       │                  #   out (app_part), the name and path refusals; no disk access
+│   │       ├── export.py      # Pass 5: plan_export (walks the app's parts through `confined`, follows no link), write_export (a zip
+│   │       │                  #   from bytes, the key scan, pins null, canvas.json and agent.json written again), ExportArea (the
+│   │       │                  #   zip files, in the app container only, mode 0600)
+│   │       ├── keyscan.py     # Pass 5: KeyScanner and FileScan, a scan of streamed bytes for the configured keys; never shows a key
+│   │       ├── zip_directory.py # Pass 5: read_zip_directory reads the end records by hand and refuses a big directory before
+│   │       │                  #   `ZipFile()` opens the zip (security M1)
+│   │       ├── project_import.py # Pass 5: plan_import (reads the directory and the few files to parse; writes nothing) and
+│   │       │                  #   stage_import (writes a staging folder through `confined`)
 │   │       ├── transcript.py  # TurnRecord/TurnView/Change/Step (+ model, context_tokens, Phase 9), transcript.md section formatting, parse_turn_line
 │   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
 │   │       ├── commands/      # Command types and their three handler tables; every handler writes through Tx
@@ -335,7 +351,8 @@ never modified).
 │   │       │   │                  #   follows), connect/disconnect (api/graph.py, api/files.py)
 │   │       │   ├── files.py       # project lifecycle, plain file writes (WriteFile's optional base_sha), ImportFiles (into a folder,
 │   │       │   │                  #   dropped folders, files of another project; Phase 9), the
-│   │       │   │                  #   Assistant's own trail
+│   │       │   │                  #   Assistant's own trail; ImportProject (Pass 5): moves one staging folder to a new
+│   │       │   │                  #   project id in one step
 │   │       │   ├── runs.py        # run folders, run state (WriteRunState refreshes the canvas on a terminal
 │   │       │   │                  #   status only), DeleteRun (RunManager, api/runs.py)
 │   │       │   ├── environment.py # WriteEnvironmentLog, DeleteEnvironmentLog — a sync log is a record (Phase 8C)
@@ -354,6 +371,7 @@ never modified).
 │   │                          #   undo/redo/undo_turn/turn_range, per-project lock; read_environment,
 │   │                          #   kind-aware Outputs (Phase 8C); not_on_canvas and not_declared, list_folder, file_index,
 │   │                          #   read_range, import_from_project (Phase 9)
+│   │                          #   export_snapshot, import_project and sweep_staging (Pass 5)
 │   └── tests/
 │       ├── fake_llm.py, mock_openai.py            # the two test doubles; no test spends a token
 │       ├── run_fixtures.py                        # a finished (or failed) run folder built through the store,
@@ -384,6 +402,14 @@ never modified).
 │       │                                          #   store and the /me routes, the `user:` topic, project status
 │       ├── test_file_routes.py, test_store_views.py, test_import.py, test_move_file.py   # Phase 9: listing, index,
 │       │                                          #   range read, import (into, folders, from a project), MoveFile
+│       ├── test_export_plan.py, test_export_snapshot.py, test_export_api.py, test_key_scan.py   # Pass 5: the export plan
+│       │                                          #   (no link followed, the allow-list, left-out names, the refusals), the zip written
+│       │                                          #   under the lock (keys, pins, no suspension inside the lock), the tickets and
+│       │                                          #   routes, the key scan on streamed bytes
+│       ├── test_zip_directory.py, test_import_plan.py, test_project_import.py, test_import_api.py   # Pass 5: the zip
+│       │                                          #   directory before `ZipFile()`, every name and entry refusal of the plan, the
+│       │                                          #   staging writer and the final move, the route and the body limit
+│       ├── zip_helpers.py, transfer_fixtures.py   # hostile zips built with `zipfile` and by hand; a project and an export to start from
 │       ├── user_helpers.py                        # the Assistant's model as a user setting, for tests and the e2e backend
 │       ├── test_mock_openai.py, test_e2e_backend.py
 │       ├── test_openapi_dump.py                   # backend/openapi.json matches a fresh api/schema.py dump (TASK-051 A3)
@@ -420,6 +446,9 @@ never modified).
     │   ├── redesign.spec.ts              # Phase 9: appearance applies at once and survives a reload; import from this computer and from
     │   │                                 #   another project, place the file from the Files panel, run, follow the Console, read the
     │   │                                 #   run report; a pinned project shows its status on the picker
+    │   ├── project-transfer.spec.ts      # Pass 5: export a project from the picker, import the zip, the new project opens and its
+    │   │                                 #   Environment panel says "Not synced"
+    │   ├── focus.spec.ts, layout.spec.ts # BUG-042: the focus rings; BUG-043 and BUG-044: the Files bar and the Console time at the four text sizes
     │   ├── helpers.ts                    # shared by the specs: the canvas drags, createProject, leaveProject, scriptMockAgent
     │   └── run.mjs                       # npm run e2e: removes a lingering wocai-e2e container, runs Playwright
     └── src/
@@ -477,7 +506,11 @@ never modified).
         │   └── SharedSections.tsx, sharedSettings.ts, masking.ts  # Run defaults, Masking and History: one draft of config/app.json
         ├── projects/
         │   ├── ProjectPicker.tsx             # create; Pinned projects with a live status; All projects, newest change first; the empty account slot
-        │   └── ProjectSwitcher.tsx, status.ts  # the toolbar's project switcher (pins, All projects…); statusLine, statusTone
+        │   ├── ProjectSwitcher.tsx, status.ts  # the toolbar's project switcher (pins, All projects…); statusLine, statusTone
+        │   ├── ExportProject.tsx             # Pass 5: Export project (a picker row, the canvas toolbar): the dialog shows the size, the left-out
+        │   │                                 #   count and the warnings, then a plain link to the single-use token URL; a closed dialog DELETEs the token
+        │   ├── ImportProject.tsx             # Pass 5: Import project…: the dialog says "code from its sender" and counts the scripts, Stop aborts the upload
+        │   └── zipDirectory.ts, transferText.ts  # the script count read from the zip directory (a hint; the server decides); the words of both dialogs
         ├── windows/
         │   ├── WindowLayer.tsx, useOpenWindow.ts, placement.ts  # every open file window, portalled over the whole shell; where windows may sit
         │   ├── FileWindow.tsx                # one window on react-rnd: drag, resize, focus-to-front, maximize (Escape restores, then closes), the
@@ -601,6 +634,19 @@ are written once per distinct content and unlinked only by the pruner's
 `BlobStore.collect`. The watcher never writes; the mirror is saved by `apply`
 after the write it describes.
 
+**Names that start with "." are the app's (Pass 5).** A project id never
+starts with a dot (`paths.validate_project_id` refuses it with
+`invalid_name`), and `ProjectStore.project_ids` skips such a name, so the
+project list, the API and the watcher never take one for a project. The one
+such name in use is `.wocai-staging/` in the projects root (`paths.STAGING_DIR`).
+Each import in progress has one folder in it, `.wocai-staging/<32 hex>/`, with a
+random name. The import writes the project into that folder. One step then
+moves the folder to the new project id (see "Export and import of a project"
+below). A failed import removes its folder. The startup sweep
+(`sweep_staging`) removes what a crash left. The export zip files are not in
+the projects root. They are in `/tmp/wocai-exports/` of the app container
+(`WOCAI_EXPORTS_ROOT`), mode 0600, and never on a shared volume.
+
 Mounted volumes (Phase 8B, 8C): on `wocai`, `wocai-projects → /data/projects`
 (a named volume), `./config → /data/config`, `wocai-socket → /run/wocai`
 (read-only — connecting to a socket works on a read-only mount); on
@@ -723,6 +769,7 @@ with clear boundaries (Phase 8B).
 | **Assistant** | a builder's toolset on the same loop engine: canvas/authoring/run tools, turn service, changelog | Python (async) | built |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx | built |
 | **User config** | one user's settings, panel layouts and app-wide Assistant memory in `config/users/<author id>/`, behind the `/me` routes; the author id is `local` until Phase 10 | Python (`store/user_config.py`) | built |
+| **Export and import** | one project as a `.zip` and back, inside the app (Pass 5, CR-016): `store/export.py` makes the zip from the app's parts, `store/project_import.py` plans and stages an import, `api/transfer.py` holds the routes and the download tokens. No new container; the zip files stay in the app container | Python (`zipfile`), FastAPI | built |
 | **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; builds each project's venv with uv (Phase 8C); no `/data/config` mount (its own copy of that folder is empty), so no key | Python (`wocai.worker`), uvicorn, uv | built |
 | **Environment manager** | the app side of the project environment: the derived state, Sync/Update, the install a run start begins, the pins and logs through the store, `environment.*` events (Phase 8C) | Python (async) | built |
 | **Egress proxy** | the worker's only network exit; refuses the host, the app and private, loopback, link-local and CGNAT addresses | squid | built |
@@ -768,6 +815,76 @@ pandas, openpyxl, pillow, pypdf). The image has no C compiler: wheels only.
   authored by who pressed Sync) and the log (`WriteEnvironmentLog`, a
   record) through `ProjectStore.apply` → `environment.changed` with the
   final view.
+
+### Export and import of a project (SPEC.md §3, §4, §11; Pass 5)
+
+**Export** has two steps, so that the user reads the facts before the
+download.
+
+1. `POST /api/projects/{id}/export` (the Origin guard runs first). The route
+   refuses the export while a run, a Sync or an Assistant turn works in the
+   project (`run_in_progress`, `environment_busy`, `turn_in_progress`). It takes
+   the configured keys from the config store (`key_scanner`) and reserves a place
+   in `ExportTickets` (one export for each project and two for the app, else
+   `export_busy`). `ProjectStore.export_snapshot` then runs under the project
+   lock. `plan_export` walks the app's parts through `confined` (no link is
+   followed). The free space is checked (`export_no_space`). `write_export`
+   writes the zip into the export area: each file is read as bytes, goes
+   through the key scan, and then goes into the zip. A key, a URL with a user
+   name or a password in a requirements file, or a content that an import would
+   refuse gives `export_refused`, and no file stays. The answer is
+   `ProjectExportView`: a single-use token (128 bits, valid 10 minutes, bound to
+   the author), `file_name`, `expires_at` and the facts (`zip_bytes`,
+   `content_bytes`, `files`, `left_out`, `importable`, `warnings`).
+2. `GET /api/exports/{token}` streams the file once. A cross-site request is
+   refused (`forbidden_origin`), and the ticket is then not taken. The file and
+   the token end with the response: at the end of the stream, and when the
+   client goes away. `DELETE /api/exports/{token}` gives the slot back when the
+   user closes the dialog. A token that nobody uses expires, and its file is
+   removed then. The startup sweep removes the files that a crash left.
+
+**The snapshot is synchronous (decision I2).** `export_snapshot` does not
+suspend between its first read and its last write while it holds the project
+lock (`test_the_snapshot_never_suspends_inside_the_project_lock`). Because of
+this, no other command of the app changes the project during the export, and
+no undo works from an old read. The cost is that the export runs on the event
+loop of the app, so a large export stops all other requests for its duration
+(about 1 to 3 seconds for a project that an import accepts). The export
+refuses more than 50,000 files and folders in the parts that go out
+(`EXPORT_MAX_ENTRIES`), and that number limits the stall.
+
+**Import** is one request, and it makes a new project.
+
+1. `POST /api/project-imports` (multipart, one field `upload`).
+   `RequestSizeGuard` applies its own limit to this one path: the import cap of
+   256 MiB plus 8 MiB for the zip and the form (264 MiB). Starlette keeps the
+   upload in a temporary file, not in memory.
+2. `ProjectStore.import_project` allows one import at a time (`import_busy`).
+   A thread (`_stage`) calls `read_zip_directory` before `ZipFile()` opens the
+   zip. Then it calls `plan_import`, which reads only the directory and the few
+   files it must parse, and writes nothing. Then it calls `stage_import`. The
+   thread takes no lock. It writes into a new `.wocai-staging/<hex>/` through
+   `confined` (each file new, mode 0644; each folder 0755), reads each entry to
+   its end (the CRC), writes `canvas.json` and each `agent.json` again from the
+   parsed model, removes every pins header line at the start of `requirements.txt`
+   (the header is not trusted, so the state of the environment is `stale`), and fills
+   the mirror, so the watcher records no entry.
+3. `ImportProject` goes through `apply`. It is one synchronous step under the
+   lock of the base slug. It opens the projects root and `.wocai-staging` with
+   O_NOFOLLOW, checks that the staging folder is the one the store made
+   (`st_dev` and `st_ino`), takes the first free id (`name`, `name-2`,
+   `name-3`…) and renames the folder onto it. The import writes no history
+   entry.
+4. The route calls `EnvironmentManager.forget` for the new root (a venv can
+   stay at that path from a project that was deleted by hand). It starts no
+   Sync (H1): the user reads `environment/requirements.in` and
+   `requirements.txt`, and then presses Sync. The answer, `ProjectImportView`,
+   gives the new id and, for each agent, its model label and whether a model
+   with that label is configured. The frontend then opens the new project.
+
+A client that goes away during an import cancels the request. A thread cannot
+be stopped, so the import stays "running" until the thread has seen the cancel
+(it checks at each block) and its staging folder is gone.
 
 ### The three handler tables (the main structural change to Phase 1's store)
 
@@ -1522,6 +1639,24 @@ only `not_found` as "this path is missing" — and `request_too_large` (413)
 — `RequestSizeGuard` refused the body (see the security notes).
 `turn_in_progress` (409) is now also the answer to a project rename or
 delete while the project's Assistant turn is live.
+Pass 5 (TASK-083, CR-016) added seven, in `main.py`'s `_STATUS_FOR_CODE`:
+
+| Code | Status | Raised when |
+|---|---|---|
+| `export_refused` | 409 | an export cannot be made, or could not be imported again: a file holds a configured key; a requirements file holds a URL with a user name or a password; `canvas.json` or an `agent.json` is not valid; two names are equal after NFC and case folding; a path is deeper than 32 levels or longer than 1,024 bytes; a requirements file is over 256 KiB or not UTF-8; there are more than 50,000 files and folders; or the model settings cannot be read (the key scan fails closed). The message names the file, never the key |
+| `export_busy` | 409 | an export of the project is in progress (its file streams), or two exports wait in the app |
+| `export_no_space` | 507 | the export area has less free space than the plan needs |
+| `import_refused` | 400 | the upload is not a Wocai export: not a zip, a damaged or spanned directory, a refused entry (named), a format version the app does not know, or a content that fails the rules. One error names the first problem. Nothing is written |
+| `import_busy` | 409 | another project import runs |
+| `import_blocked` | 409 | the state of the projects folder stops the import: no permission to write in `.wocai-staging`, a name that was already there, or a staging folder that another program replaced |
+| `import_no_space` | 507 | the disk is full while the import writes (ENOSPC, EDQUOT) |
+
+An import can also give older codes: `import_too_many` and `import_too_large`
+(413) for the file and size limits, `name_conflict` (409) when a folder
+appeared at the new id during the final move, and `path_outside_project` when
+`.wocai-staging` is a link or a file. A project id with a leading dot gives
+`invalid_name`.
+
 Anything else — EACCES, EIO, ENOSPC — is left to surface as a 500: that
 boundary translates, it does not swallow. Paths in messages are named relative
 to the projects root, never absolutely.
@@ -1592,6 +1727,10 @@ These are the load-bearing rules. Full statements live in
    points; inside the store, `Tx` is the one write surface the handlers use,
    so the history entry is a by-product of the write rather than a second
    thing to remember.
+   One import (Pass 5) is the only write before `apply`: it fills a staging
+   folder that no project, no route and no other command can see, and the
+   move of that folder to the new project id is the command `ImportProject`
+   through `apply`.
 3. **The project store is the only component that touches disk** — the seam for
    the future database backend. Two sanctioned exceptions, both narrow: the
    script worker (`wocai.worker`, a separate container reached over a Unix
@@ -1759,6 +1898,63 @@ These are the load-bearing rules. Full statements live in
   leave no op and no history entry; `Mirror.scan` and `update_from_ops`
   skip the name. A project delete or rename is one whole-folder step and
   is not refused.
+- **Project export and import (Pass 5, CR-016).** An export gives a
+  project's files to a browser, and an import writes a stranger's zip into the
+  volume that every script can write. The rails are in two groups.
+  *Export rails.* The export reads each file through `confined` and follows no
+  link, at the root or below it. It walks only the app's parts
+  (`transfer_format.app_part`: exact, case-sensitive names), so it never reads
+  `config/`, `history/`, `assistant/`, `runs/`, `environment/logs/` or another
+  project. It writes each zip entry from the bytes it read, never from a path,
+  and the entry names come from the walk, not from the disk read. The key scan
+  (`keyscan.py`) reads the same bytes: every configured key, inline or from an
+  `api_key_file`, is searched for in each file before the file goes into the
+  zip, and a key cut over two blocks is found. A hit refuses the export and
+  names the file, never the key (`KeyScanner` has no `repr` that shows a key;
+  a parse error message that would show a decoded key is cut). A URL with a
+  user name or a password in a requirements file also refuses it. Every Output
+  pin is `null`, and `canvas.json` and each `agent.json` are written again from
+  the parsed model, so a field the model does not know never goes out. The
+  token is 128 bits, valid 10 minutes, bound to the author, and good for one
+  GET; a cross-site GET is refused before the ticket is taken. The zip file is
+  in `/tmp/wocai-exports/` of the app container only, mode 0600, and it is
+  removed after the download, on a disconnect, at the expiry and at startup.
+  *Project import rails.* (This is the name of the group; SPEC §11 has the same
+  list.) The upload route has its own body limit (import cap + 8 MiB), and the
+  body is a temporary file. `read_zip_directory` reads the end records by hand
+  before `ZipFile()` parses the directory, and refuses more than 10,000
+  entries, a directory over 8 MiB, a spanned archive, and an end record that
+  `zipfile` would read in another place. `plan_import` accepts only the entries
+  that an export can hold, with exact names: no absolute path, `..`, backslash,
+  drive letter, NUL or control character, no name that starts with ".", no
+  `__pycache__` or temp name, nothing deeper than 32 levels or longer than 1,024
+  bytes, no two names equal after NFC and case folding, no path that is a file
+  and a folder. It refuses a link, a device, an encrypted entry, a method
+  other than stored or deflate, a manifest that is not valid version 1 with one
+  root folder, a pin that is not null, an unknown field, and a requirements
+  file over 256 KiB or not UTF-8. The limits (5,000 files, 100 MiB a file, 256
+  MiB in all) are checked in the directory and again while the bytes are read.
+  `stage_import` writes only through `confined` (O_EXCL, O_NOFOLLOW; modes
+  0644 and 0755 from `fchmod`; the modes and times of the zip are not used) into
+  `.wocai-staging/<random>/`. The final move is one step under the lock, with
+  both folders opened O_NOFOLLOW and the staging folder's identity checked.
+  There is one import at a time. An imported project is code from its sender:
+  its scripts and its Sync can read and change every project and reach the
+  internet when they run (the worker's known limits, below). The import starts
+  no Sync, and the dialog says this before the upload.
+  *Known limits* (SPEC §11): (I3) the snapshot lock stops the commands of the
+  app, but it does not stop a script in the worker or an edit made in VS Code,
+  so a file can change while the export reads it; (I2) the export runs on the event loop, so a
+  large export stops other requests for its duration; a script can put a link
+  at `.wocai-staging`, or swap a staging folder, in the volume it already
+  writes, so the writes of an import can land in a place that a script can
+  already write, and the final move checks the folder's identity and refuses a
+  folder that is not the one the store made; an empty folder that a script
+  makes at the new id in the moment of the move is replaced, as in a project
+  rename; an import has no free-space check, so a full disk ends it with
+  `import_no_space` and removes the staging folder; and the key scan does not
+  find a key inside a compressed or encoded file, a key cut over two lines, or
+  a secret of another service.
 - **User config (Phase 9).** `UserConfigStore` writes under
   `config/users/<author id>/` with mode 0600, checks the id with
   `validate_segment`, caps a layout at 65,536 bytes, and answers a corrupt
@@ -1961,7 +2157,21 @@ code is written.
   `test_pin_output.py`); the Assistant's two tools and the undo guard
   (`test_phase8c_assistant.py`). uv runs `--offline`
   against a folder of small wheels built with `zipfile` in the session
-  (`tests/wheels.py`); no test uses the network.
+  (`tests/wheels.py`); no test uses the network. Pass 5: the export plan —
+  the allow-list, the left-out count, no link followed, the refusals
+  (`test_export_plan.py`); the zip under the lock — keys, user-info URLs, null
+  pins, a snapshot that never suspends inside the lock (`test_export_snapshot.py`);
+  the routes, the tickets, the busy refusals and the sweep
+  (`test_export_api.py`); the key scan on streamed bytes (`test_key_scan.py`);
+  the zip directory before `ZipFile()` (`test_zip_directory.py`); every name,
+  type and content refusal of the import plan (`test_import_plan.py`); the staging
+  writer, the final move, a cancelled import and the sweep
+  (`test_project_import.py`); the import route and its body limit
+  (`test_import_api.py`, `test_request_size.py`); the dot id and the staging
+  folder in the picker and the watcher (`test_paths.py`, `test_watcher.py`,
+  `test_project_lifecycle.py`). The hostile zips are built by hand with
+  `tests/zip_helpers.py`; `tests/transfer_fixtures.py` makes a project and its
+  export.
 - **Integration** — `tests/test_phase2_integration.py`: two tests that build a
   project through the real API and drive a multi-stage workflow — including a
   deliberately crashing script, to prove self-recovery — with
@@ -1983,8 +2193,8 @@ code is written.
   The host bind mount (what the container's watcher tests cannot reach) is
   checked by hand, recorded in each phase's exit-test record.
 - **Frontend** — store, pure-logic and component tests under Vitest (the
-  latter with `@testing-library/react`, added Phase 6): 1115 across 86 files (2026-10-01, Phase 9). Backend:
-  1544 passed, 1 skipped on the same day.
+  latter with `@testing-library/react`, added Phase 6): 1329 across 97 files (2026-10-18, Pass 5). Backend:
+  2114 passed, 1 skipped on the same day.
   The Playwright happy path (`frontend/e2e/happy-path.spec.ts`, `npm run
   e2e`, Chromium) drags an input drop and an agent through the palette,
   dockview and React Flow, declares an output through the inspector's
@@ -1997,7 +2207,11 @@ code is written.
   applies at once and survives a reload; a file imported into one project and
   then into another is placed on the canvas from the Files panel, run, followed
   in the Console and read in the run report; a pinned project shows its status
-  on the picker. Shared helpers are in `frontend/e2e/helpers.ts`. All run
+  on the picker. `frontend/e2e/project-transfer.spec.ts` (Pass 5) exports a
+  project through the picker's dialog and its download link, imports the file
+  again, and checks that the dialog counts the one script, that a toast names
+  `share-me-2`, that the new project opens, and that its Environment panel says
+  "Not synced". Shared helpers are in `frontend/e2e/helpers.ts`. All run
   against
   `backend/tests/e2e_backend.py`, a second backend in the dev container on a
   temporary root with `MockOpenAI(policy=)` playing the agent. The only key

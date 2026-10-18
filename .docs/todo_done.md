@@ -1161,6 +1161,47 @@ Suites at the end: backend 1735 passed, 1 skipped; frontend 1277; lint;
 build; e2e 16. Still open (not in this task): `file_index` and the
 script-made list walk a whole folder; a project delete or rename is not
 refused for an unusable name (one whole-folder step).
+#### TASK-083 — Pass 5: export and import a project — *done 2026-10-18*
+
+CR-016 (SPEC §3, §4, §5, §11, §12, §16; the second amendment of 2026-10-17,
+with the user's approval). Design
+`.docs/plans/pass-5-project-export-import-design.md` (with its security
+review), plan `.docs/plans/pass-5-project-export-import.md`. Built in 13
+tasks with a review and fix rounds after most of them; commits
+`a61c9c8..HEAD` on the branch `pass-5-export-import`.
+
+- Export in the app: `POST /api/projects/{id}/export` makes one zip under the
+  project lock (the app's parts only; no history, chat, runs, logs or config;
+  every Output pin `null`; `canvas.json` and each `agent.json` written again
+  from the parsed model), and gives the facts and a single-use token (128 bits,
+  10 minutes, bound to the author); `GET /api/exports/{token}` streams the file
+  once and deletes it; `DELETE` gives the slot back. The key scan reads the
+  bytes of each file (inline and file keys) and refuses the export with the
+  name of the file. Busy refusals during a run, a Sync or an Assistant turn.
+  The export area is `/tmp/wocai-exports/` in the app container (0600), swept at
+  startup.
+- Import in the app: `POST /api/project-imports` with its own body limit (the
+  import cap + 8 MiB). `read_zip_directory` runs before `ZipFile()` (M1);
+  `plan_import` refuses every entry that an export cannot hold; `stage_import`
+  writes `.wocai-staging/<hex>/` through `confined`; `ImportProject` moves it to
+  a new id in one step. No history entry, no Sync, the pins header of
+  `requirements.txt` removed. The answer names each agent's model.
+- A project id never starts with a dot; `.wocai-staging` is not a project.
+- Seven new error codes (`export_refused`, `export_busy`, `export_no_space`,
+  `import_refused`, `import_busy`, `import_blocked`, `import_no_space`).
+- Frontend: Export project (picker row, toolbar) with a dialog of the facts;
+  Import project… with the "code from its sender" sentence and the script
+  count; the Playwright spec `project-transfer.spec.ts`.
+- USER-GUIDE section "Share or move a project" (D11); architecture, CLAUDE.md.
+- Known limits (SPEC §11; `.docs/architecture.md` "Trust boundaries"): the
+  snapshot lock does not stop a script or a VS Code edit (I3); the export runs
+  on the event loop (I2); the link race at `.wocai-staging`; no free-space check
+  before an import; a key in a compressed or encoded file is not found.
+- Found on the way, open: BUG-045 (Settings controls before the user's
+  settings have loaded).
+
+Suites at the end: see the Pass 5 commit.
+
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -1956,6 +1997,23 @@ the label shows both.
 Fixed in TASK-055: `during_runs` holds `agent/run-id` strings from
 `RunManager.live_run_ids`; the run store and the delete-run check use the
 same qualified ids; the history panel's label names the agent and the run.
+
+### CR-016 — Export and import a project — *closed 2026-10-18, built*
+
+From TASK-083 (Pass 5). The user approved D1–D11 on 2026-10-17; D1–D10 are in
+`Wocai/SPEC.md` (the second amendment of 2026-10-17: §3 what an export holds
+and a project id that never starts with ".", §4 the picker and the two
+dialogs, §5 no Sync after an import and no export while the project is busy,
+§11 the project export and import rails and their known limits, §12 the
+errors, §16 the portability path), and D11 (the USER-GUIDE section "Share or
+move a project") was written when the feature was built. The points S1, S3,
+S4, S5 and S12 of the plan's review, approved on 2026-10-17, are in SPEC too:
+the import removes the pins header of `requirements.txt`; an export packs
+under the project lock on the event loop (a known limit); an export refuses
+more than 50,000 files and folders; every export can be imported (content
+refusals; size and count only warn); after an import the app opens the new
+project. Built in TASK-083. The error code names are plan choices and are in
+`.docs/architecture.md`, not in the SPEC.
 
 ### CR-015 — Request size limits and one name limit — *closed 2026-10-17, built*
 

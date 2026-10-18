@@ -177,17 +177,6 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
-#### TASK-083 — Pass 5: export and import a project — **High**
-
-The user's request of 2026-10-17: share a project (and move it) from inside
-the app. Design approved the same day:
-`.docs/plans/pass-5-project-export-import-design.md` (one kind of export,
-only the app's parts, no history, chat or runs; an import makes a new
-project in one step and starts its first Sync). Before Phase 10. Steps: the
-security-expert reviews the design; the SPEC deltas as a CR for the user's
-approval; a plan; the build with reviews; the USER-GUIDE section "Share or
-move a project".
-
 #### TASK-081 — Pass R: the user's review and the last checks — **High**
 
 Work for the user, no code. Then Phase 9 closes.
@@ -293,13 +282,28 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-*Tally: 83 total (10 open, 73 done)*
+*Tally: 83 total (9 open, 74 done)*
 
 ---
 
 ## BUG — Defects
 
-*Tally: 44 total (0 open, 44 done)*
+### BUG-045 — Settings controls act before the user's settings have loaded — **Medium**
+
+Found 2026-10-18 by the e2e work of Pass 5 (the appearance spec failed on a
+busy backend). The Appearance section reads `settings?.appearance ??
+DEFAULT_APPEARANCE` from `userStore`. While `userStore.load` has not ended,
+`settings` is `null`, and a choice then builds the new appearance on the
+defaults. `patch` sends the whole appearance, so the choice loses the other
+two settings that the user chose before (for example: the user had chosen a
+dark theme and a large text size, presses an accent in the first moments after
+the page opens, and the theme and the size go back to the defaults on the
+server). The e2e spec now waits for `GET /api/me/settings` before its first
+choice; the product has no such wait. Fix: disable the Settings controls (or
+keep the choice and merge it) until `loaded` is true, and a test for a choice
+made before the load.
+
+*Tally: 45 total (1 open, 44 done)*
 
 ---
 
@@ -527,63 +531,7 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-### CR-016 — Export and import a project — **High**
-
-From TASK-083 (Pass 5). The design is approved
-(`.docs/plans/pass-5-project-export-import-design.md`, with its security
-review). The user approved D1–D11 on 2026-10-17; D1–D10 are in
-`Wocai/SPEC.md` (the second amendment of 2026-10-17). D11 (the USER-GUIDE)
-is written when the feature is built. Open until the build is done:
-
-- **D1 §3** What an export holds (only the app's parts: `canvas.json`,
-  `files/`, each agent's `soul.md`, `agent.json`, `workflow/`,
-  `workspace/`, `environment/requirements.in` and `.txt`; no name that
-  starts with ".", no `__pycache__`) and what it never holds (`history/`,
-  `assistant/` with `memory.md`, `runs/`, `environment/logs/`, `config/`).
-  Output pins are `null` in an export.
-- **D2 §3** A project id never starts with "." (the app keeps such names
-  for itself).
-- **D3 §4** The project picker: Export project on each project row and in
-  the canvas toolbar; Import project… on the picker. Export shows the size,
-  the hidden names and any refusal before the download; a project over 256
-  MiB exports with a warning that another Wocai cannot import it.
-- **D4 §4** An import makes a new project (the id gets `-2`, `-3`… when it
-  exists), in one step, with an empty history, no chat and no runs; the
-  dialog says first that an imported project is code from its sender and
-  how many scripts it holds; the answer names, for each agent, its model or
-  the missing label.
-- **D5 §4/§5** An import starts no Sync; the Environment panel shows "Sync
-  needed" and the requirements files. (Not like a project create.)
-- **D6 §5/§12** Export is refused while a run, a sync or an Assistant turn
-  of the project is live (409, the message names it); one export per
-  project and two for the app.
-- **D7 §11 "Project export and import rails"**: the rules H2, H3, M1–M4,
-  L1–L6 of the design's security section (no link followed, the key check
-  on the bytes, the two-step export with a token, the zip directory caps,
-  the name rules and the exact allow-list, entry types, modes, limits of
-  5,000 files, 100 MiB a file, 256 MiB in all, the staging folder, the size
-  guard for the import route).
-- **D8 §11** An imported project is code from its sender: when it runs,
-  its scripts and its Sync can read and change every project and reach the
-  internet (the worker's known limits). Known limit: the key check does not
-  find a key in a compressed or encoded file, or a secret of another
-  service; the snapshot lock does not stop a script or a VS Code edit.
-- **D9 §12** The import's errors: not a Wocai export, a format version it
-  does not know, a refused entry (named), a limit, a model label that is
-  missing (a note, not an error).
-- **D10 §16** The database item no longer says that file import/export
-  becomes the portability path: export and import exist before it.
-- **D11 USER-GUIDE** A section "Share or move a project".
-- **S1, S3, S4, S5, S12** (from the plan's review, approved by the user on
-  2026-10-17, in SPEC): the import removes the pins header of
-  `requirements.txt`; an export packs under the project lock on the event
-  loop (a known limit); an export refuses more than 50,000 files and
-  folders; every export can be imported (content refusals, `canvas.json`
-  and `agent.json` written again from the parsed data; size and count only
-  warn); after an import the app opens the new project. The plan is
-  `.docs/plans/pass-5-project-export-import.md`.
-
-*Tally: 16 total (4 open, 12 done)*
+*Tally: 16 total (3 open, 13 done)*
 
 ---
 
