@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
 from wocai.store.author import Author
-from wocai.store.runstate import CompactionRecord
+from wocai.store.runstate import CompactionRecord, compaction_failure_words
 
 ASSISTANT_DIR = "assistant"
 TRANSCRIPT_MD = "transcript.md"
@@ -91,10 +91,11 @@ class TurnRecord(BaseModel):
     cache_reported: bool = False
     """True once any call of the turn reported cached tokens (Phase 8D)."""
     context_tokens: int | None = None
-    """The prompt tokens of the last model call of the turn that reported
-    usage (Phase 9, R6): the size of the last request. The context meter
-    shows it as a share of the model's `context_window`. None while no call
-    of the turn has reported usage."""
+    """The prompt tokens of the last main model call of the turn that
+    reported usage (Phase 9, R6): the size of the last request. The context
+    meter shows it as a share of the model's `context_window`. A summary
+    call (Pass 7) never sets it. None while no main call of the turn has
+    reported usage."""
     compactions: list[CompactionRecord] = Field(default_factory=list)
     """Every compaction of the turn, in order (Pass 7). Numbers and codes
     only; the summary text is in assistant.log."""
@@ -144,7 +145,9 @@ def turn_section(record: TurnRecord, number: int) -> str:
     human copy keeps every reply a turn gave — including one that never
     reached `finished` — rather than the single `reply_text` a plain finish
     leaves behind. `reply_text` is still the fallback for an older record
-    that has no `messages` recorded."""
+    that has no `messages` recorded. When the turn had compactions (Pass 7),
+    one line after the iterations line names them
+    (`compaction_summary_line`)."""
     replies = [text.strip() for text in record.messages if text.strip()]
     if replies:
         reply = "\n\n".join(replies)
@@ -159,6 +162,8 @@ def turn_section(record: TurnRecord, number: int) -> str:
         if record.usage_known
         else "spend unknown (this provider does not report token usage)"
     )
+    compacted = compaction_summary_line(record.compactions)
+    compactions = f"\n{compacted}\n" if compacted is not None else ""
     changes = record.changelog.strip() or "none"
     attachments = (
         f" (attached: {', '.join(record.attachments)})" if record.attachments else ""
@@ -169,4 +174,30 @@ def turn_section(record: TurnRecord, number: int) -> str:
         f"**Assistant:** {reply}\n\n"
         f"**Changes:** {changes}\n\n"
         f"{record.iterations} iterations; {spend}\n"
+        f"{compactions}"
     )
+
+
+def _times(count: int) -> str:
+    return f"{count} time" if count == 1 else f"{count} times"
+
+
+def compaction_summary_line(records: list[CompactionRecord]) -> str | None:
+    """The transcript.md line of a turn's compactions (Pass 7), or None when
+    the turn had none. The done ones give their count and the messages that
+    they replaced. The failed ones give their count and each failure in
+    words, in order."""
+    done = [r for r in records if r.outcome == "done"]
+    failed = [r for r in records if r.outcome == "failed"]
+    words = "; ".join(compaction_failure_words(r.failure or "") for r in failed)
+    if done:
+        line = (
+            f"Context compacted: {_times(len(done))} "
+            f"({sum(r.messages for r in done)} messages)"
+        )
+        if failed:
+            line += f"; failed {_times(len(failed))}: {words}"
+        return line + "."
+    if failed:
+        return f"Context compaction failed {_times(len(failed))}: {words}."
+    return None

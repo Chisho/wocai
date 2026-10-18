@@ -13,7 +13,13 @@ from wocai.store.commands import (
 )
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
-from wocai.store.transcript import Change, TurnRecord, turn_section
+from wocai.store.runstate import CompactionRecord
+from wocai.store.transcript import (
+    Change,
+    TurnRecord,
+    compaction_summary_line,
+    turn_section,
+)
 
 USER = Author()
 ASSISTANT = Author(kind="assistant", id="20260916-100000")
@@ -111,6 +117,50 @@ def test_turn_section_gives_the_cached_share_only_when_reported():
     reported = turn_section(record(usage=usage, cache_reported=True), number=1)
     assert "3 iterations; 900 prompt / 100 completion tokens, 600 cached (66%)" in reported
     assert "cached" not in turn_section(record(usage=usage), number=1)
+
+
+def compacted(messages: int, failure: str | None = None) -> CompactionRecord:
+    return CompactionRecord(
+        iteration=4,
+        trigger="estimate",
+        messages=messages,
+        span_tokens=9_000,
+        summary_tokens=0 if failure else 300,
+        outcome="failed" if failure else "done",
+        failure=failure,
+    )
+
+
+def test_transcript_md_names_the_compactions_and_the_failures():
+    records = [compacted(42), compacted(18), compacted(6, "empty")]
+    section = turn_section(record(compactions=records), number=1)
+    line = "Context compacted: 2 times (60 messages); failed 1 time: the summary was empty."
+    assert line in section
+    # One line after the iterations line, the last line of the section.
+    assert section.endswith(f"3 iterations; 900 prompt / 100 completion tokens\n\n{line}\n")
+
+
+def test_one_done_compaction_says_one_time():
+    assert compaction_summary_line([compacted(42)]) == "Context compacted: 1 time (42 messages)."
+
+
+def test_a_turn_with_only_failed_compactions_says_so():
+    records = [compacted(10, "cut"), compacted(10, "model_error:rate_limited")]
+    assert compaction_summary_line(records) == (
+        "Context compaction failed 2 times: the summary was cut at the output limit; "
+        "the summary call failed (rate_limited)."
+    )
+    assert compaction_summary_line([compacted(10, "too_long")]) == (
+        "Context compaction failed 1 time: the summary was longer than half of the "
+        "messages that it replaces."
+    )
+
+
+def test_a_turn_with_no_compaction_adds_no_line():
+    assert compaction_summary_line([]) is None
+    section = turn_section(record(), number=1)
+    assert "ompact" not in section
+    assert section.endswith("3 iterations; 900 prompt / 100 completion tokens\n")
 
 
 def test_model_and_context_tokens_are_none_when_not_set():

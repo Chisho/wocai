@@ -1,5 +1,6 @@
-"""Context compaction in a stage run (Pass 7, Task 7), under the fake LLM and
-the mock OpenAI-compatible server. No test here spends a token.
+"""Context compaction in a stage run (Pass 7, Task 7) and in an Assistant
+turn (Task 8), under the fake LLM and the mock OpenAI-compatible server. No
+test here spends a token.
 
 The run manager reads the compaction settings at each stage start, records
 them and the trigger in run.json, and records each compaction three times:
@@ -24,11 +25,22 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_manager
-from tests.fake_llm import ScriptedModel, boom, cut, finish, reasoned, stopped, summary, tool
+from tests.env_helpers import ready_env, run_manager, run_managers
+from tests.fake_llm import (
+    ScriptedModel,
+    boom,
+    cut,
+    finish,
+    reasoned,
+    say,
+    stopped,
+    summary,
+    tool,
+)
 from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call, stopped_reply, with_reasoning
 from tests.user_helpers import set_assistant_model
 from tests.worker_harness import worker_client
+from wocai.assistant.service import AssistantService
 from wocai.models.manager import ModelManager
 from wocai.models.types import ChatResponse, Message, Usage
 from wocai.runtime.compaction import SUMMARY_FRAME, SUMMARY_PROMPT
@@ -46,6 +58,8 @@ from wocai.store.commands import (
 from wocai.store.config import AppSettings, Compaction, ConfigStore, Defaults, Masking, ModelEntry
 from wocai.store.runstate import RunState
 from wocai.store.store import ProjectStore
+from wocai.store.transcript import TurnView
+from wocai.store.user_config import UserConfigStore
 
 USER = Author()
 KEY = "fake-api-key-1234567890"
@@ -519,3 +533,195 @@ async def test_the_summary_request_on_the_wire_has_no_tools_field_and_no_reasoni
         f"{MARK} two"
     ]
     assert files_holding(store.project_root("demo"), MARK) == []
+
+
+# -- the Assistant (Task 8) -------------------------------------------
+#
+# The same world. A turn reads part0 ten times: each read is one step of
+# about 1,500 tokens. The first nine calls report a prompt of 10 tokens and
+# the tenth reports 3,500, so the estimate goes above the 3,277-token
+# trigger only at call 11. The span is then the first nine steps (18
+# messages); the tenth stays (keep_recent 1). The summary is 38 characters:
+# about 9 tokens.
+
+SHORT = "## Task state\nPart 0 was read 9 times."
+PART0 = "agents/extractor/workspace/part0.txt"
+
+
+def turn_script(*, last_prompt: int = 1_234) -> list[ChatResponse]:
+    return [
+        *[tool("read_file", path=PART0, prompt=10) for _ in range(9)],
+        tool("read_file", path=PART0, prompt=3_500),
+        say("I read part 0 ten times.", prompt=last_prompt),
+    ]
+
+
+class Turns:
+    """An Assistant service on the world. It keeps each view that it sent,
+    so a test can read the live steps of a turn."""
+
+    def __init__(self, world, model) -> None:
+        store, config = world
+        self.store = store
+        self.views: list[TurnView] = []
+        runs, environments = run_managers(
+            store=store, config=config, models=OneModel(model), executor=worker_client()
+        )
+
+        async def emit(project: str, view: TurnView) -> None:
+            self.views.append(view)
+
+        self.service = AssistantService(
+            store=store, config=config, user_config=UserConfigStore(config), runs=runs,
+            environments=environments, models=OneModel(model), emit=emit,
+        )
+
+    async def turn(self, text: str = "read part 0 ten times"):
+        started = await self.service.start("demo", text, USER)
+        await asyncio.gather(*list(self.service._tasks.values()), return_exceptions=True)
+        (turn,) = [t for t in self.service.list_turns("demo") if t.turn_id == started.turn_id]
+        return turn
+
+    def live_steps(self):
+        return self.views[-1].steps
+
+    def assistant_file(self, name: str) -> str:
+        return (self.store.project_root("demo") / "assistant" / name).read_text(encoding="utf-8")
+
+
+async def test_an_assistant_turn_compacts_and_shows_a_compact_step(world):
+    model = ScriptedModel(turn_script(), summaries=[summary(SHORT, prompt=700, completion=40)])
+    turns = Turns(world, model)
+    turn = await turns.turn()
+
+    assert turn.status == "finished", turn.reason
+    assert len(SHORT) // 4 == 9
+    live_steps = turns.live_steps()
+    assert [s.text for s in live_steps if s.kind == "compact"] == [
+        "Context compacted: 18 messages → summary of about 9 tokens"
+    ]
+    (step,) = [s for s in live_steps if s.kind == "compact"]
+    assert (step.iteration, step.is_error, step.tool) == (11, False, None)
+
+    assistant_log = turns.assistant_file("assistant.log")
+    assert "[compact]" in assistant_log and "    summary | " in assistant_log
+    lines = assistant_log.splitlines()
+    (at,) = [i for i, line in enumerate(lines) if "[compact]" in line]
+    assert lines[at].endswith("[compact] #11 18 messages → summary of about 9 tokens [700p/40c]")
+    assert lines[at + 1 : at + 3] == [f"    summary | {line}" for line in SHORT.splitlines()]
+
+    (record,) = turn.compactions
+    assert "attempt" not in record.model_dump()
+    assert (record.iteration, record.trigger, record.outcome) == (11, "estimate", "done")
+    assert (record.messages, record.summary_tokens) == (18, 9)
+    assert record.usage == Usage(prompt_tokens=700, completion_tokens=40)
+    # The request of call 11 is the head, the summary message and the tail.
+    head = len(model.calls[0])
+    assert model.calls[10][head].content == f"{SUMMARY_FRAME}\n\n{SHORT}"
+    assert len(model.calls[10]) == head + 1 + 2
+    # The summary text is in assistant.log only. The transcript gives the
+    # compaction as numbers.
+    for name in ("transcript.jsonl", "transcript.md"):
+        assert "Part 0 was read 9 times." not in turns.assistant_file(name), name
+    assert "Context compacted: 1 time (18 messages)." in turns.assistant_file("transcript.md")
+    assert all("Part 0 was read" not in s.text for s in live_steps)
+
+
+async def test_the_summary_call_never_sets_the_context_meter(world):
+    model = ScriptedModel(
+        turn_script(last_prompt=1_234), summaries=[summary(SHORT, prompt=99_999, completion=40)]
+    )
+    turn = await Turns(world, model).turn()
+
+    assert turn.status == "finished", turn.reason
+    assert turn.compactions[0].outcome == "done"
+    model_last_main_prompt = 1_234
+    assert turn.context_tokens != 99_999 and turn.context_tokens == model_last_main_prompt
+
+
+async def test_the_turn_usage_includes_the_summary_call(world):
+    script = turn_script()
+    replies = [summary(SHORT, prompt=700, completion=40)]
+    every = Usage()
+    for reply in [*script, *replies]:
+        every = every + reply.usage
+    model = ScriptedModel(script, summaries=replies)
+    turn = await Turns(world, model).turn()
+
+    assert turn.status == "finished", turn.reason
+    assert turn.usage == every and turn.usage_known
+    # A summary call is not an iteration.
+    assert turn.iterations == len(model.calls) == 11
+
+
+async def test_the_earlier_turns_stay_in_the_head_of_every_request(world):
+    model = ScriptedModel(
+        [say("Hello, I am ready.", prompt=10), *turn_script()],
+        summaries=[summary(SHORT, prompt=700, completion=40)],
+    )
+    turns = Turns(world, model)
+    first = await turns.turn("hello there")
+    assert first.status == "finished" and first.compactions == []
+    second = await turns.turn()
+    assert second.status == "finished", second.reason
+    assert len(second.compactions) == 1
+
+    calls = model.calls[1:]
+    head = len(calls[0])
+    # The earlier turn is in the head of turn 2.
+    assert any("Hello, I am ready." in (m.content or "") for m in calls[0])
+    assert any("hello there" in (m.content or "") for m in calls[0])
+    for request in calls:
+        assert request[:head] == calls[0]
+    # The compaction changes the request first at index `head`.
+    assert calls[-1][head].content == f"{SUMMARY_FRAME}\n\n{SHORT}"
+    # The span is after the head: the earlier turn is not summarized.
+    (request,) = model.summary_calls
+    rendered = request[1].content or ""
+    assert "Hello, I am ready." not in rendered and "hello there" not in rendered
+
+
+async def test_a_failed_compaction_step_names_the_failure_and_is_an_error(world):
+    model = ScriptedModel(turn_script(), summaries=[cut(summary(SHORT))])
+    turns = Turns(world, model)
+    turn = await turns.turn()
+
+    # A failed summary on the proactive path does not end the turn.
+    assert turn.status == "finished", turn.reason
+    (step,) = [s for s in turns.live_steps() if s.kind == "compact"]
+    assert step.text == "Context compaction failed: the summary was cut at the output limit"
+    assert step.is_error is True
+    (record,) = turn.compactions
+    assert (record.outcome, record.failure) == ("failed", "cut")
+    assert not any(SUMMARY_FRAME in (m.content or "") for m in model.calls[-1])
+
+    assistant_log = turns.assistant_file("assistant.log")
+    (line,) = [l for l in assistant_log.splitlines() if "[compact]" in l]
+    assert line.endswith(
+        "[compact] #11 18 messages → compaction failed: the summary was cut at the output limit "
+        "[10p/5c]"
+    )
+    assert "    summary | " not in assistant_log
+    assert (
+        "Context compaction failed 1 time: the summary was cut at the output limit."
+        in turns.assistant_file("transcript.md")
+    )
+
+
+async def test_a_failed_summary_call_with_no_spend_keeps_the_turn_spend_known(world):
+    """Ruling R6, for a turn: a ModelError of the summary call adds no spend
+    and keeps the spend known."""
+    script = turn_script()
+    every = Usage()
+    for reply in script:
+        every = every + reply.usage
+    model = ScriptedModel(script, summaries=[boom("rate_limited")])
+    turns = Turns(world, model)
+    turn = await turns.turn()
+
+    assert turn.status == "finished", turn.reason
+    assert turn.usage == every and turn.usage_known
+    (step,) = [s for s in turns.live_steps() if s.kind == "compact"]
+    assert (step.text, step.is_error) == (
+        "Context compaction failed: the summary call failed (rate_limited)", True,
+    )

@@ -63,6 +63,18 @@ TOO_LARGE_NOTHING_UNSET = (
     "The request is larger than the context of model 'fake' (no context_window is set). "
     f"Compaction could not help: there is no earlier step to summarize. {ALONE}"
 )
+ALONE_TURN = (
+    "The start of the turn and its last step are too large alone: shorten the memory files "
+    "or your message, or ask for a smaller step."
+)
+TOO_LARGE_NOTHING_TURN_SET = (
+    "The request is larger than the context of model 'fake' (context_window 64000). "
+    f"Compaction could not help: there is no earlier step to summarize. {ALONE_TURN}"
+)
+TOO_LARGE_NOTHING_TURN_UNSET = (
+    "The request is larger than the context of model 'fake' (no context_window is set). "
+    f"Compaction could not help: there is no earlier step to summarize. {ALONE_TURN}"
+)
 TOO_LARGE_OFF_SET = (
     "The request is larger than the context of model 'fake' (context_window 64000). "
     "Lower the Masking trigger in Settings, or check the model's context_window, "
@@ -617,15 +629,28 @@ async def test_a_sensitive_reply_fails_an_assistant_turn(world):
     assert SENSITIVE in log
 
 
+@pytest.mark.parametrize("compaction_on", [True, False])
 @pytest.mark.parametrize("entry", [{"context_window": 64_000}, {}])
 async def test_a_request_larger_than_the_context_fails_an_assistant_turn(
-    tmp_path: Path, entry
+    tmp_path: Path, entry, compaction_on
 ):
+    """Compaction is on by default for a turn too (Pass 7). The first
+    request has no earlier step, so a refusal of it is the `nothing` reason,
+    in the turn words; with compaction off, the reason also advises to turn
+    it on."""
     world = await make_world(tmp_path, **entry)
+    if not compaction_on:
+        off = Defaults(compaction=Compaction(enabled=False))
+        world[1].save_app_settings(AppSettings(defaults=off))
     model = ScriptedModel([stopped("model_context_window_exceeded")])
     turn = await run_turn(world, model)
+    if compaction_on:
+        reason = TOO_LARGE_NOTHING_TURN_SET if entry else TOO_LARGE_NOTHING_TURN_UNSET
+    else:
+        reason = TOO_LARGE_OFF_SET if entry else TOO_LARGE_OFF_UNSET
+    assert turn.compactions == [] and model.summary_calls == []
     assert turn.status == "failed"
-    assert turn.reason == (TOO_LARGE_SET if entry else TOO_LARGE_UNSET)
+    assert turn.reason == reason
 
 
 # -- Test connection names every empty stop reason ------------------------------
