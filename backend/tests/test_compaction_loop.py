@@ -893,6 +893,26 @@ async def test_a_refusal_over_budget_ends_budget_exhausted_with_no_summary_call(
     assert (events[-1].kind, events[-1].detail) == ("end", outcome.reason)
 
 
+async def test_a_refusal_at_the_iteration_limit_ends_with_the_iterations_reason_and_no_summary():
+    """The refusal comes in the last allowed iteration: a summary would be
+    used by no later call, so none is made."""
+    model = ScriptedModel([*steps(5), REFUSED], summaries=[summary(TEXT)])
+    outcome, events, _ = await _run(
+        model,
+        compaction=settings(),
+        trigger=None,
+        budget=Budget(max_iterations=6, stage_token_budget=None),
+    )
+
+    assert outcome.status == "iterations_exhausted"
+    assert outcome.reason == (
+        "Stopped after 6 iterations, the limit for this stage. The stage was not finished."
+    )
+    assert outcome.iterations == 6 and len(model.calls) == 6
+    assert model.summary_calls == [] and compacts(events) == []
+    assert (events[-1].kind, events[-1].detail) == ("end", outcome.reason)
+
+
 async def test_a_done_forced_compaction_that_reaches_the_budget_ends_before_the_next_call():
     """The summary call (100 + 5 tokens) takes the total to the budget: the
     next iteration does not start, and the refused one counts."""

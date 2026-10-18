@@ -342,20 +342,26 @@ async def run_loop(
             failure=failure,
         )
 
+    def _at_iteration_limit() -> bool:
+        return budget.max_iterations is not None and iterations >= budget.max_iterations
+
+    async def _iterations_end() -> LoopOutcome:
+        reason = (
+            f"Stopped after {iterations} iterations, the limit for this stage. "
+            "The stage was not finished."
+        )
+        await emit("end", reason)
+        return LoopOutcome(
+            status="iterations_exhausted",
+            usage=usage,
+            usage_known=usage_known,
+            iterations=iterations,
+            reason=reason,
+        )
+
     while True:
-        if budget.max_iterations is not None and iterations >= budget.max_iterations:
-            reason = (
-                f"Stopped after {iterations} iterations, the limit for this stage. "
-                "The stage was not finished."
-            )
-            await emit("end", reason)
-            return LoopOutcome(
-                status="iterations_exhausted",
-                usage=usage,
-                usage_known=usage_known,
-                iterations=iterations,
-                reason=reason,
-            )
+        if _at_iteration_limit():
+            return await _iterations_end()
 
         # Checked BEFORE the call: a budget that only notices a breach after
         # paying for it is a report, not a rail.
@@ -486,6 +492,9 @@ async def run_loop(
                 elif _over_budget():
                     # This iteration made its main call, so it is counted.
                     return await _budget_end(iterations)
+                elif _at_iteration_limit():
+                    # No later call would use a summary: do not pay for one.
+                    return await _iterations_end()
                 else:
                     # keep 1: only the last step stays as it is.
                     forced = plan_span(messages, compact_state, head=head, keep=1)
