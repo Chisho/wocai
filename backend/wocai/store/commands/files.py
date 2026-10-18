@@ -235,8 +235,8 @@ def _import_project(projects_root: Path, cmd: ImportProject) -> CommandResult:
     O_NOFOLLOW, and the rename works relative to their descriptors, so a
     link at the projects root's `.wocai-staging` or at the staging folder
     refuses the import, and so does a folder that is not the one the store
-    made (`staging_identity`: a script swapped it). Phase 10: the root is `apply`'s `projects_root`
-    (the current user's projects folder), and nothing else."""
+    made (`staging_identity`: a script swapped it). The root is `apply`'s `projects_root`,
+    and nothing else."""
     base = slugify(cmd.name)
     root_fd = os.open(projects_root, _DIR_NOFOLLOW)
     try:
@@ -287,14 +287,24 @@ class ImportCaps:
     """Counts one import against the three caps while its bytes are read,
     so a file over a cap is refused before the rest of it is held in
     memory. The caps are read when they are checked, not when this class
-    is made. `max_files` replaces `IMPORT_MAX_FILES` (a project import
-    accepts more files); None reads `IMPORT_MAX_FILES` at check time."""
+    is made. `max_files`, `max_file_bytes` and `max_total_bytes` replace
+    `IMPORT_MAX_FILES`, `IMPORT_FILE_MAX_BYTES` and `IMPORT_TOTAL_MAX_BYTES`
+    (a project import has larger caps); None reads the constant at check
+    time."""
 
-    def __init__(self, *, max_files: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        max_files: int | None = None,
+        max_file_bytes: int | None = None,
+        max_total_bytes: int | None = None,
+    ) -> None:
         self.count = 0
         self.total = 0
         self._current = 0
         self._max_files = max_files
+        self._max_file_bytes = max_file_bytes
+        self._max_total_bytes = max_total_bytes
 
     def next_file(self, name: str) -> None:
         self.count += 1
@@ -309,16 +319,18 @@ class ImportCaps:
     def add(self, name: str, size: int) -> None:
         self._current += size
         self.total += size
-        if self._current > IMPORT_FILE_MAX_BYTES:
+        one = IMPORT_FILE_MAX_BYTES if self._max_file_bytes is None else self._max_file_bytes
+        if self._current > one:
             raise PathError(
                 "import_too_large",
-                f"{printable_cut(name)} is larger than {IMPORT_FILE_MAX_BYTES} bytes, "
+                f"{printable_cut(name)} is larger than {one} bytes, "
                 "the limit for one imported file",
             )
-        if self.total > IMPORT_TOTAL_MAX_BYTES:
+        whole = IMPORT_TOTAL_MAX_BYTES if self._max_total_bytes is None else self._max_total_bytes
+        if self.total > whole:
             raise PathError(
                 "import_too_large",
-                f"The import is larger than {IMPORT_TOTAL_MAX_BYTES} bytes, the limit for one import",
+                f"The import is larger than {whole} bytes, the limit for one import",
             )
 
 

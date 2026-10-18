@@ -26,7 +26,7 @@ export interface SharedSettings {
 
 /**
  * The shared settings (Run defaults, Masking, History caps — one document
- * for every user, R18), loaded once when the sheet opens and edited as one
+ * for every project, R18), loaded once when the sheet opens and edited as one
  * draft, so a change in one section survives a visit to another. The PUT
  * replaces the whole document; the copies after a save come from the
  * server's answer, which is authoritative.

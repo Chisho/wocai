@@ -92,7 +92,7 @@ function MemoryEditor({ initial, placeholder, onSave, onDirtyChange }: {
 }
 
 /**
- * The app-wide half: the signed-in user's own memory file, in their config
+ * The app-wide half: the user's own memory file, in the config
  * folder on the server (R1), never in a project. No history entry records it,
  * so it is not undoable. Reused by Settings → Assistant.
  */

@@ -189,47 +189,20 @@ Work for the user, no code. Then Phase 9 closes.
 - Then: CR-010 E1–E10 and CR-011 closed, the exit record final, Phase 9
   marked complete in `.claude/CLAUDE.md`.
 
-### Phase 10 — Users — **specified, not started**
+### Phase 10 — Users — **deferred 2026-10-18 by the user**
 
-SPEC §1, §3, §8–§11, §13, §14 and §16 since 2026-10-01 (CR-010 U1–U9).
-Needs Phase 9's project picker and Settings sheet.
-
-#### TASK-075 — Define the Phase 10 (users) plan — **High**
-
-Turn SPEC §9's users section (CR-010 U1–U9) into an implementation plan
-before any code: the allow list and its reader, the code and session rules,
-the auth middleware on every route and the WebSocket, the user folder under
-`/data/projects/`, the per-user settings in `config/users/<email>/` (Phase 9 builds
-them under `config/users/local/`; `current_author()` is the one place that
-changes, and an email must be checked before it is a path segment), the
-author of history entries and runs, the venv key, the account menu and
-Sign out. Also: the server sends `project.status` when a run, a turn or a
-history entry changes, but not when a project is created, renamed or
-deleted, so the list of another tab is old until it reconnects; send it on
-those three changes. The security-expert agent reviews the plan.
-
-The user ruled on 2026-10-01: **no migration.** The projects that exist
-before Phase 10 (in `wocai-projects` and the dev `./projects`) are deleted
-when it ships, with their venvs in `wocai-envs`, and the app starts empty.
-The first allow list holds one address, `stefanchisozan@gmail.com`. The
-plan includes these steps for the user's machine, run only when Phase 10
-ships (each deletes data and cannot be undone; confirm the volume names
-with `docker volume ls` first), and the USER-GUIDE text for them. The
-upload body limit (security finding M1) is done: CR-015, TASK-080.
-
-```
-docker compose down
-docker volume rm wocai_wocai-projects wocai_wocai-envs   # all projects and their venvs (production)
-rm -rf ./projects/*                                      # the development projects
-rm -rf ./config/users/local                              # Phase 9's user folder: its pins and layouts name projects that are deleted
-echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
-docker compose up -d
-```
+The user, 2026-10-18: "we skip the users for now; each can run its own
+docker container and can access data through VS Code." v1 has one user
+(author id `local`) and no sign-in; each person runs their own set of
+Wocai containers. The users design (CR-010 U1–U10) moved from the
+current-behavior sections of SPEC into SPEC §16, "Users and sign-in"
+(CR-017). Its planning task, TASK-075, is in the post-v1 backlog below.
 
 ### Post-v1 backlog
 
 Deferred by the Phase 7 plan (the user did not confirm them, and TASK-062
-needs a spec ruling), and by the Phase 8 designs. Not scheduled in a phase.
+needs a spec ruling), by the Phase 8 designs, and by the user (TASK-075,
+2026-10-18). Not scheduled in a phase.
 
 #### TASK-069 — Stage run — **Medium**
 
@@ -282,6 +255,43 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
+#### TASK-075 — Define the Phase 10 (users) plan — **Deferred 2026-10-18 by the user** (was High)
+
+Deferred with Phase 10 (CR-017): the user skips users for now; each person
+runs their own set of containers. The text below is kept as the record.
+The users section it names is now SPEC §16, "Users and sign-in", not §9.
+The work starts again only when the user asks for it.
+
+Turn SPEC §9's users section (CR-010 U1–U9) into an implementation plan
+before any code: the allow list and its reader, the code and session rules,
+the auth middleware on every route and the WebSocket, the user folder under
+`/data/projects/`, the per-user settings in `config/users/<email>/` (Phase 9 builds
+them under `config/users/local/`; `current_author()` is the one place that
+changes, and an email must be checked before it is a path segment), the
+author of history entries and runs, the venv key, the account menu and
+Sign out. Also: the server sends `project.status` when a run, a turn or a
+history entry changes, but not when a project is created, renamed or
+deleted, so the list of another tab is old until it reconnects; send it on
+those three changes. The security-expert agent reviews the plan.
+
+The user ruled on 2026-10-01: **no migration.** The projects that exist
+before Phase 10 (in `wocai-projects` and the dev `./projects`) are deleted
+when it ships, with their venvs in `wocai-envs`, and the app starts empty.
+The first allow list holds one address, `stefanchisozan@gmail.com`. The
+plan includes these steps for the user's machine, run only when Phase 10
+ships (each deletes data and cannot be undone; confirm the volume names
+with `docker volume ls` first), and the USER-GUIDE text for them. The
+upload body limit (security finding M1) is done: CR-015, TASK-080.
+
+```
+docker compose down
+docker volume rm wocai_wocai-projects wocai_wocai-envs   # all projects and their venvs (production)
+rm -rf ./projects/*                                      # the development projects
+rm -rf ./config/users/local                              # Phase 9's user folder: its pins and layouts name projects that are deleted
+echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
+docker compose up -d
+```
+
 *Tally: 83 total (9 open, 74 done)*
 
 ---
@@ -327,7 +337,8 @@ on the list; two phases; the design system is linked and copied. Applied to
 **Open until the user reviews the points marked (flagged)**, which are
 details added to make the spec complete, not choices the user made. Phase 9
 (E1–E10) is built (2026-10-01); what the build changed is in CR-011. U1–U10
-wait for Phase 10.
+are deferred with Phase 10 (the user, 2026-10-18, CR-017): they are kept in
+SPEC §16, not in the sections that describe v1.
 
 Phase 9 — interface redesign (SPEC §4, §6, §15):
 
@@ -375,7 +386,7 @@ Phase 9 — interface redesign (SPEC §4, §6, §15):
   projects with their status (Shift+Cmd/Ctrl+O for all projects). Pins are
   user settings, never in a project.
 
-Phase 10 — users (SPEC §1, §3, §8–§11, §14, §16):
+Phase 10 — users (deferred 2026-10-18, CR-017; now SPEC §16 only):
 
 - **U1 Sign-in.** Email first; an email on the allow list gets a one-time
   code by email; one not on the list sees "No access for this email".
@@ -424,7 +435,7 @@ hardening (§10); the proxy's ports and blocked ranges (§11); the browser
 suite and the real worker in tests (§13); TASK-062, TASK-069, TASK-070 and
 TASK-072 in §16. Outside the spec, `docker-compose.yml` and
 `.claude/agents/security-expert.md` still say "no authentication yet
-(TASK-072)", which is true of the build until Phase 10.
+(TASK-072)", which stays true: Phase 10 is deferred (CR-017).
 
 ### CR-011 — Phase 9 spec deltas — **High**
 
@@ -440,7 +451,8 @@ has the full text of R1–R25.
 
 - **R1 Per-user config.** A user's settings are in `config/users/<author id>/`
   (`settings.json`, `layouts/<project>.json`, `assistant-memory.md`); the id
-  is `local` until Phase 10. No history entry (SPEC §3, §6).
+  is `local` (one user in v1; Phase 10 is deferred, CR-017). No history
+  entry (SPEC §3, §6).
 - **R2 The Assistant's model** is a user setting; `AppSettings.assistant_model`
   is gone; the user chooses it again after the upgrade (SPEC §6, §8).
 - **R3 Prices.** `ModelEntry.prices` (optional); the cost is calculated when
@@ -488,7 +500,7 @@ has the full text of R1–R25.
   session only (SPEC §4).
 - **R23 No drag of a script onto a stage** in Phase 9.
 - **R24 The account slot** is empty in Phase 9; sign-in, the account menu and
-  Sign out are Phase 10.
+  Sign out are in the deferred users design (SPEC §16, CR-017).
 - **R25 Design-system text** corrected (`size-row`, `bundle.js`,
   Workspace per user and project, the motions).
 - **X1 MoveFile** refuses (`name_conflict`) a path that another node already
@@ -515,7 +527,8 @@ has the full text of R1–R25.
   on the upload body before the caps (fixed in Pass 4, CR-015); L5, a
   move checks and then renames, so a script can take the path between the two
   steps; L6, import I/O on the event loop; L7, two places read the author id
-  and change with Phase 10; L8, the browser walks a dropped folder fully before
+  and must change if the deferred users design is built (now a note in SPEC
+  §16, CR-017); L8, the browser walks a dropped folder fully before
   it checks the caps.
 - **X10 The Palette capsule cannot be hidden**; the View menu switches it
   between collapsed and expanded (plan D6; SPEC §4).
@@ -531,7 +544,7 @@ has the full text of R1–R25.
   shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
   forms are not used (SPEC §4).
 
-*Tally: 16 total (3 open, 13 done)*
+*Tally: 17 total (3 open, 14 done)*
 
 ---
 

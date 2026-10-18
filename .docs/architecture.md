@@ -123,7 +123,7 @@ from `.docs/design-system/tokens.json` into `frontend/src/design/tokens.css`
 The user's own settings (appearance, the Assistant's model, pins, the panel
 layouts, the app-wide Assistant memory) are in `config/users/<author id>/`,
 read through `/me/*` (`store/user_config.py`, `api/me.py`); the author id is
-`local` until Phase 10. The Files panel (folder tree, tiles, import from the
+`local`, the one user of v1. The Files panel (folder tree, tiles, import from the
 computer and from another project, rename, delete) replaces the
 unplaced-files tray; the Console follows a run's `run.log`; the Runs panel
 replaces the run monitor; a Markdown file opens rendered; the Assistant has
@@ -132,10 +132,13 @@ project picker and the project switcher show a live status line for each
 project (`project.status` on the user's WebSocket topic). Eight checks
 stay manual for the user (the exit record lists them).
 
-**Specified, not built:** Phase 10 (users: sign-in, a projects folder for
-each user, the author of every change) is in SPEC.md since 2026-10-01
-(CR-010). Nothing in this document describes it: it describes the code
-that exists. Its plan comes first (TASK-075).
+**Deferred:** Phase 10 (users: sign-in, a projects folder for each user,
+the author of every change) was deferred by the user on 2026-10-18
+(CR-017). Its design is kept in SPEC.md §16 ("Users and sign-in"), and its
+plan, TASK-075, is in the post-v1 backlog. v1 has one user (`local`) and no
+sign-in: each person runs their own set of containers and reaches their
+projects through VS Code. Nothing in this document describes the users
+design: it describes the code that exists.
 
 ---
 
@@ -673,8 +676,8 @@ backup, and forgotten on a project rename or delete.
 and `users/<author id>/` (Phase 9, R1): `settings.json` (the appearance, the
 Assistant's model, the pins), `layouts/<project>.json` (the dockview layout
 and the Palette mode of one project) and `assistant-memory.md` (the
-Assistant's app-wide memory). The author id is `current_author().id`, `local`
-until Phase 10. A user's folder is config like the rest: no history entry,
+Assistant's app-wide memory). The author id is `current_author().id`, always
+`local` in v1 (one user; the users design is deferred, SPEC §16). A user's folder is config like the rest: no history entry,
 never in a project, not undoable. **Config holds API keys; projects never
 do** — a project folder is portable, zippable and shareable.
 
@@ -769,7 +772,7 @@ with clear boundaries (Phase 8B).
 | **Agent runtime** | the tool loop: stage context assembly, model calls, tool dispatch, budget/timeout enforcement, run folders and reports. Shared by agents and the Assistant, different toolsets. | Python (async) | built |
 | **Assistant** | a builder's toolset on the same loop engine: canvas/authoring/run tools, turn service, changelog | Python (async) | built |
 | **Model manager** | model registry, key storage, OpenAI-compatible adapter, usage metering | Python, httpx | built |
-| **User config** | one user's settings, panel layouts and app-wide Assistant memory in `config/users/<author id>/`, behind the `/me` routes; the author id is `local` until Phase 10 | Python (`store/user_config.py`) | built |
+| **User config** | one user's settings, panel layouts and app-wide Assistant memory in `config/users/<author id>/`, behind the `/me` routes; the author id is `local` (one user in v1) | Python (`store/user_config.py`) | built |
 | **Export and import** | one project as a `.zip` and back, inside the app (Pass 5, CR-016): `store/export.py` makes the zip from the app's parts, `store/project_import.py` plans and stages an import, `api/transfer.py` holds the routes and the download tokens. No new container; the zip files stay in the app container | Python (`zipfile`), FastAPI | built |
 | **Script worker** | a separate container (`wocai-worker`), reached over a Unix socket: subprocess runner with cwd lock, timeout, memory cap, output capture; builds each project's venv with uv (Phase 8C); no `/data/config` mount (its own copy of that folder is empty), so no key | Python (`wocai.worker`), uvicorn, uv | built |
 | **Environment manager** | the app side of the project environment: the derived state, Sync/Update, the install a run start begins, the pins and logs through the store, `environment.*` events (Phase 8C) | Python (async) | built |
@@ -834,8 +837,12 @@ download.
    link is followed). The free space is checked (`export_no_space`). `write_export`
    writes the zip into the export area: each file is read as bytes, goes
    through the key scan, and then goes into the zip. A key, a URL with a user
-   name or a password in a requirements file, or a content that an import would
-   refuse gives `export_refused`, and no file stays. The answer is
+   name or a password in a requirements file, a content that an import would
+   refuse, or a size that an import would refuse (files that total more than
+   1 GiB, a file larger than 256 MiB, a zip larger than the import route's
+   body limit of 1,032 MiB; CR-017) gives `export_refused`, and no file
+   stays. Only the count limits of an import (5,000 files, 10,000 zip
+   entries) give `warnings`. The answer is
    `ProjectExportView`: a single-use token (128 bits, valid 10 minutes, bound to
    the author), `file_name`, `expires_at` and the facts (`zip_bytes`,
    `content_bytes`, `files`, `left_out`, `importable`, `warnings`).
@@ -852,16 +859,20 @@ lock (`test_the_snapshot_never_suspends_inside_the_project_lock`). Because of
 this, no other command of the app changes the project during the export, and
 no undo works from an old read. The cost is that the export runs on the event
 loop of the app, so a large export stops all other requests for its duration
-(about 1 to 3 seconds for a project that an import accepts). The export
+(about 5 to 10 seconds for a project of 1 GiB, the largest that an import
+accepts; the user accepted this cost on 2026-10-18, CR-017). The export
 refuses more than 50,000 files and folders in the parts that go out
 (`EXPORT_MAX_ENTRIES`), and that number limits the stall.
 
 **Import** is one request, and it makes a new project.
 
 1. `POST /api/project-imports` (multipart, one field `upload`).
-   `RequestSizeGuard` applies its own limit to this one path: the import cap of
-   256 MiB plus 8 MiB for the zip and the form (264 MiB). Starlette keeps the
-   upload in a temporary file, not in memory.
+   `RequestSizeGuard` applies its own limit to this one path: the project
+   import's total of 1 GiB plus 8 MiB for the zip and the form (1,032 MiB,
+   1,082,130,432 bytes). Starlette keeps the upload in a temporary file, not
+   in memory. A project import has its own limits (`transfer_format`: 5,000
+   files, 256 MiB a file, 1 GiB in all, before compression), not the Files
+   panel's caps (CR-017).
 2. `ProjectStore.import_project` allows one import at a time (`import_busy`).
    A thread (`_stage`) calls `read_zip_directory` before `ZipFile()` opens the
    zip. Then it calls `plan_import`, which reads only the directory and the few
@@ -1647,7 +1658,7 @@ Pass 5 (TASK-083, CR-016) added seven, in `main.py`'s `_STATUS_FOR_CODE`:
 
 | Code | Status | Raised when |
 |---|---|---|
-| `export_refused` | 409 | an export cannot be made, or could not be imported again: a file holds a configured key; a requirements file holds a URL with a user name or a password; `canvas.json` or an `agent.json` is not valid; two names are equal after NFC and case folding; a path is deeper than 32 levels or longer than 1,024 bytes; a requirements file is over 256 KiB or not UTF-8; there are more than 50,000 files and folders; the project id gives no slug with a letter or a digit (`root_refusal`, ruling R9); or the model settings cannot be read, are not UTF-8 or are not valid (the key scan fails closed). The message names the file, never the key |
+| `export_refused` | 409 | an export cannot be made, or could not be imported again: a file holds a configured key; a requirements file holds a URL with a user name or a password; `canvas.json` or an `agent.json` is not valid; two names are equal after NFC and case folding; a path is deeper than 32 levels or longer than 1,024 bytes; a requirements file is over 256 KiB or not UTF-8; the files total more than 1 GiB, a file is larger than 256 MiB, or the zip is larger than the import route's body limit (CR-017); there are more than 50,000 files and folders; the project id gives no slug with a letter or a digit (`root_refusal`, ruling R9); or the model settings cannot be read, are not UTF-8 or are not valid (the key scan fails closed). The message names the file, never the key |
 | `export_busy` | 409 | an export of the project is in progress (its file streams), or two exports wait in the app |
 | `export_no_space` | 507 | the export area has less free space than the plan needs |
 | `import_refused` | 400 | the upload is not a Wocai export: not a zip, a damaged or spanned directory, a refused entry (named), a format version the app does not know, or a content that fails the rules. One error names the first problem. Nothing is written |
@@ -1871,7 +1882,8 @@ These are the load-bearing rules. Full statements live in
 - **Request size and names (Pass 4, CR-015).** `RequestSizeGuard` is the
   innermost middleware, after the Host and Origin guards. The upload route
   (`POST /api/projects/{p}/files`, matched in full) accepts 256 MiB + 1 MiB
-  of body, every other route 32 MiB. A `Content-Length` over the limit gets
+  of body, the project import route (`POST /api/project-imports`, Pass 5)
+  1,032 MiB (1 GiB + 8 MiB; CR-017), every other route 32 MiB. A `Content-Length` over the limit gets
   413 `request_too_large` and the app is not called; a body with no length
   is counted as it arrives and refused at the limit (Starlette closes the
   files it spooled). WebSocket and lifespan pass through. Every write the
@@ -1924,7 +1936,7 @@ These are the load-bearing rules. Full statements live in
   in `/tmp/wocai-exports/` of the app container only, mode 0600, and it is
   removed after the download, on a disconnect, at the expiry and at startup.
   *Project import rails.* (This is the name of the group; SPEC §11 has the same
-  list.) The upload route has its own body limit (import cap + 8 MiB), and the
+  list.) The upload route has its own body limit (1,032 MiB), and the
   body is a temporary file. `read_zip_directory` reads the end records by hand
   before `ZipFile()` parses the directory, and refuses more than 10,000
   entries, a directory over 8 MiB, a spanned archive, and an end record that
@@ -1942,8 +1954,10 @@ These are the load-bearing rules. Full statements live in
   and a folder. It refuses a link, a device, an encrypted entry, a method
   other than stored or deflate, a manifest that is not valid version 1 with one
   root folder, a pin that is not null, an unknown field, and a requirements
-  file over 256 KiB or not UTF-8. The limits (5,000 files, 100 MiB a file, 256
-  MiB in all) are checked in the directory and again while the bytes are read.
+  file over 256 KiB or not UTF-8. The limits (5,000 files, 256 MiB a file,
+  1 GiB in all; CR-017) are checked in the directory and again while the bytes
+  are read. The export refuses the same sizes, so a project too large to
+  import does not go out.
   `stage_import` writes only through `confined` (O_EXCL, O_NOFOLLOW; modes
   0644 and 0755 from `fchmod`; the modes and times of the zip are not used) into
   `.wocai-staging/<random>/`. The final move is one step under the lock, with
@@ -1957,7 +1971,7 @@ These are the load-bearing rules. Full statements live in
     a script in the worker or an edit made in VS Code. Thus a file can change
     while the export reads it.
   - (I2) The export runs on the event loop, so a large export stops other
-    requests for its duration.
+    requests for its duration: about 5 to 10 seconds at 1 GiB.
   - A script can put a link at `.wocai-staging`, or swap a staging folder, in
     the volume that it already writes. Thus the writes of an import can land
     in a place that a script can already write. The final move checks the
@@ -1973,8 +1987,10 @@ These are the load-bearing rules. Full statements live in
   `config/users/<author id>/` with mode 0600, checks the id with
   `validate_segment`, caps a layout at 65,536 bytes, and answers a corrupt
   `settings.json` with `invalid_config`. The `user:<id>` WebSocket topic comes
-  from `current_author()` only. Phase 10 changes what `current_author()`
-  returns, and must check an email before it is a path segment.
+  from `current_author()` only, which returns `local` in v1. If the
+  deferred users design (SPEC §16) is built, it changes what
+  `current_author()` returns, and it must check an email before it is a
+  path segment.
 - **Runtime ↔ model provider** — outbound HTTPS from the backend only; keys
   never cross into the frontend.
 - **Runtime ↔ agent scripts (Phase 8B)** — the app never runs a script
@@ -2116,6 +2132,9 @@ code is written.
    switcher). A security review ran on the diff; its findings and fixes, and
    the known limits it left, are in the exit record
    [`.docs/plans/phase-9-exit-test.md`](plans/phase-9-exit-test.md).
+10. **Users** — *deferred 2026-10-18 by the user* (CR-017). Each person runs
+   their own set of containers; the design is in SPEC.md §16, and its plan,
+   TASK-075, is in the post-v1 backlog.
 
 ## Testing strategy (SPEC.md §13)
 
@@ -2315,7 +2334,8 @@ reference**: never modified, never extended, never a runtime dependency.
 
 ## Out of scope for v1 (SPEC.md §16)
 
-Database-backed store, team mode, per-script sandbox isolation, additional model
+Users and sign-in (Phase 10, deferred 2026-10-18; the design is in SPEC §16),
+database-backed store, team mode, per-script sandbox isolation, additional model
 adapters (the native Anthropic one with its `cache_control` markers), context
 compaction (TASK-071: an LLM summary step in the request-view function, when
 masking is not enough), a remote Docker host, richer canvas objects, branching

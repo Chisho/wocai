@@ -1,7 +1,7 @@
 """The zip directory, read before a zip is opened (Pass 5, security M1).
 
 `zipfile.ZipFile()` parses the whole central directory into memory before any
-check can run, so an upload of 264 MiB of tiny entries could hold millions of
+check can run, so an upload of 1,032 MiB of tiny entries could hold millions of
 entries. `read_zip_directory` reads the end-of-central-directory record (and
 the zip64 locator and record) by hand, refuses a directory that is too big,
 and counts the directory entries itself. The caller opens the zip only after

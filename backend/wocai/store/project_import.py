@@ -397,14 +397,14 @@ class _Limits:
                 "import_too_many",
                 f"The export holds more than {most:,} files; an import accepts at most {most:,}.",
             )
-        one = file_commands.IMPORT_FILE_MAX_BYTES
+        one = transfer_format.PROJECT_IMPORT_FILE_MAX_BYTES
         if size > one:
             raise PathError(
                 "import_too_large",
                 f"{printable_cut(name)} is {size:,} bytes; an import accepts at most {one:,} bytes a file.",
             )
         self.total += size
-        whole = file_commands.IMPORT_TOTAL_MAX_BYTES
+        whole = transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES
         if self.total > whole:
             raise PathError(
                 "import_too_large",
@@ -671,7 +671,11 @@ def stage_import(
     for folder in folders:
         _check(cancelled)
         _make_folder(staging, folder)
-    caps = file_commands.ImportCaps(max_files=transfer_format.PROJECT_IMPORT_MAX_FILES)
+    caps = file_commands.ImportCaps(
+        max_files=transfer_format.PROJECT_IMPORT_MAX_FILES,
+        max_file_bytes=transfer_format.PROJECT_IMPORT_FILE_MAX_BYTES,
+        max_total_bytes=transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES,
+    )
     written: list[str] = []
     for entry in plan.entries:
         if entry.kind != "file":

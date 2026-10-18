@@ -163,7 +163,7 @@ export function ImportProjectButton({ onImported }: { onImported: (id: string) =
               }}
             >
               <h2 id="import-project-title">Import project</h2>
-              {phase.kind === 'too_large' && <p>This file is larger than 264 MiB. Wocai cannot import it.</p>}
+              {phase.kind === 'too_large' && <p>This file is larger than 1,032 MiB. Wocai cannot import it.</p>}
               {phase.kind !== 'too_large' && (
                 <>
                   <p className="wc-project-import-file">{phase.file.name}</p>

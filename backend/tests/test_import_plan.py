@@ -416,13 +416,13 @@ def test_a_method_other_than_stored_or_deflate_is_refused():
 def test_the_directory_limits_stop_the_import(monkeypatch):
     size = len(CANVAS.data)
     specs = [CANVAS, ZipSpec("demo/files/a", b"a" * (size + 1)), ZipSpec("demo/files/b", b"1")]
-    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", size)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", size)
     error = refused_specs(specs, "import_too_large")
     assert "demo/files/a" in error.message and f"{size + 1:,} bytes" in error.message
-    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 10_000)
-    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 2 * size + 1)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 10_000)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", 2 * size + 1)
     assert f"{2 * size + 1:,}" in refused_specs(specs, "import_too_large").message
-    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 2 * size + 2)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", 2 * size + 2)
     plan(specs)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_MAX_FILES", 2)
     assert "2" in refused_specs(specs, "import_too_many").message
@@ -431,8 +431,15 @@ def test_the_directory_limits_stop_the_import(monkeypatch):
 def test_the_limits_count_only_the_files_of_the_project(monkeypatch):
     """Ruling R3: the manifest is not one of the files, and folders are not files."""
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_MAX_FILES", 1)
-    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", len(CANVAS.data))
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", len(CANVAS.data))
     plan([CANVAS, ZipSpec("demo/files/", mode=0o40755, method=zipfile.ZIP_STORED)])
+
+
+def test_the_files_panel_limits_do_not_limit_a_project_import(monkeypatch):
+    """The user's decision of 2026-10-18: a project import has its own, larger limits."""
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 1)
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 1)
+    plan([CANVAS, ZipSpec("demo/files/a", b"a" * 1_000)])
 
 
 # -- the content (L6) ----------------------------------------------------------
@@ -580,6 +587,34 @@ def test_import_caps_read_the_default_limit_when_they_check(monkeypatch):
     with pytest.raises(PathError) as exc:
         caps.next_file("b")
     assert exc.value.code == "import_too_many"
+
+
+def test_import_caps_take_their_own_byte_limits(monkeypatch):
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 1)
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 1)
+    caps = ImportCaps(max_file_bytes=10, max_total_bytes=15)
+    caps.next_file("a")
+    caps.add("a", 10)
+    with pytest.raises(PathError) as exc:
+        caps.add("a", 1)
+    assert exc.value.code == "import_too_large" and "10 bytes" in exc.value.message
+    caps.next_file("b")
+    with pytest.raises(PathError) as exc:
+        caps.add("b", 6)
+    assert exc.value.code == "import_too_large" and "15 bytes" in exc.value.message
+
+
+def test_import_caps_read_the_default_byte_limits_when_they_check(monkeypatch):
+    caps = ImportCaps()
+    caps.next_file("a")
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 5)
+    with pytest.raises(PathError):
+        caps.add("a", 6)
+    caps.next_file("b")
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 100)
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 7)
+    with pytest.raises(PathError):
+        caps.add("b", 2)
 
 
 def test_import_caps_show_names_through_printable_cut(monkeypatch):

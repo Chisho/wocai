@@ -99,7 +99,7 @@ first so the provider's prompt cache can hit, the cached tokens and the hit
 rate are recorded and shown, and old read-only tool results are masked in
 the request (a view; the stored list does not change), with the Masking
 settings and a model's context window in Settings. Open: those items,
-the post-v1 backlog in `.docs/todo.md` (TASK-062, TASK-064, TASK-069 to TASK-073) and SPEC §16.
+the post-v1 backlog in `.docs/todo.md` (TASK-062, TASK-064, TASK-069 to TASK-073, TASK-075) and SPEC §16.
 Phase 9, the interface redesign, is built (2026-10-01; TASK-074; plan
 `.docs/plans/phase-9-interface-redesign.md`, rulings R1–R25, spec deltas
 CR-011, open until the user reviews them; exit record
@@ -129,12 +129,16 @@ project rename or delete waits for the Assistant turn; Pass 5 done
 of the app's parts only, an import that makes a new project in one step and
 starts no Sync, the project import rails of SPEC §11): what is broken, the
 Assistant putting files on the canvas
-(CR-012, SPEC amended 2026-10-15), keyboard and look, backend hardening
-before Phase 10, export and import, and the user's review.
+(CR-012, SPEC amended 2026-10-15), keyboard and look, backend hardening,
+export and import, and the user's review. On 2026-10-18 (CR-017) the user
+set the project export and import limits to 1 GiB in all and 256 MiB a
+file (an export over them is refused), and deferred Phase 10.
 Phase 10 (users: sign-in with an email allow list and a one-time code, a
-projects folder per user) is specified in SPEC since 2026-10-01 (CR-010) and
-not built; it starts with its plan (TASK-075); the M1 upload-size fix it
-needed is done (Pass 4). The design spec, [Wocai/SPEC.md](../Wocai/SPEC.md), stays the
+projects folder per user) is **deferred** (the user, 2026-10-18): v1 has one
+user (author id `local`) and no sign-in; **each person runs their own set
+of Wocai containers** and reaches their projects through VS Code. The users
+design is kept in SPEC §16, and its plan (TASK-075) is in the post-v1
+backlog. The design spec, [Wocai/SPEC.md](../Wocai/SPEC.md), stays the
 authoritative source.
 
 **Stack:** Python 3.12 + FastAPI backend — `wocai/store/` (project store, the `/data/config` config store and the per-user
@@ -228,7 +232,8 @@ backup, rebuilt by Sync). The app publishes on
 `127.0.0.1:8700` only. To reach the app from another machine, change the
 left side of `ports` to `0.0.0.0` AND set `WOCAI_ALLOWED_HOSTS` to that
 host name — the Host and Origin guards refuse everything else (there is no
-authentication in v1). The user documentation — the prerequisites for
+authentication in v1: one user, and each person runs their own set of
+containers). The user documentation — the prerequisites for
 "Open in VS Code" (VS Code and the Dev Containers extension), where the
 projects are, backup and restore, share or move one project with Export and Import, and the one-time upgrade to three
 containers — is `Wocai/USER-GUIDE.md`.

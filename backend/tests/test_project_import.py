@@ -399,6 +399,41 @@ async def test_an_entry_larger_than_its_directory_says_is_refused_while_written(
     assert_nothing_left(store)
 
 
+async def test_a_file_over_the_files_panel_limit_imports_as_a_project(store, monkeypatch):
+    # The user's decision of 2026-10-18: a project import has its own limits
+    # (256 MiB a file, 1 GiB in all), not the Files panel's.
+    content = os.urandom(3000)
+    (store.project_root("demo") / "files" / "big.bin").write_bytes(content)
+    data = await export_zip(store)
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 100)
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 100)
+
+    result = await store.import_project(io.BytesIO(data), USER)
+
+    assert (store.project_root(result.project_id) / "files" / "big.bin").read_bytes() == content
+
+
+async def test_a_file_over_the_project_file_limit_is_refused_while_written(store, monkeypatch):
+    (store.project_root("demo") / "files" / "big.bin").write_bytes(os.urandom(3000))
+    data = await export_zip(store)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 2000)
+
+    error = await refused(store, data, "import_too_large")
+
+    assert "files/big.bin" in error.message
+    assert_nothing_left(store)
+
+
+async def test_an_import_over_the_project_total_limit_is_refused(store, monkeypatch):
+    (store.project_root("demo") / "files" / "big.bin").write_bytes(os.urandom(3000))
+    data = await export_zip(store)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", 2000)
+
+    await refused(store, data, "import_too_large")
+
+    assert_nothing_left(store)
+
+
 async def test_an_empty_zip_or_no_zip_is_refused(store):
     await refused(store, b"PK\x05\x06" + b"\x00" * 18)
     await refused(store, b"this is not a zip")

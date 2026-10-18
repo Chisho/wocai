@@ -25,8 +25,8 @@ type Leaving = 'close' | SectionId
  * Settings as a sheet (SPEC §4, SettingsSheet.md): a sidebar of sections and
  * the chosen section as grouped rows. Appearance, the Assistant model and the
  * app-wide memory are the user's own; Models, Run defaults, Masking and
- * History are shared by every user. The bottom of the sidebar is the slot for
- * the signed-in user and Sign out (Phase 10, R24): empty in Phase 9. Close
+ * History are shared by the whole app. The bottom of the sidebar is the account
+ * slot (R24): empty, because Wocai has one user and no sign-in. Close
  * with the close button or Escape. While the memory draft has unsaved
  * changes, leaving it (close, Escape, another section) asks first.
  */

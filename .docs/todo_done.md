@@ -2009,6 +2009,52 @@ Fixed in TASK-055: `during_runs` holds `agent/run-id` strings from
 `RunManager.live_run_ids`; the run store and the delete-run check use the
 same qualified ids; the history panel's label names the agent and the run.
 
+### CR-017 — Users deferred; the project export and import limits — *closed 2026-10-18, built*
+
+The user's decisions of 2026-10-18, applied to `Wocai/SPEC.md` the same day
+(the amendment of 2026-10-18). Built in Pass 6 (branch
+`pass-6-size-limits`, commits `96759cd`, `d0aec63`, `8171f78`, `251981e`;
+reviewed, one fix round that also removed the multi-user wording from two
+Settings texts and from the code comments). Suites at the end: backend
+2150 passed, 1 skipped; frontend 1331 tests in 97 files; lint; build;
+e2e 17.
+
+- **D1 Users deferred.** The user's words: "we skip the users for now; each
+  can run its own docker container and can access data through VS Code."
+  Phase 10 (CR-010 U1–U10, TASK-075) is deferred. v1 has one user, author
+  id `local`; the account slot stays empty; the auth seam stays inert. Each
+  person runs their own set of Wocai containers and reaches their projects
+  through VS Code (SPEC §1, §10). The users design moved out of SPEC §1, §3,
+  §4, §6, §8, §9, §10, §11, §13 and §14 into one §16 item, "Users and
+  sign-in", which keeps its essential points: the auth middleware, the
+  allow list and the one-time code (`DEMO`), the session, the account menu
+  and Sign out, the email as the author id, a projects folder per user, the
+  shared and per-user settings, no migration, the known limits, the tests
+  and the exit test, and the former §11 known limit "two places read the
+  author id". §15 marks Phase 10 as deferred. D1 changes no code.
+- **D2 Project import limits.** At most 1 GiB in all (uncompressed: the
+  files under `<id>/`) and 256 MiB for one file; 5,000 files and 10,000 zip
+  entries stay. The body limit of the import route is the 1 GiB total plus
+  8 MiB (1,032 MiB, 1,082,130,432 bytes). The Files-panel import does not
+  change: 100 MiB a file, 256 MiB and 1,000 files an import (SPEC §4, §11).
+- **D3 An export refuses the size limits.** An export over the size limits
+  of an import is refused (409 `export_refused`), not warned: a project
+  whose files total more than 1 GiB, or a file larger than 256 MiB (the
+  refusal names the file). The count limits (more than 5,000 files, more
+  than 10,000 files and folders) stay warnings; the refusal of more than
+  50,000 files and folders stays (SPEC §4, §11, §12). From the build
+  (flagged for the user's review): the old warning for a zip larger than
+  the import route's body limit is a refusal too, with the other sizes.
+- **D4 The accepted cost.** The export packs the project under the project
+  lock on the event loop, so a large export stops other requests for its
+  duration: about 5–10 s at 1 GiB (it was about 1–3 s at 256 MiB). SPEC
+  §11's known limit and decision I2 in `.docs/architecture.md` give this
+  figure.
+
+The docs changed with it: `Wocai/SPEC.md`, `Wocai/USER-GUIDE.md` ("Start
+Wocai", "Share or move a project"), `.docs/architecture.md`,
+`.claude/CLAUDE.md` and this file.
+
 ### CR-016 — Export and import a project — *closed 2026-10-18, built*
 
 From TASK-083 (Pass 5). The user approved D1–D11 on 2026-10-17; D1–D10 are in

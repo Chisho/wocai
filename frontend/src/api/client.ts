@@ -130,9 +130,9 @@ const seg = encodeURIComponent
 export const RANGE_MAX_BYTES = 262_144
 
 /** The most bytes the body of `POST /project-imports` can have (the server's
- *  import cap of 256 MiB plus 8 MiB): a larger file is refused before the
+ *  import cap of 1 GiB plus 8 MiB, 1,032 MiB): a larger file is refused before the
  *  upload. The server is the authority. */
-export const PROJECT_IMPORT_BODY_MAX = 276_824_064
+export const PROJECT_IMPORT_BODY_MAX = 1_082_130_432
 
 /**
  * A raster image's bytes (D8's raw-file route): the one call in this module
@@ -368,9 +368,9 @@ export const api = {
   pinOutput: (p: string, node: string, runId: string | null) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/outputs/pin`, json({ node_id: node, run_id: runId })),
 
-  // The signed-in user's own settings (Phase 9, R1): kept in
+  // The user's own settings (Phase 9, R1): kept in
   // `config/users/<author id>/` on the server, never in a project and never
-  // in history. The author id is `local` until Phase 10.
+  // in history. The author id is `local`: Wocai has one user.
   getMySettings: () => request<UserSettings>('/api/me/settings'),
   // `keepalive`: a change of the settings (a small body) is still sent when
   // the page reloads or closes before the answer comes.

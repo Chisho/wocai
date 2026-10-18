@@ -75,6 +75,18 @@ describe('ExportProjectButton', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Export project' }))
   })
 
+  it('shows a size refusal inline with no second line and offers no Download', async () => {
+    const message = 'This project is larger than 1 GiB, the limit for an export. Remove files, then export.'
+    vi.spyOn(api, 'exportProject').mockRejectedValue(new ApiError(409, 'export_refused', message))
+    render(<ExportProjectButton projectId="demo" variant="toolbar" />)
+    open()
+    const dialog = await screen.findByRole('dialog', { name: 'Export demo' })
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(dialog.querySelectorAll('p').length).toBe(1)
+    expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+    expect(discard).not.toHaveBeenCalled()
+  })
+
   it('shows a busy message of the server without a second line', async () => {
     vi.spyOn(api, 'exportProject').mockRejectedValue(new ApiError(409, 'run_in_progress', 'A run is in progress. Wait for it.'))
     render(<ExportProjectButton projectId="demo" variant="toolbar" />)

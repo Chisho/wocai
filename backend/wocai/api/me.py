@@ -1,7 +1,8 @@
-"""The signed-in user's own settings (Phase 9, R1, R24): appearance, the
+"""The user's own settings (Phase 9, R1, R24): appearance, the
 Assistant's model, pins, panel layouts and the app-wide Assistant memory.
 Every route is keyed by `author.id` from `current_author()`; no route takes
-a user id from the client."""
+a user id from the client. Wocai has one user (`local`); the auth seam is
+inert (SPEC §16)."""
 
 from __future__ import annotations
 

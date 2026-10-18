@@ -20,6 +20,11 @@ Open http://localhost:8700. With no model configured, the setup screen
 opens: add one model, test the connection, choose the Assistant's model,
 create the first project.
 
+Wocai has one user and no sign-in. Each person runs their own Wocai (their
+own set of containers) on their own computer, and reaches their projects
+through the app and through VS Code. Do not share one Wocai between
+persons: each person who reaches the app uses your configured keys.
+
 ## Where your projects are
 
 Your projects are **inside Docker**, in the volume `wocai-projects`. They
@@ -353,11 +358,8 @@ history, the chat and the runs. If you need them, copy the whole project with
 
 Wocai warns you in the dialog when another Wocai could not import the file:
 
-- the files of the project are over 256 MiB in all,
 - the project has more than 5,000 files,
-- the project has more than 10,000 files and folders,
-- one file is over 100 MiB,
-- the export file (the zip) is over 264 MiB.
+- the project has more than 10,000 files and folders.
 
 You can still download the file.
 
@@ -369,6 +371,12 @@ Wocai refuses an export in these cases, and the dialog says why:
   a user name or a password in a requirements file is refused in the same way.
 - A file that the app cannot read as valid, for example a damaged
   `canvas.json`.
+- The files of the project are over 1 GiB in all. Remove files, then export
+  again.
+- One file is over 256 MiB. The dialog names the file. Make it smaller or
+  remove it, then export again.
+- The export file (the zip) is over 1,032 MiB (1 GiB plus 8 MiB), the most
+  that an import takes. Remove files, then export again.
 - The parts of the project that go out have more than 50,000 files and
   folders. Remove files, then export again.
 - Two names are the same when Wocai ignores the case and the accents, for
@@ -382,6 +390,10 @@ Wocai refuses an export in these cases, and the dialog says why:
 
 The export file stays in the app container for 10 minutes at most. Wocai
 deletes it after the download.
+
+Wocai builds the file in one step. For a large project (near 1 GiB) this
+step takes about 5 to 10 seconds, and during that time the app does not
+answer other requests.
 
 ### Import a project
 
@@ -413,7 +425,9 @@ Import a project only from a person you trust.
 
 Wocai refuses a file that is not a Wocai export, a file with a format that
 this version does not know, and a file over the limits: 5,000 files, 10,000
-entries (files and folders), 100 MiB for one file, 256 MiB in all. The message names the first problem. Nothing is
+entries (files and folders), 256 MiB for one file, 1 GiB in all (the files
+before compression), 1,032 MiB for the zip file. These limits are larger than
+the limits of an import in the Files panel. The message names the first problem. Nothing is
 written in that case. If you press Stop and the new project is in the list
 after all, the import had already ended.
 

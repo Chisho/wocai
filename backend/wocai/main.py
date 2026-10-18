@@ -316,9 +316,10 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.add_middleware(
         RequestSizeGuard,
         upload_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + FORM_OVERHEAD_BYTES,
-        # Security L5: the import cap of the uncompressed files plus a margin
-        # for the zip's own records and the form (264 MiB).
-        project_import_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + transfer_format.ZIP_MARGIN_BYTES,
+        # Security L5: the project import's cap of the uncompressed files (1 GiB)
+        # plus a margin for the zip's own records and the form (8 MiB).
+        project_import_limit=transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES
+        + transfer_format.ZIP_MARGIN_BYTES,
         other_limit=REQUEST_MAX_BYTES,
         refuse=lambda message: _envelope("request_too_large", message),
     )
@@ -378,9 +379,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
 async def notify_project_status(app: FastAPI, project_id: str) -> None:
     """Send one project's status (R14) to the user topic: after each
     `run.changed`, and from the Assistant service's `on_status` hook when a
-    turn starts and after it has ended. Phase 9 has one user;
-    `current_author()` names them, and Phase 10 changes only what it
-    returns. The status is a report, never a condition: this runs inside a
+    turn starts and after it has ended. Wocai has one user;
+    `current_author()` names them (the auth seam is inert, SPEC §16). The status is a report, never a condition: this runs inside a
     run's notify and the turn's status hook, so any failure to read or to send it —
     a project renamed or deleted since the event, a disk error, a socket
     that fails — is logged and sends nothing, and the run or the turn goes
