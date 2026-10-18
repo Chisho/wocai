@@ -2599,7 +2599,7 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   color: var(--text-on-accent);
 }
 
-/* The signed-in user and Sign out: Phase 10 fills this slot (R24). */
+/* The account slot (R24): empty. Wocai has one user and no sign-in. */
 .settings-sidebar-foot {
   margin-top: auto;
   min-height: var(--size-row);

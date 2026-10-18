@@ -38,7 +38,7 @@ describe('setupStep', () => {
     expect(setupStep([model], 'zai')).toBe('project')
   })
 
-  it('a user who signs in when a model exists starts at step 2 (SPEC §14)', () => {
+  it('a model exists and no Assistant model is chosen: setup starts at step 2 (SPEC §14)', () => {
     expect(setupStep([model], null)).toBe('assistant')
   })
 })

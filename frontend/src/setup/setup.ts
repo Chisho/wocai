@@ -23,8 +23,8 @@ export function decideSetup(
 }
 
 /** SPEC §14: one model, and this user's Assistant model (R2), are the
- *  required steps. A user who signs in when a model exists only chooses
- *  their Assistant model. */
+ *  required steps. There is no sign-in: Wocai has one user. When a model
+ *  exists and the Assistant's model is not chosen, setup starts at step 2. */
 export function needsSetup(models: ModelView[], assistantModel: string | null): boolean {
   return models.length === 0 || assistantModel === null
 }

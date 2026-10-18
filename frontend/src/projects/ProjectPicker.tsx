@@ -16,7 +16,8 @@ import { statusLine, statusTextTone, statusTone } from './status'
  * The first screen after setup (SPEC §4, ProjectPicker.md): create a
  * project; the pinned projects with their live status and Unpin; all other
  * projects, newest change first, with Pin. Settings and the account slot
- * are in the top right (the account menu comes in Phase 10, R24). Pins are
+ * are in the top right (the account slot is empty: Wocai has one user and
+ * no sign-in, R24). Pins are
  * the user's settings on the server, never part of a project.
  */
 export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string) => void; onOpenSettings: () => void }) {

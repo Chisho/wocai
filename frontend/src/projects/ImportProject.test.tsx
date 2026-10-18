@@ -135,7 +135,7 @@ describe('ImportProjectButton', () => {
     Object.defineProperty(file, 'size', { value: PROJECT_IMPORT_BODY_MAX + 1 })
     choose(file)
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toContain('This file is larger than 264 MiB. Wocai cannot import it.')
+    expect(dialog.textContent).toContain('This file is larger than 1 GiB. Wocai cannot import it.')
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
