@@ -530,7 +530,9 @@ WebSocket.
   out. Only the size and count limits warn: a project over 256 MiB or 5,000
   files exports with a warning that another Wocai cannot import it. An
   export refuses more than 50,000 files and folders in the parts that go
-  out. Then the browser downloads `<project id>.zip`.
+  out, and a project whose name has no letter or digit from which a
+  project id can be made ("Rename the project with letters or digits, then
+  export."). Then the browser downloads `<project id>.zip`.
 - **Import project…** opens the file dialog for one `.zip`. Before the
   import writes, the dialog says in one sentence that an imported project
   is code from its sender (its scripts can read the other projects and
@@ -1665,6 +1667,9 @@ remote-host work (§16).
     folding; a path that is a file in one entry and a folder in another.
     It accepts only the entries that an export can hold, with exact names,
     and a manifest that is valid, version 1, and names the one root folder.
+    The root folder name is not a path inside the project: the import
+    checks only that it is a valid project id from which a project id can
+    be made (the temp and `__pycache__` rules do not apply to it).
   - An import refuses a link, a device or any other special entry, an
     encrypted entry, and a method other than stored or deflate; it reads
     each entry to its end (the CRC); it never extracts a nested archive.

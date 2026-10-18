@@ -1168,7 +1168,8 @@ with the user's approval). Design
 `.docs/plans/pass-5-project-export-import-design.md` (with its security
 review), plan `.docs/plans/pass-5-project-export-import.md`. Built in 13
 tasks with a review and fix rounds after most of them; commits
-`a61c9c8..HEAD` on the branch `pass-5-export-import`.
+`a61c9c8..1ff406e` on the branch `pass-5-export-import`, then merged to
+`main`.
 
 - Export in the app: `POST /api/projects/{id}/export` makes one zip under the
   project lock (the app's parts only; no history, chat, runs, logs or config;
@@ -1200,7 +1201,17 @@ tasks with a review and fix rounds after most of them; commits
 - Found on the way, open: BUG-045 (Settings controls before the user's
   settings have loaded).
 
-Suites at the end: see the Pass 5 commit.
+Suites at the end: backend 2135 passed, 1 skipped; frontend 1329 tests in
+97 files; lint; build; e2e 17. The final whole-branch review found one
+Important gap (an export of a project folder renamed by hand, for example
+`notes.tmp`, that its own import refused) and eight small items; one fix
+wave closed them, and the user approved the root-name rule (SPEC §4,
+§11) on 2026-10-18. Backlog from the reviews: the export runs on the event
+loop with no size cap (a multi-GB project blocks the app for minutes; a
+SPEC decision); a `models.json` that is a dangling link reads as "no
+models", so the export key scan has no keys; an expired download has no
+"Export again" state in the dialog; the Export and Import dialogs repeat
+about 30 lines of dialog code.
 
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
