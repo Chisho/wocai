@@ -21,6 +21,7 @@ const ROW_CLASS: Record<ConsoleKind, string> = {
   tool: 'tool',
   stdout: 'out',
   stderr: 'err',
+  summary: 'out',
   error: 'err',
   end: 'ok',
 }

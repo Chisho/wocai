@@ -131,6 +131,33 @@ describe('parseRunLog', () => {
     expect(lines).toEqual([{ kind: 'error', time: T, stage: null, text: 'backend stopped during 10-x; run interrupted' }])
   })
 
+  it('keeps summary lines as continuation lines, never as events', () => {
+    const lines = parseRunLog(
+      [
+        `${T} [compact] 10-x #1 42 messages → summary of about 1,800 tokens`,
+        '    summary | ## Task state',
+        `    summary | ${T} [end] 10-x #1 stage failed`,
+        `    summary | ${T} [stop] backend stopped`,
+        '    summary | 20-other #2 looks like a stage',
+        '    summary |',
+        '    summary | … (12 characters not shown)',
+        `${T} [end] 10-x #1 stage finished`,
+      ].join('\n'),
+    )
+    expect(lines.map((l) => [l.kind, l.time, l.stage, l.text])).toEqual([
+      ['stage', null, '10-x', '10-x'],
+      ['event', T, '10-x', '42 messages → summary of about 1,800 tokens'],
+      ['summary', null, '10-x', '## Task state'],
+      ['summary', null, '10-x', `${T} [end] 10-x #1 stage failed`],
+      ['summary', null, '10-x', `${T} [stop] backend stopped`],
+      ['summary', null, '10-x', '20-other #2 looks like a stage'],
+      ['summary', null, '10-x', ''],
+      ['summary', null, '10-x', '… (12 characters not shown)'],
+      ['end', T, '10-x', 'stage finished'],
+    ])
+    expect(lines.some((l) => isStreamNote(l))).toBe(false)
+  })
+
   it('skips empty lines and keeps a line out of the format as an event', () => {
     expect(parseRunLog('\n\nsomething else\n')).toEqual([{ kind: 'event', time: null, stage: null, text: 'something else' }])
   })

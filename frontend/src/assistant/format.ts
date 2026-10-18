@@ -1,6 +1,6 @@
 import type { NodeView } from '../api/types'
 import type { Step, TurnView } from '../api/assistantTypes'
-import type { Prices } from '../api/runTypes'
+import type { CompactionRecord, Prices } from '../api/runTypes'
 import { costLabel } from '../money'
 import { hitRateLabel } from '../store/runStore'
 import { formatDuration } from '../time'
@@ -24,6 +24,13 @@ export function formatTokens(count: number): string {
   if (count < 1_000) return String(count)
   if (count < 10_000) return `${(count / 1_000).toFixed(1)}k`
   return `${Math.round(count / 1_000)}k`
+}
+
+/** The meter's line for a turn that compacted: the done compactions only,
+ *  `null` at 0 (a failed one changed nothing in the request). */
+export function compactedLabel(compactions: CompactionRecord[]): string | null {
+  const done = compactions.filter((record) => record.outcome === 'done').length
+  return done > 0 ? `Compacted ${done}× in this turn` : null
 }
 
 export type FooterTone = 'done' | 'failed' | 'stopped'

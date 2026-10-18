@@ -87,4 +87,20 @@ describe('ContextMeter (D4)', () => {
     expect(meter.textContent).toBe('25%')
     expect(meter.getAttribute('title')).not.toContain('(model')
   })
+
+  it('adds "Compacted 2× in this turn" to the tooltip, and nothing at 0', () => {
+    const record = {
+      iteration: 3, trigger: 'estimate', messages: 20, span_tokens: 5_000, summary_tokens: 900,
+      usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_reported: true, cache_reported: false,
+      outcome: 'done', failure: null,
+    } as const
+    const failed = { ...record, outcome: 'failed', failure: 'cut' } as const
+    useAssistantStore.setState({ turns: { t1: { ...lastTurn('big'), compactions: [record, record, failed] } }, seq: 1 })
+    const { unmount } = render(<ContextMeter />)
+    expect(screen.getByRole('img').getAttribute('title')).toContain(' · Compacted 2× in this turn')
+    unmount()
+    useAssistantStore.setState({ turns: { t1: { ...lastTurn('big'), compactions: [failed] } }, seq: 1 })
+    render(<ContextMeter />)
+    expect(screen.getByRole('img').getAttribute('title')).not.toContain('Compacted')
+  })
 })

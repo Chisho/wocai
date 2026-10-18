@@ -65,6 +65,13 @@ describe('WorkingIndicator (R7)', () => {
     expect(workingState(turn([], { status: 'finished' }))).toBe('done')
   })
 
+  it('shows Thinking after a compact step', () => {
+    const compact: Step = { kind: 'compact', iteration: 2, text: 'Context compacted: 42 messages → summary of about 1,800 tokens', tool: null, is_error: false }
+    const after = turn([call('read_file {}', 'read_file'), compact])
+    expect(workingState(after)).toBe('waiting')
+    expect(stepWords(after)).toEqual({ lead: 'Thinking', target: null })
+  })
+
   it('shows the elapsed time, then the tokens; before the first tokens it says Esc to stop', () => {
     const { rerender } = render(<WorkingIndicator turn={turn([])} />)
     expect(screen.getByText('18 s · Esc to stop')).toBeTruthy()

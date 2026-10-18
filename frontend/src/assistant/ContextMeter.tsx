@@ -3,7 +3,7 @@ import { useAppStore } from '../store/appStore'
 import { orderedTurns, useAssistantStore } from '../store/assistantStore'
 import { hitRateLabel } from '../store/runStore'
 import { useUserStore } from '../store/userStore'
-import { formatTokens } from './format'
+import { compactedLabel, formatTokens } from './format'
 import { meterState } from './meter'
 
 const RADIUS = 5.5
@@ -31,6 +31,7 @@ export function ContextMeter() {
       ? `${tokens} of ${contextWindow.toLocaleString('en-US')} tokens in the last request${other}`
       : `${tokens} tokens in the last request${other}`,
     hitRateLabel(turn.usage, turn.usage_known, turn.cache_reported),
+    compactedLabel(turn.compactions),
     `last turn ${costLabel(turn.usage, turn.usage_known, pricesFor(models, turn.model))}`,
   ]
     .filter(Boolean)

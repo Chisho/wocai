@@ -3231,6 +3231,7 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 .stage-iterations,
 .stage-spend,
 .stage-masking,
+.stage-compaction,
 .stage-duration {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
