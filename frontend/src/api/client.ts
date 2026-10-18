@@ -130,7 +130,7 @@ const seg = encodeURIComponent
 export const RANGE_MAX_BYTES = 262_144
 
 /** The most bytes the body of `POST /project-imports` can have (the server's
- *  import cap of 1 GiB plus 8 MiB): a larger file is refused before the
+ *  import cap of 1 GiB plus 8 MiB, 1,032 MiB): a larger file is refused before the
  *  upload. The server is the authority. */
 export const PROJECT_IMPORT_BODY_MAX = 1_082_130_432
 

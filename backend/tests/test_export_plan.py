@@ -10,6 +10,7 @@ import pytest
 
 from tests.transfer_fixtures import demo  # noqa: F401  (a pytest fixture)
 from wocai.store import transfer_format
+from wocai.store.commands import files as file_commands
 from wocai.store.export import _size, plan_export
 from wocai.store.paths import PathError, printable_cut
 from wocai.store.transfer_format import (
@@ -254,7 +255,7 @@ async def test_a_file_over_the_file_limit_refuses_the_export_and_names_it(demo, 
 def test_the_limits_are_shown_in_gib_mib_or_bytes():
     assert _size(1_073_741_824) == "1 GiB"
     assert _size(268_435_456) == "256 MiB"
-    assert _size(1_082_130_432) == "1032 MiB"
+    assert _size(1_082_130_432) == "1,032 MiB"
     assert _size(1_500) == "1,500 bytes"
 
 
@@ -343,6 +344,9 @@ def test_the_constants_have_the_exact_values():
     assert transfer_format.REQUIREMENTS_MAX_BYTES == 262_144
     assert transfer_format.PARSED_FILE_MAX_BYTES == 8_388_608
     assert transfer_format.EXPORT_MAX_ENTRIES == 50_000
+    # The Files panel's caps are not the project import's caps; they stay.
+    assert file_commands.IMPORT_FILE_MAX_BYTES == 104_857_600
+    assert file_commands.IMPORT_MAX_FILES == 1_000
 
 
 def test_the_manifest_is_strict():

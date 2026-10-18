@@ -203,7 +203,7 @@ their projects through VS Code (§1, §10). The users design moved out of §1,
 §3, §4, §6, §8, §9, §10, §11, §13 and §14 into one item of §16, which keeps
 its essential points; §15 marks Phase 10 as deferred. Second, the limits of
 a project export and import: an import holds at most 1 GiB in all and
-256 MiB for one file, and its route takes 1 GiB plus 8 MiB; an export over
+256 MiB for one file, and its route takes 1,032 MiB (1 GiB plus 8 MiB); an export over
 these size limits is refused, not warned, and only the count limits still
 warn (§4, §11, §12). The Files panel's import does not change. The
 reasoning is recorded as CR-017 in `.docs/todo.md`.
@@ -539,7 +539,7 @@ WebSocket.
   NFC and case folding, a path too deep or too long, a requirements file
   too large or not UTF-8, §11) and because of size: a project whose files
   total more than 1 GiB, a file larger than 256 MiB, or an export file
-  larger than the body limit of the import route (1 GiB plus 8 MiB, §11).
+  larger than the body limit of the import route (1,032 MiB, §11).
   It writes `canvas.json` and each `agent.json` again from the parsed data,
   so an unknown field never goes out. Only the count limits warn: a project
   with more than 5,000 files, or more than 10,000 files and folders, exports
@@ -1638,8 +1638,8 @@ remote-host work (§16).
     all (the files under `<id>/`, before compression), checked in the
     directory and again while it writes. These are the limits of a project
     import only; the Files panel's import keeps its own caps (§4). Its
-    upload route has its own body limit: 1 GiB plus 8 MiB for the zip and
-    the form encoding (1,032 MiB); the body goes to a temporary file, not
+    upload route has its own body limit: 1,032 MiB (1 GiB plus 8 MiB) for the zip and
+    the form encoding; the body goes to a temporary file, not
     memory.
   - An export refuses a project that an import refuses because of its size
     (§4): files that total more than 1 GiB, a file larger than 256 MiB, or

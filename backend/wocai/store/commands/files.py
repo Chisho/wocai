@@ -235,8 +235,8 @@ def _import_project(projects_root: Path, cmd: ImportProject) -> CommandResult:
     O_NOFOLLOW, and the rename works relative to their descriptors, so a
     link at the projects root's `.wocai-staging` or at the staging folder
     refuses the import, and so does a folder that is not the one the store
-    made (`staging_identity`: a script swapped it). Phase 10: the root is `apply`'s `projects_root`
-    (the current user's projects folder), and nothing else."""
+    made (`staging_identity`: a script swapped it). The root is `apply`'s `projects_root`,
+    and nothing else."""
     base = slugify(cmd.name)
     root_fd = os.open(projects_root, _DIR_NOFOLLOW)
     try:

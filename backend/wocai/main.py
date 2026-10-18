@@ -379,9 +379,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
 async def notify_project_status(app: FastAPI, project_id: str) -> None:
     """Send one project's status (R14) to the user topic: after each
     `run.changed`, and from the Assistant service's `on_status` hook when a
-    turn starts and after it has ended. Phase 9 has one user;
-    `current_author()` names them, and Phase 10 changes only what it
-    returns. The status is a report, never a condition: this runs inside a
+    turn starts and after it has ended. Wocai has one user;
+    `current_author()` names them (the auth seam is inert, SPEC §16). The status is a report, never a condition: this runs inside a
     run's notify and the turn's status hook, so any failure to read or to send it —
     a project renamed or deleted since the event, a disk error, a socket
     that fails — is logged and sends nothing, and the run or the turn goes

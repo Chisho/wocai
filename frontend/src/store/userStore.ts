@@ -7,7 +7,7 @@ import { applyAppearance } from '../design/appearance'
 import { useToastStore } from './toastStore'
 
 /**
- * The signed-in user's settings (Phase 9, R1): appearance, the Assistant's
+ * The user's settings (Phase 9, R1): appearance, the Assistant's
  * model, pins. The server is authoritative; this holds its last answer. One
  * exception, for the eyes: a new appearance applies at once, before the
  * server answers, and goes back with a toast when the server refuses it.

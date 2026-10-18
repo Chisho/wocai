@@ -1,5 +1,7 @@
 # Pass 5 — Export and import a project: implementation plan
 
+> Note (2026-10-18): CR-017 changed the project limits to 1 GiB in all, 256 MiB a file, and a body limit of 1,032 MiB; the values below are the Pass 5 values.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let a user export a whole project as one `.zip` that holds only the app's parts and no secret, and import such a file as a new, hidden-staged project in one step, with every rule of the 2026-10-17 security review applied.

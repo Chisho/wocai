@@ -3,7 +3,7 @@ import type { Wire } from './wire'
 import type { Appearance } from '../design/appearance'
 
 /**
- * The per-user settings (Phase 9, R1): appearance, the Assistant's model and
+ * The user's settings (Phase 9, R1): appearance, the Assistant's model and
  * the pinned projects, under `config/users/<author id>/` on the server — not
  * project state, so no history entry. `GET/PATCH /me/settings`.
  */

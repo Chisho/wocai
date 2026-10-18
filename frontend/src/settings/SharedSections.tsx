@@ -2,7 +2,7 @@ import { TRIGGER_MAX } from './masking'
 import { HISTORY_FIELDS, RUN_FIELDS, railInput, railText, type RailField, type RailKey } from './rails'
 import type { SharedSettings } from './sharedSettings'
 
-const SHARED_NOTE = 'These settings are shared: they apply to every user and every project.'
+const SHARED_NOTE = 'These settings apply to every project.'
 
 function SaveBar({ shared }: { shared: SharedSettings }) {
   return (

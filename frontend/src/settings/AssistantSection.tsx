@@ -23,7 +23,7 @@ export function AssistantSection({
         <label className="form-row">
           <span className="form-label">
             Assistant model
-            <small className="form-help">Each user chooses the model of their Assistant.</small>
+            <small className="form-help">You choose the model of your Assistant.</small>
           </span>
           <select
             value={assistantModel ?? ''}

@@ -1,8 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { ApiError, api } from './client'
+import { ApiError, PROJECT_IMPORT_BODY_MAX, api } from './client'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('has the project import body limit of 1,032 MiB', () => {
+  expect(PROJECT_IMPORT_BODY_MAX).toBe(1_082_130_432)
+})
 
 function respondWith(body: string, status: number, contentType = 'application/json') {
   vi.stubGlobal(

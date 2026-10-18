@@ -1,9 +1,10 @@
-"""Per-user config (Phase 9, R1): the settings, the panel layouts and the
-app-wide Assistant memory of one user, in `config/users/<user>/`.
+"""User config (Phase 9, R1): the settings, the panel layouts and the
+app-wide Assistant memory of the user, in `config/users/<user>/`.
 
 Config, not project state, for the reasons `ConfigStore` gives: no history
 entry, never in a project folder, so nothing here is undoable. The user id
-is `current_author().id` — `local` until Phase 10 makes it the email. Each
+is `current_author().id` — always `local`: Wocai has one user and the auth
+seam is inert (SPEC §16). Each
 file is written with `_write_atomic` (owner-only; a temp file, then a
 rename). Each path is checked with `validate_segment` and
 `resolve_in_project` before it is used.

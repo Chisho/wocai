@@ -63,7 +63,7 @@ def _refused(message: str) -> PathError:
 def _size(limit: int) -> str:
     if limit % GIB == 0:
         return f"{limit // GIB} GiB"
-    return f"{limit // MIB} MiB" if limit % MIB == 0 else f"{limit:,} bytes"
+    return f"{limit // MIB:,} MiB" if limit % MIB == 0 else f"{limit:,} bytes"
 
 
 def _check_file_size(relpath: str, size: int) -> None:

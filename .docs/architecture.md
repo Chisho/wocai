@@ -840,7 +840,7 @@ download.
    name or a password in a requirements file, a content that an import would
    refuse, or a size that an import would refuse (files that total more than
    1 GiB, a file larger than 256 MiB, a zip larger than the import route's
-   body limit of 1 GiB + 8 MiB; CR-017) gives `export_refused`, and no file
+   body limit of 1,032 MiB; CR-017) gives `export_refused`, and no file
    stays. Only the count limits of an import (5,000 files, 10,000 zip
    entries) give `warnings`. The answer is
    `ProjectExportView`: a single-use token (128 bits, valid 10 minutes, bound to
@@ -1883,7 +1883,7 @@ These are the load-bearing rules. Full statements live in
   innermost middleware, after the Host and Origin guards. The upload route
   (`POST /api/projects/{p}/files`, matched in full) accepts 256 MiB + 1 MiB
   of body, the project import route (`POST /api/project-imports`, Pass 5)
-  1 GiB + 8 MiB (CR-017), every other route 32 MiB. A `Content-Length` over the limit gets
+  1,032 MiB (1 GiB + 8 MiB; CR-017), every other route 32 MiB. A `Content-Length` over the limit gets
   413 `request_too_large` and the app is not called; a body with no length
   is counted as it arrives and refused at the limit (Starlette closes the
   files it spooled). WebSocket and lifespan pass through. Every write the
@@ -1936,7 +1936,7 @@ These are the load-bearing rules. Full statements live in
   in `/tmp/wocai-exports/` of the app container only, mode 0600, and it is
   removed after the download, on a disconnect, at the expiry and at startup.
   *Project import rails.* (This is the name of the group; SPEC §11 has the same
-  list.) The upload route has its own body limit (1 GiB + 8 MiB), and the
+  list.) The upload route has its own body limit (1,032 MiB), and the
   body is a temporary file. `read_zip_directory` reads the end records by hand
   before `ZipFile()` parses the directory, and refuses more than 10,000
   entries, a directory over 8 MiB, a spanned archive, and an end record that
