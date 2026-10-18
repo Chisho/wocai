@@ -25,6 +25,11 @@ EXPORT_FORMAT = "wocai-project"
 EXPORT_VERSION = 1
 
 PROJECT_IMPORT_MAX_FILES = 5_000
+PROJECT_IMPORT_FILE_MAX_BYTES = 268_435_456
+"""One file of a project import or export: 256 MiB. The Files panel's import
+has its own, smaller limits (`commands.files`)."""
+PROJECT_IMPORT_TOTAL_MAX_BYTES = 1_073_741_824
+"""The files of a project import or export together: 1 GiB, uncompressed."""
 ZIP_MAX_ENTRIES = 10_000
 ZIP_MAX_DIRECTORY_BYTES = 8_388_608
 ZIP_MARGIN_BYTES = 8_388_608

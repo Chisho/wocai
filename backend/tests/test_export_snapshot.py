@@ -19,7 +19,7 @@ from wocai.store import transfer_format
 from wocai.store.canvas import canvas_text, read_canvas
 from wocai.store.commands import WriteFile
 from wocai.store.commands import files as file_commands
-from wocai.store.export import ExportArea, import_warnings
+from wocai.store.export import ExportArea, import_warnings, plan_export, write_export
 from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
@@ -237,57 +237,101 @@ async def test_the_facts_of_a_normal_export(demo):
     assert facts.content_bytes == sum(i.file_size for i in files)
 
 
-async def test_the_facts_warn_when_another_wocai_cannot_import_it(demo, monkeypatch):
+async def test_the_facts_warn_when_the_counts_pass_an_import_limit(demo, monkeypatch):
     root = demo.project_root("demo")
     put(root, "files/a.txt", b"12345")
     put(root, "files/b.txt", b"123456")
-    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 10)
-    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 4)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_MAX_FILES", 1)
     monkeypatch.setattr(transfer_format, "ZIP_MAX_ENTRIES", 2)
-    monkeypatch.setattr(transfer_format, "ZIP_MARGIN_BYTES", 0)
     facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
     assert facts.importable is False
-    assert len(facts.warnings) == 5
-    assert facts.warnings[0] == "This project is larger than 10 bytes. Another Wocai cannot import it."
-    assert facts.warnings[1] == "This project holds more than 1 files. Another Wocai cannot import it."
-    assert facts.warnings[2] == (
-        "This project holds more than 2 files and folders. Another Wocai cannot import it."
-    )
-    # The first file over the cap, in the order of the zip.
-    assert facts.warnings[3].endswith("is larger than 4 bytes. Another Wocai cannot import it.")
-    assert facts.warnings[4] == "The export file is larger than 10 bytes. Another Wocai cannot import it."
+    assert facts.warnings == [
+        "This project holds more than 1 files. Another Wocai cannot import it.",
+        "This project holds more than 2 files and folders. Another Wocai cannot import it.",
+    ]
 
 
-async def test_the_size_warning_counts_the_project_files_only(demo, monkeypatch):
-    # Ruling R3: the import's total counts only the files under <id>/, not
-    # the manifest. A project of exactly the limit imports, so no warning.
-    first = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
-    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", first.content_bytes)
-    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
-    assert facts.content_bytes == first.content_bytes
-    assert facts.warnings == [] and facts.importable is True
-    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", first.content_bytes - 1)
-    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
-    assert facts.warnings[0].startswith("This project is larger than")
-
-
-def test_the_warnings_name_the_limits_of_an_import():
-    mib = 1024 * 1024
-    assert import_warnings(content_bytes=1, files=1, entries=2, big_file=None, zip_bytes=1) == []
-    assert import_warnings(
-        content_bytes=256 * mib + 1,
-        files=5_001,
-        entries=10_000,
-        big_file="files/huge.bin",
-        zip_bytes=264 * mib + 1,
-    ) == [
-        "This project is larger than 256 MiB. Another Wocai cannot import it.",
+def test_the_warnings_name_the_count_limits_of_an_import():
+    assert import_warnings(files=1, entries=2) == []
+    assert import_warnings(files=5_000, entries=9_999) == []
+    assert import_warnings(files=5_001, entries=10_000) == [
         "This project holds more than 5,000 files. Another Wocai cannot import it.",
         "This project holds more than 10,000 files and folders. Another Wocai cannot import it.",
-        "files/huge.bin is larger than 100 MiB. Another Wocai cannot import it.",
-        "The export file is larger than 264 MiB. Another Wocai cannot import it.",
     ]
+
+
+# -- the size limits refuse (the user's decision of 2026-10-18) -------------------
+
+
+async def test_a_project_over_the_total_limit_refuses_the_export(demo, monkeypatch, tmp_path):
+    first = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    demo.exports.remove(exports_of(demo)[0].name)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", first.content_bytes)
+    assert (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts.importable
+    for left in exports_of(demo):
+        demo.exports.remove(left.name)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", first.content_bytes - 1)
+    with pytest.raises(PathError) as exc:
+        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+    assert exc.value.code == "export_refused"
+    assert "is larger than" in exc.value.message and "the limit for an export" in exc.value.message
+    assert exports_of(demo) == []
+
+
+async def test_a_file_over_the_file_limit_refuses_the_export(demo, monkeypatch):
+    put(demo.project_root("demo"), "files/zbig.bin", b"x" * 100_001)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
+    with pytest.raises(PathError) as exc:
+        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+    assert exc.value.code == "export_refused"
+    assert exc.value.message.startswith("files/zbig.bin is larger than 100,000 bytes")
+    assert exports_of(demo) == []
+
+
+async def test_a_zip_over_the_import_body_limit_refuses_the_export(demo, monkeypatch):
+    # The files pass, but the zip's own records push it over the body limit.
+    first = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    for left in exports_of(demo):
+        demo.exports.remove(left.name)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", first.content_bytes)
+    monkeypatch.setattr(transfer_format, "ZIP_MARGIN_BYTES", 0)
+    with pytest.raises(PathError) as exc:
+        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+    assert exc.value.code == "export_refused"
+    assert exc.value.message == (
+        f"The export file is larger than {first.content_bytes:,} bytes, the limit for an import. "
+        "Remove files, then export."
+    )
+    assert exports_of(demo) == []
+
+
+async def test_the_writer_checks_the_bytes_it_wrote_against_the_limits(demo, monkeypatch):
+    # The canvas and each agent.json are written again, so their size can
+    # differ from the plan's: the writer checks what it wrote.
+    root = demo.project_root("demo")
+    put(root, "files/zbig.bin", b"x" * 100_001)
+    plan = plan_export(root, "demo")
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
+    with pytest.raises(PathError) as exc:
+        write_export(
+            root, "demo", plan, io.BytesIO(), KeyScanner([]), app_version="0.1.0", now="2026-01-01T00:00:00Z"
+        )
+    assert exc.value.code == "export_refused" and "files/zbig.bin" in exc.value.message
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 1_000_000)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", plan.content_bytes - 1)
+    with pytest.raises(PathError) as exc:
+        write_export(
+            root, "demo", plan, io.BytesIO(), KeyScanner([]), app_version="0.1.0", now="2026-01-01T00:00:00Z"
+        )
+    assert exc.value.code == "export_refused" and "the limit for an export" in exc.value.message
+
+
+async def test_the_files_panel_import_limits_do_not_limit_the_export(demo, monkeypatch):
+    put(demo.project_root("demo"), "files/zbig.bin", b"x" * 100_001)
+    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 10)
+    monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 10)
+    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    assert facts.importable is True and facts.warnings == []
 
 
 # -- the lock (I2) ---------------------------------------------------------------

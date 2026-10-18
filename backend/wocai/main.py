@@ -316,9 +316,10 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.add_middleware(
         RequestSizeGuard,
         upload_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + FORM_OVERHEAD_BYTES,
-        # Security L5: the import cap of the uncompressed files plus a margin
-        # for the zip's own records and the form (264 MiB).
-        project_import_limit=file_commands.IMPORT_TOTAL_MAX_BYTES + transfer_format.ZIP_MARGIN_BYTES,
+        # Security L5: the project import's cap of the uncompressed files (1 GiB)
+        # plus a margin for the zip's own records and the form (8 MiB).
+        project_import_limit=transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES
+        + transfer_format.ZIP_MARGIN_BYTES,
         other_limit=REQUEST_MAX_BYTES,
         refuse=lambda message: _envelope("request_too_large", message),
     )

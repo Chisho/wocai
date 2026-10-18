@@ -15,7 +15,7 @@ import pytest
 from starlette.responses import JSONResponse
 
 import wocai.store.commands.files as file_commands
-from wocai.api.guard import REQUEST_MAX_BYTES, RequestSizeGuard
+from wocai.api.guard import FORM_OVERHEAD_BYTES, REQUEST_MAX_BYTES, RequestSizeGuard
 from wocai.main import create_app
 from wocai.store import transfer_format
 
@@ -180,6 +180,26 @@ async def test_websocket_and_lifespan_scopes_pass_through():
 # -- the real app ----------------------------------------------------------
 
 
+def guard_of(app) -> RequestSizeGuard:
+    """The guard in the middleware stack of `app`."""
+    layer = app.build_middleware_stack()
+    while not isinstance(layer, RequestSizeGuard):
+        layer = layer.app
+    return layer
+
+
+def test_the_project_import_limit_is_one_gib_and_the_margin(tmp_path, monkeypatch):
+    # The user's decision of 2026-10-18: 1 GiB in all, and the zip margin.
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    (tmp_path / "projects").mkdir()
+    app = create_app()
+    guard = guard_of(app)
+    assert guard.project_import_limit == 1_082_130_432
+    assert guard.upload_limit == 268_435_456 + FORM_OVERHEAD_BYTES  # the Files panel, unchanged
+
+
 @pytest.fixture
 def app(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
@@ -189,6 +209,7 @@ def app(tmp_path: Path, monkeypatch):
     # The upload limit is the import cap plus the form: a small cap, so that
     # a body the guard refuses is still large enough to be spooled to disk.
     monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 8)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", 8)
     return create_app()
 
 

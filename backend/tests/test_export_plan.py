@@ -10,7 +10,7 @@ import pytest
 
 from tests.transfer_fixtures import demo  # noqa: F401  (a pytest fixture)
 from wocai.store import transfer_format
-from wocai.store.export import plan_export
+from wocai.store.export import _size, plan_export
 from wocai.store.paths import PathError, printable_cut
 from wocai.store.transfer_format import (
     ExportManifest,
@@ -219,6 +219,45 @@ async def test_a_canvas_json_that_is_a_folder_refuses_the_export(demo):
     assert exc.value.code == "export_refused"
 
 
+async def test_a_project_over_the_total_limit_refuses_the_export(demo, monkeypatch):
+    root = demo.project_root("demo")
+    put(root, "files/a.txt", b"12345")
+    put(root, "files/b.txt", b"123456")
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
+    plan = plan_export(root, "demo")
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", plan.content_bytes)
+    assert plan_export(root, "demo").content_bytes == plan.content_bytes  # the limit itself goes out
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", plan.content_bytes - 1)
+    with pytest.raises(PathError) as exc:
+        plan_export(root, "demo")
+    assert exc.value.code == "export_refused"
+    assert exc.value.message == (
+        f"This project is larger than {plan.content_bytes - 1:,} bytes, the limit for an export. "
+        "Remove files, then export."
+    )
+
+
+async def test_a_file_over_the_file_limit_refuses_the_export_and_names_it(demo, monkeypatch):
+    root = demo.project_root("demo")
+    put(root, "files/ok.bin", b"x" * 100_000)
+    put(root, "files/zbig.bin", b"x" * 100_001)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
+    with pytest.raises(PathError) as exc:
+        plan_export(root, "demo")
+    assert exc.value.code == "export_refused"
+    assert exc.value.message == (
+        "files/zbig.bin is larger than 100,000 bytes, "
+        "the limit for one file in an export. Make the file smaller or remove it, then export."
+    )
+
+
+def test_the_limits_are_shown_in_gib_mib_or_bytes():
+    assert _size(1_073_741_824) == "1 GiB"
+    assert _size(268_435_456) == "256 MiB"
+    assert _size(1_082_130_432) == "1032 MiB"
+    assert _size(1_500) == "1,500 bytes"
+
+
 # -- the pure rules of transfer_format ---------------------------------------
 
 
@@ -293,6 +332,8 @@ def test_the_constants_have_the_exact_values():
     assert transfer_format.EXPORT_FORMAT == "wocai-project"
     assert transfer_format.EXPORT_VERSION == 1
     assert transfer_format.PROJECT_IMPORT_MAX_FILES == 5_000
+    assert transfer_format.PROJECT_IMPORT_FILE_MAX_BYTES == 268_435_456
+    assert transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES == 1_073_741_824
     assert transfer_format.ZIP_MAX_ENTRIES == 10_000
     assert transfer_format.ZIP_MAX_DIRECTORY_BYTES == 8_388_608
     assert transfer_format.ZIP_MARGIN_BYTES == 8_388_608

@@ -183,6 +183,30 @@ async def test_an_unreadable_model_settings_file_refuses_the_export(client, app,
     assert _area(tmp_path) == []
 
 
+async def test_a_project_over_the_size_limits_refuses_the_export_with_409(client, app, tmp_path, monkeypatch):
+    from wocai.store import transfer_format
+
+    await _project(app)
+    (app.state.store.project_root("demo") / "files" / "zbig.bin").write_bytes(b"x" * 100_001)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
+    response = await client.post("/api/projects/demo/export")
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "export_refused"
+    assert error["message"] == (
+        "files/zbig.bin is larger than 100,000 bytes, the limit for one file in an export. "
+        "Make the file smaller or remove it, then export."
+    )
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 1_000_000)
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", 100_000)
+    response = await client.post("/api/projects/demo/export")
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == (
+        "This project is larger than 100,000 bytes, the limit for an export. Remove files, then export."
+    )
+    assert _area(tmp_path) == []
+
+
 async def test_a_refused_snapshot_frees_its_slot(client, app, tmp_path):
     """A key in a file refuses the export (Task 4); the reservation is
     released, so two other exports still fit in the app."""

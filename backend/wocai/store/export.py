@@ -31,7 +31,6 @@ from pydantic import BaseModel, ValidationError
 
 from wocai.store import confined, transfer_format
 from wocai.store.canvas import Canvas, canvas_text
-from wocai.store.commands import files as file_commands
 from wocai.store.commands.agents import AgentSettings, settings_text
 from wocai.store.commands.base import shapes_the_canvas
 from wocai.store.keyscan import FileScan, KeyScanner
@@ -53,8 +52,41 @@ class ExportPlan(NamedTuple):
     files: int
 
 
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+
+
 def _refused(message: str) -> PathError:
     return PathError("export_refused", message)
+
+
+def _size(limit: int) -> str:
+    if limit % GIB == 0:
+        return f"{limit // GIB} GiB"
+    return f"{limit // MIB} MiB" if limit % MIB == 0 else f"{limit:,} bytes"
+
+
+def _check_file_size(relpath: str, size: int) -> None:
+    """Refuse the export when one file is over the file limit of an import
+    (the user's decision of 2026-10-18). The limit is read at call time."""
+    limit = transfer_format.PROJECT_IMPORT_FILE_MAX_BYTES
+    if size > limit:
+        raise _refused(
+            f"{printable_cut(relpath)} is larger than {_size(limit)}, the limit for one file in an "
+            "export. Make the file smaller or remove it, then export."
+        )
+
+
+def _check_total_size(content_bytes: int) -> None:
+    """Refuse the export when the files together are over the total limit of
+    an import. `content_bytes` counts the files under the root folder only,
+    not the manifest (ruling R3)."""
+    limit = transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES
+    if content_bytes > limit:
+        raise _refused(
+            f"This project is larger than {_size(limit)}, the limit for an export. "
+            "Remove files, then export."
+        )
 
 
 class _Walk:
@@ -77,6 +109,7 @@ class _Walk:
         if found != "file":
             raise _refused(f"{CANVAS_FILE} is not a regular file")
         self.visit(())
+        _check_total_size(self.content_bytes)
         return ExportPlan(self.entries, self.left_out, self.content_bytes, self.files)
 
     def visit(self, parent: tuple[str, ...]) -> None:
@@ -129,6 +162,7 @@ class _Walk:
         if info is None or not stat.S_ISREG(info.st_mode):
             self.left_out += 1  # gone, or no longer a regular file
             return
+        _check_file_size(relpath, info.st_size)
         self.entries.append(ExportEntry(relpath, "file", info.st_size))
         self.content_bytes += info.st_size
         self.files += 1
@@ -151,7 +185,6 @@ def plan_export(root: Path, project_id: str) -> ExportPlan:
 
 # -- the writer ----------------------------------------------------------------
 
-MIB = 1024 * 1024
 _BLOCK = 65_536
 _ZIP64_AT = 1 << 31
 _FILE_ATTR = 0o100644 << 16
@@ -172,24 +205,16 @@ class ExportFacts(BaseModel):
     warnings: list[str]
 
 
-def _size(limit: int) -> str:
-    return f"{limit // MIB} MiB" if limit % MIB == 0 else f"{limit:,} bytes"
-
-
-def import_warnings(
-    *, content_bytes: int, files: int, entries: int, big_file: str | None, zip_bytes: int
-) -> list[str]:
-    """Why another Wocai cannot import the export: the size and count limits
-    of an import (SPEC delta S5). They warn; they never refuse. The limits
-    are read at call time from their modules. `content_bytes` and `files`
-    are the sum and the count that the import checks: the files under the
-    root folder only, not the manifest (ruling R3). `entries` counts the
-    project's files and folders, and the manifest is one more entry of the
-    zip (the import's entry limit counts every entry)."""
-    total = file_commands.IMPORT_TOTAL_MAX_BYTES
+def import_warnings(*, files: int, entries: int) -> list[str]:
+    """Why another Wocai cannot import the export: the count limits of an
+    import (SPEC delta S5). They warn; they never refuse. The limits are
+    read at call time from their modules. `files` is the count that the
+    import checks: the files under the root folder only, not the manifest
+    (ruling R3). `entries` counts the project's files and folders, and the
+    manifest is one more entry of the zip (the import's entry limit counts
+    every entry). The size limits refuse instead (`_check_file_size`,
+    `_check_total_size`)."""
     found: list[str] = []
-    if content_bytes > total:
-        found.append(f"This project is larger than {_size(total)}. Another Wocai cannot import it.")
     if files > transfer_format.PROJECT_IMPORT_MAX_FILES:
         found.append(
             f"This project holds more than {transfer_format.PROJECT_IMPORT_MAX_FILES:,} files. "
@@ -199,16 +224,6 @@ def import_warnings(
         found.append(
             f"This project holds more than {transfer_format.ZIP_MAX_ENTRIES:,} files and folders. "
             "Another Wocai cannot import it."
-        )
-    if big_file is not None:
-        found.append(
-            f"{printable_cut(big_file)} is larger than {_size(file_commands.IMPORT_FILE_MAX_BYTES)}. "
-            "Another Wocai cannot import it."
-        )
-    margin = total + transfer_format.ZIP_MARGIN_BYTES
-    if zip_bytes > margin:
-        found.append(
-            f"The export file is larger than {_size(margin)}. Another Wocai cannot import it."
         )
     return found
 
@@ -343,7 +358,8 @@ def write_export(
     """Write the zip of `plan` to `out`: the manifest first, then one entry
     `<project_id>/<relpath>` per entry of the plan, all stamped `now`.
     Raises PathError("export_refused") for a key in a file, a user-info URL
-    in a requirements file, or a content that an import would refuse."""
+    in a requirements file, or a content that an import would refuse (a
+    file or a total over the size limits, a zip over the body limit)."""
     stamp = datetime.strptime(now, _STAMP).timetuple()[:6]
     manifest = transfer_format.ExportManifest(
         format=transfer_format.EXPORT_FORMAT,
@@ -354,7 +370,6 @@ def write_export(
     )
     manifest_bytes = (manifest.model_dump_json(indent=2) + "\n").encode("utf-8")
     content_bytes = 0
-    big_file: str | None = None
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         _put(
             zf,
@@ -388,16 +403,20 @@ def write_export(
                 size, blocks = len(data), iter([data])
             written = _put(zf, name, stamp, size, blocks, scanner.new_file(), entry.relpath)
             content_bytes += written
-            if big_file is None and written > file_commands.IMPORT_FILE_MAX_BYTES:
-                big_file = entry.relpath
+            # The canvas and each agent.json are written again, so the
+            # bytes written can differ from the plan's sizes.
+            _check_file_size(entry.relpath, written)
+    _check_total_size(content_bytes)
     zip_bytes = out.seek(0, os.SEEK_END)
-    warnings = import_warnings(
-        content_bytes=content_bytes,
-        files=plan.files,
-        entries=len(plan.entries),
-        big_file=big_file,
-        zip_bytes=zip_bytes,
-    )
+    body_limit = transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES + transfer_format.ZIP_MARGIN_BYTES
+    if zip_bytes > body_limit:
+        # The zip's own records (long paths, many entries) pushed it over
+        # the request body limit of an import.
+        raise _refused(
+            f"The export file is larger than {_size(body_limit)}, the limit for an import. "
+            "Remove files, then export."
+        )
+    warnings = import_warnings(files=plan.files, entries=len(plan.entries))
     return ExportFacts(
         zip_bytes=zip_bytes,
         content_bytes=content_bytes,
