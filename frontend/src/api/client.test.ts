@@ -209,3 +209,10 @@ it('sends the import as the form field upload, with the signal that can stop it'
   expect(init.signal).toBe(controller.signal)
   expect((init.body as FormData).get('upload')).toBeInstanceOf(File)
 })
+
+it('uses the message of the first validation error of a 422 as the message', async () => {
+  const msg = 'compaction.trigger_ratio must be at least masking.trigger_ratio'
+  respondWith(JSON.stringify({ detail: [{ loc: ['body', 'defaults', 'compaction'], msg, type: 'value_error' }] }), 422)
+  const failure = await api.createProject('x').catch((e) => e)
+  expect(failure).toMatchObject({ status: 422, code: 'http_422', message: msg })
+})

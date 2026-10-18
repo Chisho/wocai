@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from wocai.store.config import AppSettings, ConfigStore, Defaults, Masking, ModelEntry
+from wocai.store.config import AppSettings, Compaction, ConfigStore, Defaults, Masking, ModelEntry
 from wocai.store.paths import PathError
 
 SECRET = "sk-super-secret-value-1234"
@@ -209,6 +209,47 @@ def test_a_masking_field_out_of_range_is_refused(overrides):
 def test_masking_range_edges_that_are_valid_are_accepted():
     assert Masking(trigger_ratio=0.95).trigger_ratio == 0.95
     assert Masking(min_clear_tokens=0).min_clear_tokens == 0
+
+
+def test_an_app_json_with_no_compaction_loads_the_defaults(config, tmp_path):
+    """A pydantic default (Pass 7): an app.json with no `compaction` key reads
+    with the default values, also when its masking trigger is above them."""
+    app_file = tmp_path / "config" / "app.json"
+    app_file.write_text(
+        json.dumps({"version": 1, "defaults": {"masking": {"trigger_ratio": 0.85}}}),
+        encoding="utf-8",
+    )
+    defaults = config.app_settings().defaults
+    assert defaults.masking.trigger_ratio == 0.85
+    assert defaults.compaction == Compaction(
+        enabled=True, trigger_ratio=0.8, keep_recent=4, max_per_attempt=3
+    )
+
+
+def test_compaction_defaults_before_any_file_exists(config):
+    assert config.app_settings().defaults.compaction == Compaction()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"trigger_ratio": 0},
+        {"trigger_ratio": 0.96},
+        {"keep_recent": 0},
+        {"max_per_attempt": 0},
+        {"max_per_attempt": 21},
+    ],
+)
+def test_a_compaction_field_out_of_range_is_refused(overrides):
+    with pytest.raises(ValidationError):
+        Compaction(**overrides)
+
+
+def test_compaction_range_edges_that_are_valid_are_accepted():
+    assert Compaction(trigger_ratio=0.95).trigger_ratio == 0.95
+    assert Compaction(keep_recent=1).keep_recent == 1
+    assert Compaction(max_per_attempt=1).max_per_attempt == 1
+    assert Compaction(max_per_attempt=20).max_per_attempt == 20
 
 
 def test_a_model_entry_carries_context_window(config):

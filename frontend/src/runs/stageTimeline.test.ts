@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { RunView, StageState } from '../api/runTypes'
-import { hardStop, stageGlyph, stageDuration } from './stageTimeline'
+import type { RunView, StageCompaction, StageState } from '../api/runTypes'
+import { compactionFailureWords, compactionSummary, hardStop, stageGlyph, stageDuration } from './stageTimeline'
 
 const stage = (over: Partial<StageState>): StageState => ({
   folder: '10-extract',
@@ -15,6 +15,7 @@ const stage = (over: Partial<StageState>): StageState => ({
   cache_reported: false,
   attempt_cache_reported: false,
   masking: [],
+  compactions: [],
   attempt_iterations: 0,
   attempt_usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   outputs: [],
@@ -68,5 +69,64 @@ describe('stageDuration', () => {
   })
   it('is empty before a stage starts', () => {
     expect(stageDuration(stage({}), 0)).toBe('')
+  })
+})
+
+const compaction = (over: Partial<StageCompaction>): StageCompaction => ({
+  attempt: 1,
+  iteration: 6,
+  trigger: 'estimate',
+  messages: 42,
+  span_tokens: 9_000,
+  summary_tokens: 1_800,
+  usage: { prompt_tokens: 9_100, completion_tokens: 1_800, cached_tokens: 0 },
+  usage_reported: true,
+  cache_reported: false,
+  outcome: 'done',
+  failure: null,
+  ...over,
+})
+
+describe('compactionFailureWords', () => {
+  it('gives the words of the backend for each code', () => {
+    expect(compactionFailureWords('model_error:rate_limit')).toBe('the summary call failed (rate_limit)')
+    expect(compactionFailureWords('cut')).toBe('the summary was cut at the output limit')
+    expect(compactionFailureWords('stopped')).toBe('the provider stopped the summary call')
+    expect(compactionFailureWords('empty')).toBe('the summary was empty')
+    expect(compactionFailureWords('too_long')).toBe('the summary was longer than half of the messages that it replaces')
+  })
+})
+
+describe('compactionSummary', () => {
+  it('counts the done compactions of a stage and names the failures in the title', () => {
+    const summary = compactionSummary(
+      stage({
+        compactions: [
+          compaction({}),
+          compaction({ messages: 10, summary_tokens: 1_200 }),
+          compaction({ outcome: 'failed', failure: 'empty', summary_tokens: 0 }),
+          compaction({ outcome: 'failed', failure: 'cut', summary_tokens: 0 }),
+        ],
+      }),
+    )
+    expect(summary).toEqual({
+      text: 'Compacted 2×',
+      title:
+        '2 summaries replaced 52 messages, about 3,000 summary tokens in all. 2 failed: the summary was empty; the summary was cut at the output limit.',
+    })
+  })
+
+  it('uses the singular for one summary, and one failure', () => {
+    const summary = compactionSummary(
+      stage({ compactions: [compaction({ messages: 1, summary_tokens: 1 }), compaction({ outcome: 'failed', failure: 'stopped' })] }),
+    )
+    expect(summary?.title).toBe('1 summary replaced 1 message, about 1 summary token in all. 1 failed: the provider stopped the summary call.')
+  })
+
+  it('says "Compaction failed" when every compaction failed, and nothing with none', () => {
+    const failed = compactionSummary(stage({ compactions: [compaction({ outcome: 'failed', failure: 'model_error:timeout' })] }))
+    expect(failed?.text).toBe('Compaction failed')
+    expect(failed?.title).toBe('1 failed: the summary call failed (timeout).')
+    expect(compactionSummary(stage({}))).toBeNull()
   })
 })

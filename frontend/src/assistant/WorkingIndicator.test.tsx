@@ -21,6 +21,7 @@ const turn = (steps: Step[], overrides: Partial<TurnView> = {}): TurnView => ({
   usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
   usage_known: true,
   cache_reported: false,
+  compactions: [],
   iterations: 0,
   reason: null,
   model: 'glm',
@@ -62,6 +63,13 @@ describe('WorkingIndicator (R7)', () => {
     const result: Step = { kind: 'tool_result', iteration: 1, text: 'read_file: ok — x', tool: 'read_file', is_error: false }
     expect(stepWords(turn([call('read_file {}', 'read_file'), result]))).toEqual({ lead: 'Thinking', target: null })
     expect(workingState(turn([], { status: 'finished' }))).toBe('done')
+  })
+
+  it('shows Thinking after a compact step', () => {
+    const compact: Step = { kind: 'compact', iteration: 2, text: 'Context compacted: 42 messages → summary of about 1,800 tokens', tool: null, is_error: false }
+    const after = turn([call('read_file {}', 'read_file'), compact])
+    expect(workingState(after)).toBe('waiting')
+    expect(stepWords(after)).toEqual({ lead: 'Thinking', target: null })
   })
 
   it('shows the elapsed time, then the tokens; before the first tokens it says Esc to stop', () => {

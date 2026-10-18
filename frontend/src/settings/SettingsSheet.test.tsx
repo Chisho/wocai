@@ -5,6 +5,7 @@ import { ApiError, api } from '../api/client'
 import type { AppSettings, ModelView } from '../api/runTypes'
 import type { UserSettings } from '../api/userTypes'
 import { useAppStore } from '../store/appStore'
+import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
 import { SettingsSheet, type SectionId } from './SettingsSheet'
 
@@ -21,6 +22,7 @@ const SHARED: AppSettings = {
     history_blob_cap_bytes: 10485760,
     history_mirror_cap_bytes: 1048576,
     masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
+    compaction: { enabled: true, trigger_ratio: 0.8, keep_recent: 4, max_per_attempt: 3 },
   },
 }
 
@@ -392,5 +394,71 @@ describe('SettingsSheet, the Models section', () => {
     renderSheet('models')
     fireEvent.click((await screen.findAllByRole('button', { name: 'Test connection' }))[0])
     expect(await screen.findByText(/^OK: 12 ms/)).toBeTruthy()
+  })
+})
+
+describe('SettingsSheet, the Compaction block', () => {
+  it('saves the Compaction block with the Masking block in one document', async () => {
+    const { save } = renderSheet('masking')
+    expect(await screen.findByRole('heading', { name: 'Compaction' })).toBeTruthy()
+    const summarize = screen.getByLabelText('Summarize older messages when masking is not enough') as HTMLInputElement
+    expect(summarize.checked).toBe(true)
+    expect((screen.getByLabelText(/^Summarize when the context is this full/) as HTMLInputElement).value).toBe('0.8')
+    expect((screen.getByLabelText(/^Keep the last N steps/) as HTMLInputElement).value).toBe('4')
+    expect((screen.getByLabelText(/^At most N summaries per stage attempt or turn/) as HTMLInputElement).value).toBe('3')
+
+    fireEvent.change(screen.getByLabelText(/^Clear when the context is this full/), { target: { value: '0.7' } })
+    fireEvent.change(screen.getByLabelText(/^Summarize when the context is this full/), { target: { value: '0.9' } })
+    fireEvent.change(screen.getByLabelText(/^Keep the last N steps/), { target: { value: '6' } })
+    fireEvent.change(screen.getByLabelText(/^At most N summaries per stage attempt or turn/), { target: { value: '5' } })
+    fireEvent.click(summarize)
+    fireEvent.click(saveButton())
+
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save.mock.calls[0][0]).toEqual({
+      ...SHARED,
+      defaults: {
+        ...SHARED.defaults,
+        masking: { enabled: true, trigger_ratio: 0.7, keep_recent: 5, min_clear_tokens: 20000 },
+        compaction: { enabled: false, trigger_ratio: 0.9, keep_recent: 6, max_per_attempt: 5 },
+      },
+    })
+  })
+
+  it('blocks the save while the compaction trigger is below the masking trigger', async () => {
+    const { save } = renderSheet('masking')
+    fireEvent.change(await screen.findByLabelText(/^Clear when the context is this full/), { target: { value: '0.85' } })
+    expect(
+      screen.getByText(
+        '"Summarize when the context is this full" must be at least "Clear when the context is this full" (0.85).',
+      ),
+    ).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+    fireEvent.click(saveButton())
+    expect(save).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/^Summarize when the context is this full/), { target: { value: '0.85' } })
+    expect(saveButton()).toHaveProperty('disabled', false)
+  })
+
+  it('opens on a document that breaks the rule, and shows the problem', async () => {
+    const broken: AppSettings = {
+      ...SHARED,
+      defaults: { ...SHARED.defaults, compaction: { enabled: true, trigger_ratio: 0.5, keep_recent: 4, max_per_attempt: 3 } },
+    }
+    vi.spyOn(api, 'getAppSettings').mockResolvedValue(broken)
+    renderSheet('masking')
+    expect(await screen.findByText(/must be at least "Clear when the context is this full" \(0\.6\)/)).toBeTruthy()
+    expect(saveButton()).toHaveProperty('disabled', true)
+  })
+
+  it('shows the 422 of the server for the rule', async () => {
+    const message = 'compaction.trigger_ratio must be at least masking.trigger_ratio'
+    const { save } = renderSheet('masking')
+    save.mockRejectedValueOnce(new ApiError(422, 'http_422', message))
+    fireEvent.change(await screen.findByLabelText(/^Keep the last N steps/), { target: { value: '6' } })
+    fireEvent.click(saveButton())
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(useToastStore.getState().toasts.map((t) => t.message)).toContain(message))
   })
 })

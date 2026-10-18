@@ -25,7 +25,7 @@ const r1: RunView = {
   project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status: 'finished', created_at: T,
   finished_at: T, resumed_at: null, model: { label: 'm', name: 'm' }, inputs: [], upstream: [], stages: [],
   usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_known: true, cache_reported: false,
-  masking_settings: null, masking_trigger_tokens: null, reason: null, budget: null, script_limits: null, script: null,
+  masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null, reason: null, budget: null, script_limits: null, script: null,
   run_id: 'r1',
 }
 

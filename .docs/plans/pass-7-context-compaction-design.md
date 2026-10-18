@@ -1,10 +1,11 @@
 # Pass 7 — Context compaction (TASK-071): design
 
-Status: draft by the architect, 2026-10-18, for the user's approval. The
-user said "skip" to the design questions, so each default is chosen here
-and marked **my call (Cn)**; the list "Calls I made" at the end collects
-them for the user to check. Next steps: the user approves the design, the
-SPEC deltas go into CR-018, then a plan, then the build.
+Status: approved by the user on 2026-10-18, with the answers Q1 on by
+default, Q2 a separate summary request (C1), Q3 the stage stops at the
+provider's next refusal after the cap. The user said "skip" to the design
+questions, so each default was chosen by the architect and marked **my
+call (Cn)**. Next: the SPEC deltas as CR-018 for the user's approval, a
+plan, the build (TASK-071).
 
 Governing SPEC sections: §5 "Prompt caching and masking" and "The run fails
 loudly only when the loop itself cannot continue"; §6 "Masking in a long

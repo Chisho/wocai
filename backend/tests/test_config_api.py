@@ -337,11 +337,104 @@ async def test_masking_range_edges_that_are_valid_are_accepted(app_and_mock):
     async with http:
         current = (await http.get("/api/config/app")).json()
         current["defaults"]["masking"]["trigger_ratio"] = 0.95
+        current["defaults"]["compaction"]["trigger_ratio"] = 0.95
         current["defaults"]["masking"]["min_clear_tokens"] = 0
         saved = await http.put("/api/config/app", json=current)
     assert saved.status_code == 200
     assert saved.json()["defaults"]["masking"]["trigger_ratio"] == 0.95
     assert saved.json()["defaults"]["masking"]["min_clear_tokens"] == 0
+
+
+async def test_compaction_defaults_appear_in_app_settings(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+    assert current["defaults"]["compaction"] == {
+        "enabled": True,
+        "trigger_ratio": 0.8,
+        "keep_recent": 4,
+        "max_per_attempt": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("trigger_ratio", 0),
+        ("trigger_ratio", 0.96),
+        ("keep_recent", 0),
+        ("max_per_attempt", 0),
+        ("max_per_attempt", 21),
+    ],
+)
+async def test_a_compaction_field_out_of_range_is_refused_with_the_field_named(app_and_mock, field, value):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["compaction"][field] = value
+        refused = await http.put("/api/config/app", json=current)
+    assert refused.status_code == 422
+    assert any(detail["loc"][-1] == field for detail in refused.json()["detail"])
+
+
+async def test_compaction_range_edges_that_are_valid_are_accepted(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["masking"]["trigger_ratio"] = 0.6
+        current["defaults"]["compaction"]["trigger_ratio"] = 0.95
+        current["defaults"]["compaction"]["keep_recent"] = 1
+        current["defaults"]["compaction"]["max_per_attempt"] = 20
+        saved = await http.put("/api/config/app", json=current)
+        assert saved.status_code == 200, saved.text
+        current["defaults"]["compaction"]["max_per_attempt"] = 1
+        saved_low = await http.put("/api/config/app", json=current)
+    assert saved.json()["defaults"]["compaction"]["trigger_ratio"] == 0.95
+    assert saved.json()["defaults"]["compaction"]["max_per_attempt"] == 20
+    assert saved_low.status_code == 200, saved_low.text
+    assert saved_low.json()["defaults"]["compaction"]["max_per_attempt"] == 1
+
+
+async def test_a_compaction_trigger_below_the_masking_trigger_is_refused(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["masking"]["trigger_ratio"] = 0.7
+        current["defaults"]["compaction"]["trigger_ratio"] = 0.6
+        refused = await http.put("/api/config/app", json=current)
+        assert refused.status_code == 422
+        detail = refused.json()["detail"]
+        assert any(d["loc"][-1] == "compaction" and "compaction.trigger_ratio" in d["msg"] for d in detail)
+        assert all("masking.trigger_ratio" in d["msg"] for d in detail)
+        assert "0.7" not in refused.text and "0.6" not in refused.text
+        stored = (await http.get("/api/config/app")).json()
+    assert stored["defaults"]["compaction"]["trigger_ratio"] == 0.8
+    assert stored["defaults"]["masking"]["trigger_ratio"] == 0.6
+
+
+async def test_equal_triggers_are_accepted(app_and_mock):
+    http, _, _ = app_and_mock
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["masking"]["trigger_ratio"] = 0.7
+        current["defaults"]["compaction"]["trigger_ratio"] = 0.7
+        saved = await http.put("/api/config/app", json=current)
+    assert saved.status_code == 200, saved.text
+
+
+async def test_an_app_json_with_masking_above_the_compaction_default_still_loads(app_and_mock):
+    """The cross-field rule runs when settings are saved, not when they load:
+    Settings must open on this file to fix it."""
+    http, _, tmp_path = app_and_mock
+    (tmp_path / "config" / "app.json").write_text(
+        json.dumps({"version": 1, "defaults": {"masking": {"trigger_ratio": 0.85}}}),
+        encoding="utf-8",
+    )
+    async with http:
+        loaded = await http.get("/api/config/app")
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["defaults"]["masking"]["trigger_ratio"] == 0.85
+    assert loaded.json()["defaults"]["compaction"]["trigger_ratio"] == 0.8
 
 
 async def test_a_context_window_below_1024_is_refused(app_and_mock):

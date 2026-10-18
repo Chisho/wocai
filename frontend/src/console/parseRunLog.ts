@@ -2,10 +2,11 @@
  * `run.log` as Console lines (SPEC §4, Console.md). The format (`runtime/report.py`):
  * each event is one line, `<ISO time> [<kind>] <detail>`, and the detail of a stage event starts
  * with the stage folder (`10-extract #3 …`). A line of exactly four spaces
- * and `stdout | ` or `stderr | ` continues the event above it: the redacted
- * streams of a `run_script` call, or of a script run.
+ * and `stdout | `, `stderr | ` or `summary | ` continues the event above it: the
+ * redacted streams of a `run_script` call, or of a script run, and the text of
+ * a compaction summary (the `[compact]` line).
  */
-export type ConsoleKind = 'stage' | 'event' | 'tool' | 'stdout' | 'stderr' | 'error' | 'end'
+export type ConsoleKind = 'stage' | 'event' | 'tool' | 'stdout' | 'stderr' | 'summary' | 'error' | 'end'
 
 export interface ConsoleLine {
   kind: ConsoleKind
@@ -21,7 +22,7 @@ export interface ConsoleLine {
 // eslint-disable-next-line no-control-regex -- control characters are the point
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/
 const EVENT = /^(\S+) \[([a-z_]+)\] ?(.*)$/
-const STREAM = /^ {4}(stdout|stderr) \|(?: (.*))?$/
+const STREAM = /^ {4}(stdout|stderr|summary) \|(?: (.*))?$/
 const STAGE = /^(\d+-[^\s#]+)(?: #\d+)?(?: (.*))?$/
 const NOTE = /^… \(.*\)$/
 
@@ -32,7 +33,7 @@ export function parseRunLog(text: string): ConsoleLine[] {
     if (raw.trim() === '') continue
     const stream = STREAM.exec(raw)
     if (stream) {
-      lines.push({ kind: stream[1] as 'stdout' | 'stderr', time: null, stage, text: stream[2] ?? '' })
+      lines.push({ kind: stream[1] as 'stdout' | 'stderr' | 'summary', time: null, stage, text: stream[2] ?? '' })
       continue
     }
     const event = EVENT.exec(raw)

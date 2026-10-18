@@ -1175,6 +1175,78 @@ export interface components {
             summary: string;
         };
         /**
+         * Compaction
+         * @description The compaction rails (Pass 7). The tool loop reads these to find out when
+         *     to replace old messages of a request with a model-written summary.
+         *
+         *     An `app.json` with no `compaction` key gets these values through the
+         *     pydantic default on `Defaults.compaction`. The rule that `trigger_ratio`
+         *     is at least the masking trigger is a check at save
+         *     (`Defaults.compaction_conflict`), not a rule at load: Settings must open
+         *     on a file that breaks it, to fix it.
+         */
+        Compaction: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Keep Recent
+             * @default 4
+             */
+            keep_recent: number;
+            /**
+             * Max Per Attempt
+             * @default 3
+             */
+            max_per_attempt: number;
+            /**
+             * Trigger Ratio
+             * @default 0.8
+             */
+            trigger_ratio: number;
+        };
+        /**
+         * CompactionRecord
+         * @description One compaction attempt: the summary call that replaced a span of old
+         *     messages (Pass 7). Numbers and short codes only. The summary text is in
+         *     the log, never here.
+         */
+        CompactionRecord: {
+            /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
+            /** Failure */
+            failure?: string | null;
+            /** Iteration */
+            iteration: number;
+            /** Messages */
+            messages: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "done" | "failed";
+            /** Span Tokens */
+            span_tokens: number;
+            /** Summary Tokens */
+            summary_tokens: number;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "estimate" | "provider";
+            usage?: components["schemas"]["Usage"];
+            /**
+             * Usage Reported
+             * @default true
+             */
+            usage_reported: boolean;
+        };
+        /**
          * Defaults
          * @description App-level rails (SPEC §11). `agent.json` may override the first two.
          *
@@ -1188,6 +1260,7 @@ export interface components {
          *     "no cap".
          */
         Defaults: {
+            compaction?: components["schemas"]["Compaction"];
             /**
              * History Blob Cap Bytes
              * @default 8388608
@@ -1943,6 +2016,9 @@ export interface components {
              * @default false
              */
             cache_reported: boolean;
+            compaction_settings?: components["schemas"]["Compaction"] | null;
+            /** Compaction Trigger Tokens */
+            compaction_trigger_tokens?: number | null;
             /** Created At */
             created_at: string;
             /** Finished At */
@@ -2050,6 +2126,45 @@ export interface components {
             /** Path */
             path: string;
         };
+        /**
+         * StageCompaction
+         * @description A compaction of a stage: the attempt it happened in (Pass 7).
+         */
+        StageCompaction: {
+            /** Attempt */
+            attempt: number;
+            /**
+             * Cache Reported
+             * @default false
+             */
+            cache_reported: boolean;
+            /** Failure */
+            failure?: string | null;
+            /** Iteration */
+            iteration: number;
+            /** Messages */
+            messages: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "done" | "failed";
+            /** Span Tokens */
+            span_tokens: number;
+            /** Summary Tokens */
+            summary_tokens: number;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "estimate" | "provider";
+            usage?: components["schemas"]["Usage"];
+            /**
+             * Usage Reported
+             * @default true
+             */
+            usage_reported: boolean;
+        };
         /** StageOrder */
         StageOrder: {
             /** Order */
@@ -2078,6 +2193,8 @@ export interface components {
              * @default false
              */
             cache_reported: boolean;
+            /** Compactions */
+            compactions?: components["schemas"]["StageCompaction"][];
             /** Ended By */
             ended_by?: ("finish_stage" | "fail_stage" | "budget" | "iterations" | "model_error" | "internal_error" | "infrastructure" | "cancelled") | null;
             /** Finished At */
@@ -2126,7 +2243,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "reply" | "tool_call" | "tool_result" | "end";
+            kind: "reply" | "tool_call" | "tool_result" | "end" | "compact";
             /** Text */
             text: string;
             /** Tool */
@@ -2197,6 +2314,8 @@ export interface components {
             changelog: string;
             /** Changes */
             changes?: components["schemas"]["Change"][];
+            /** Compactions */
+            compactions?: components["schemas"]["CompactionRecord"][];
             /** Context Tokens */
             context_tokens?: number | null;
             /** Created At */

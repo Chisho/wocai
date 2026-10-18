@@ -51,7 +51,7 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
                 step.kind === 'tool_call' || step.kind === 'tool_result' ? (
                   <ToolCard key={index} step={step} />
                 ) : (
-                  <li key={index} className={`turn-step turn-step-${step.kind}`}>
+                  <li key={index} className={`turn-step turn-step-${step.kind}${step.is_error ? ' turn-step-error' : ''}`}>
                     {stepLabel(step)}
                   </li>
                 ),

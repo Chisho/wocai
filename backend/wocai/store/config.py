@@ -133,6 +133,23 @@ class Masking(BaseModel):
     min_clear_tokens: int = Field(20000, ge=0)
 
 
+class Compaction(BaseModel):
+    """The compaction rails (Pass 7). The tool loop reads these to find out when
+    to replace old messages of a request with a model-written summary.
+
+    An `app.json` with no `compaction` key gets these values through the
+    pydantic default on `Defaults.compaction`. The rule that `trigger_ratio`
+    is at least the masking trigger is a check at save
+    (`Defaults.compaction_conflict`), not a rule at load: Settings must open
+    on a file that breaks it, to fix it.
+    """
+
+    enabled: bool = True
+    trigger_ratio: float = Field(0.8, gt=0, le=0.95)
+    keep_recent: int = Field(4, ge=1)
+    max_per_attempt: int = Field(3, ge=1, le=20)
+
+
 class Defaults(BaseModel):
     """App-level rails (SPEC §11). `agent.json` may override the first two.
 
@@ -163,6 +180,16 @@ class Defaults(BaseModel):
     file's disk edit is recorded with a hash only, not reversible."""
     masking: Masking = Field(default_factory=Masking)
     """The rails for clearing old tool results out of a request (R12)."""
+    compaction: Compaction = Field(default_factory=Compaction)
+    """The rails for replacing old messages with a summary (Pass 7)."""
+
+    def compaction_conflict(self) -> str | None:
+        """The reason these rails cannot be saved, or None. Compaction must
+        not start before masking, so its trigger is at least the masking
+        trigger. The text names both fields and never the values."""
+        if self.compaction.trigger_ratio < self.masking.trigger_ratio:
+            return "compaction.trigger_ratio must be at least masking.trigger_ratio"
+        return None
 
 
 class AppSettings(BaseModel):

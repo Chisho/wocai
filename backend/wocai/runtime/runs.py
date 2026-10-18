@@ -9,6 +9,7 @@ from pathlib import Path
 
 from wocai.models.types import ModelError, Usage
 from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
+from wocai.runtime.compaction import CompactionSettings, compaction_trigger
 from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
 from wocai.runtime.masking import MaskingSettings, trigger_tokens
 from wocai.runtime.environment import EnvironmentManager
@@ -19,6 +20,7 @@ from wocai.runtime.report import (
     script_section,
     stage_section,
     stream_lines,
+    summary_lines,
 )
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.tools import (
@@ -47,6 +49,7 @@ from wocai.store.runstate import (
     RunKind,
     RunState,
     ScriptRecord,
+    StageCompaction,
     StageState,
     run_dir,
 )
@@ -100,6 +103,12 @@ def _clearings(stage: StageState) -> list[MaskRecord]:
     """The clearings of the stage's latest attempt: the ones its section
     lists (Phase 8D)."""
     return [record for record in stage.masking if record.attempt == stage.attempts]
+
+
+def _compactions(stage: StageState) -> list[StageCompaction]:
+    """The compactions of the stage's latest attempt: the ones its section
+    lists (Pass 7)."""
+    return [record for record in stage.compactions if record.attempt == stage.attempts]
 
 
 def _stream_block(streams: ScriptStreams) -> str:
@@ -493,6 +502,7 @@ class RunManager:
                     cache_reported=stage.cache_reported,
                     attempt_cache_reported=stage.attempt_cache_reported,
                     clearings=_clearings(stage),
+                    compactions=_compactions(stage),
                 ),
                 author,
             )
@@ -774,6 +784,16 @@ class RunManager:
             state.script_limits = limits
             state.masking_settings = defaults.masking.model_copy()
             state.masking_trigger_tokens = trigger
+            # The same for compaction (Pass 7): one CompactState lives for
+            # the attempt. Its trigger also takes the model's output limit
+            # into account; no context window gives None, and then only the
+            # provider's refusal starts a compaction.
+            compaction = CompactionSettings(**defaults.compaction.model_dump())
+            compaction_at = compaction_trigger(
+                compaction, self._config.context_window(state.model["label"]), adapter.max_tokens
+            )
+            state.compaction_settings = defaults.compaction.model_copy()
+            state.compaction_trigger_tokens = compaction_at
             # Read before the reset below: what a resumed stage is told about
             # the attempt before it (BUG-033).
             previous = (
@@ -800,7 +820,7 @@ class RunManager:
             try:
                 outcome = await self._run_stage(
                     state, wiring, stage, index, budget, limits, adapter, produced, author,
-                    settings, previous, redact, masking, trigger,
+                    settings, previous, redact, masking, trigger, compaction, compaction_at,
                 )
             except (WorkerUnavailable, WorkerRefused) as exc:
                 # SPEC §5's infrastructure breakage (Phase 8B): the worker gave
@@ -880,13 +900,16 @@ class RunManager:
         self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
         previous: PreviousAttempt | None, redact: Callable[[str], str],
         masking: MaskingSettings, trigger: int,
+        compaction: CompactionSettings, compaction_at: int | None,
     ) -> LoopOutcome:
         """`settings` is the agent's settings `_drive` already read for this
         stage's budget — passed in rather than re-read, so one stage is
         driven by one version of `agent.json` (TASK-052 review finding).
         `redact` is the run's redactor, resolved once in `_drive`.
         `masking` is the masking rails `_drive` read for this attempt, and
-        `trigger` the request size, in tokens, that starts a clearing."""
+        `trigger` the request size, in tokens, that starts a clearing.
+        `compaction` and `compaction_at` are the same for compaction
+        (Pass 7); a trigger of None: no proactive compaction."""
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
         run_files = self._list_run_folder(state.project, run_folder)
@@ -939,6 +962,21 @@ class RunManager:
         # loop counts from 1 within this attempt.
         base_iterations = stage.iterations
 
+        def add_spend(event: LoopEvent, usage: Usage) -> None:
+            # The one accumulator (BUG-012): run.json and run.changed carry
+            # each call's spend now, not when the stage ends — and a backend
+            # that dies mid-stage leaves a record of what was already spent
+            # (BUG-010). A main call's spend comes on its "iteration" event,
+            # a summary call's on its "compact" event.
+            stage.usage = stage.usage + usage
+            stage.usage_known = stage.usage_known and event.usage_reported
+            stage.cache_reported = stage.cache_reported or event.cache_reported
+            stage.attempt_usage = stage.attempt_usage + usage
+            stage.attempt_cache_reported = stage.attempt_cache_reported or event.cache_reported
+            state.usage = state.usage + usage
+            state.usage_known = state.usage_known and event.usage_reported
+            state.cache_reported = state.cache_reported or event.cache_reported
+
         async def observe(event: LoopEvent) -> None:
             spend = (
                 f" [{event.usage.prompt_tokens}p/{event.usage.completion_tokens}c]"
@@ -955,26 +993,28 @@ class RunManager:
                 # One append: a reader of run.log never sees the result line
                 # without the lines that continue it.
                 text += _stream_block(event.streams)
+            if event.kind == "compact":
+                # The summary text, under its [compact] line, in the same
+                # append. run.log is the one file that holds it (C12).
+                text += summary_lines(event.summary)
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE, text, author
             )
             if event.kind == "iteration" and event.usage is not None:
-                # The one accumulator (BUG-012): run.json and run.changed
-                # carry this call's spend now, not when the stage ends — and
-                # a backend that dies mid-stage leaves a record of what was
-                # already spent (BUG-010).
-                stage.usage = stage.usage + event.usage
-                stage.usage_known = stage.usage_known and event.usage_reported
-                stage.cache_reported = stage.cache_reported or event.cache_reported
+                add_spend(event, event.usage)
                 stage.iterations = base_iterations + event.iteration
-                stage.attempt_usage = stage.attempt_usage + event.usage
-                stage.attempt_cache_reported = (
-                    stage.attempt_cache_reported or event.cache_reported
-                )
                 stage.attempt_iterations = event.iteration
-                state.usage = state.usage + event.usage
-                state.usage_known = state.usage_known and event.usage_reported
-                state.cache_reported = state.cache_reported or event.cache_reported
+                await self._persist(state, author)
+            if event.kind == "compact" and event.compaction is not None:
+                # A summary call is not an iteration, but its tokens are
+                # spend. A failed call with no spend (a ModelError) adds
+                # nothing and leaves the spend known (ruling R6). The record
+                # is persisted now, as a clearing is.
+                if event.usage is not None:
+                    add_spend(event, event.usage)
+                stage.compactions.append(
+                    StageCompaction(attempt=stage.attempts, **event.compaction.model_dump())
+                )
                 await self._persist(state, author)
             if event.kind == "mask" and event.mask is not None:
                 # Persisted now: a section written at resume, after a
@@ -1000,6 +1040,9 @@ class RunManager:
             trigger_tokens=trigger,
             clearable=CLEARABLE,
             context_window=self._config.context_window(state.model["label"]),
+            compaction=compaction,
+            compaction_trigger=compaction_at,
+            unit="stage",
         )
 
     async def _drive_script(self, state: RunState, script: Path, author: Author) -> None:
@@ -1143,6 +1186,7 @@ class RunManager:
                 cache_reported=stage.cache_reported,
                 attempt_cache_reported=stage.attempt_cache_reported,
                 clearings=_clearings(stage),
+                compactions=_compactions(stage),
             ),
             author,
         )

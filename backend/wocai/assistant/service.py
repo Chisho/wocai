@@ -16,14 +16,17 @@ from wocai.assistant.changelog import summarize
 from wocai.assistant.prompt import build_turn_context
 from wocai.assistant.tools import ASSISTANT_CLEARABLE, AssistantToolset
 from wocai.models.types import ModelError
+from wocai.runtime.compaction import CompactionSettings, compaction_trigger
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.masking import MaskingSettings, trigger_tokens
+from wocai.runtime.report import summary_lines
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn
 from wocai.store.config import ConfigStore
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath
+from wocai.store.runstate import compaction_failure_words
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import STEP_TEXT_CAP, Step, TurnRecord, TurnView
@@ -357,16 +360,22 @@ class AssistantService:
         redact: Callable[[str], str],
     ) -> None:
         """`label` is the Assistant model the turn runs on: its entry's
-        context window gives the masking trigger."""
+        context window gives the masking and the compaction triggers."""
         defaults = self._config.app_settings().defaults
         budget = Budget(
             max_iterations=defaults.max_iterations,
             stage_token_budget=defaults.stage_token_budget,
         )
+        window = self._config.context_window(label)
         # Read once for the turn: one MaskState lives for the turn, and its
         # settings must not change under it (Phase 8D).
         masking = MaskingSettings(**defaults.masking.model_dump())
-        trigger = trigger_tokens(masking, self._config.context_window(label))
+        trigger = trigger_tokens(masking, window)
+        # The same for compaction (Pass 7): one CompactState lives for the
+        # turn. No context window gives no trigger: then only the
+        # provider's refusal starts a compaction.
+        compaction = CompactionSettings(**defaults.compaction.model_dump())
+        compaction_at = compaction_trigger(compaction, window, adapter.max_tokens)
 
         async def observe(event: LoopEvent) -> None:
             await self._log(view.project, event, author)
@@ -383,14 +392,23 @@ class AssistantService:
             view.iterations = max(view.iterations, event.iteration)
             if event.usage is not None:
                 # The one accumulator of the turn's spend (BUG-012's rule):
-                # the loop's own total is not copied over this sum later.
+                # the loop's own total is not copied over this sum later. A
+                # summary call's spend comes on its "compact" event; a failed
+                # one with no spend adds nothing and keeps the spend known
+                # (ruling R6).
                 view.usage = view.usage + event.usage
                 view.usage_known = view.usage_known and event.usage_reported
                 view.cache_reported = view.cache_reported or event.cache_reported
-                if event.usage_reported:
-                    # The size of the last request (R6). Set here, where the
-                    # spend is summed, and never from the loop's outcome.
+                if event.kind == "iteration" and event.usage_reported:
+                    # The size of the last main request (R6). Set here, where
+                    # the spend is summed, and never from the loop's outcome.
+                    # A summary call never sets it (Pass 7).
                     view.context_tokens = event.usage.prompt_tokens
+            if event.kind == "compact" and event.compaction is not None:
+                # Recorded now, as a reply is: numbers and codes only. The
+                # summary text goes to assistant.log only.
+                view.compactions.append(event.compaction)
+                await self._persist(view, author)
             await self._notify(view)
 
         try:
@@ -405,7 +423,10 @@ class AssistantService:
                 masking=masking,
                 trigger_tokens=trigger,
                 clearable=ASSISTANT_CLEARABLE,
-                context_window=self._config.context_window(label),
+                context_window=window,
+                compaction=compaction,
+                compaction_trigger=compaction_at,
+                unit="turn",
             )
         except ModelError as exc:
             await self._finish(view, toolset, "failed", redact(f"{exc.kind}: {exc.message}"), author)
@@ -421,7 +442,9 @@ class AssistantService:
     @staticmethod
     def _step_for(event: LoopEvent) -> Step | None:
         """The chat step of an event, or None. A "mask" event is no step:
-        `_log` writes it to assistant.log, and the chat shows nothing."""
+        `_log` writes it to assistant.log, and the chat shows nothing. A
+        "compact" event is a step with the numbers of the compaction, or its
+        failure in words (an error). The summary text is never in a step."""
         if event.kind == "iteration":
             if not event.content or "replied" not in event.detail:
                 return None
@@ -445,6 +468,16 @@ class AssistantService:
             )
         if event.kind == "end":
             return Step(kind="end", iteration=event.iteration, text=_cap(event.detail))
+        if event.kind == "compact" and event.compaction is not None:
+            record = event.compaction
+            failed = record.outcome == "failed"
+            text = (
+                f"Context compaction failed: {compaction_failure_words(record.failure or '')}"
+                if failed
+                else f"Context compacted: {record.messages:,} messages → summary of about "
+                f"{record.summary_tokens:,} tokens"
+            )
+            return Step(kind="compact", iteration=event.iteration, text=_cap(text), is_error=failed)
         return None
 
     async def _end(self, view: TurnView, toolset, status: str, reason: str, author: Author) -> None:
@@ -510,13 +543,12 @@ class AssistantService:
             if event.usage is not None
             else ""
         )
-        await self._store.apply(
-            AppendAssistantLog(
-                project=project,
-                text=_log_line(_now(), event.kind, f"#{event.iteration} {event.detail}{spend}"),
-            ),
-            author,
-        )
+        text = _log_line(_now(), event.kind, f"#{event.iteration} {event.detail}{spend}")
+        if event.kind == "compact":
+            # The summary text, under its [compact] line, in the same
+            # append. assistant.log is the one file that holds it (C12).
+            text += summary_lines(event.summary)
+        await self._store.apply(AppendAssistantLog(project=project, text=text), author)
 
     async def _notify(self, view: TurnView) -> None:
         if self._emit is not None:

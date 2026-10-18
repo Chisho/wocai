@@ -1213,6 +1213,59 @@ models", so the export key scan has no keys; an expired download has no
 "Export again" state in the dialog; the Export and Import dialogs repeat
 about 30 lines of dialog code.
 
+#### TASK-071 — Context compaction (Pass 7) — *done 2026-10-18*
+
+CR-018 (SPEC §3, §5, §6, §8, §11, §13, §16; the second amendment of
+2026-10-18, with the user's approval of the design and of Q1 on, Q2 a
+separate request, Q3 stop at the refusal). Design
+`.docs/plans/pass-7-context-compaction-design.md`, plan
+`.docs/plans/pass-7-context-compaction.md`. Built in 11 tasks, with a review
+after most of them; commits `1b43df6..HEAD` on the branch
+`pass-7-compaction` (not yet merged).
+
+- `runtime/compaction.py`: a pure module (no I/O, no clock, no model call).
+  The compaction state (the cut, the redacted summary, the count of summary
+  calls), the trigger (the smaller of `trigger_ratio × context_window` and
+  `context_window − max_tokens`; none with no window), the span (whole
+  steps, from the old cut to the last `keep_recent` steps), the rendered
+  span, the summary request and its fixed prompt, the summary message with
+  its fixed frame, the reply checks (`cut`, `stopped`, `empty`, `too_long`)
+  and the end reasons. Masking skips the indices below the cut and estimates
+  the composed view.
+- `run_loop`: after masking, one summary call when the request is above the
+  trigger, the cap is not reached and the span is at least 25 % of the
+  trigger; the budget is checked again after it. A provider refusal of a
+  request that is too large gives one forced compaction (a tail of one
+  step) and one more call; the loop ends as `model_error` with a named
+  reason at the cap, after a compaction, when the forced summary fails or
+  when there is nothing to summarize (`budget_exhausted` when the budget is
+  used up). A failed summary before a call does not end the loop. A summary
+  call is not an iteration, and its tokens count in the spend and the budget.
+- Records: `run.json` (`compactions`, `compaction_settings`,
+  `compaction_trigger_tokens`), the report line for each compaction, `[compact]`
+  lines and the summary text in `run.log` and `assistant.log` (the only place
+  of the text), `TurnRecord.compactions`, a `compact` chat step and a line in
+  `transcript.md`. Resume starts with an empty state.
+- Settings: `Defaults.compaction` (on, 0.8, 4, 3) with a Compaction block in
+  Settings → Masking. The rule `compaction.trigger_ratio >= masking.trigger_ratio`
+  is checked only at save (`PUT /config/app`, a 422); an `app.json` that
+  breaks it still loads, and Settings shows the problem. The frontend shows
+  the first `msg` of a 422.
+- UI: the "Compacted N×" chip (or "Compaction failed") on the stage timeline, the chat step, the
+  meter tooltip line "Compacted N× in this turn", and the summary lines in
+  the Console. A summary call never sets the context meter.
+- Docs: SPEC.md (CR-018), `.docs/architecture.md`, USER-GUIDE section
+  "Compaction", `.claude/CLAUDE.md`.
+- The live check against z.ai with a low `context_window` did **not** run
+  in this pass: it spends tokens and needs the user's explicit approval. Run
+  it by hand when needed: one stage with a low `context_window`, then read
+  the cache hit rate after the compaction.
+
+Suites at the end (after the fixes of the final whole-branch review,
+2026-10-18): backend pytest 2337 passed, 1 skipped; frontend vitest 1366
+passed (98 files); `tsc -b`, lint (oxlint, no warning) and build clean;
+e2e 17 passed. The OpenAPI schema did not change.
+
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design

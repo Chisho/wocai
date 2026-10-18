@@ -15,6 +15,7 @@ import json
 from typing import Callable
 
 from wocai.models.types import ChatResponse, Message, ModelError, ToolCall, ToolSpec, Usage
+from wocai.runtime.compaction import SUMMARY_PROMPT
 
 Reply = ChatResponse | ModelError | Callable[[list[Message]], "Reply"]
 
@@ -28,6 +29,14 @@ def say(text: str, *, prompt: int = 10, completion: int = 5, cached: int | None 
         usage=Usage(prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached or 0),
         cache_reported=cached is not None,
     )
+
+
+def summary(
+    text: str, *, prompt: int = 10, completion: int = 5, cached: int | None = None
+) -> ChatResponse:
+    """A reply to a summary request (Pass 7): the summary as words, and no
+    tool call."""
+    return say(text, prompt=prompt, completion=completion, cached=cached)
 
 
 def tool(
@@ -130,20 +139,46 @@ class ScriptedModel:
 
     Running past the end is a test bug, not a model behavior, so it raises
     loudly rather than looping forever or inventing a reply.
+
+    A summary request (Pass 7: its first message is `SUMMARY_PROMPT` and it
+    offers no tool) does not take a reply from `script`: it is recorded in
+    `summary_calls` and `summary_tools` and plays from `summaries`. With no
+    `summaries`, a summary request is a test bug and raises, so a test that
+    compaction changes by accident fails loudly. `calls` and
+    `tools_offered` hold only the main requests.
     """
 
     label = "fake"
 
     def __init__(
-        self, script: list[Reply], *, max_tokens: int | None = None, send_reasoning: bool = False
+        self,
+        script: list[Reply],
+        *,
+        max_tokens: int | None = None,
+        send_reasoning: bool = False,
+        summaries: list[Reply] | None = None,
     ) -> None:
         self.max_tokens = max_tokens
         self.send_reasoning = send_reasoning
         self._script = list(script)
+        self._summaries = list(summaries) if summaries is not None else None
         self.calls: list[list[Message]] = []
         self.tools_offered: list[list[ToolSpec]] = []
+        self.summary_calls: list[list[Message]] = []
+        self.summary_tools: list[list[ToolSpec]] = []
 
     async def complete(self, messages: list[Message], tools: list[ToolSpec]) -> ChatResponse:
+        if messages and messages[0].content == SUMMARY_PROMPT and not tools:
+            self.summary_calls.append([m.model_copy(deep=True) for m in messages])
+            self.summary_tools.append(list(tools))
+            if self._summaries is None:
+                raise AssertionError("unexpected summary request")
+            if not self._summaries:
+                raise AssertionError(
+                    f"ScriptedModel ran out of summary replies after {len(self.summary_calls)} "
+                    "summary calls — the loop asked for more summaries than the test scripted"
+                )
+            return self._play(self._summaries.pop(0), messages)
         self.calls.append([m.model_copy(deep=True) for m in messages])
         self.tools_offered.append(list(tools))
         if not self._script:
@@ -151,7 +186,10 @@ class ScriptedModel:
                 f"ScriptedModel ran out of replies after {len(self.calls)} calls — "
                 "the loop asked for more turns than the test scripted"
             )
-        reply = self._script.pop(0)
+        return self._play(self._script.pop(0), messages)
+
+    @staticmethod
+    def _play(reply: Reply, messages: list[Message]) -> ChatResponse:
         if callable(reply):
             reply = reply(messages)
         if isinstance(reply, ModelError):

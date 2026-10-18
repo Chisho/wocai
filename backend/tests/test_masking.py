@@ -13,7 +13,9 @@ from wocai.runtime.masking import (
     MaskingSettings,
     MaskState,
     build_request_view,
+    call_name,
     estimate,
+    message_chars,
     saved_paths,
     stub,
     trigger_tokens,
@@ -58,7 +60,7 @@ def _conversation(tools_and_contents: list[tuple[str, str]]) -> list[Message]:
 
 
 def _view(messages, state=None, settings=None, *, head=2, trigger=1_000,
-          last_prompt_tokens=0, sent_upto=None, clearable=None):
+          last_prompt_tokens=0, sent_upto=None, clearable=None, **extra):
     """`sent_upto` defaults to the whole list: the model has received every
     message (D22). The estimate does not read it without a prompt count."""
     if sent_upto is None:
@@ -73,6 +75,7 @@ def _view(messages, state=None, settings=None, *, head=2, trigger=1_000,
         sent_upto=sent_upto,
         trigger=trigger,
         clearable=clearable if clearable is not None else AGENT_CLEARABLE,
+        **extra,
     )
 
 
@@ -561,3 +564,125 @@ def test_pairs_are_never_separated_and_arguments_never_change():
     for index in _tool_indices(view):
         assert view[index - 1].role == "assistant"
         assert view[index - 1].tool_calls[0].id == view[index].tool_call_id
+
+
+# --- the compaction cut (Pass 7, Task 1) ------------------------------------
+
+
+def _cut_settings() -> MaskingSettings:
+    return _settings(keep_recent=1, min_clear_tokens=1_000)
+
+
+def test_message_chars_and_call_name_are_public():
+    messages = _conversation([("read_file", "abc")])
+    # content of both head messages, the call name and arguments, the result
+    expected = (
+        len("You are the agent.") + len("Run stage 10.")
+        + len("read_file") + len('{"path": "file_0.txt"}') + 3
+    )
+    assert message_chars(messages, False) == expected
+    assert call_name(messages, 3) == "read_file"
+    assert call_name(messages, 1) is None
+
+
+def test_a_result_before_the_cut_is_never_cleared():
+    # head 2, six read_file steps: results at 3, 5, 7, 9, 11, 13; cut=8
+    messages = _conversation([("read_file", BIG)] * 6)
+
+    view, state, clearing = _view(
+        messages, settings=_cut_settings(), cut=8, summary_chars=40
+    )
+
+    assert clearing is not None
+    assert state.cleared  # something was cleared
+    assert all(i >= 8 for i in state.cleared)
+    assert set(state.cleared) == {9, 11}  # 13 is the last result: kept
+    assert [view[i].content for i in (3, 5, 7)] == [BIG] * 3
+
+    # Without the cut, the old results are eligible too.
+    _, state, _ = _view(messages, settings=_cut_settings())
+    assert {3, 5, 7} <= set(state.cleared)
+
+
+def test_the_head_is_not_eligible_when_the_cut_is_below_it():
+    messages = _conversation([("read_file", BIG)] * 6)
+
+    _, state, _ = _view(messages, settings=_cut_settings(), head=6, cut=4, summary_chars=0)
+
+    assert state.cleared
+    assert all(i >= 6 for i in state.cleared)
+
+
+def test_the_fallback_estimate_counts_the_head_the_summary_and_the_messages_after_the_cut():
+    # Three big steps before the cut, three small steps after it.
+    messages = _conversation([("read_file", BIG)] * 3 + [("read_file", "tiny")] * 3)
+    tools_chars = len(json.dumps([t.model_dump() for t in TOOLS]))
+    composed = (
+        message_chars(messages[:2] + messages[8:], False) + 400 + tools_chars
+    ) // 4
+    full = estimate(messages, TOOLS, last_prompt_tokens=0, sent_upto=0)
+    assert composed < 1_000 < full  # the trigger below is far below the full list
+
+    _, _, clearing = _view(
+        messages, settings=_cut_settings(), last_prompt_tokens=0, cut=8, summary_chars=400,
+        trigger=composed,  # equal: not above
+    )
+    assert clearing is None
+
+    # One token less is above the trigger. The small tail has nothing to clear.
+    _, _, clearing = _view(
+        messages, settings=_cut_settings(), last_prompt_tokens=0, cut=8, summary_chars=400,
+        trigger=composed - 1,
+    )
+    assert clearing is None
+
+    # Without the cut, the same trigger sees the full list and clears.
+    _, _, clearing = _view(
+        messages, settings=_cut_settings(), last_prompt_tokens=0, trigger=composed
+    )
+    assert clearing is not None
+
+
+def test_the_fallback_estimate_with_a_cut_counts_the_summary_chars():
+    messages = _conversation([("read_file", "x" * 4_000)] * 4)
+    tools_chars = len(json.dumps([t.model_dump() for t in TOOLS]))
+    base = message_chars(messages[:2] + messages[6:], False) + tools_chars
+    settings = _settings(keep_recent=1, min_clear_tokens=0)
+
+    # The summary pushes the estimate over a trigger the base is under.
+    trigger = base // 4
+    _, _, clearing = _view(messages, settings=settings, cut=6, summary_chars=0, trigger=trigger)
+    assert clearing is None
+    _, _, clearing = _view(messages, settings=settings, cut=6, summary_chars=4_000, trigger=trigger)
+    assert clearing is not None
+
+
+def test_the_reported_estimate_does_not_change_with_a_cut():
+    messages = _conversation([("read_file", BIG)] * 6)
+    sent = len(messages) - 2
+    reported = 20_000
+    size = estimate(messages, TOOLS, last_prompt_tokens=reported, sent_upto=sent)
+
+    for trigger, expect_clearing in ((size, False), (size - 1, True)):
+        plain = _view(
+            messages, settings=_cut_settings(), last_prompt_tokens=reported, sent_upto=sent,
+            trigger=trigger, cut=None,
+        )
+        cut = _view(
+            messages, settings=_cut_settings(), last_prompt_tokens=reported, sent_upto=sent,
+            trigger=trigger, cut=4, summary_chars=10_000,
+        )
+        assert (plain[2] is not None) is expect_clearing
+        assert (cut[2] is not None) is expect_clearing
+
+
+def test_no_cut_gives_the_same_bytes_as_before():
+    messages = _conversation([("read_file", BIG)] * 10)
+
+    without = _view(messages)
+    with_none = _view(messages, cut=None, summary_chars=0)
+
+    assert _dump(without[0]) == _dump(with_none[0])
+    assert without[1] == with_none[1]
+    assert without[2] == with_none[2]
+    assert without[2] is not None

@@ -1,3 +1,4 @@
+import { COMPACTION_MAX_PER_ATTEMPT } from './compaction'
 import { TRIGGER_MAX } from './masking'
 import { HISTORY_FIELDS, RUN_FIELDS, railInput, railText, type RailField, type RailKey } from './rails'
 import type { SharedSettings } from './sharedSettings'
@@ -67,8 +68,8 @@ export function RunDefaultsSection({ shared }: { shared: SharedSettings }) {
 }
 
 export function MaskingSection({ shared }: { shared: SharedSettings }) {
-  const { masking, setMasking } = shared
-  if (!masking) return <Loading />
+  const { masking, setMasking, compaction, setCompaction } = shared
+  if (!masking || !compaction) return <Loading />
   return (
     <>
       <p className="form-note">
@@ -128,6 +129,64 @@ export function MaskingSection({ shared }: { shared: SharedSettings }) {
             step={1}
             value={masking.minClearTokens}
             onChange={(event) => setMasking({ ...masking, minClearTokens: event.target.value })}
+          />
+        </label>
+      </div>
+      <h2 className="form-group-title">Compaction</h2>
+      <div className="form-group">
+        <label className="form-row">
+          <span className="form-label">Summarize older messages when masking is not enough</span>
+          <input
+            type="checkbox"
+            checked={compaction.enabled}
+            onChange={(event) => setCompaction({ ...compaction, enabled: event.target.checked })}
+          />
+        </label>
+        <label className="form-row">
+          <span className="form-label">
+            Summarize when the context is this full
+            <small className="form-help">
+              A share of the model's context window, above 0 and at most {TRIGGER_MAX}. It must be at least
+              the value of "Clear when the context is this full".
+            </small>
+          </span>
+          <input
+            type="number"
+            step={0.05}
+            min={0.05}
+            max={TRIGGER_MAX}
+            value={compaction.triggerRatio}
+            onChange={(event) => setCompaction({ ...compaction, triggerRatio: event.target.value })}
+          />
+        </label>
+        <label className="form-row">
+          <span className="form-label">
+            Keep the last N steps
+            <small className="form-help">The newest steps always stay in full.</small>
+          </span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={compaction.keepRecent}
+            onChange={(event) => setCompaction({ ...compaction, keepRecent: event.target.value })}
+          />
+        </label>
+        <label className="form-row">
+          <span className="form-label">
+            At most N summaries per stage attempt or turn
+            <small className="form-help">
+              Each summary is one more model call. It needs the model's context window, or it starts only
+              when the provider refuses a request.
+            </small>
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={COMPACTION_MAX_PER_ATTEMPT}
+            step={1}
+            value={compaction.maxPerAttempt}
+            onChange={(event) => setCompaction({ ...compaction, maxPerAttempt: event.target.value })}
           />
         </label>
       </div>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Response
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 
 from wocai.api.deps import current_author, get_config, get_models, get_store, get_user_config
@@ -213,6 +214,20 @@ async def write_app_settings(
     config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> AppSettings:
+    conflict = body.defaults.compaction_conflict()
+    if conflict is not None:
+        # The rule runs at save, not at load: Settings must open on an
+        # app.json that breaks it. The 422 names the field, not the values.
+        raise RequestValidationError(
+            [
+                {
+                    "type": "value_error",
+                    "loc": ("body", "defaults", "compaction"),
+                    "msg": conflict,
+                    "input": None,
+                }
+            ]
+        )
     config.save_app_settings(body)
     return config.app_settings()
 

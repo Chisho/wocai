@@ -16,6 +16,7 @@ const stage = (over: Partial<StageState>): StageState => ({
   cache_reported: true,
   attempt_cache_reported: false,
   masking: [],
+  compactions: [],
   attempt_iterations: 4,
   attempt_usage: { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 },
   outputs: [],
@@ -66,5 +67,27 @@ describe('StageTimeline', () => {
     expect(masked.getAttribute('title')).toBe('Cleared 5 old tool results, about 33,500 tokens.')
     expect(row('20-once').textContent).toContain('Masking: 1 clearing')
     expect(row('30-plain').textContent).not.toContain('Masking')
+  })
+
+  it('shows the chip beside the masking chip', () => {
+    const done = {
+      attempt: 1, iteration: 6, trigger: 'estimate', messages: 42, span_tokens: 9_000, summary_tokens: 1_800,
+      usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_reported: true, cache_reported: false,
+      outcome: 'done', failure: null,
+    } as const
+    render(
+      <StageTimeline
+        run={run([
+          stage({ folder: '10-both', masking: [{ attempt: 1, iteration: 4, count: 1, estimated_tokens: 20_000 }], compactions: [done, done] }),
+          stage({ folder: '20-failed', compactions: [{ ...done, outcome: 'failed', failure: 'empty' }] }),
+          stage({ folder: '30-plain' }),
+        ])}
+      />,
+    )
+    const chip = screen.getByText('Compacted 2×')
+    expect(chip.getAttribute('title')).toBe('2 summaries replaced 84 messages, about 3,600 summary tokens in all.')
+    expect(chip.previousElementSibling?.textContent).toBe('Masking: 1 clearing')
+    expect(row('20-failed').textContent).toContain('Compaction failed')
+    expect(row('30-plain').textContent).not.toContain('Compact')
   })
 })

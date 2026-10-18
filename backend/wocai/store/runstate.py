@@ -3,11 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from wocai.models.types import Usage
 from wocai.store import confined
-from wocai.store.config import Masking
+from wocai.store.config import Compaction, Masking
 from wocai.store.paths import PathError
 from wocai.worker.schema import ScriptLimits
 
@@ -69,6 +69,64 @@ class MaskRecord(BaseModel):
     estimated_tokens: int
 
 
+CompactionTrigger = Literal["estimate", "provider"]
+"""What started a compaction: the size estimate (the proactive path) or the
+provider's refusal of the request (the reactive path)."""
+CompactionOutcome = Literal["done", "failed"]
+
+
+class CompactionRecord(BaseModel):
+    """One compaction attempt: the summary call that replaced a span of old
+    messages (Pass 7). Numbers and short codes only. The summary text is in
+    the log, never here."""
+
+    iteration: int
+    trigger: CompactionTrigger
+    messages: int
+    """How many stored messages the summary replaces."""
+    span_tokens: int
+    summary_tokens: int
+    usage: Usage = Field(default_factory=Usage)
+    usage_reported: bool = True
+    cache_reported: bool = False
+    outcome: CompactionOutcome
+    failure: str | None = Field(
+        None, pattern=r"^(model_error:[a-z_]+|cut|stopped|empty|too_long)$"
+    )
+
+    @model_validator(mode="after")
+    def _failure_matches_outcome(self) -> CompactionRecord:
+        # A failed record names its failure; a done record has none.
+        if (self.outcome == "failed") != (self.failure is not None):
+            raise ValueError("a compaction failure is set exactly when the outcome is 'failed'")
+        return self
+
+
+class StageCompaction(CompactionRecord):
+    """A compaction of a stage: the attempt it happened in (Pass 7)."""
+
+    attempt: int
+
+
+def compaction_failure_words(code: str) -> str:
+    """The words for a failure code, as the log, the report and the chat show
+    them. Raises ValueError for a code outside the list."""
+    if code.startswith("model_error:") and len(code) > len("model_error:"):
+        return f"the summary call failed ({code.removeprefix('model_error:')})"
+    words = _FAILURE_WORDS.get(code)
+    if words is None:
+        raise ValueError(f"unknown compaction failure code: {code!r}")
+    return words
+
+
+_FAILURE_WORDS = {
+    "cut": "the summary was cut at the output limit",
+    "stopped": "the provider stopped the summary call",
+    "empty": "the summary was empty",
+    "too_long": "the summary was longer than half of the messages that it replaces",
+}
+
+
 class StageState(BaseModel):
     folder: str
     status: StageStatus = "pending"
@@ -97,6 +155,9 @@ class StageState(BaseModel):
     masking: list[MaskRecord] = Field(default_factory=list)
     """Every clearing of the stage, in all attempts, in order. Kept live, so
     a section written at resume lists the clearings of its attempt."""
+    compactions: list[StageCompaction] = Field(default_factory=list)
+    """Every compaction of the stage, in all attempts, in order. Kept live, so
+    a section written at resume lists the compactions of its attempt."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None
@@ -149,10 +210,14 @@ class RunState(BaseModel):
     script_limits: ScriptLimits | None = None
     masking_settings: Masking | None = None
     masking_trigger_tokens: int | None = None
+    compaction_settings: Compaction | None = None
+    compaction_trigger_tokens: int | None = None
     """The rails the latest stage ran under (`budget`, `script_limits`,
     `masking_settings` and `masking_trigger_tokens`, the request size in
     tokens that starts a clearing, from the model entry's context window or
-    the flat trigger), resolved from agent.json and the
+    the flat trigger; `compaction_settings` and `compaction_trigger_tokens`,
+    the request size in tokens that starts a compaction, or None when the
+    model has no context window), resolved from agent.json and the
     app defaults at that stage's start and written here at that moment, so
     the spend counter's denominator is what the loop enforces. A record,
     like `model`: a later edit of the settings does not rewrite it."""
