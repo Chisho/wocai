@@ -352,8 +352,14 @@ history, the chat and the runs. If you need them, copy the whole project with
 `docker cp` (see the section above) or make the backup.
 
 Wocai warns you in the dialog when another Wocai could not import the file:
-the project is over 256 MiB or has more than 5,000 files, or one file is over
-100 MiB. You can still download the file.
+
+- the files of the project are over 256 MiB in all,
+- the project has more than 5,000 files,
+- the project has more than 10,000 files and folders,
+- one file is over 100 MiB,
+- the export file (the zip) is over 264 MiB.
+
+You can still download the file.
 
 Wocai refuses an export in these cases, and the dialog says why:
 
@@ -363,6 +369,16 @@ Wocai refuses an export in these cases, and the dialog says why:
   a user name or a password in a requirements file is refused in the same way.
 - A file that the app cannot read as valid, for example a damaged
   `canvas.json`.
+- The parts of the project that go out have more than 50,000 files and
+  folders. Remove files, then export again.
+- Two names are the same when Wocai ignores the case and the accents, for
+  example `Report.md` and `report.md`. Rename one, then export again.
+- A path is deeper than 32 levels or longer than 1,024 bytes. Rename or
+  remove it, then export again.
+- A requirements file is larger than 256 KiB, or it is not UTF-8 text.
+- The name of the project has no letter or digit, for example a folder that
+  you renamed to `日本語`. Rename the project with letters or digits, then
+  export again.
 
 The export file stays in the app container for 10 minutes at most. Wocai
 deletes it after the download.
@@ -396,8 +412,8 @@ anything:
 Import a project only from a person you trust.
 
 Wocai refuses a file that is not a Wocai export, a file with a format that
-this version does not know, and a file over the limits: 5,000 files, 100 MiB
-for one file, 256 MiB in all. The message names the first problem. Nothing is
+this version does not know, and a file over the limits: 5,000 files, 10,000
+entries (files and folders), 100 MiB for one file, 256 MiB in all. The message names the first problem. Nothing is
 written in that case. If you press Stop and the new project is in the list
 after all, the import had already ended.
 

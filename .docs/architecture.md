@@ -331,7 +331,8 @@ never modified).
 │   │       │                  #   masking_trigger_tokens (Phase 8D)
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
 │   │       ├── transfer_format.py # Pass 5: the manifest, the limits an export and an import share, the allow-list of the parts that go
-│   │       │                  #   out (app_part), the name and path refusals; no disk access
+│   │       │                  #   out (app_part), the name and path refusals, the zip root rule (root_refusal, R9),
+│   │       │                  #   the NFC and case-fold key (fold_key); no disk access
 │   │       ├── export.py      # Pass 5: plan_export (walks the app's parts through `confined`, follows no link), write_export (a zip
 │   │       │                  #   from bytes, the key scan, pins null, canvas.json and agent.json written again), ExportArea (the
 │   │       │                  #   zip files, in the app container only, mode 0600)
@@ -827,8 +828,10 @@ download.
    the configured keys from the config store (`key_scanner`) and reserves a place
    in `ExportTickets` (one export for each project and two for the app, else
    `export_busy`). `ProjectStore.export_snapshot` then runs under the project
-   lock. `plan_export` walks the app's parts through `confined` (no link is
-   followed). The free space is checked (`export_no_space`). `write_export`
+   lock. `plan_export` refuses a project id that cannot be the root folder of
+   the zip (`transfer_format.root_refusal`, ruling R9: the id must give a slug
+   with a letter or a digit). It walks the app's parts through `confined` (no
+   link is followed). The free space is checked (`export_no_space`). `write_export`
    writes the zip into the export area: each file is read as bytes, goes
    through the key scan, and then goes into the zip. A key, a URL with a user
    name or a password in a requirements file, or a content that an import would
@@ -866,9 +869,10 @@ refuses more than 50,000 files and folders in the parts that go out
    thread takes no lock. It writes into a new `.wocai-staging/<hex>/` through
    `confined` (each file new, mode 0644; each folder 0755), reads each entry to
    its end (the CRC), writes `canvas.json` and each `agent.json` again from the
-   parsed model, removes every pins header line at the start of `requirements.txt`
-   (the header is not trusted, so the state of the environment is `stale`), and fills
-   the mirror, so the watcher records no entry.
+   parsed model, removes every line at the start of `requirements.txt` that
+   starts with the pins header (the header is not trusted, so the state of
+   the environment is `stale`), and fills the mirror, so the watcher records
+   no entry.
 3. `ImportProject` goes through `apply`. It is one synchronous step under the
    lock of the base slug. It opens the projects root and `.wocai-staging` with
    O_NOFOLLOW, checks that the staging folder is the one the store made
@@ -1643,7 +1647,7 @@ Pass 5 (TASK-083, CR-016) added seven, in `main.py`'s `_STATUS_FOR_CODE`:
 
 | Code | Status | Raised when |
 |---|---|---|
-| `export_refused` | 409 | an export cannot be made, or could not be imported again: a file holds a configured key; a requirements file holds a URL with a user name or a password; `canvas.json` or an `agent.json` is not valid; two names are equal after NFC and case folding; a path is deeper than 32 levels or longer than 1,024 bytes; a requirements file is over 256 KiB or not UTF-8; there are more than 50,000 files and folders; or the model settings cannot be read (the key scan fails closed). The message names the file, never the key |
+| `export_refused` | 409 | an export cannot be made, or could not be imported again: a file holds a configured key; a requirements file holds a URL with a user name or a password; `canvas.json` or an `agent.json` is not valid; two names are equal after NFC and case folding; a path is deeper than 32 levels or longer than 1,024 bytes; a requirements file is over 256 KiB or not UTF-8; there are more than 50,000 files and folders; the project id gives no slug with a letter or a digit (`root_refusal`, ruling R9); or the model settings cannot be read, are not UTF-8 or are not valid (the key scan fails closed). The message names the file, never the key |
 | `export_busy` | 409 | an export of the project is in progress (its file streams), or two exports wait in the app |
 | `export_no_space` | 507 | the export area has less free space than the plan needs |
 | `import_refused` | 400 | the upload is not a Wocai export: not a zip, a damaged or spanned directory, a refused entry (named), a format version the app does not know, or a content that fails the rules. One error names the first problem. Nothing is written |
@@ -1924,8 +1928,14 @@ These are the load-bearing rules. Full statements live in
   body is a temporary file. `read_zip_directory` reads the end records by hand
   before `ZipFile()` parses the directory, and refuses more than 10,000
   entries, a directory over 8 MiB, a spanned archive, and an end record that
-  `zipfile` would read in another place. `plan_import` accepts only the entries
-  that an export can hold, with exact names: no absolute path, `..`, backslash,
+  `zipfile` would read in another place. The root folder of the zip must be
+  the manifest's `project` and pass `transfer_format.root_refusal`: a project
+  id that `validate_project_id` takes and from which `slugify` gives an id.
+  The root is not a path inside the project (ruling R9), so the rules below
+  for a temp name or `__pycache__` do not apply to it; the export uses the
+  same function, so a folder renamed by hand to `notes.tmp` exports and
+  imports. `plan_import` accepts only the entries below the root that an
+  export can hold, with exact names: no absolute path, `..`, backslash,
   drive letter, NUL or control character, no name that starts with ".", no
   `__pycache__` or temp name, nothing deeper than 32 levels or longer than 1,024
   bytes, no two names equal after NFC and case folding, no path that is a file
@@ -1942,19 +1952,23 @@ These are the load-bearing rules. Full statements live in
   its scripts and its Sync can read and change every project and reach the
   internet when they run (the worker's known limits, below). The import starts
   no Sync, and the dialog says this before the upload.
-  *Known limits* (SPEC §11): (I3) the snapshot lock stops the commands of the
-  app, but it does not stop a script in the worker or an edit made in VS Code,
-  so a file can change while the export reads it; (I2) the export runs on the event loop, so a
-  large export stops other requests for its duration; a script can put a link
-  at `.wocai-staging`, or swap a staging folder, in the volume it already
-  writes, so the writes of an import can land in a place that a script can
-  already write, and the final move checks the folder's identity and refuses a
-  folder that is not the one the store made; an empty folder that a script
-  makes at the new id in the moment of the move is replaced, as in a project
-  rename; an import has no free-space check, so a full disk ends it with
-  `import_no_space` and removes the staging folder; and the key scan does not
-  find a key inside a compressed or encoded file, a key cut over two lines, or
-  a secret of another service.
+  *Known limits* (SPEC §11):
+  - (I3) The snapshot lock stops the commands of the app, but it does not stop
+    a script in the worker or an edit made in VS Code. Thus a file can change
+    while the export reads it.
+  - (I2) The export runs on the event loop, so a large export stops other
+    requests for its duration.
+  - A script can put a link at `.wocai-staging`, or swap a staging folder, in
+    the volume that it already writes. Thus the writes of an import can land
+    in a place that a script can already write. The final move checks the
+    folder's identity and refuses a folder that is not the one the store
+    made.
+  - An empty folder that a script makes at the new id in the moment of the
+    move is replaced, as in a project rename.
+  - An import has no free-space check. A full disk ends it with
+    `import_no_space`, and the staging folder is removed.
+  - The key scan does not find a key inside a compressed or encoded file, a
+    key cut over two lines, or a secret of another service.
 - **User config (Phase 9).** `UserConfigStore` writes under
   `config/users/<author id>/` with mode 0600, checks the id with
   `validate_segment`, caps a layout at 65,536 bytes, and answers a corrupt
