@@ -3447,11 +3447,14 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   color: var(--text-tertiary);
 }
 
-.tool-card-error {
+/* A tool call that failed, and a step that failed (a failed compaction). */
+.tool-card-error,
+.turn-step-error {
   border-left: 2px solid var(--status-danger);
 }
 
-.tool-card-error .tool-card-label {
+.tool-card-error .tool-card-label,
+.turn-step-error {
   color: var(--status-danger);
 }
 
