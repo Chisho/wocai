@@ -15,6 +15,7 @@ from wocai.runtime.compaction import (
     compose_view,
     counted,
     describe_compaction,
+    end_reason,
     plan_span,
     request_size,
     should_compact,
@@ -160,10 +161,11 @@ async def run_loop(
 
     A reply with `finish_reason == "length"` is asked to continue once; a
     second one in a row ends the loop as `model_error`. A reply that the
-    provider stopped for its content rules (`sensitive`), and a request larger
-    than the model's context (`model_context_window_exceeded`), end the loop
-    at once as `model_error` (CR-014). `context_window` is the entry's value
-    (None: not set); it only goes into the text of the second reason.
+    provider stopped for its content rules (`sensitive`) ends the loop at
+    once as `model_error` (CR-014). So does a request larger than the
+    model's context (`model_context_window_exceeded`), unless compaction is
+    on (below). `context_window` is the entry's value (None: not set); it
+    only goes into the text of the reasons of a request that is too large.
 
     The model's reasoning (`Message.reasoning`) is redacted like the reply
     text before the message is appended. It stays in `messages` and nowhere
@@ -186,9 +188,23 @@ async def run_loop(
     end the loop: the main call goes on with the request as it was.
     `messages` is never changed by compaction, as by masking: the request is
     a view. `compaction_trigger` None (the model entry sets no window): no
-    proactive compaction. `unit` names a stage or an Assistant turn in the
-    end reasons of compaction. None: no compaction, and every request is the
-    one that masking alone makes.
+    proactive compaction.
+
+    The reactive path (design §1.2, plan P1): when the provider refuses a
+    request as larger than the context, compaction makes one forced summary
+    call in that same iteration, with only the last step kept, and the next
+    iteration makes the main call again. The refused reply is not stored;
+    its usage counts. The loop ends as `model_error` instead, with a named
+    reason, when (in this order) the refusal comes again with no other
+    reply after a forced compaction, the cap is reached, the budget is used
+    up (then `budget_exhausted`), there is no earlier step to summarize, or
+    the forced summary fails. With compaction off, the refusal ends the loop
+    at once and its advice also names the Compaction switch.
+
+    `compaction` None: no compaction, and every request is the one that
+    masking alone makes; a refusal ends the loop with the text of before
+    Pass 7. `unit` names a stage or an Assistant turn in the end reasons of
+    compaction.
     """
     usage = Usage()
     usage_known = True
@@ -200,14 +216,17 @@ async def run_loop(
     # before the first call), not the length of its view, which a
     # compaction makes shorter (Pass 7, design §4.3). `last_prompt_tokens`:
     # the prompt tokens the provider reported for that call; 0 when it
-    # reported no usage, and 0 after a done compaction (P2: the next
-    # estimate is then of the whole new request).
+    # reported no usage, and 0 after a done forced compaction (P2: the next
+    # iteration then estimates the whole new request).
     mask_state = MaskState()
     sent_upto = 0
     last_prompt_tokens = 0
     # The compactions of this attempt or turn (Pass 7): the cut, the summary
     # and the count of summary calls, in stored indices as in MaskState.
     compact_state = CompactState()
+    # True from a done forced compaction until the next reply that
+    # `stop_reason` does not stop: a refusal then is a refusal "again".
+    refused_unanswered = False
 
     # A stage's or a turn's seeded context (soul.md, rules.md, an Assistant
     # system prompt) is a project file a human can edit — the one path a key
@@ -271,6 +290,54 @@ async def run_loop(
             usage_known=usage_known,
             iterations=done,
             reason=reason,
+        )
+
+    async def _compact(
+        view: list[Message], span: Span, trigger: CompactionTrigger
+    ) -> CompactionRecord:
+        # One summary call, on either path: the new state, the spend for
+        # the budget rail, and the "compact" event.
+        nonlocal compact_state, usage, usage_known
+        compact_state, record, summarized, text = await _summarize(
+            adapter=adapter,
+            view=view,
+            state=compact_state,
+            span=span,
+            trigger=trigger,
+            iteration=iterations,
+            redact=redact,
+            send_reasoning=adapter.send_reasoning,
+        )
+        if summarized is not None:
+            # The loop's own total, for the budget rail only. The observers
+            # sum the spend from the "compact" event (one accumulator,
+            # BUG-012).
+            usage = usage + summarized.usage
+            usage_known = usage_known and summarized.usage_reported
+        await emit(
+            "compact",
+            describe_compaction(record.messages, record.summary_tokens, record.failure),
+            record.usage if summarized is not None else None,
+            reported=record.usage_reported,
+            cache_reported=record.cache_reported,
+            compaction=record,
+            summary=text,
+        )
+        return record
+
+    def _ending(
+        case: Literal["cap", "again", "failed", "nothing"],
+        *,
+        calls: int = 0,
+        failure: str | None = None,
+    ) -> str:
+        return end_reason(
+            case,
+            label=adapter.label,
+            context_window=context_window,
+            unit=unit,
+            calls=calls,
+            failure=failure,
         )
 
     while True:
@@ -352,33 +419,10 @@ async def run_loop(
                 state=compact_state,
                 settings=compaction,
             ):
-                compact_state, record, summarized, text = await _summarize(
-                    adapter=adapter,
-                    view=masked,
-                    state=compact_state,
-                    span=span,
-                    trigger="estimate",
-                    iteration=iterations,
-                    redact=redact,
-                    send_reasoning=adapter.send_reasoning,
-                )
-                if summarized is not None:
-                    # The loop's own total, for the budget rail only. The
-                    # observers sum the spend from the "compact" event (one
-                    # accumulator, BUG-012).
-                    usage = usage + summarized.usage
-                    usage_known = usage_known and summarized.usage_reported
-                await emit(
-                    "compact",
-                    describe_compaction(record.messages, record.summary_tokens, record.failure),
-                    record.usage if summarized is not None else None,
-                    reported=record.usage_reported,
-                    cache_reported=record.cache_reported,
-                    compaction=record,
-                    summary=text,
-                )
+                record = await _compact(masked, span, "estimate")
+                # No `last_prompt_tokens = 0` here: the main call below sets
+                # it before any estimate reads it again.
                 if record.outcome == "done":
-                    last_prompt_tokens = 0
                     view = compose_view(masked, compact_state, head=head)
                 # The summary call spent tokens that the check at the top
                 # did not see (C10). This iteration then made no main call,
@@ -408,7 +452,12 @@ async def run_loop(
                 ],
             }
         )
-        stopped = stop_reason(response.finish_reason, adapter.label, context_window)
+        stopped = stop_reason(
+            response.finish_reason,
+            adapter.label,
+            context_window,
+            compaction_off=compaction is not None and not compaction.enabled,
+        )
         if stopped is not None:
             # Nothing of this reply stays in the conversation or is shown as
             # a reply: the spend is counted, the cause is named (SPEC §5).
@@ -419,6 +468,38 @@ async def run_loop(
                 reported=response.usage_reported,
                 cache_reported=response.cache_reported,
             )
+            if (
+                response.finish_reason == "model_context_window_exceeded"
+                and compaction is not None
+                and compaction.enabled
+            ):
+                # The reactive path (design §1.2, plan P1): one forced
+                # compaction in this refused iteration, then the main call
+                # again in the next one. The checks come in this order;
+                # the first one that holds ends the loop.
+                if refused_unanswered:
+                    stopped = _ending("again")
+                elif compact_state.calls >= compaction.max_per_attempt:
+                    stopped = _ending("cap", calls=compact_state.calls)
+                elif _over_budget():
+                    # This iteration made its main call, so it is counted.
+                    return await _budget_end(iterations)
+                else:
+                    # keep 1: only the last step stays as it is.
+                    forced = plan_span(messages, compact_state, head=head, keep=1)
+                    if forced is None:
+                        stopped = _ending("nothing")
+                    else:
+                        record = await _compact(masked, forced, "provider")
+                        if record.outcome == "done":
+                            # P2: the refused call's count is of the request
+                            # before the compaction. Kept, it would start a
+                            # second compaction at once; with 0, the next
+                            # estimate is of the whole new request.
+                            last_prompt_tokens = 0
+                            refused_unanswered = True
+                            continue
+                        stopped = _ending("failed", failure=record.failure)
             await emit("end", stopped)
             return LoopOutcome(
                 status="model_error",
@@ -427,6 +508,9 @@ async def run_loop(
                 iterations=iterations,
                 reason=stopped,
             )
+        # A reply that the provider did not stop, a cut one too: a refusal
+        # after it is not a refusal "again".
+        refused_unanswered = False
         cut = response.finish_reason == "length"
         if cut:
             # A reply cut at the output limit is never a final answer, and its

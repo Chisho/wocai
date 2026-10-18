@@ -109,10 +109,20 @@ def window_text(context_window: int | None) -> str:
     return f"context_window {context_window}"
 
 
-def stop_reason(finish_reason: str | None, label: str, context_window: int | None) -> str | None:
+def stop_reason(
+    finish_reason: str | None,
+    label: str,
+    context_window: int | None,
+    *,
+    compaction_off: bool = False,
+) -> str | None:
     """The sentence for a reply that the provider ended for a cause that ends
     the stage or the turn at once (SPEC §5, CR-014), or None. The loop and
-    Test connection both give it."""
+    Test connection both give it.
+
+    `compaction_off` (Pass 7): the loop has compaction settings and
+    compaction is off, so the advice of a refusal also names that switch.
+    Test connection does not pass it."""
     if finish_reason == "sensitive":
         return (
             "The provider stopped the model's reply because of its content rules "
@@ -120,12 +130,14 @@ def stop_reason(finish_reason: str | None, label: str, context_window: int | Non
         )
     if finish_reason == "model_context_window_exceeded":
         if context_window is not None:
-            advice = "Lower the Masking trigger in Settings, or check the model's context_window."
+            advice = "Lower the Masking trigger in Settings, or check the model's context_window"
         else:
-            advice = "Lower the Masking trigger in Settings, or set the model's context_window."
+            advice = "Lower the Masking trigger in Settings, or set the model's context_window"
+        if compaction_off:
+            advice += ", or turn on Compaction in Settings"
         return (
             f"The request is larger than the context of model '{label}' "
-            f"({window_text(context_window)}). {advice}"
+            f"({window_text(context_window)}). {advice}."
         )
     return None
 

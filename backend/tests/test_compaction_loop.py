@@ -1,5 +1,6 @@
-"""Context compaction in the loop (Pass 7, Task 5): the proactive path and
-the summary call, under the fake LLM. No test here spends a token.
+"""Context compaction in the loop (Pass 7, Tasks 5 and 6): the proactive
+path, the summary call, and the reactive path (a provider refusal, the cap
+and the end reasons), under the fake LLM. No test here spends a token.
 
 The main scenario: `SizedToolset` gives 6,000-character results, and each
 `read_file` call has 34 characters of name and arguments, so each step adds
@@ -27,16 +28,18 @@ from tests.fake_llm import (
     finish,
     reasoned,
     say,
+    stopped,
     summary,
     tool,
 )
 from tests.loop_helpers import SizedToolset, assert_paired, canonical, metered, seeded
-from wocai.models.types import Message, Usage
+from wocai.models.types import Message, ModelError, Usage, stop_reason
 from wocai.runtime.compaction import (
     SUMMARY_FRAME,
     SUMMARY_PROMPT,
     CompactionSettings,
     compaction_trigger,
+    end_reason,
 )
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings, estimate, message_chars, trigger_tokens
@@ -86,6 +89,9 @@ async def _run(
     budget: Budget | None = None,
     toolset=None,
     redact=None,
+    context_window: int | None = None,
+    unit="stage",
+    text_ends_loop: bool = False,
 ):
     events: list[LoopEvent] = []
 
@@ -105,6 +111,9 @@ async def _run(
         clearable=clearable,
         compaction=compaction,
         compaction_trigger=trigger,
+        context_window=context_window,
+        unit=unit,
+        text_ends_loop=text_ends_loop,
     )
     return outcome, events, messages
 
@@ -650,3 +659,324 @@ async def test_a_cancel_during_the_summary_call_propagates():
 
     assert compacts(events) == [] and not any(e.kind == "end" for e in events)
     assert len(model.inner.calls) == 11 and len(messages) == 2 + 11 * 2
+
+
+# -- the reactive path: a provider refusal (Task 6) --------------------
+#
+# Here the replies are plain (10 prompt / 5 completion tokens each) and,
+# unless a test says otherwise, there is no proactive trigger: only the
+# provider's refusal starts a compaction. With five read_file steps the
+# stored list is the head (0-1) and the steps at 2, 4, 6, 8 and 10; a forced
+# compaction keeps the last step (keep 1), so its span is 2-9 (8 messages)
+# and the new cut is 10.
+
+REFUSED = stopped("model_context_window_exceeded")
+
+
+def steps(count: int) -> list:
+    return [tool("read_file", path=f"notes/f{n:02d}.txt") for n in range(count)]
+
+
+def reason(case: str, *, window: int | None = None, unit: str = "stage", **extra) -> str:
+    return end_reason(case, label="fake", context_window=window, unit=unit, **extra)
+
+
+async def test_a_refusal_with_no_context_window_compacts_with_keep_1_and_calls_again():
+    model = ScriptedModel([*steps(5), REFUSED, finish([], "Done.")], summaries=[summary(TEXT)])
+    outcome, events, messages = await _run(model, compaction=settings(), trigger=None)
+
+    (event,) = compacts(events)
+    record = event.compaction
+    assert record.trigger == "provider" and event.iteration == 6  # the refused iteration
+    assert (record.outcome, record.messages, record.failure) == ("done", 8, None)
+    assert record.span_tokens == 4 * STEP_CHARS // 4
+    assert [canonical(m) for m in model.calls[6]] == [
+        canonical(m) for m in messages[:HEAD] + [frame(TEXT)] + messages[10:12]
+    ]
+    assert outcome.status == "finished" and outcome.iterations == 7
+    assert len(model.calls) == 7 and len(model.summary_calls) == 1
+    # In the refused iteration: the start, the reply with its usage, then
+    # the forced compaction. No "end" event.
+    assert [(e.kind, e.detail) for e in events if e.iteration == 6] == [
+        ("iteration", "calling fake"),
+        ("iteration", "fake replied"),
+        ("compact", event.detail),
+    ]
+
+
+async def test_a_second_refusal_right_after_a_compaction_ends_with_also_after_compaction():
+    model = ScriptedModel([*steps(5), REFUSED, REFUSED], summaries=[summary(TEXT)])
+    outcome, events, _ = await _run(model, compaction=settings(), trigger=None)
+
+    assert (outcome.status, outcome.reason) == ("model_error", reason("again"))
+    assert outcome.reason == (
+        "The request is larger than the context of model 'fake' (no context_window is set), "
+        "also after compaction. The start of the stage and its last step are too large "
+        "alone: shorten `soul.md` or the rules, or make the step smaller."
+    )
+    assert outcome.iterations == 7 and len(model.summary_calls) == 1
+    assert (events[-1].kind, events[-1].detail) == ("end", outcome.reason)
+
+
+async def test_a_cut_reply_between_two_refusals_allows_a_second_forced_compaction():
+    """A cut reply is a reply that `stop_reason` does not stop: after it, a
+    refusal is not "again". The cut reply has words, so it is a new step,
+    and the second span is the last step before it (stored 10-11)."""
+    model = ScriptedModel(
+        [*steps(5), REFUSED, cut(say("I start to wri")), REFUSED, finish([], "Done.")],
+        summaries=[summary(FIRST), summary(SECOND)],
+    )
+    outcome, events, messages = await _run(model, compaction=settings(), trigger=None)
+
+    assert outcome.status == "finished" and outcome.iterations == 9
+    assert [(e.iteration, e.compaction.trigger, e.compaction.messages) for e in compacts(events)] == [
+        (6, "provider", 8),
+        (8, "provider", 2),
+    ]
+    assert [canonical(m) for m in model.calls[8]] == [
+        canonical(m) for m in messages[:HEAD] + [frame(SECOND)] + messages[12:14]
+    ]
+
+
+async def test_at_the_cap_a_refusal_ends_with_the_cap_reason():
+    """A cap of 1: the proactive compaction of iteration 12 uses it, so the
+    refusal at iteration 13 makes no summary call."""
+    model = ScriptedModel([*reads(15)[:12], REFUSED], summaries=[summary(TEXT)])
+    outcome, events, _ = await _run(
+        model, compaction=settings(max_per_attempt=1), context_window=20_000
+    )
+
+    assert [(e.iteration, e.compaction.trigger) for e in compacts(events)] == [(12, "estimate")]
+    assert (outcome.status, outcome.reason) == (
+        "model_error",
+        reason("cap", window=20_000, calls=1),
+    )
+    assert outcome.reason.startswith(
+        "The request is larger than the context of model 'fake' (context_window 20000). "
+    )
+    assert outcome.iterations == 13 and len(model.summary_calls) == 1
+    assert (events[-1].kind, events[-1].detail) == ("end", outcome.reason)
+
+
+@pytest.mark.parametrize(
+    ("window", "text"),
+    [
+        (
+            None,
+            "The request is larger than the context of model 'fake' (no context_window is set). "
+            "Lower the Masking trigger in Settings, or set the model's context_window, "
+            "or turn on Compaction in Settings.",
+        ),
+        (
+            64_000,
+            "The request is larger than the context of model 'fake' (context_window 64000). "
+            "Lower the Masking trigger in Settings, or check the model's context_window, "
+            "or turn on Compaction in Settings.",
+        ),
+    ],
+)
+async def test_a_refusal_with_compaction_off_ends_at_once_with_the_turn_on_advice(window, text):
+    model = ScriptedModel([*steps(5), REFUSED])  # a summary request raises
+    outcome, events, _ = await _run(
+        model, compaction=settings(enabled=False), trigger=None, context_window=window
+    )
+
+    assert (outcome.status, outcome.reason, outcome.iterations) == ("model_error", text, 6)
+    assert model.summary_calls == [] and compacts(events) == []
+
+
+@pytest.mark.parametrize(
+    ("window", "text"),
+    [
+        (
+            None,
+            "The request is larger than the context of model 'fake' (no context_window is set). "
+            "Lower the Masking trigger in Settings, or set the model's context_window.",
+        ),
+        (
+            64_000,
+            "The request is larger than the context of model 'fake' (context_window 64000). "
+            "Lower the Masking trigger in Settings, or check the model's context_window.",
+        ),
+    ],
+)
+async def test_a_refusal_with_no_compaction_settings_keeps_todays_text(window, text):
+    model = ScriptedModel([*steps(5), REFUSED])
+    outcome, events, _ = await _run(model, compaction=None, trigger=None, context_window=window)
+
+    assert (outcome.status, outcome.reason, outcome.iterations) == ("model_error", text, 6)
+    assert model.summary_calls == [] and compacts(events) == []
+
+
+def test_stop_reason_adds_the_turn_on_advice_only_to_a_refusal():
+    sensitive = stop_reason("sensitive", "fake", None)
+    assert stop_reason("sensitive", "fake", None, compaction_off=True) == sensitive
+    assert stop_reason("stop", "fake", None, compaction_off=True) is None
+    assert stop_reason(
+        "model_context_window_exceeded", "fake", 8_000, compaction_off=True
+    ).endswith("or check the model's context_window, or turn on Compaction in Settings.")
+
+
+async def test_a_sensitive_reply_with_compaction_on_ends_at_once():
+    model = ScriptedModel([*steps(5), stopped("sensitive")])  # a summary request raises
+    outcome, events, _ = await _run(model, compaction=settings(), trigger=None)
+
+    assert (outcome.status, outcome.reason) == (
+        "model_error",
+        "The provider stopped the model's reply because of its content rules (model 'fake').",
+    )
+    assert model.summary_calls == [] and compacts(events) == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (boom(), "model_error:unreachable"),
+        (cut(summary("x")), "cut"),
+        (summary(" "), "empty"),
+        (summary("x" * 60_000), "too_long"),
+    ],
+)
+async def test_a_failed_forced_summary_ends_the_loop_with_the_failure_in_words(reply, code):
+    model = ScriptedModel([*steps(5), REFUSED], summaries=[reply])
+    outcome, events, _ = await _run(model, compaction=settings(), trigger=None)
+
+    (event,) = compacts(events)
+    assert (event.iteration, event.compaction.trigger, event.compaction.outcome) == (
+        6,
+        "provider",
+        "failed",
+    )
+    assert event.compaction.failure == code
+    assert (outcome.status, outcome.reason) == ("model_error", reason("failed", failure=code))
+    assert outcome.iterations == 6 and len(model.calls) == 6
+    assert [e.kind for e in events][-2:] == ["compact", "end"]
+    assert events[-1].detail == outcome.reason
+
+
+def test_the_failed_reason_gives_the_failure_in_words():
+    assert reason("failed", failure="cut") == (
+        "The request is larger than the context of model 'fake' (no context_window is set). "
+        "Compaction could not help: the summary was cut at the output limit."
+    )
+
+
+@pytest.mark.parametrize("count", [0, 1])
+async def test_a_refusal_with_nothing_to_summarize_ends_with_the_nothing_reason(count):
+    """The head only, or the head and one step (keep 1 keeps it): no span."""
+    model = ScriptedModel([*steps(count), REFUSED])  # a summary request raises
+    outcome, events, _ = await _run(model, compaction=settings(), trigger=None)
+
+    assert (outcome.status, outcome.reason) == ("model_error", reason("nothing"))
+    assert outcome.iterations == count + 1
+    assert model.summary_calls == [] and compacts(events) == []
+    assert (events[-1].kind, events[-1].detail) == ("end", outcome.reason)
+
+
+async def test_a_refusal_over_budget_ends_budget_exhausted_with_no_summary_call():
+    """Five steps spend 75 tokens; the refused reply takes the total to the
+    90-token budget, so no summary call is made."""
+    model = ScriptedModel([*steps(5), REFUSED], summaries=[summary(TEXT)])
+    outcome, events, _ = await _run(
+        model,
+        compaction=settings(),
+        trigger=None,
+        budget=Budget(max_iterations=None, stage_token_budget=90),
+    )
+
+    assert outcome.status == "budget_exhausted"
+    assert outcome.reason == (
+        "Stopped after spending 90 tokens, reaching the 90-token budget for this stage."
+    )
+    assert outcome.iterations == 6 and outcome.usage.total == 90
+    assert model.summary_calls == [] and compacts(events) == []
+    assert (events[-1].kind, events[-1].detail) == ("end", outcome.reason)
+
+
+async def test_a_done_forced_compaction_that_reaches_the_budget_ends_before_the_next_call():
+    """The summary call (100 + 5 tokens) takes the total to the budget: the
+    next iteration does not start, and the refused one counts."""
+    model = ScriptedModel([*steps(5), REFUSED], summaries=[summary(TEXT, prompt=100)])
+    outcome, events, _ = await _run(
+        model,
+        compaction=settings(),
+        trigger=None,
+        budget=Budget(max_iterations=None, stage_token_budget=195),
+    )
+
+    assert outcome.status == "budget_exhausted" and outcome.usage.total == 195
+    assert outcome.iterations == 6 and len(model.calls) == 6
+    assert [e.kind for e in events][-2:] == ["compact", "end"]
+
+
+async def test_the_refused_reply_is_not_stored_and_its_usage_counts():
+    refused = stopped("model_context_window_exceeded", text="partial words", prompt=900, completion=3)
+    model = ScriptedModel(
+        [*steps(5), refused, finish([], "Done.")],
+        summaries=[summary(TEXT, prompt=50, completion=7)],
+    )
+    outcome, events, messages = await _run(model, compaction=settings(), trigger=None)
+
+    assert outcome.status == "finished"
+    assert len(messages) == HEAD + 5 * 2 + 2
+    assert not any("partial words" in (m.content or "") for m in messages)
+    assert not any("partial words" in (m.content or "") for r in model.calls for m in r)
+    assert outcome.usage == Usage(
+        prompt_tokens=6 * 10 + 900 + 50, completion_tokens=6 * 5 + 3 + 7
+    )
+    (replied,) = [e for e in events if e.iteration == 6 and e.detail == "fake replied"]
+    assert replied.usage == Usage(prompt_tokens=900, completion_tokens=3)
+    assert replied.content is None
+
+
+@pytest.mark.parametrize(
+    ("script", "case", "extra"),
+    [
+        ([REFUSED], "nothing", {}),
+        ([*steps(5), REFUSED, REFUSED], "again", {}),
+        ([*steps(5), REFUSED, tool("read_file", path="g.txt"), REFUSED], "cap", {"calls": 1}),
+    ],
+)
+async def test_an_assistant_loop_uses_the_turn_words(script, case, extra):
+    model = ScriptedModel(script, summaries=[summary(TEXT)])
+    outcome, _, _ = await _run(
+        model,
+        compaction=settings(max_per_attempt=1),
+        trigger=None,
+        unit="turn",
+        text_ends_loop=True,
+    )
+
+    assert (outcome.status, outcome.reason) == ("model_error", reason(case, unit="turn", **extra))
+    assert "stage" not in outcome.reason and "attempt" not in outcome.reason
+
+
+async def test_a_cut_summary_does_not_count_in_cuts_in_a_row():
+    """The main reply of iteration 11 is cut (its 6,000 words stay, with a
+    cut notice); the proactive summary of iteration 12 is cut too; the main
+    reply of iteration 12 is complete. One cut in a row, not two."""
+    script = reads(15)
+    script[10] = _cut_metered(say("w" * 6_000))
+    model = ScriptedModel(script, summaries=[cut(summary("x"))])
+    outcome, events, _ = await _run(model, compaction=settings(max_per_attempt=1))
+
+    assert [e.iteration for e in events if e.kind == "cut"] == [11]
+    assert [(e.iteration, e.compaction.failure) for e in compacts(events)] == [(12, "cut")]
+    assert outcome.status == "finished" and outcome.iterations == 16
+
+
+@pytest.mark.parametrize(
+    ("script", "summary_calls"),
+    [
+        ([*steps(3), boom()], 0),
+        ([*steps(5), REFUSED, boom()], 1),  # the one forced compaction, not a second
+    ],
+)
+async def test_a_model_error_on_a_main_call_starts_no_compaction(script, summary_calls):
+    """C17: a ModelError of a main call propagates, and no summary request
+    follows it."""
+    model = ScriptedModel(script, summaries=[summary(TEXT), summary(SECOND)])
+    with pytest.raises(ModelError):
+        await _run(model, compaction=settings(), trigger=None)
+
+    assert len(model.summary_calls) == summary_calls
