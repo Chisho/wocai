@@ -1147,9 +1147,9 @@ refusal with no complete reply after a compaction. The reason then names the
 model's label and its `context_window` as above, and says which case it is
 (for the Assistant, "stage" becomes "turn"):
 
-- *At the cap:* the context was compacted N times in this attempt, the
-  limit; split the stage into smaller stages, or raise the compaction limit
-  in Settings.
+- *At the cap:* compaction was tried N times in this attempt, the limit
+  (the failed tries count too); split the stage into smaller stages, or
+  raise the compaction limit in Settings.
 - *Refused again after a compaction:* the request is too large also after
   compaction, because the start of the stage and its last step are too
   large alone; shorten `soul.md` or the rules, or make the step smaller.

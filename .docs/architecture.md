@@ -132,6 +132,17 @@ project picker and the project switcher show a live status line for each
 project (`project.status` on the user's WebSocket topic). Eight checks
 stay manual for the user (the exit record lists them).
 
+**Pass 7 (context compaction) is built (2026-10-18; TASK-071, CR-018).** Plan
+`.docs/plans/pass-7-context-compaction.md`, design
+`.docs/plans/pass-7-context-compaction-design.md`. When masking is not
+enough, `run_loop` replaces the older part of a stage attempt or of an
+Assistant turn, in the request only, with a summary that the same model
+writes in a separate request (`runtime/compaction.py`). It is on by default,
+at most 3 summary calls for each attempt or turn. A provider refusal of a
+request that is too large starts one forced compaction. Each summary call is
+recorded in `run.log` or `assistant.log`, in `run.json` or the turn record,
+in the report or `transcript.md`, and in the UI. See "Compaction" below.
+
 **Deferred:** Phase 10 (users: sign-in, a projects folder for each user,
 the author of every change) was deferred by the user on 2026-10-18
 (CR-017). Its design is kept in SPEC.md §16 ("Users and sign-in"), and its
@@ -265,14 +276,21 @@ never modified).
 │   │   │   │                  #   20 000-character window, offset/limit, 50 MB refusal — shared with the Assistant);
 │   │   │   │                  #   CLEARABLE, the agent's masking map (Phase 8D)
 │   │   │   ├── loop.py        # run_loop: the shared engine. Knows no store — emits to an observer; sends the
-│   │   │   │                  #   masking view, "mask" events (Phase 8D)
+│   │   │   │                  #   masking view, "mask" events (Phase 8D); the compaction step, the forced
+│   │   │   │                  #   compaction at a refusal, "compact" events, `_summarize` (Pass 7)
 │   │   │   ├── masking.py     # the masking view (Phase 8D): MaskingSettings, MaskState, Clearing, estimate,
-│   │   │   │                  #   trigger_tokens, stub, describe, build_request_view — pure, no I/O, no clock
+│   │   │   │                  #   trigger_tokens, stub, describe, build_request_view — pure, no I/O, no clock;
+│   │   │   │                  #   skips the indices below a compaction cut (Pass 7)
+│   │   │   ├── compaction.py  # context compaction (Pass 7): CompactionSettings, CompactState, Span,
+│   │   │   │                  #   compaction_trigger, plan_span, render_span, summary_request, compose_view,
+│   │   │   │                  #   request_size, should_compact, summary_failure, advance, counted, end_reason,
+│   │   │   │                  #   SUMMARY_PROMPT and SUMMARY_FRAME — pure, no I/O, no clock
 │   │   │   ├── context.py     # Manifest + stage context assembly (paths, never inlined content); PreviousAttempt,
 │   │   │   │                  #   what a resumed stage is told; a fixed system message, the run facts in the
 │   │   │   │                  #   first user message (Phase 8D R1)
 │   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total, "N cached",
-│   │   │   │                  #   one masking line per clearing), a script run's
+│   │   │   │                  #   one masking line per clearing, one line per compaction), summary_lines (the
+│   │   │   │                  #   summary text in run.log, Pass 7), a script run's
 │   │   │   │                  #   header and `## Script — <date>` section, and run.log lines — pure text;
 │   │   │   │                  #   stream_lines: the script's stdout/stderr as continuation lines (Phase 9, R4)
 │   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first
@@ -303,7 +321,8 @@ never modified).
 │   │   │   │                  #   working agreement, the models, the two memories); the earlier turns in a
 │   │   │   │                  #   batch window (kept_prior_turns); the canvas snapshot opens the current user
 │   │   │   │                  #   message (R2)
-│   │   │   ├── service.py     # AssistantService: one turn = one background task on the shared loop
+│   │   │   ├── service.py     # AssistantService: one turn = one background task on the shared loop; the
+│   │   │   │                  #   compaction settings and trigger per turn, the `compact` step (Pass 7)
 │   │   │   ├── changelog.py   # summarize(): a turn's Change list -> one compact line
 │   │   │   └── placement.py   # next_position: where a node the Assistant adds without one goes
 │   │   └── store/
@@ -323,7 +342,8 @@ never modified).
 │   │       ├── config.py      # ConfigStore: the /data/config model registry (a base_url with no query, fragment
 │   │       │                  #   or user-info; an optional context_window; optional `prices`, R3; send_reasoning
 │   │       │                  #   and reasoning_effort, CR-014), app settings
-│   │       │                  #   (optional rails, Defaults.masking), contains_secret; files written 0600
+│   │       │                  #   (optional rails, Defaults.masking, Defaults.compaction and its save-time rule,
+│   │       │                  #   Pass 7), contains_secret; files written 0600
 │   │       ├── user_config.py # UserConfigStore (Phase 9, R1): `config/users/<author id>/` — settings.json (appearance,
 │   │       │                  #   the Assistant's model, pins), layouts/<project>.json (at most LAYOUT_MAX_BYTES), the
 │   │       │                  #   app-wide memory file; the id checked with validate_segment; files 0600; a project
@@ -331,7 +351,8 @@ never modified).
 │   │       ├── runstate.py    # RunState (kind: agent | script, required) / StageState / ScriptRecord (+ Budget,
 │   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES;
 │   │       │                  #   cache_reported, attempt_cache_reported, MaskRecord, masking_settings,
-│   │       │                  #   masking_trigger_tokens (Phase 8D)
+│   │       │                  #   masking_trigger_tokens (Phase 8D); CompactionRecord, StageCompaction,
+│   │       │                  #   compaction_settings, compaction_trigger_tokens, compaction_failure_words (Pass 7)
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
 │   │       ├── transfer_format.py # Pass 5: the manifest, the limits an export and an import share, the allow-list of the parts that go
 │   │       │                  #   out (app_part), the name and path refusals, the zip root rule (root_refusal, R9),
@@ -429,6 +450,13 @@ never modified).
 │       │                                          #   manager, its routes, script runs, the Assistant's two tools
 │       ├── test_masking.py, test_masking_integration.py   # Phase 8D: the view unit by unit; the loop, the
 │       │                                          #   records and the message-wise prefix test (R16)
+│       ├── test_compaction.py, test_compaction_records.py   # Pass 7: the pure module (trigger, span, render,
+│       │                                          #   view, checks, end reasons); the records, the failure words
+│       ├── test_compaction_loop.py, test_compaction_runs.py   # Pass 7: the loop (proactive and reactive path, the
+│       │                                          #   cap, the budget, the prefix test); the stage, run.json,
+│       │                                          #   the report, run.log, resume and the Assistant turn
+│       ├── loop_helpers.py                        # Pass 7: a toolset with results of a fixed size, replies that
+│       │                                          #   report the request size, the tool-call pairing check
 │       ├── wheels.py, env_helpers.py              # small local wheels built with zipfile; ready environments
 │       ├── conftest.py                            # WOCAI_ALLOWED_HOSTS for the test clients' Host header; the
 │       │                                          #   session-wide `script_worker` fixture (Phase 8B); the wheels
@@ -477,7 +505,7 @@ never modified).
         │   ├── wire.ts                       # Wire<T>: strips the false optionality openapi-typescript adds to a field the backend always serializes
         │   ├── types.ts, runTypes.ts, assistantTypes.ts, historyTypes.ts, userTypes.ts  # aliases of the generated schemas (+ the frontend-only WsEvent envelope)
         │   ├── client.ts                     # REST calls; every path segment encoded (seg), every response typed by a generated schema; every
-        │   │                                 #   non-2xx becomes one typed ApiError (+ client.test.ts)
+        │   │                                 #   non-2xx becomes one typed ApiError (+ client.test.ts); the first `msg` of a 422 is its message
         │   ├── errorMessage.ts               # an ApiError's message plus its detail — the one place a failure becomes text
         │   └── ws.ts                         # WebSocket client (project topic, or the user topic with no project), backoff reconnect, resync trigger
         ├── vscode.ts, vscode/OpenInVsCode.tsx  # vscodeUrl: the one place a container path becomes a Dev Containers link; the link (or a
@@ -507,7 +535,7 @@ never modified).
         │   ├── AppearanceSection.tsx         # theme, six accent swatches, four text sizes; a change applies at once
         │   ├── ModelsSection.tsx, ModelForm.tsx, modelForm.ts  # the model registry; a model's context window and prices; the key field is write-only
         │   ├── AssistantSection.tsx          # the user's Assistant model and the app-wide memory
-        │   └── SharedSections.tsx, sharedSettings.ts, masking.ts  # Run defaults, Masking and History: one draft of config/app.json
+        │   └── SharedSections.tsx, sharedSettings.ts, masking.ts, compaction.ts  # Run defaults, Masking (with the Compaction block) and History: one draft of config/app.json
         ├── projects/
         │   ├── ProjectPicker.tsx             # create; Pinned projects with a live status; All projects, newest change first; the empty account slot
         │   ├── ProjectSwitcher.tsx, status.ts  # the toolbar's project switcher (pins, All projects…); statusLine, statusTone
@@ -532,7 +560,7 @@ never modified).
         │   └── transfer.ts, format.ts        # the caps of one import, a dropped folder walked, the drag type; sizes and counts
         ├── console/
         │   ├── Console.tsx                   # the live log of a run: run picker, All/Errors, Follow, Open run.log
-        │   └── parseRunLog.ts, useRunLogTail.ts  # run.log → lines (stage, tool, stdout, stderr, error, end); the debounced range-read tail (R8)
+        │   └── parseRunLog.ts, useRunLogTail.ts  # run.log → lines (stage, tool, stdout, stderr, summary, error, end); the debounced range-read tail (R8)
         ├── markdown/
         │   ├── Markdown.tsx, links.ts        # react-markdown + remark-gfm; raw HTML shown as text; urlTransform and link classification
         │   └── MarkdownView.tsx, meta.ts     # the rendered view of a Markdown window and its meta line (who, size, when)
@@ -541,11 +569,11 @@ never modified).
         ├── runs/
         │   ├── RunsPanel.tsx, runActions.ts, runStatus.ts  # the runs of the project, newest first; Resume, Delete, Show in Files; the state dot and words
         │   ├── RunScriptDialog.tsx, splitArgs.ts, scriptRun.ts, ScriptDetail.tsx  # the Run dialog for a script, the shell-like split, a script run's command line and detail
-        │   └── StageTimelineView.tsx, stageTimeline.ts, CacheRate.tsx, RunLinks.tsx  # one row per stage with spend, cache rate, masking and hard stop; report and log links
+        │   └── StageTimelineView.tsx, stageTimeline.ts, CacheRate.tsx, RunLinks.tsx  # one row per stage with spend, cache rate, masking, the "Compacted N×" chip and hard stop; report and log links
         ├── assistant/
         │   ├── AssistantPanel.tsx, TurnItem.tsx, ToolCard.tsx, AttachmentChip.tsx, Greeting.tsx  # the docked chat: turns, replies as Markdown, tool cards, attachments, first-run state
         │   ├── Composer.tsx, mention.ts, ModelPicker.tsx, provider.ts  # the message box: text, @ file list, + menu, the model picker (provider = URL host), Send / Stop
-        │   ├── ContextMeter.tsx, meter.ts    # the share of the context window the last request used, with its tooltip
+        │   ├── ContextMeter.tsx, meter.ts    # the share of the context window the last request used, with its tooltip ("Compacted N× in this turn")
         │   ├── WorkingIndicator.tsx, working.ts, TurnFooter.tsx  # the spark and its step line (Waiting, Working, Done); the footer with time, tokens, cost, Undo this turn
         │   ├── MemoryDrawer.tsx              # the two memory files: this project (through PUT /file), the user's (PUT /me/memory)
         │   └── scroll.ts, format.ts          # stick-to-bottom math; text formatting for steps and changelog
@@ -995,7 +1023,15 @@ iteration, count, estimated tokens), persisted when the clearing happens,
 so a section written at resume lists the clearings of its attempt; the
 run's `masking_settings` is the rail the latest stage ran under, and
 `masking_trigger_tokens` the trigger computed from it at that stage's
-start, beside `budget` and `script_limits`.
+start, beside `budget` and `script_limits`. The stage's `compactions` list
+holds one `StageCompaction` per summary call, done or failed (attempt,
+iteration, trigger `estimate` or `provider`, messages replaced, the estimated
+tokens of the span and of the summary, the call's usage with `usage_reported`
+and `cache_reported`, outcome, failure code), persisted when the call ends, so
+a section written at resume lists the compactions of its attempt. The run's
+`compaction_settings` and `compaction_trigger_tokens` (None when the model
+entry sets no `context_window`) are written with the masking figures. Numbers
+and short codes only: the summary text is never in `run.json`.
 
 **Stopping.** At shutdown `main.py`'s lifespan calls `RunManager.stop`
 (BUG-027): every live run's inner task is cancelled and the manager waits at
@@ -1272,7 +1308,8 @@ WebSocket frame can carry it). `_to_wire` sends it back as
 estimate counts it only then, and masking never edits it. An optional
 `reasoning_effort` is sent as it is. `sensitive` and
 `model_context_window_exceeded` end the loop at once as `model_error` with
-named reasons; `network_error` is retried inside the adapter like a server
+named reasons (with compaction on, the second one first gives a forced
+compaction: see "Compaction"); `network_error` is retried inside the adapter like a server
 error, and the usage of a retried attempt is not counted (as for a 5xx).
 
 ### Prompt caching and masking (SPEC.md §5) — built, Phase 8D
@@ -1299,7 +1336,9 @@ last_prompt_tokens, sent_upto, trigger, clearable)` returns the view to
 send, the new `MaskState` and the `Clearing` made now (or none). `run_loop`
 keeps its `messages` list unchanged, calls it before each model call with
 `head = len(messages)` at the start (R7: the seeded messages are never
-cleared), `sent_upto` = the length of the previous view and
+cleared), `sent_upto` = the number of stored messages when the previous
+call was made (a count of stored messages, not the length of its view, which
+a compaction makes shorter) and
 `last_prompt_tokens` = that call's reported `prompt_tokens` (0 when none),
 and emits a `mask` event for a clearing. The state starts empty for each
 `run_loop` call — one stage attempt or one Assistant turn (R9) — and is
@@ -1327,7 +1366,98 @@ masking: cleared N tool results, about T tokens (iteration I).` line per
 clearing of the attempt, also in an `(INTERRUPTED)` section. The
 Assistant's observer writes the same words to `assistant.log` and shows no
 chat step. Tool-call arguments (for example `write_file`'s `text`) are
-never cleared — a known limit that compaction (TASK-071) would address.
+never cleared; compaction (below) is what removes them from the request.
+
+**Compaction** (SPEC.md §5, Pass 7, CR-018). Masking cannot remove the
+arguments of a tool call, the assistant messages, the results of the tools
+that change things, or the last `keep_recent` results. When these fill the
+context, `runtime/compaction.py` replaces the older part of the attempt or
+turn, in the request only, with a summary that the same model writes. The
+module is pure (no I/O, no clock, no config store, no model call); the loop
+sends the summary request to its own adapter, and the callers convert
+`Defaults.compaction` to `CompactionSettings` with `model_dump()`, as for
+masking.
+
+- **State.** `CompactState` holds the *cut* (the stored index where the tail
+  starts), the redacted summary and the number of summary calls. It only
+  grows; it starts empty for each `run_loop` call, so a resumed attempt does
+  not get the summary of the attempt before, and it is never on disk. The
+  stored `messages` list is never changed. The request is `compose_view`:
+  the head, one `user` summary message (the fixed `SUMMARY_FRAME`, an empty
+  line, the summary), then the masked view from the cut. Masking skips the
+  indices below `max(head, cut)`.
+- **Steps and span.** A step is one assistant message and every message
+  after it up to the next assistant message. `plan_span` starts the span at
+  the old cut (or the end of the head) and ends it at the start of the last
+  `keep_recent` steps (1 on the reactive path), so a call is never separated
+  from its result and the last step is always in the tail. No span, no
+  compaction.
+- **Trigger.** `compaction_trigger` = the smaller of `round(trigger_ratio ×
+  context_window)` and `context_window − max_tokens`; None with no
+  `context_window` (or a result of 0 or less). `request_size` is the
+  reported `prompt_tokens` of the last main call plus chars ÷ 4 of the
+  stored messages added since (less the saving of a clearing in this step),
+  or, with no reported count, the estimate of the whole composed request.
+- **Order in each iteration.** Iteration and budget checks; masking; the
+  composed view; then, when the compaction is on, the size is above the
+  trigger, `calls < max_per_attempt` and the span is at least
+  `MIN_SPAN_SHARE` (25 %) of the trigger, one summary call (`_summarize`)
+  and a `compact` event; the budget check again; the main call. A summary
+  call is not an iteration, but its tokens count in the spend and in the
+  stage token budget. A failed summary on this path (the *proactive* path)
+  does not end the loop: the main call goes on with the request as it was.
+- **Summary request.** `summary_request`: `SUMMARY_PROMPT` as the system
+  message, then one user message with the earlier summary (if any) and
+  `render_span` (arguments cut to 2,000 characters, results to 4,000 with
+  both ends kept; no reasoning). No tools; the same adapter, so the same
+  `max_tokens` and `reasoning_effort`. `summary_failure` gives the failure
+  code: `cut` (a reply cut at the output limit), `stopped`, `empty`,
+  `too_long` (the summary is over half of the span), or
+  `model_error:<kind>` (a `ModelError` after the adapter's retries; its
+  message is not kept). A done reply is redacted before it is checked,
+  kept, logged or returned; its reasoning and tool calls are dropped. Each
+  call, done or failed, counts toward the cap.
+- **Reactive path.** When the provider refuses a request as too large
+  (`model_context_window_exceeded`) and compaction is on, the refused reply
+  is not stored (its usage counts) and the loop checks, in this order: a
+  refusal again after a done forced compaction with no other reply between
+  (the loop resets that flag at any reply that `stop_reason` does not stop,
+  a reply cut at the output limit too); the cap; the budget (then
+  `budget_exhausted`); a span with the last step only (none: "nothing").
+  Then one forced summary call in the same iteration, and the main call
+  again in the next one; a failed forced summary ends the loop. After a done
+  forced compaction `last_prompt_tokens` is 0, so the next estimate is of the
+  whole new request. This works with no `context_window`. With compaction
+  off, the refusal ends the loop at once and its advice also names the
+  Compaction switch (`stop_reason(..., compaction_off=True)`).
+- **End reasons.** `end_reason` gives the four texts (`cap`: "Compaction was
+  tried N times in this attempt, the limit"; `again`; `failed`; `nothing`)
+  for a stage or, with `unit="turn"`, for an Assistant turn. All name the
+  model's label and its `context_window` (or "no context_window is set").
+- **Records.** `LoopEvent` has `kind="compact"` with `compaction` (the
+  `CompactionRecord`) and `summary` (the redacted text, for the log only).
+  `RunManager`'s observer appends a `[compact]` line to `run.log`, with the
+  summary under it as `    summary | …` continuation lines (at most 16,000
+  characters, `report.summary_lines`), adds the spend through its one
+  accumulator (`add_spend`), appends a `StageCompaction` to `run.json`, and
+  `report.stage_section` gives one `Context compaction: N messages replaced
+  by a summary of about T tokens (iteration I; the summary call: …).` line
+  for each compaction of the attempt after the masking lines, or `Context
+  compaction failed at iteration I: <words>.` with `The stage continued
+  without it.` (proactive) or `The stage ended.` (reactive). A failed call
+  with no spend (a `ModelError`) adds nothing and leaves the spend known.
+- **Assistant.** The same engine with `unit="turn"`: the service reads the
+  settings at the start of each turn and uses the Assistant model's
+  `context_window`. A `compact` event is a live `Step` of kind `compact`
+  (`Context compacted: N messages → summary of about T tokens`, or
+  `Context compaction failed: <words>` as an error), a `TurnRecord.compactions`
+  entry, a line in `assistant.log` with the summary under it, and one line
+  in the turn's `transcript.md` section (`compaction_summary_line`). A
+  summary call never sets `context_tokens`, so the context meter keeps the
+  size of the last main request.
+- **Settings.** `Defaults.compaction` (below). Compaction works on redacted
+  text only, and the summary text is written only to `run.log` and
+  `assistant.log`.
 
 ### The Assistant (SPEC.md §6) — built, Phase 3; revised, Phase 6
 
@@ -1370,8 +1500,8 @@ slides in batches (`kept_prior_turns`): it holds every earlier turn up to
 turn that moves only every ten turns (21 to 29 kept for 31 to 39 earlier
 turns, then 20 to 29 for each next ten, `PRIOR_TURNS_KEEP` being 20), so
 the kept turns and the prompt's shared prefix change only at a drop, not
-on every turn. Each turn runs the masking view (above) with
-its own state, the settings read at the turn's start, and the trigger from
+on every turn. Each turn runs the masking view and compaction (above) with
+their own states, the settings read at the turn's start, and the triggers from
 the Assistant model's `context_window`; a `TurnRecord` keeps
 `cache_reported` beside its usage, and the turn footer shows the hit rate.
 
@@ -1594,6 +1724,14 @@ also has `send_reasoning` (off by default) and an optional `reasoning_effort`
 `Defaults.masking` (`enabled`, `trigger_ratio` 0.6 in (0, 0.95],
 `keep_recent` 5 ≥ 1, `min_clear_tokens` 20000 ≥ 0) is an `app.json`
 field with pydantic defaults, so an `app.json` without it loads them.
+`Defaults.compaction` (Pass 7: `enabled` true, `trigger_ratio` 0.8 in (0,
+0.95], `keep_recent` 4 ≥ 1, `max_per_attempt` 3 in 1–20) works the same way.
+The rule that `compaction.trigger_ratio` is at least `masking.trigger_ratio`
+is checked only at save, by `PUT /config/app` (`Defaults.compaction_conflict`,
+answered as a 422 that names `compaction.trigger_ratio`): an `app.json` that
+breaks it still loads, so Settings can open on it and show the problem. The
+frontend's `toError` takes the first `msg` of such a 422 as the message of
+the `ApiError`, so a toast shows the rule and not "Unprocessable Entity".
 
 ### Errors (SPEC.md §12)
 
@@ -2226,8 +2364,8 @@ code is written.
   The host bind mount (what the container's watcher tests cannot reach) is
   checked by hand, recorded in each phase's exit-test record.
 - **Frontend** — store, pure-logic and component tests under Vitest (the
-  latter with `@testing-library/react`, added Phase 6): 1329 across 97 files (2026-10-18, Pass 5). Backend:
-  2114 passed, 1 skipped on the same day.
+  latter with `@testing-library/react`, added Phase 6): 1365 across 98 files (2026-10-18, Pass 7). Backend:
+  2331 passed, 1 skipped on the same day.
   The Playwright happy path (`frontend/e2e/happy-path.spec.ts`, `npm run
   e2e`, Chromium) drags an input drop and an agent through the palette,
   dockview and React Flow, declares an output through the inspector's
@@ -2336,7 +2474,5 @@ reference**: never modified, never extended, never a runtime dependency.
 
 Users and sign-in (Phase 10, deferred 2026-10-18; the design is in SPEC §16),
 database-backed store, team mode, per-script sandbox isolation, additional model
-adapters (the native Anthropic one with its `cache_control` markers), context
-compaction (TASK-071: an LLM summary step in the request-view function, when
-masking is not enough), a remote Docker host, richer canvas objects, branching
+adapters (the native Anthropic one with its `cache_control` markers), a remote Docker host, richer canvas objects, branching
 history, scheduled runs.

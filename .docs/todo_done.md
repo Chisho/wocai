@@ -1213,6 +1213,56 @@ models", so the export key scan has no keys; an expired download has no
 "Export again" state in the dialog; the Export and Import dialogs repeat
 about 30 lines of dialog code.
 
+#### TASK-071 — Context compaction (Pass 7) — *done 2026-10-18*
+
+CR-018 (SPEC §3, §5, §6, §8, §11, §13, §16; the second amendment of
+2026-10-18, with the user's approval of the design and of Q1 on, Q2 a
+separate request, Q3 stop at the refusal). Design
+`.docs/plans/pass-7-context-compaction-design.md`, plan
+`.docs/plans/pass-7-context-compaction.md`. Built in 11 tasks, with a review
+after most of them; commits `1b43df6..HEAD` on the branch
+`pass-7-compaction` (not yet merged).
+
+- `runtime/compaction.py`: a pure module (no I/O, no clock, no model call).
+  The compaction state (the cut, the redacted summary, the count of summary
+  calls), the trigger (the smaller of `trigger_ratio × context_window` and
+  `context_window − max_tokens`; none with no window), the span (whole
+  steps, from the old cut to the last `keep_recent` steps), the rendered
+  span, the summary request and its fixed prompt, the summary message with
+  its fixed frame, the reply checks (`cut`, `stopped`, `empty`, `too_long`)
+  and the end reasons. Masking skips the indices below the cut and estimates
+  the composed view.
+- `run_loop`: after masking, one summary call when the request is above the
+  trigger, the cap is not reached and the span is at least 25 % of the
+  trigger; the budget is checked again after it. A provider refusal of a
+  request that is too large gives one forced compaction (a tail of one
+  step) and one more call; the loop ends as `model_error` with a named
+  reason at the cap, after a compaction, when the forced summary fails or
+  when there is nothing to summarize (`budget_exhausted` when the budget is
+  used up). A failed summary before a call does not end the loop. A summary
+  call is not an iteration, and its tokens count in the spend and the budget.
+- Records: `run.json` (`compactions`, `compaction_settings`,
+  `compaction_trigger_tokens`), the report line for each compaction, `[compact]`
+  lines and the summary text in `run.log` and `assistant.log` (the only place
+  of the text), `TurnRecord.compactions`, a `compact` chat step and a line in
+  `transcript.md`. Resume starts with an empty state.
+- Settings: `Defaults.compaction` (on, 0.8, 4, 3) with a Compaction block in
+  Settings → Masking. The rule `compaction.trigger_ratio >= masking.trigger_ratio`
+  is checked only at save (`PUT /config/app`, a 422); an `app.json` that
+  breaks it still loads, and Settings shows the problem. The frontend shows
+  the first `msg` of a 422.
+- UI: the "Compacted N×" chip on the stage timeline, the chat step, the
+  meter tooltip line "Compacted N× in this turn", and the summary lines in
+  the Console. A summary call never sets the context meter.
+- Docs: SPEC.md (CR-018), `.docs/architecture.md`, USER-GUIDE section
+  "Compaction", `.claude/CLAUDE.md`.
+- The live check against z.ai with a low `context_window` did **not** run
+  in this pass: it spends tokens and needs the user's explicit approval. Run
+  it by hand when needed: one stage with a low `context_window`, then read
+  the cache hit rate after the compaction.
+
+Suites at the end: see the controller's record.
+
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -2008,6 +2058,55 @@ the label shows both.
 Fixed in TASK-055: `during_runs` holds `agent/run-id` strings from
 `RunManager.live_run_ids`; the run store and the delete-run check use the
 same qualified ids; the history panel's label names the agent and the run.
+
+### CR-018 — Context compaction — *closed 2026-10-18, built*
+
+From TASK-071 (Pass 7). The design is
+`.docs/plans/pass-7-context-compaction-design.md`; the user approved it on
+2026-10-18, with these answers: **Q1** compaction is on by default; **Q2**
+the summary is a separate request (a fixed summary prompt and the rendered
+span, no tools; C1); **Q3** at the cap the stage or the turn stops at the
+provider's next refusal. Applied to `Wocai/SPEC.md` on 2026-10-18 (the
+second amendment of that day). Built in TASK-071 (Pass 7); the SPEC text
+is the user's to review. At the end of the build, one wording of the SPEC was
+aligned with the code (the cap reason: "compaction was tried N times in this
+attempt, the limit"); the differences that stay are named in the final report
+of the build (the example of a failed `[compact]` line in §5 gives "summary
+cut at 8192 tokens", and the code gives the words "the summary was cut at the
+output limit"; a reply cut at the output limit counts as a reply between two
+refusals; a stage row whose compactions all failed shows "Compaction failed"
+and not "Compacted N×").
+
+- **S1 §3** — `run.json` records each stage's compactions (numbers and codes
+  only), and the compaction settings and trigger of its latest stage.
+- **S2 §5 Run lifecycle, item 4** — after the masking lines, one report line
+  for each compaction of the attempt.
+- **S3 §5 "Prompt caching and masking"** — a new **Compaction** part (the
+  trigger, the span and the tail, the summary request, the prompt's facts,
+  the frame, the reply checks, "a view, never an edit", "mask first, then
+  compact", the cap of 3, "a summary call is not an iteration; its tokens
+  count", the record); the masking "Known limit" sentence changes.
+- **S4 §5 "The run fails loudly…"** — with compaction on, a refusal first
+  gives one forced compaction; at the cap, after a compaction or when the
+  summary fails, the refusal ends the stage as `model_error` with a named
+  reason; with compaction off, the reason adds "or turn on Compaction".
+- **S5 §5 "The model's reasoning"** — the summary request carries no
+  reasoning; the summary reply's reasoning is dropped.
+- **S6 §6** — "Compaction in a long turn" (the same engine, the head never
+  summarized, the `compact` chat step, `assistant.log`, the turn's record);
+  the context meter counts the last main call only; the tooltip line.
+- **S7 §8** — with no `context_window`, compaction starts only when the
+  provider refuses; the summary call uses the same model entry; the usage
+  includes the summary calls.
+- **S8 §11** — the Compaction rails (`enabled` true, `trigger_ratio` 0.8,
+  above 0, at most 0.95 and at least `masking.trigger_ratio`, `keep_recent`
+  4, at least 1, `max_per_attempt` 3, 1 to 20); the budget counts the
+  summary calls; the summary is redacted, its text only in
+  `run.log`/`assistant.log`.
+- **S9 §16** — the compaction item is removed (the words "in the
+  request-view function" are not kept: the view function is pure and makes
+  no model call).
+- **S10 §13** — the compaction tests with the fake LLM and the mock server.
 
 ### CR-017 — Users deferred; the project export and import limits — *closed 2026-10-18, built*
 

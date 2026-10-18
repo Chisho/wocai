@@ -477,9 +477,10 @@ prices, the cost shows "—". A budget is always in tokens.
 
 In Settings, each model has an optional field **Context window (tokens)**:
 the largest request the model accepts, from the provider's documentation
-(at least 1,024). Masking (below) uses it. Leave it blank if you do not
-know it; masking then starts at a flat 100,000 tokens. To remove a value,
-clear the field and save.
+(at least 1,024). Masking and compaction (below) use it. Leave it blank if
+you do not know it; masking then starts at a flat 100,000 tokens, and
+compaction starts only when the provider refuses a request that is too
+large. To remove a value, clear the field and save.
 
 ### The cache hit rate
 
@@ -549,3 +550,97 @@ Each clearing is recorded: a line in the run report ("Context masking:
 cleared 12 tool results, about 45000 tokens (iteration 31)."), a line in
 `run.log`, an entry in `run.json`, and "Masking: N clearings" on the stage
 timeline. For the Assistant, the line goes to `assistant/assistant.log`.
+
+### Compaction
+
+Masking cannot clear everything. The text that the model wrote itself
+(for example the text of a file that it wrote), the results of tools that
+change something and the newest results stay in the request. In a very long
+stage or Assistant turn, these fill the context too.
+
+**Compaction** is the next step. It replaces the older part of the stage
+attempt or the turn, in the request only, with a **summary** that the same
+model writes. The summary keeps the task state, the files, the scripts that
+ran, the errors and their fixes, the decisions and the next steps. The
+newest steps, and the start of the conversation (the rules, the run folder,
+the files to deliver), stay as they are. The stored messages, the run folder
+and the run report do not change. The files on disk are the record, and
+the summary tells the model to read a file again before it depends on a
+detail of it.
+
+Masking goes first. Compaction starts only when the request is still too
+large after masking.
+
+**A summary costs tokens.** Each summary is one more model call, and it
+counts in the spend of the stage, the run and the turn, in the cost and in
+the stage token budget. The call is not an iteration: it does not count
+toward the iteration limit. The call after a compaction pays the full price
+for the summary and the newest steps, because the cache must fill again
+for them. The start of the request stays in the cache.
+
+**When it starts.** Compaction starts in one of two ways:
+
+- Before a call, when the request is above the **compaction trigger**. The
+  trigger is a share of the model's **context window** (Settings, the model
+  entry), and it leaves room for the model's output limit. A model with no
+  context window set has no trigger. This is the reason to set the context
+  window.
+- After the provider refuses a request because it is too large. Compaction
+  then makes one summary at once and calls the model again. This works also
+  when no context window is set.
+
+**The limit.** At most 3 summaries (the default) can run for each stage
+attempt or Assistant turn. A summary that fails also counts. At the limit,
+no more summaries run, and the stage or the turn stops at the next refusal
+of the provider. The reason says "Compaction was tried 3 times in this
+attempt, the limit". Then split the stage into smaller stages, or raise the
+limit in Settings. A resumed stage starts with no summary: its resume facts
+are in the start of the conversation.
+
+**If a summary fails.** A summary can fail when the model call fails, the
+summary is cut at the output limit, the provider stops the call, the summary
+is empty, or the summary is longer than half of the messages that it
+replaces. Wocai does not use a failed summary. Before a call, the stage
+continues with no compaction, because the request can still fit. After a
+refusal, the stage or the turn stops, and the reason gives the failure.
+
+Settings, block **Masking**, has a part **Compaction** below the masking
+fields:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Summarize older messages when masking is not enough | on | Off: no summary request is sent. A refusal for a request that is too large then stops the stage or the turn at once. |
+| Summarize when the context is this full | 0.8 | A share of the model's context window (above 0, at most 0.95). It must be at least the value of "Clear when the context is this full". |
+| Keep the last N steps | 4 | The newest steps always stay in full (at least 1). A step is one reply of the model and the results of its tool calls. |
+| At most N summaries per stage attempt or turn | 3 | The limit (1 to 20). |
+
+**The two triggers.** Masking must start before compaction. So Settings
+refuses to save when the compaction value is below the masking value, and it
+names the field. This rule is checked only when you save. If you edit
+`config/app.json` by hand and break it, Wocai still starts and the file still
+loads. Settings then opens on it, shows the problem and does not save until
+you fix one of the two values. An `app.json` with no `compaction` entry uses
+the defaults above.
+
+A change applies from the next stage or the next Assistant turn; no
+restart is necessary.
+
+**Where to see it.** Each compaction is recorded, so it is never silent:
+
+- The run report has one line for each compaction: "Context compaction: 42
+  messages replaced by a summary of about 1800 tokens (iteration 37; the
+  summary call: …)." or "Context compaction failed at iteration 37: …". It
+  does not hold the summary text.
+- `run.log` has a `[compact]` line, and under it the summary text as lines
+  that start with `summary |` (at most 16,000 characters). The Console shows
+  them. For the Assistant, the line and the summary are in
+  `assistant/assistant.log`. This is the only place that holds the summary
+  text.
+- `run.json` has the numbers of each summary call (not the text).
+- The stage timeline shows **Compacted N×** on the row of the stage. Its
+  tooltip gives the messages, the summary tokens and the failures.
+- In the Assistant chat, a step shows "Context compacted: 42 messages →
+  summary of about 1,800 tokens", or the failure. The tooltip of the context
+  meter says "Compacted N× in this turn". The size on the meter is the size of
+  the last main request, not of the summary call. The turn in `transcript.md`
+  has one line for the compactions.

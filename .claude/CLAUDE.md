@@ -99,7 +99,7 @@ first so the provider's prompt cache can hit, the cached tokens and the hit
 rate are recorded and shown, and old read-only tool results are masked in
 the request (a view; the stored list does not change), with the Masking
 settings and a model's context window in Settings. Open: those items,
-the post-v1 backlog in `.docs/todo.md` (TASK-062, TASK-064, TASK-069 to TASK-073, TASK-075) and SPEC §16.
+the post-v1 backlog in `.docs/todo.md` (TASK-062, TASK-064, TASK-069, TASK-070, TASK-072, TASK-073, TASK-075) and SPEC §16.
 Phase 9, the interface redesign, is built (2026-10-01; TASK-074; plan
 `.docs/plans/phase-9-interface-redesign.md`, rulings R1–R25, spec deltas
 CR-011, open until the user reviews them; exit record
@@ -116,8 +116,8 @@ the user's machine ran on 2026-10-02 (the results, and what stays open —
 Firefox and a live look at "reduce motion" — are in the exit record); they
 found BUG-039 to BUG-044, and the shortcut ruling X13 (Cmd/Ctrl+E caught
 while a Markdown window is active; no All projects shortcut). The open work
-after Phase 9 is in six follow-up passes in `.docs/todo.md` (TASK-077 to
-TASK-081 and TASK-083; Pass 1 done 2026-10-15, with CR-013: a reply cut at the output
+after Phase 9 is in seven follow-up passes in `.docs/todo.md` (TASK-077 to
+TASK-081, TASK-083 and TASK-071; Pass 1 done 2026-10-15, with CR-013: a reply cut at the output
 limit fails loudly; Pass 2 done 2026-10-16, with CR-012 — the Assistant puts
 project files on the canvas — and CR-014 — the model's reasoning, kept and
 sent back when a model entry's `send_reasoning` is on, `reasoning_effort`,
@@ -127,7 +127,13 @@ characters and bytes, names the app cannot use hidden with a count, a
 project rename or delete waits for the Assistant turn; Pass 5 done
 2026-10-18, with CR-016: export and import of a project in the app — a `.zip`
 of the app's parts only, an import that makes a new project in one step and
-starts no Sync, the project import rails of SPEC §11): what is broken, the
+starts no Sync, the project import rails of SPEC §11; Pass 7 done 2026-10-18,
+with CR-018: context compaction — when masking is not enough, a stage attempt
+or an Assistant turn sends a summary that the same model writes, in place of
+its older steps (a view, never an edit; on by default; at most 3 summaries for
+each attempt or turn; a provider refusal for a request that is too large gives
+one forced summary; each one is recorded in `run.log` or `assistant.log`,
+`run.json`, the report and the UI)): what is broken, the
 Assistant putting files on the canvas
 (CR-012, SPEC amended 2026-10-15), keyboard and look, backend hardening,
 export and import, and the user's review. On 2026-10-18 (CR-017) the user
@@ -149,7 +155,8 @@ undo/redo and the file watcher; `transfer_format.py`, `export.py`,
 import of a project), `wocai/models/` (provider contract,
 OpenAI-compatible adapter, model manager), `wocai/runtime/` (`WorkerClient`,
 the project environment's state, Sync and Update in `environment.py`, the
-scope gate, tools, the loop, the pure masking view in `masking.py`, stage
+scope gate, tools, the loop, the pure masking view in `masking.py` and the pure compaction module in
+`compaction.py`, stage
 context, run report, wiring, and the run manager with agent runs and script
 runs),
 `wocai/worker/` (the script worker: a minimal ASGI app on a Unix socket —
