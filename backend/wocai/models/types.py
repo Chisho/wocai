@@ -100,6 +100,15 @@ class ChatResponse(BaseModel):
     finish_reason: str | None = None
 
 
+def window_text(context_window: int | None) -> str:
+    """The words for a model entry's context window, as the end reasons of a
+    request that is too large give them: "context_window N", or "no
+    context_window is set"."""
+    if context_window is None:
+        return "no context_window is set"
+    return f"context_window {context_window}"
+
+
 def stop_reason(finish_reason: str | None, label: str, context_window: int | None) -> str | None:
     """The sentence for a reply that the provider ended for a cause that ends
     the stage or the turn at once (SPEC §5, CR-014), or None. The loop and
@@ -111,12 +120,13 @@ def stop_reason(finish_reason: str | None, label: str, context_window: int | Non
         )
     if finish_reason == "model_context_window_exceeded":
         if context_window is not None:
-            window = f"context_window {context_window}"
             advice = "Lower the Masking trigger in Settings, or check the model's context_window."
         else:
-            window = "no context_window is set"
             advice = "Lower the Masking trigger in Settings, or set the model's context_window."
-        return f"The request is larger than the context of model '{label}' ({window}). {advice}"
+        return (
+            f"The request is larger than the context of model '{label}' "
+            f"({window_text(context_window)}). {advice}"
+        )
     return None
 
 
