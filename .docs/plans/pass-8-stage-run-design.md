@@ -406,7 +406,7 @@ Docs: SPEC (CR-019, S1, S3, S5, S8, S9, S10, S13), `architecture.md` (the output
 4. **The name.** `stem` and `suffix` come from `PurePosixPath(name)`, as in `unique_name`. The first try is `<stem>-<stamp><suffix>`. While that name is taken, the next tries are `<stem>-<stamp>-2<suffix>`, then `-3`, and so on. A name is taken when `files/` holds it (case-folded, and a link at the name counts) or when the earlier try chose it. A shared helper (the cut part of `_numbered`, made general) shortens the stem so that the name keeps 255 characters and 255 UTF-8 bytes. The stamp, the number and the extension stay whole. For example, `report.md` gives `report-2026-10-25-1432.md`, `report-2026-10-25-1432-2.md`; `archive.tar.gz` gives `archive.tar-2026-10-25-1432.gz`; `Makefile` gives `Makefile-2026-10-25-1432`.
 5. `assert_writable`, then `tx.write_bytes("files/<name>", data)`. The result: `changed_paths=["files/<name>"]`, `canvas_changed=True` (the list "Not on canvas" changes).
 
-- **The stamp** has the form `YYYY-MM-DD-HHMM`, checked by a validator (a regex, then `datetime.strptime`). The route sets it from the server clock in UTC (C26). It is a field of the command so that the tests are exact.
+- **The stamp** has the form `YYYY-MM-DD-HHMM`, checked by a validator (a regex, then `datetime.strptime`). The browser sends it in the request body, in its local time (C26, the user's answer Q1); the server checks only its form and never uses its own clock for it. It is a field of the command so that the tests are exact.
 - **History:** one entry, authored by the user (`local`), that can be undone. It is not in `NEVER_UNDOABLE`. The summary in `history.describe` is "saved a copy of agents/a/runs/<id>/report.md as files/report-2026-10-25-1432.md". Undo removes the copy. Redo puts it back, with the history's usual rule for large files (the history cap for one file), the same as for an import. The write goes through `Tx`, so the mirror is up to date and the watcher records no second entry.
 - **The source does not change.** A Delete of the source run, or an edit of the source file, does not touch the copy (C29). An Undo of the copy after the source run is gone still removes the copy.
 - **A live run:** no live-run guard. The command only reads the source and writes in `files/`. A copy of a file that a live script writes at that moment can hold a part of it. The file window shows the same bytes.
@@ -568,7 +568,7 @@ No new spec file.
 - Stale-mark noise: a Stage run of stage 10 marks each later Output stale. That is true, and the tooltip tells how to clear it.
 - The cost of the read: one pass over the agent's run index for each Output. The index is already in memory.
 - **Without pins**, a downstream agent always gets the newest Output through a chain edge. A user who wants a fixed version must save a copy and wire it as an Input. The USER-GUIDE says so. A failed run's file never shows on an Output.
-- **A UTC stamp** can be different from the user's clock by some hours (C26, Q1).
+- **A local stamp** comes from the browser's clock, so two browsers in different time zones give different names (C26, Q1); the form is checked, the value is trusted.
 - **Save a copy reads and writes up to 100 MiB under the project lock**, as an import does today. The other commands of the project wait for that time.
 - **An older export** does not import (C22). Before production, with one user who can export again, this is acceptable.
 
@@ -588,7 +588,7 @@ No new spec file.
   - the Run icon on each stage row; "Run this stage" and the source line in the stage inspector;
   - the stale badge on Output rows; the Output's inspector line;
   - the `stage` badge in the Runs panel, the inspector run list and the Console picker; Resume on agent and stage runs; the status line of a stage run;
-  - **file windows: Save a copy** (the name form with the UTC stamp and `-2`, the limit, disabled while unsaved, the toast, the copy in `files/` "Not on canvas", undoable).
+  - **file windows: Save a copy** (the name form with the browser's local stamp and `-2`, the limit, disabled while unsaved, the toast, the copy in `files/` "Not on canvas", undoable).
 - **S5 §5**:
   - a new part "Stage runs": only that stage runs; the source rule; the copy of the declared results; the refusals and the "run first" message; the warnings; the first stage; Resume, Cancel and Delete; one live workflow run per agent;
   - "Every object that can run has a Run action": three objects (agent, stage, script). Remove "A stage run … is future work" and keep the chain run;
@@ -647,11 +647,11 @@ The architect's calls:
 - **C23** An Output's status is `ok` or `placeholder` only. `missing` stays for the other node types.
 - **C24** Save a copy is a new store command `SaveCopy`, not `ImportFiles`. The handler chooses the name under the project lock, in the `-2` form. One shared helper cuts names for the import and the copy.
 - **C25** The sources of a copy: each regular file under `files/`, `agents/` (with `runs/` and its records) and `environment/`. Never a store-owned file, never `assistant/`, never a link or a special file. At most 100 MiB (the limit of one imported file). A refused source gives the new code `copy_source`.
-- **C26** The stamp in the copy's name is UTC, the same clock as the run ids, the Assistant turn ids and the sync log names.
+- **C26** The stamp in the copy's name is the browser's local time (the user's answer Q1): the browser sends `stamp`, the server checks only its form.
 - **C27** The button is an icon button in the file window's title bar, before "VS Code", in each file window. It is disabled while the window has unsaved changes. The route is `POST /projects/{p}/copy`, beside `/move`. No button in the Files panel menu in this pass.
 - **C28** The Assistant gets no tool for Save a copy. It can make a text copy with `write_file`.
 - **C29** The copy belongs to the user: one history entry that can be undone. A Delete of the source run, or a new run, does not change it.
 
 ## Open questions only the user can answer
 
-- **Q1 (C26)** Which clock gives the time in a copy's name? UTC is the app's one clock, but at 14:32 in Bucharest it gives `report-2026-10-25-1232.md`. The other choice: the browser sends its local time, and the server checks only the form. This adds one field to the request.
+- **Q1 (C26) — answered 2026-10-25: the browser's local time.** Which clock gives the time in a copy's name? UTC is the app's one clock, but at 14:32 in Bucharest it gives `report-2026-10-25-1232.md`. The other choice: the browser sends its local time, and the server checks only the form. This adds one field to the request.

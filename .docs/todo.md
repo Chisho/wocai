@@ -177,6 +177,31 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
+#### TASK-069 — Pass 8: Stage run, Output pins removed, Save a copy — **Medium**
+
+From 8C's principle "every runnable object has a Run action". The design is
+[`.docs/plans/pass-8-stage-run-design.md`](plans/pass-8-stage-run-design.md),
+approved by the user on 2026-10-25; its SPEC deltas are CR-019 (applied to
+`Wocai/SPEC.md` on 2026-10-25). Next: the plan, then the build. The design
+treats the removal of Output pins (D7) and Save a copy (D8) as part of this
+task, not as a task of their own: the pass builds TASK-069 and BUG-045.
+
+- **Stage run:** run one stage alone in a new run folder (`kind: "stage"`);
+  copy the declared results of the earlier stages from one source run, the
+  newest that holds them all (the user does not choose it); refuse and name
+  the stage that must run first when no run has them; record the source
+  in `run.json` and the report header; a Run icon on each stage row and
+  "Run this stage" in the stage inspector; `start_run` with `stage` for
+  the Assistant; stale Outputs after a successful stage run.
+- **Output pins removed (D7):** no field, no route, no tool argument, no
+  control and no sentence in the docs; an Output follows the newest
+  successful run that made its file; export format version 2.
+- **Save a copy (D8):** a button in each file window copies the file into
+  `files/` as `<stem>-<YYYY-MM-DD-HHMM><ext>` (the browser's local time,
+  Q1); one undoable user edit.
+- Housekeeping: `architecture.md`, `USER-GUIDE.md` (with the upgrade note),
+  `.claude/CLAUDE.md`.
+
 #### TASK-081 — Pass R: the user's review and the last checks — **High**
 
 Work for the user, no code. Then Phase 9 closes.
@@ -203,13 +228,6 @@ current-behavior sections of SPEC into SPEC §16, "Users and sign-in"
 Deferred by the Phase 7 plan (the user did not confirm them, and TASK-062
 needs a spec ruling), by the Phase 8 designs, and by the user (TASK-075,
 2026-10-18). Not scheduled in a phase.
-
-#### TASK-069 — Stage run — **Medium**
-
-From 8C's principle "every runnable object has a Run action". Run one
-stage in a new run folder; take the earlier stages' outputs from a source
-run (default: the latest successful one); refuse and name the stage that
-must run first when none has them; record the source run in the report.
 
 #### TASK-070 — Chain run — **Low**
 
@@ -306,6 +324,11 @@ server). The e2e spec now waits for `GET /api/me/settings` before its first
 choice; the product has no such wait. Fix: disable the Settings controls (or
 keep the choice and merge it) until `loaded` is true, and a test for a choice
 made before the load.
+
+Scheduled in Pass 8 with TASK-069. The design
+(`.docs/plans/pass-8-stage-run-design.md`, C17) disables the controls until
+the settings load, with an error and "Try again", and adds a store guard. No
+SPEC change.
 
 *Tally: 45 total (1 open, 44 done)*
 
@@ -614,7 +637,40 @@ reviews them:
   no model call).
 - **S10 §13** — the compaction tests with the fake LLM and the mock server.
 
-*Tally: 18 total (4 open, 14 done)*
+### CR-019 — Stage run, Output pins removed, Save a copy — **Medium** — *SPEC amended 2026-10-25; open until the build (TASK-069) is done*
+
+From TASK-069 (Pass 8). The design is
+`.docs/plans/pass-8-stage-run-design.md`; the user approved it on
+2026-10-25, with these decisions and the calls C1–C29 as written:
+
+- **D7** Output pinning goes away completely. Every Output follows the
+  newest successful run whose stage made the file.
+- **D8** Each file window gets **Save a copy**: a copy of the file as it is
+  now, into `files/` as `<stem>-<YYYY-MM-DD-HHMM><ext>`.
+- **D9** Only a successful **stage run** makes the Outputs of later stages
+  stale; a full run that fails later does not.
+- **Q1** The stamp in the copy's name is the browser's local time: the
+  browser sends its `stamp`, and the server checks only its form (C26
+  changed).
+
+Applied to `Wocai/SPEC.md` on 2026-10-25 (header date and amendment
+paragraph added):
+
+- **S1 §2 "Outputs"** — an Output follows the newest successful agent run, or the newest successful stage run whose own stage declared the file (a copy does not count); no pin; a template entry is a name and a description; a failed run's file never shows on an Output; the stale state (definition, derived at read time, only after a successful stage run, the badge sentence).
+- **S2 §2 "Stage outputs"** — a stage row shows the declared outputs of the newest workflow run that ran that stage.
+- **S3 §3** — `run.json` `kind` `agent`, `stage` or `script`; the `stage_run` record; the stage run's report header; the `[copy]` and `[warn]` lines in `run.log`; `agent.json` entries `{name, description}`, an unknown key ignored on read; export format version 2, and the "pin is null" sentence removed.
+- **S4 §4** — the Run icon on each stage row; "Run this stage" and the plan line in the stage inspector; the Output row hint and stale badge; the Output's inspector line; the `stage` badge, the source line and Resume in the Runs panel and the inspector run list; the Console picker label; the status line of a stage run; Save a copy in the file windows (the name form with the local stamp and `-2`, disabled while unsaved, the toast, the copy in `files/` "Not on canvas", undoable).
+- **S5 §5** — a new part "Stage runs" (only that stage runs, the source rule, the copy of the declared results, the refusals and the "run first" messages, the warnings, the first stage, the start checks and the plan, Resume, Cancel and Delete, one live workflow run per agent); three objects can run (agent, stage, script), and only the chain run stays future work; a failed stage run can be resumed; Run lifecycle steps 1 and 5 "resolved as §2 says"; a stale upstream warns and does not refuse; "Script runs": a script run is never a candidate; the environment check and Sync name the stage run.
+- **S6 §5 "The agent loop"** — the first user message of a stage run says so and names the source; the prior-outputs title; the system message does not change.
+- **S7 §6** — `start_run` takes an optional `stage`; the run summary, `get_canvas`'s stale note, and the two prompt sentences.
+- **S8 §7** — item 7 "Adding or removing an Output"; new item 11, the copies of a stage run are records that cannot be undone; new item 12, a Save a copy is a user edit, one entry, undoable.
+- **S9 §11** — new "Copy rails": the stage-run copy limits (256 MiB a file, 1 GiB in all, `copy_too_large`), links and special files refused, only paths in the source run folder; the Save a copy sources (`files/`, `agents/`, `environment/`; never store-owned, never `assistant/`, never a link; `copy_source`), its 100 MiB limit and the stamp form; the project import: "A pin that is not null" removed, the manifest is version 2, a version 1 export refused.
+- **S10 §12** — a stale Output is a state, not an error; an Output is a file or a placeholder, never missing; the new codes `copy_too_large` and `copy_source`; "Not declared" counts the stage kind.
+- **S11 §13** — the stage-run and Save a copy tests with the fake LLM; the two e2e steps.
+- **S12 §16** — the stage run removed from the "Stage run and chain run" item (now "Chain run").
+- **S13 the CR-005 paragraph at the top** — "Output pinning (§2);" removed.
+
+*Tally: 19 total (5 open, 14 done)*
 
 ---
 
