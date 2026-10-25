@@ -177,31 +177,6 @@ before Pass 4, because a changed ruling can change the code of the later
 passes. The minors of the old TASK-076 are in Passes 3 and 4; the ones that
 were already fixed are gone from the list.
 
-#### TASK-069 — Pass 8: Stage run, Output pins removed, Save a copy — **Medium**
-
-From 8C's principle "every runnable object has a Run action". The design is
-[`.docs/plans/pass-8-stage-run-design.md`](plans/pass-8-stage-run-design.md),
-approved by the user on 2026-10-25; its SPEC deltas are CR-019 (applied to
-`Wocai/SPEC.md` on 2026-10-25). Next: the plan, then the build. The design
-treats the removal of Output pins (D7) and Save a copy (D8) as part of this
-task, not as a task of their own: the pass builds TASK-069 and BUG-045.
-
-- **Stage run:** run one stage alone in a new run folder (`kind: "stage"`);
-  copy the declared results of the earlier stages from one source run, the
-  newest that holds them all (the user does not choose it); refuse and name
-  the stage that must run first when no run has them; record the source
-  in `run.json` and the report header; a Run icon on each stage row and
-  "Run this stage" in the stage inspector; `start_run` with `stage` for
-  the Assistant; stale Outputs after a successful stage run.
-- **Output pins removed (D7):** no field, no route, no tool argument, no
-  control and no sentence in the docs; an Output follows the newest
-  successful run that made its file; export format version 2.
-- **Save a copy (D8):** a button in each file window copies the file into
-  `files/` as `<stem>-<YYYY-MM-DD-HHMM><ext>` (the browser's local time,
-  Q1); one undoable user edit.
-- Housekeeping: `architecture.md`, `USER-GUIDE.md` (with the upgrade note),
-  `.claude/CLAUDE.md`.
-
 #### TASK-081 — Pass R: the user's review and the last checks — **High**
 
 Work for the user, no code. Then Phase 9 closes.
@@ -304,33 +279,13 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 83 total (8 open, 75 done)*
+*Tally: 83 total (7 open, 76 done)*
 
 ---
 
 ## BUG — Defects
 
-### BUG-045 — Settings controls act before the user's settings have loaded — **Medium**
-
-Found 2026-10-18 by the e2e work of Pass 5 (the appearance spec failed on a
-busy backend). The Appearance section reads `settings?.appearance ??
-DEFAULT_APPEARANCE` from `userStore`. While `userStore.load` has not ended,
-`settings` is `null`, and a choice then builds the new appearance on the
-defaults. `patch` sends the whole appearance, so the choice loses the other
-two settings that the user chose before (for example: the user had chosen a
-dark theme and a large text size, presses an accent in the first moments after
-the page opens, and the theme and the size go back to the defaults on the
-server). The e2e spec now waits for `GET /api/me/settings` before its first
-choice; the product has no such wait. Fix: disable the Settings controls (or
-keep the choice and merge it) until `loaded` is true, and a test for a choice
-made before the load.
-
-Scheduled in Pass 8 with TASK-069. The design
-(`.docs/plans/pass-8-stage-run-design.md`, C17) disables the controls until
-the settings load, with an error and "Try again", and adds a store guard. No
-SPEC change.
-
-*Tally: 45 total (1 open, 44 done)*
+*Tally: 45 total (0 open, 45 done)*
 
 ---
 
@@ -637,7 +592,7 @@ reviews them:
   no model call).
 - **S10 §13** — the compaction tests with the fake LLM and the mock server.
 
-### CR-019 — Stage run, Output pins removed, Save a copy — **Medium** — *SPEC amended 2026-10-25; open until the build (TASK-069) is done*
+### CR-019 — Stage run, Output pins removed, Save a copy — **Medium** — *SPEC amended 2026-10-25; built 2026-10-25 (TASK-069); open until the user reviews the rulings*
 
 From TASK-069 (Pass 8). The design is
 `.docs/plans/pass-8-stage-run-design.md`; the user approved it on
@@ -669,6 +624,49 @@ paragraph added):
 - **S11 §13** — the stage-run and Save a copy tests with the fake LLM; the two e2e steps.
 - **S12 §16** — the stage run removed from the "Stage run and chain run" item (now "Chain run").
 - **S13 the CR-005 paragraph at the top** — "Output pinning (§2);" removed.
+
+**Open: the user's review.** TASK-069 is built (see `.docs/todo_done.md`).
+The build made rulings that the SPEC text does not hold yet. The SPEC is not
+changed until the user approves; the proposed SPEC sentences go to the user
+with the final report of the pass.
+
+- **Texts and forms.** The stale sentence shows the local day and time in
+  the UI ("24 Oct 09:15"), and the ISO time in the report, `run.log` and
+  `get_canvas`. The size examples "12.4 MB" cannot occur: from 10 the size
+  is a whole number ("12 MB"). The stale lines of a report header start
+  with "Warning: ". Two stages are "10-extract and 20-classify"; three or
+  more are "10-extract to 30-report". The count texts say "1 files" for one
+  file (a decision for the user: "1 file").
+- **New texts.** The W-newer forms for more than one stage between and for
+  the last needed stage; the warnings for a declared path that is not
+  copied (a path the app cannot use, a path outside the source run folder,
+  a record of the source run); the per-file limit message (256 MiB);
+  `[copy] no file to copy from run <S> (…)`; "The copy from run <S> failed:
+  …"; "Stage <stage> did not run. …" and an `[end]` line for a stage run
+  with 0 attempts; `[stop] backend stopped during the copy; run
+  interrupted`; the first stage's context line; the renamed-stage sentence
+  only when the agent has a workflow run and no run had that folder.
+- **Codes.** `copy_not_supported` (507); `write_conflict` (409) for a temp
+  file that changed before the link; `path_outside_project` for a link and
+  `not_found` for a folder, a special file or a missing file in Save a copy;
+  `not_found` for a Resume whose source is gone; `name_conflict` for a
+  hand-edited record with no source; `backend_stopping` for a start while
+  the backend stops; `invalid_name` for a path over 4096 bytes.
+- **Behavior.** No `(INTERRUPTED)` section for a stage with 0 attempts (also
+  in a full run, P18); the stale upstream `[warn]` lines at each start and
+  each resume; the stage pane gets the plan again also when `agent.json`
+  changes; an undo or a redo that waited behind a copy is refused with
+  `history_out_of_date` when an undoable entry or a revert came between,
+  also with no `expect`; `get_canvas`'s `latest_run` is the newest workflow
+  run, with its kind; the `start_run` description names the stage run.
+- **Known limits (§11).** Both copies run in a worker thread under the
+  project lock: the event loop and the other projects do not wait, the
+  commands of the project do (also for the up to 1 GiB of a stage run); a
+  cancel waits for the copy; the read cap of limit plus one byte applies to
+  the stage-run copy too.
+- **BUG-045 (§4 Settings).** The Settings controls are disabled until the
+  user's settings load, with an error and Try again; the model button says
+  "Loading…" or "Not loaded".
 
 *Tally: 19 total (5 open, 14 done)*
 

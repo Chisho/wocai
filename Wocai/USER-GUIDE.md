@@ -141,6 +141,17 @@ Then run once:
 docker compose up -d --build
 ```
 
+## Upgrading to stage runs (one time)
+
+This version can run one stage alone, and an Output always shows the file
+of the newest successful run that made it. You cannot choose that run any
+more. Two things change:
+
+- An export made before this version does not import. Export the project
+  again with this version.
+- An `agent.json` can still hold a `pin` key. It does nothing, and the next
+  change of the agent's settings removes it.
+
 ## Appearance
 
 Open Settings → Appearance. A change applies at once; there is no Save
@@ -207,6 +218,54 @@ shows only the problems; every end of a run that is not "finished" is
 one. **Follow** keeps the view at the end; **Open run.log** opens the file.
 When a run is deleted while the Console shows it, the text stays and a
 note says the log is gone.
+
+## Run one stage
+
+Each stage row of an agent has a small **Run** icon ("Run stage
+20-classify alone"). The stage inspector has **Run this stage**. Use it
+after you change the `rules.md` of one stage, or after a run failed at that
+stage. Only that stage runs, in a new run folder. The later stages do not
+run.
+
+- Wocai copies the results of the earlier stages into the new run folder.
+  It takes them from one run: the newest run that has all of them. You do
+  not choose that run. The stage inspector shows which run it uses, and the
+  warnings, before you press Run.
+- When no run has the results of the earlier stages, the stage run does not
+  start. The message names the stage that must run first.
+- The first stage has no earlier stage. It uses only the wired inputs.
+- The Runs panel and the Console show the run with a `stage 20-classify`
+  badge. Resume works on a stage run that failed or was stopped.
+- The Run icon is off when the agent has no model, or when a run of the
+  agent is in progress.
+
+After a stage run, the Outputs that later stages made from the old results
+show a **stale** badge. Point to the badge to read why. To make such a file
+again, run its stage alone, or run the agent. A stale Output does not stop
+a run that reads it: the run report and `run.log` of that run name it.
+
+## Keep a version of a file
+
+An Output always shows the file of the newest successful run that made it.
+To keep one version of a file, use **Save a copy**. It is the icon button
+in the title bar of each file window, also for a file of a run.
+
+- Wocai copies the file, as it is on disk, into `files/`. The name gets
+  the date and the time of your computer (your local time):
+  `report.md` becomes `report-2026-10-25-1432.md`. When that name is taken,
+  the next copy gets `-2`, `-3` and so on.
+- Save your changes first: the button is off while the window has changes
+  that are not saved.
+- A message shows the name of the copy. The copy shows in the Files panel
+  under `files/`, with the mark "Not on canvas".
+- To give an agent this fixed version, drag the copy from the Files panel
+  onto the canvas. This makes an Input node. Then wire the Input into the
+  agent.
+- A new run, a change of the source file or a delete of the run does not
+  change the copy. **Undo** removes the copy.
+- A copy is at most 100 MiB. For a larger file, copy it in VS Code.
+- A copy of a run's file goes out with an export of the project, because it
+  is in `files/`.
 
 ## The project environment
 
@@ -350,8 +409,6 @@ An export does **not** hold:
 - names that start with a dot (`.git`, `.env`, `.venv`), `__pycache__`
   folders, temporary files, links, and names that the app cannot use.
 
-The pin of each Output is cleared, because the runs do not go with the file.
-
 The same file serves to share a project and to move it. A **move** loses the
 history, the chat and the runs. If you need them, copy the whole project with
 `docker cp` (see the section above) or make the backup.
@@ -429,7 +486,9 @@ entries (files and folders), 256 MiB for one file, 1 GiB in all (the files
 before compression), 1,032 MiB for the zip file. These limits are larger than
 the limits of an import in the Files panel. The message names the first problem. Nothing is
 written in that case. If you press Stop and the new project is in the list
-after all, the import had already ended.
+after all, the import had already ended. An export of a Wocai before
+2026-10-25 has format version 1, and this version does not import it:
+export the project again with this version.
 
 ### The backup of all projects
 

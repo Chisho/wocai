@@ -6,7 +6,7 @@ records the architecture as it stands and is updated as code lands; where the
 implementation does not exist yet, that is stated explicitly rather than
 invented.
 
-**Status (2026-10-01):** Phase 1 (Skeleton) complete and exit-tested — see
+**Status (2026-10-25):** Phase 1 (Skeleton) complete and exit-tested — see
 [`.docs/plans/phase-1-exit-test.md`](plans/phase-1-exit-test.md). Phase 2
 (Runtime) complete and exit-tested, automated half on 2026-09-03 and live half
 against z.ai / `glm-5.3-flash` on 2026-09-14 — see
@@ -22,7 +22,7 @@ complete and exit-tested 2026-09-18 — see
 production image and compose file, the built frontend served by the one
 process, the Host and Origin guards, live per-call spend with the rails
 and `ended_by` recorded in `run.json`, the stage timeline with hard-stop
-messages, run-folder links, Output pinning, the first-run setup flow,
+messages, run-folder links, the first-run setup flow,
 "Open in VS Code" links, the Assistant's memory, the Playwright happy
 path, the SPEC §11 audit and its fixes, and every Phase 2–4 defect the
 phase could close. v1 was complete per SPEC §15 at that point.
@@ -33,7 +33,7 @@ and [`.docs/plans/phase-6-exit-test.md`](plans/phase-6-exit-test.md): the
 agent is now the owner of its workflow and its deliverables. One compound
 agent node carries its stage rows and its docked Outputs; there is no
 `workflow` node and no `Agent → Output` edge; Outputs are entries of an
-output template in `agent.json` (name, description, pin), derived onto the
+output template in `agent.json` (name and description), derived onto the
 canvas at read time rather than stored in `canvas.json` (`canvas.json` is
 version 2: nodes `input | agent | stage | script`, edges `data_in | chain |
 attach`; a file of any other version is refused); runs never write the canvas
@@ -143,6 +143,24 @@ request that is too large starts one forced compaction. Each summary call is
 recorded in `run.log` or `assistant.log`, in `run.json` or the turn record,
 in the report or `transcript.md`, and in the UI. See "Compaction" below.
 
+**Pass 8 (stage runs, Output pins removed, Save a copy, BUG-045) is built
+(2026-10-25; TASK-069, CR-019).** Plan `.docs/plans/pass-8-stage-run.md`,
+design `.docs/plans/pass-8-stage-run-design.md`. A **stage run** (`kind:
+"stage"`) runs one stage of an agent's workflow in a new run folder. The
+pure planner (`runtime/stage_run.py`) chooses one source run, the newest
+workflow run that holds every earlier stage, and the store copies the
+declared results of those stages into the new folder (`CopyRunFiles`, a
+record of the run, in a worker thread under the project lock). With no
+source, the start is refused and names the stage that must run first. The
+Output pin is gone: an Output shows the file of the newest successful run
+that made it, and an Output that a later stage made from older results is
+**stale** (`store/outputs.py`, derived when the canvas is read, never
+stored). Each file window has **Save a copy**: a copy of the file into
+`files/` with the browser's local date and time in its name (`SaveCopy`,
+one undoable user edit). The export format is version 2. BUG-045: the
+Settings controls wait until the user's settings have loaded. See "Stage
+runs", "Output resolution" and "Save a copy" below.
+
 **Deferred:** Phase 10 (users: sign-in, a projects folder for each user,
 the author of every change) was deferred by the user on 2026-10-18
 (CR-017). Its design is kept in SPEC.md §16 ("Users and sign-in"), and its
@@ -155,7 +173,7 @@ design: it describes the code that exists.
 
 ## Directory Layout
 
-### Repository (as of Phase 9)
+### Repository (as of Pass 8)
 
 `archive/` still holds its own subtree unchanged from before implementation
 (`CLAUDE.md`, `extractor/`, `docs/`, `work/`, `tools/` — read-only reference,
@@ -166,7 +184,8 @@ never modified).
 ├── Wocai/
 │   ├── SPEC.md              # the approved design spec — authoritative (amended 2026-09-03, 2026-09-16,
 │                            #   2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26,
-│                            #   2026-09-27, 2026-09-28, 2026-10-01 twice)
+│                            #   2026-09-27, 2026-09-28, 2026-10-01 twice, 2026-10-15 twice, 2026-10-16,
+│                            #   2026-10-17 twice, 2026-10-18 twice, 2026-10-25)
 │   └── USER-GUIDE.md        # the user documentation: prerequisites, the projects, the new interface, the environment, backup
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/, skills/)
@@ -227,9 +246,8 @@ never modified).
 │   │   │   │                  #   root), GET /file/range (a window of a file; its `end` is the next offset);
 │   │   │   │                  #   POST /files (upload, optional `into`), POST /import (from another project),
 │   │   │   │                  #   POST /move (rename); GET /raw (sniffed raster images; with `v`, a private
-│   │   │   │                  #   Cache-Control) — Phase 9
-│   │   │   ├── graph.py       # node move/repoint/delete, edge create/delete, POST /nodes (PlaceFile), POST /outputs/pin
-│   │   │   │                  #   (a thin template-pin edit, D2; the Output id rides in the body)
+│   │   │   │                  #   Cache-Control) — Phase 9; POST /copy ({path, stamp}, Save a copy, SavedCopy) — Pass 8
+│   │   │   ├── graph.py       # node move/repoint/delete, edge create/delete, POST /nodes (PlaceFile)
 │   │   │   ├── me.py          # the user's own settings (Phase 9, R1): GET/PATCH /me/settings (appearance,
 │   │   │   │                  #   Assistant model), PUT/DELETE /me/pins/{project}, GET/PUT/DELETE /me/layouts/{project},
 │   │   │   │                  #   GET/PUT /me/memory — all keyed by current_author().id
@@ -239,7 +257,9 @@ never modified).
 │   │   │   ├── runtime.py     # GET /runtime: the container name and the projects root (Phase 8A)
 │   │   │   ├── transfer.py    # export and import of a project (Pass 5, CR-016): POST /projects/{id}/export, GET and DELETE
 │   │   │   │                  #   /exports/{token} (ExportTickets: single-use tokens, app memory), POST /project-imports
-│   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs; RunView
+│   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs; RunView;
+│   │   │   │                  #   POST …/stage-runs ({stage}) and GET …/stage-runs/plan?stage= (Pass 8; a refusal
+│   │   │   │                  #   of the plan is in the body, 200; only a missing project is a 404)
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
 │   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C)
@@ -287,17 +307,24 @@ never modified).
 │   │   │   │                  #   SUMMARY_PROMPT and SUMMARY_FRAME — pure, no I/O, no clock
 │   │   │   ├── context.py     # Manifest + stage context assembly (paths, never inlined content); PreviousAttempt,
 │   │   │   │                  #   what a resumed stage is told; a fixed system message, the run facts in the
-│   │   │   │                  #   first user message (Phase 8D R1)
+│   │   │   │                  #   first user message (Phase 8D R1); the stage-run line and "Produced by earlier
+│   │   │   │                  #   stages (copied from run <S>)" (Pass 8)
 │   │   │   ├── report.py      # run-report.md sections (this attempt's figures + the stage total, "N cached",
 │   │   │   │                  #   one masking line per clearing, one line per compaction), summary_lines (the
 │   │   │   │                  #   summary text in run.log, Pass 7), a script run's
 │   │   │   │                  #   header and `## Script — <date>` section, and run.log lines — pure text;
-│   │   │   │                  #   stream_lines: the script's stdout/stderr as continuation lines (Phase 9, R4)
-│   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first
+│   │   │   │                  #   stream_lines: the script's stdout/stderr as continuation lines (Phase 9, R4);
+│   │   │   │                  #   stage_run_header and the `Warning:` lines of a run's header (Pass 8)
+│   │   │   ├── wiring.py      # edges -> the files a run receives; names what must run first; StaleUpstream,
+│   │   │   │                  #   the stale upstream Outputs of a run (Pass 8)
+│   │   │   ├── stage_run.py   # the pure planner of a stage run (Pass 8): choose_source (the source rule, the
+│   │   │   │                  #   refusals, the warnings), check_files (the source files and the copy limits),
+│   │   │   │                  #   plan_view; StageRunPlan, PlannedStage, Refusal — no I/O, no clock
 │   │   │   └── runs.py        # RunManager: run folders, stage sequencing, the observer as the one spend accumulator,
 │   │   │                      #   rails resolved per stage and recorded, ended_by, resume (the route is the identity),
 │   │   │                      #   stop() at shutdown (backend_stopping while it runs); the environment check at every
-│   │   │                      #   start; start_script and script runs; busy(project) for the environment (Phase 8C)
+│   │   │                      #   start; start_script and script runs; busy(project) for the environment (Phase 8C);
+│   │   │                      #   plan_stage, start_stage, the copy step and stage-run resume (Pass 8)
 │   │   ├── worker/             # the script worker (Phase 8B) — ships in its own container, imports only
 │   │   │   │                   #   wocai.worker.* and pydantic (a subprocess test asserts no wocai.store,
 │   │   │   │                   #   wocai.models or wocai.settings module loads)
@@ -329,10 +356,13 @@ never modified).
 │   │       ├── __init__.py
 │   │       ├── paths.py       # path resolution + confinement, store-owned names (is_store_owned), assert_import_target and
 │   │       │                  #   assert_import_source — the security gate;
-│   │       │                  #   STAGING_DIR (`.wocai-staging`), printable_cut; a project id never starts with "." (Pass 5)
+│   │       │                  #   STAGING_DIR (`.wocai-staging`), printable_cut; a project id never starts with "." (Pass 5);
+│   │       │                  #   MAX_RELPATH_BYTES (4096, checked before the parse), assert_copy_source, SCOPE_ROOTS (Pass 8)
 │   │       ├── confined.py    # every store read and write of a project path: descriptor-relative, O_NOFOLLOW
 │   │       │                  #   at each component, a link anywhere refused (security C1);
-│   │       │                  #   create_file and make_folder (O_EXCL, fixed modes) for an import (Pass 5)
+│   │       │                  #   create_file and make_folder (O_EXCL, fixed modes) for an import (Pass 5);
+│   │       │                  #   write_stream (a streamed copy, read cap at the limit + 1 byte) and write_stream_new
+│   │       │                  #   (ends with os.link, never replaces a file; an inode check after it) (Pass 8)
 │   │       ├── canvas.py      # canvas.json v2 models (input|agent|stage|script nodes, data_in|chain|attach
 │   │       │                  #   edges; Node.path validated at read), atomic read/write, edge legality
 │   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position; ENV_IN, ENV_TXT,
@@ -348,17 +378,22 @@ never modified).
 │   │       │                  #   the Assistant's model, pins), layouts/<project>.json (at most LAYOUT_MAX_BYTES), the
 │   │       │                  #   app-wide memory file; the id checked with validate_segment; files 0600; a project
 │   │       │                  #   rename moves the pins and layouts, a delete drops them; no history entry, not undoable
-│   │       ├── runstate.py    # RunState (kind: agent | script, required) / StageState / ScriptRecord (+ Budget,
+│   │       ├── runstate.py    # RunState (kind: agent | stage | script, required; WORKFLOW_KINDS) / StageState / ScriptRecord (+ Budget,
 │   │       │                  #   ScriptLimits, EndedBy), run folder names, RUNTIME_OWNED, SCRIPT_STREAM_FILES;
 │   │       │                  #   cache_reported, attempt_cache_reported, MaskRecord, masking_settings,
 │   │       │                  #   masking_trigger_tokens (Phase 8D); CompactionRecord, StageCompaction,
-│   │       │                  #   compaction_settings, compaction_trigger_tokens, compaction_failure_words (Pass 7)
+│   │       │                  #   compaction_settings, compaction_trigger_tokens, compaction_failure_words (Pass 7);
+│   │       │                  #   StageRunRecord, CopiedStage, holds, made_at, results_of, stage_order, made_files,
+│   │       │                  #   maker_of, source_path, plain_path, stage_position (Pass 8)
+│   │       ├── outputs.py     # Pass 8: output_run (the run whose file an Output shows), stale_note, StaleNote,
+│   │       │                  #   stale_sentence — pure, derived when the canvas is read, never stored
+│   │       ├── sizes.py       # Pass 8: size_text, the same words as the frontend's formatSize
 │   │       ├── author.py      # Author: kind (user/assistant/agent_run/disk_edit) + id
 │   │       ├── transfer_format.py # Pass 5: the manifest, the limits an export and an import share, the allow-list of the parts that go
 │   │       │                  #   out (app_part), the name and path refusals, the zip root rule (root_refusal, R9),
 │   │       │                  #   the NFC and case-fold key (fold_key); no disk access
 │   │       ├── export.py      # Pass 5: plan_export (walks the app's parts through `confined`, follows no link), write_export (a zip
-│   │       │                  #   from bytes, the key scan, pins null, canvas.json and agent.json written again), ExportArea (the
+│   │       │                  #   from bytes, the key scan, canvas.json and agent.json written again), ExportArea (the
 │   │       │                  #   zip files, in the app container only, mode 0600)
 │   │       ├── keyscan.py     # Pass 5: KeyScanner and FileScan, a scan of streamed bytes for the configured keys; never shows a key
 │   │       ├── zip_directory.py # Pass 5: read_zip_directory reads the end records by hand and refuses a big directory before
@@ -369,34 +404,41 @@ never modified).
 │   │       │                  #   (one transcript.jsonl line, split on LF only; a broken line is skipped)
 │   │       ├── commands/      # Command types and their three handler tables; every handler writes through Tx
 │   │       │   ├── __init__.py    # re-exports every public name; importing it wires the tables
-│   │       │   ├── base.py        # Command/CommandResult, the three dispatch tables, Revert, shared helpers
+│   │       │   ├── base.py        # Command/CommandResult (`in_thread`: the handler runs in a worker thread, Pass 8), the
+│   │       │   │                  #   three dispatch tables, Revert, shared helpers
 │   │       │   ├── agents.py      # agents, stages, scripts, the partial UpdateAgentSettings (model, budgets,
-│   │       │   │                  #   the output template incl. a narrow pin field) (api/objects.py, api/config.py)
+│   │       │   │                  #   the output template of {name, description} entries) (api/objects.py, api/config.py)
 │   │       │   ├── canvas.py      # move/repoint/remove a node, place a file, MoveFile (rename; a node on the path
 │   │       │   │                  #   follows), connect/disconnect (api/graph.py, api/files.py)
 │   │       │   ├── files.py       # project lifecycle, plain file writes (WriteFile's optional base_sha), ImportFiles (into a folder,
 │   │       │   │                  #   dropped folders, files of another project; Phase 9), the
 │   │       │   │                  #   Assistant's own trail; ImportProject (Pass 5): moves one staging folder to a new
-│   │       │   │                  #   project id in one step
+│   │       │   │                  #   project id in one step; SaveCopy (Pass 8): a dated copy into files/, in_thread
 │   │       │   ├── runs.py        # run folders, run state (WriteRunState refreshes the canvas on a terminal
-│   │       │   │                  #   status only), DeleteRun (RunManager, api/runs.py)
+│   │       │   │                  #   status only), DeleteRun (RunManager, api/runs.py); CopyRunFiles (Pass 8): the
+│   │       │   │                  #   copies of a stage run, a record, in_thread, 256 MiB a file and 1 GiB in all
 │   │       │   ├── environment.py # WriteEnvironmentLog, DeleteEnvironmentLog — a sync log is a record (Phase 8C)
 │   │       │   └── disk.py        # ReconcileDiskChange — the watcher's one command
 │   │       ├── history.py     # FileOp/CanvasOp/HistoryEntry, BlobStore, LogFile, HistoryIndex (derive, prune), build_entry
-│   │       ├── tx.py          # Tx: the recording filesystem facade — captures before-content by construction
+│   │       ├── tx.py          # Tx: the recording filesystem facade — captures before-content by construction;
+│   │       │                  #   copy_from and copy_new, the streamed copies (Pass 8)
 │   │       ├── revert.py      # the Revert handler: dry run on a simulated view (store-owned op paths refused), conflicts,
 │   │       │                  #   canvas.json hand edits reverted through their canvas ops, a formatting-only one
 │   │       │                  #   skipped (_formatting_only), apply in reverse
 │   │       ├── mirror.py      # Mirror: the watcher's last-known state (history/mirror.json), the recording surface
 │   │       │                  #   (+ requirements.in and requirements.txt; not environment/logs/)
 │   │       ├── watcher.py     # ProjectWatcher: watchfiles → ReconcileDiskChange through apply; the startup scan
+│   │       │                  #   (`store.scan_mirror`, under the project lock, Pass 8)
 │   │       └── store.py       # ProjectStore: apply() (+ the entry; a partial entry when a handler raises after writing),
 │   │                          #   the read model (derived Output nodes, resolved through the in-memory run
 │   │                          #   index; template_error), read_file(max_bytes), walk_dir, list_turns_page,
 │   │                          #   undo/redo/undo_turn/turn_range, per-project lock; read_environment,
 │   │                          #   kind-aware Outputs (Phase 8C); not_on_canvas and not_declared, list_folder, file_index,
 │   │                          #   read_range, import_from_project (Phase 9)
-│   │                          #   export_snapshot, import_project and sweep_staging (Pass 5)
+│   │                          #   export_snapshot, import_project and sweep_staging (Pass 5); an `in_thread` command
+│   │                          #   and its mirror update in a worker thread under the lock, a queued undo checked
+│   │                          #   again under the lock, regular_file_sizes, scan_mirror, Outputs and stale notes
+│   │                          #   through store/outputs.py (Pass 8)
 │   └── tests/
 │       ├── fake_llm.py, mock_openai.py            # the two test doubles; no test spends a token
 │       ├── run_fixtures.py                        # a finished (or failed) run folder built through the store,
@@ -422,7 +464,7 @@ never modified).
 │       ├── test_history_pruning.py, test_history_hostile.py, test_partial_entries.py
 │       ├── test_phase4_integration.py             # undo a whole turn; undo an edit made on disk
 │       ├── test_static.py, test_ws_shutdown.py, test_origin_guard.py     # Phase 5: the image's serving and guards
-│       ├── test_pin_output.py, test_assistant_memory.py    # test_pin_output now covers the template pin field
+│       ├── test_assistant_memory.py               # Phase 5: the Assistant's memory
 │       ├── test_user_config.py, test_me_api.py, test_ws.py, test_project_status.py   # Phase 9: the per-user config
 │       │                                          #   store and the /me routes, the `user:` topic, project status
 │       ├── test_file_routes.py, test_store_views.py, test_import.py, test_move_file.py   # Phase 9: listing, index,
@@ -455,6 +497,13 @@ never modified).
 │       ├── test_compaction_loop.py, test_compaction_runs.py   # Pass 7: the loop (proactive and reactive path, the
 │       │                                          #   cap, the budget, the prefix test); the stage, run.json,
 │       │                                          #   the report, run.log, resume and the Assistant turn
+│       ├── test_stage_run_records.py, test_stage_run_planner.py, test_copy_run_files.py   # Pass 8: the record and
+│       │                                          #   its helpers, the pure planner (source rule, refusals, warnings,
+│       │                                          #   limits), the stage-run copy (links, special files, limits, thread)
+│       ├── test_stage_runs.py, test_output_resolution.py   # Pass 8: stage runs end to end with the fake LLM (the
+│       │                                          #   design's integration tests); Output resolution and stale notes
+│       ├── test_save_copy.py, test_pin_removal.py # Pass 8: Save a copy (names, sources, limits, races, Undo, the
+│       │                                          #   thread); no pin in agent.json, the API, the tools or an export
 │       ├── loop_helpers.py                        # Pass 7: a toolset with results of a fixed size, replies that
 │       │                                          #   report the request size, the tool-call pairing check
 │       ├── wheels.py, env_helpers.py              # small local wheels built with zipfile; ready environments
@@ -473,8 +522,10 @@ never modified).
     │   ├── happy-path.spec.ts            # a real DOM drag from the Palette capsule through dockview to React Flow creates an
     │   │                                 #   input and an agent; an output is declared through the inspector's OutputsEditor (never
     │   │                                 #   the API); wire, run with the mock; the docked output loses its placeholder state and opens
-    │   │                                 #   in a file window; the Console shows the run. A second scenario: an Assistant reply survives
-    │   │                                 #   a page reload (read back through GET /assistant/turns)
+    │   │                                 #   in a file window; the Console shows the run; then a stage run from the stage row's Run icon
+    │   │                                 #   (its `stage` badge in the Runs panel) and Save a copy of the Output's file (the toast, the
+    │   │                                 #   copy in the Files panel under files/, "Not on canvas"; Pass 8). A second scenario: an
+    │   │                                 #   Assistant reply survives a page reload (read back through GET /assistant/turns)
     │   ├── redesign.spec.ts              # Phase 9: appearance applies at once and survives a reload; import from this computer and from
     │   │                                 #   another project, place the file from the Files panel, run, follow the Console, read the
     │   │                                 #   run report; a pinned project shows its status on the picker
@@ -493,7 +544,8 @@ never modified).
         ├── colorLiterals.test.ts         # fails on a hex/rgb/hsl literal or a named CSS colour anywhere in src/ outside design/tokens.css
         ├── runPath.ts                    # parseRunPath: the one place a project-relative path is parsed into (agent, run id, rest) inside a
         │                                 #   run folder (+ .test.ts)
-        ├── time.ts, useNow.ts            # formatWhen, formatDay, formatDuration; a clock hook that refreshes when it is switched on
+        ├── time.ts, useNow.ts            # formatWhen, formatDay, formatDuration, formatDateTime ("24 Oct 09:15", the stale sentence,
+        │                                 #   Pass 8); a clock hook that refreshes when it is switched on
         ├── money.ts                      # costOf / formatCost / costLabel: the cost from a Usage and the model's prices, calculated when shown
         ├── design/
         │   ├── tokens.css                    # GENERATED by `npm run gen:tokens`; `tokens.test.ts` fails when it is stale
@@ -515,7 +567,8 @@ never modified).
         ├── store/
         │   ├── canvasStore.ts                # server state verbatim + drag positions + notOnCanvas / notDeclared + a per-path file.changed counter
         │   ├── runStore.ts                   # runs by agent, newest first; spend/stage labels; hitRateLabel; a stored terminal run is never overwritten
-        │   ├── appStore.ts, userStore.ts     # app settings, models and the runtime; the user's settings (appearance applies at once, pins)
+        │   ├── appStore.ts, userStore.ts     # app settings, models and the runtime; the user's settings (appearance applies at once, pins;
+        │   │                                 #   loading / ready / failed, and a change before the load is refused — BUG-045)
         │   ├── projectsStore.ts              # the project list with status and changed_at, fed by project.status
         │   ├── assistantStore.ts, historyStore.ts  # the live and the finished turns; the history entries and heads
         │   ├── windowStore.ts                # open file windows (position, size, z-order, minimized, maximized, dirty, the Markdown view)
@@ -532,7 +585,9 @@ never modified).
         │   └── menu.ts, dialog.ts            # the keyboard of a menu (arrows, Escape) and of a dialog (Escape, Tab kept inside)
         ├── settings/
         │   ├── SettingsSheet.tsx             # the sheet: a sidebar of sections; Escape asks before it drops a memory draft
-        │   ├── AppearanceSection.tsx         # theme, six accent swatches, four text sizes; a change applies at once
+        │   ├── AppearanceSection.tsx         # theme, six accent swatches, four text sizes; a change applies at once; disabled until
+        │   │                                 #   the user's settings have loaded (BUG-045)
+        │   ├── SettingsLoadNote.tsx, settingsWaitText.ts  # BUG-045: the note while the user's settings load, or the error and Try again
         │   ├── ModelsSection.tsx, ModelForm.tsx, modelForm.ts  # the model registry; a model's context window and prices; the key field is write-only
         │   ├── AssistantSection.tsx          # the user's Assistant model and the app-wide memory
         │   └── SharedSections.tsx, sharedSettings.ts, masking.ts, compaction.ts  # Run defaults, Masking (with the Compaction block) and History: one draft of config/app.json
@@ -546,7 +601,9 @@ never modified).
         ├── windows/
         │   ├── WindowLayer.tsx, useOpenWindow.ts, placement.ts  # every open file window, portalled over the whole shell; where windows may sit
         │   ├── FileWindow.tsx                # one window on react-rnd: drag, resize, focus-to-front, maximize (Escape restores, then closes), the
-        │   │                                 #   stale-save guard, read-only under runs/, an image through GET /raw, a Markdown file rendered
+        │   │                                 #   stale-save guard, read-only under runs/, an image through GET /raw, a Markdown file rendered;
+        │   │                                 #   Save a copy (POST /copy, disabled while dirty or while its request runs; Pass 8)
+        │   ├── copyStamp.ts                  # localStamp: the browser's local date and time as YYYY-MM-DD-HHMM (Pass 8, never UTC)
         │   ├── FileEditor.tsx, DiffView.tsx, ConflictBar.tsx, editorTheme.ts  # the CodeMirror 6 pane, the merge view, the 409 write_conflict bar, the one theme (reads tokens)
         │   ├── MinimizedFilesTray.tsx        # minimized windows as small boxes docked to the canvas panel's top-left corner
         │   └── paths.ts                      # splitPath, isImagePath: what a window opens read-only or as an image
@@ -560,14 +617,15 @@ never modified).
         │   └── transfer.ts, format.ts        # the caps of one import, a dropped folder walked, the drag type; sizes and counts
         ├── console/
         │   ├── Console.tsx                   # the live log of a run: run picker, All/Errors, Follow, Open run.log
-        │   └── parseRunLog.ts, useRunLogTail.ts  # run.log → lines (stage, tool, stdout, stderr, summary, error, end); the debounced range-read tail (R8)
+        │   └── parseRunLog.ts, useRunLogTail.ts  # run.log → lines (stage, tool, stdout, stderr, summary, copy, warn, error, end); the debounced range-read tail (R8)
         ├── markdown/
         │   ├── Markdown.tsx, links.ts        # react-markdown + remark-gfm; raw HTML shown as text; urlTransform and link classification
         │   └── MarkdownView.tsx, meta.ts     # the rendered view of a Markdown window and its meta line (who, size, when)
         ├── environment/
         │   └── EnvironmentPanel.tsx, environmentStore.ts  # the state badge, the files, Sync and Update, the live log, past logs; the view per project
         ├── runs/
-        │   ├── RunsPanel.tsx, runActions.ts, runStatus.ts  # the runs of the project, newest first; Resume, Delete, Show in Files; the state dot and words
+        │   ├── RunsPanel.tsx, runActions.ts, runStatus.ts  # the runs of the project, newest first; Resume (agent and stage runs), Delete, Show in Files;
+        │   │                                 #   the state dot and words; the `stage <folder>` badge and the "Source: run <S>" line (Pass 8)
         │   ├── RunScriptDialog.tsx, splitArgs.ts, scriptRun.ts, ScriptDetail.tsx  # the Run dialog for a script, the shell-like split, a script run's command line and detail
         │   └── StageTimelineView.tsx, stageTimeline.ts, CacheRate.tsx, RunLinks.tsx  # one row per stage with spend, cache rate, masking, the "Compacted N×" (or "Compaction failed") chip and hard stop; report and log links
         ├── assistant/
@@ -583,12 +641,19 @@ never modified).
         │   ├── Canvas.tsx                    # React Flow surface, drop target (OS files, a Files-panel tile, a Palette object), selection
         │   ├── Palette.tsx, PaletteCapsule.tsx, paletteItems.ts  # the Palette in both modes (the capsule on the canvas, the expanded panel) and the objects it adds
         │   ├── UndrawableEdges.tsx, edgeRules.ts, edgeAnchors.ts  # the banner for an edge with no end left; the legal edges; the anchor of a broken chain edge
-        │   ├── positions.ts, stages.ts, outputs.ts, fitOnOpen.ts  # no-op PATCH check; stage order and declared outputs; docked Output rows; the opening viewport
+        │   ├── positions.ts, stages.ts, outputs.ts, fitOnOpen.ts  # no-op PATCH check; stage order and the declared outputs of the newest
+        │   │                                 #   workflow run that ran a stage; docked Output rows; the opening viewport
+        │   ├── stale.ts                      # staleSentence: the words of the backend's stale_sentence, with formatDateTime (Pass 8)
         │   └── nodes/
-        │       └── AgentNode.tsx, ObjectNode.tsx, MissingBadge.tsx  # the compound agent node (stage rows, docked Output rows); Input and Script nodes; the missing badge
+        │       └── AgentNode.tsx, ObjectNode.tsx, MissingBadge.tsx  # the compound agent node (stage rows with their Run icon, docked Output
+        │                                     #   rows with "run <R>" and the "stale" badge); Input and Script nodes; the missing badge
         └── inspector/
-            ├── Inspector.tsx, AgentSettings.tsx, agentSettingsForm.ts  # a summary of the selected object; the model, budgets and Run button; one partial PATCH at a time
-            └── OutputsEditor.tsx, outputsForm.ts, OutputPin.tsx, displayPath.ts  # the output template editor and its checks; pinning an Output to a run; an Output's resolved path
+            ├── Inspector.tsx, AgentSettings.tsx, agentSettingsForm.ts  # a summary of the selected object; the model, budgets and Run button (refused
+            │                                 #   while a workflow run of the agent is live); one partial PATCH at a time
+            ├── StageRun.tsx                  # Pass 8: the stage pane's "Run this stage" and the line of its plan (GET …/stage-runs/plan),
+            │                                 #   fetched again when a run of the agent or its agent.json changes
+            ├── OutputInfo.tsx                # Pass 8: which run's file an Output shows, the placeholder text, the stale sentence
+            └── OutputsEditor.tsx, outputsForm.ts, displayPath.ts  # the output template editor ({name, description}) and its checks; an Output's resolved path
 ```
 
 This is the real, as-built tree — not the plan's aspiration (the frontend part lists every folder; a
@@ -609,8 +674,9 @@ projects/<project>/
   agents/<agent>/
     soul.md                # who the agent is, its job, its style, standing constraints
     agent.json             # model label, budgets ({stage_token_budget, max_iterations}, null = app default, itself no limit unless set), and the
-                           #   output template: outputs: [{name, description, pin}] — the only source
-                           #   of Output nodes, derived onto the canvas at read time (D2)
+                           #   output template: outputs: [{name, description}] — the only source
+                           #   of Output nodes, derived onto the canvas at read time (D2); a key the app
+                           #   does not know is ignored on read, and the next write drops it
     workflow/
       10-extract/
         rules.md           # exactly one rules.md per stage (v1)
@@ -619,17 +685,23 @@ projects/<project>/
         rules.md
     workspace/             # agent's free scratch space, persists across runs
     runs/<run-id>/         # run-id is YYYYMMDD-HHMMSS, so lexical order is chronological
-      run.json             # RunState: kind (agent | script — required, R1), status, per-stage
+      run.json             # RunState: kind (agent | stage | script — required, R1), status, per-stage
                            #   status/attempts/usage/outputs, the latest attempt's attempt_iterations/
-                           #   attempt_usage; a script run: `script` (ScriptRecord). App-managed
+                           #   attempt_usage; a script run: `script` (ScriptRecord); a stage run: `stage_run`
+                           #   (StageRunRecord: the stage, its position, the source, the copied stages, copy_done,
+                           #   the counts, the warnings) and one stage in `stages`. App-managed
       run-report.md        # one `## Stage <nn> — <date>` section per ATTEMPT, appended, never rewritten;
-                           #   a script run: one `## Script — <date>` section
+                           #   a script run: one `## Script — <date>` section; a stage run starts with its
+                           #   `# Stage run <id>` header (the source, the copied files, the warnings)
       run.log              # the loop trail: iterations, tool calls, tool results; a script's redacted stdout and
-                           #   stderr as `    stdout | …` / `    stderr | …` continuation lines (Phase 9, R4)
+                           #   stderr as `    stdout | …` / `    stderr | …` continuation lines (Phase 9, R4);
+                           #   `[copy]` and `[warn]` lines (Pass 8)
       stdout.txt, stderr.txt  # a script run only: the script's streams, capped, redacted
       <agent files>        # everything the agent (or the script) wrote — including failed attempts, kept on
-                           #   purpose; an Output resolves to a file of an agent run, never of a script
-                           #   run, and a run never writes canvas.json (D3)
+                           #   purpose; a stage run also holds the copies of the earlier stages' results
+                           #   (records of the run); an Output resolves to a file of an agent run or of a
+                           #   stage run that made it, never of a script run, and a run never writes
+                           #   canvas.json (D3)
   environment/             # the project's Python environment as files (Phase 8C)
     requirements.in        # the packages the project wants; the user and the Assistant edit it; undoable
     requirements.txt       # the pins; first line `# wocai: requirements.in sha256=<hex>`; written by
@@ -756,7 +828,7 @@ multi-agent pipelines form), Script⟂Stage (`attach`). There is no
 `Agent→Output` edge: an Output is **docked** to its agent (declared in the
 output template) rather than wired to it — ownership, not an edge. Pressing
 Run resolves edges to determine which files the run receives; docked Outputs
-resolve independently, through the pin (below).
+resolve independently, through the runs of their agent (below).
 
 Stages are numbered with gaps (`10-`, `20-`, `30-`) so stages can be inserted
 later — inherited from Req_Extractor. A "deterministic" stage is simply one
@@ -764,18 +836,18 @@ whose `rules.md` says "run this script, do not improvise"; one stage model
 covers judgment and deterministic work alike.
 
 **The output template (SPEC §2, D2).** An agent declares what it delivers as
-an ordered list in `agent.json`: `outputs: [{name, description, pin}]`. The
+an ordered list in `agent.json`: `outputs: [{name, description}]`. The
 template is the *only* source of Output nodes — `canvas.json` stores none.
 The read model derives one `NodeView` per entry, id `out:<agent node
 id>:<name>`, `parent` the agent node, in template order, right after the
 project is read; a VS Code edit of the template needs no reconcile step,
-because there is nothing on the canvas to reconcile. `pin` is `null` (follow
-the newest **succeeded** run) or a run id; pinning is a template edit
-(`POST /projects/{p}/outputs/pin` with `{node_id, run_id}` — the id in the
-body, because a nested template name holds a `/` no path segment can carry —
-a thin route over the same partial `UpdateAgentSettings` that any other
-settings change uses), so it is an
-ordinary, undoable file edit rather than a special canvas op. A `chain` edge
+because there is nothing on the canvas to reconcile. A template edit goes
+through the partial `UpdateAgentSettings`, so it is an ordinary, undoable
+file edit rather than a special canvas op. The user cannot choose the run
+that an Output shows (Pass 8, D7): there is no pin. A key that the app does
+not know (for example the `pin` of an `agent.json` that an earlier Wocai
+wrote) is ignored when the file is read, and the next write of the agent's
+settings does not write it again. A `chain` edge
 whose source id no longer exists in the template (the entry was renamed or
 removed) renders **broken** — shown with status `missing`, never repaired —
 until the user deletes it. An edge with no end left to draw on at all is
@@ -985,8 +1057,8 @@ and **names what must run first** when a required upstream Output cannot be
 resolved to a file, raising `upstream_not_produced`) → mints a run id → creates
 `runs/<run-id>/` and writes the report header → executes stages in order, each
 through `run_loop` → appends a `## Stage <nn> — <date>` section per attempt.
-**Runs never write the canvas (D3):** a docked Output resolves through its
-template's pin at read time, and `WriteRunState` sets
+**Runs never write the canvas (D3):** a docked Output resolves through the
+run index at read time (below), and `WriteRunState` sets
 `canvas_changed` only when the new status is terminal, so `canvas.changed`
 fires once per run end and every docked Output refreshes then, not on every
 iteration. `resume` re-resolves the wiring and restarts from the first
@@ -1099,22 +1171,41 @@ B "become Output nodes" wording is superseded: a stage output is not
 promoted to a canvas node until a human or the Assistant adds it to the
 template). Everything else a run produced stays on disk, is named in the
 report, and surfaces in the Files panel as a "Not declared" mark:
-`ProjectStore._not_declared` (the read model's `not_declared`) covers each agent's **latest** run of each kind (agent and script, R6), excluding `RUNTIME_OWNED` names, every
+`ProjectStore._not_declared` (the read model's `not_declared`) covers each agent's **latest** run of each kind (agent, stage and script, R6; the copies of a stage run are not listed), excluding `RUNTIME_OWNED` names, every
 template name and every name a stage already declared (D5) — a run file that
 is genuinely unclaimed offers "Promote to output template" (one
 `UpdateAgentSettings` with `append_output`, Phase 9, R11), since a run's own
 file has no node of its own. `not_on_canvas` is the other mark: files under
 `files/` that no node shows.
 
-A docked Output resolves through its template entry's `pin` (D3): `ok` when
-the pinned run — or, with no pin, the newest **succeeded** run — holds a file
-named `name`; `placeholder` when no such run exists yet (legitimate, never an
-error); `missing` when the pinned run or its file is gone. A failed run's
-file shows on an Output only when the user pins that run.
-Deleting the pinned run clears the pin, a template edit recorded in the same
-history entry as the `DeleteRun`. An in-memory **run index** (D3a,
+**Output resolution (Pass 8, `store/outputs.py`).** A docked Output follows
+one rule (`output_run`): the candidates are the `finished` runs of the agent
+that are an agent run, or a stage run whose **own** stage declared the file
+through `finish_stage` (a file that a stage run only copied does not count;
+the declared paths are compared in their plain form, `plain_path`). The
+Output follows the newest candidate by `(created_at, run_id)`. Its status is
+`ok` when that run holds a file of that name at its folder root, else
+`placeholder` (legitimate, never an error). It never falls back to an older
+run, and it is never `missing`. A script run, a failed run and a live run
+are never candidates: the user opens their files from the Runs panel or the
+Files panel. **Stale** (`stale_note`): after a successful stage run T of
+stage N, an Output whose run R made its file in a stage M after N, from
+results of N older than T's, carries a `StaleNote` on `NodeView.stale` (the
+newest such T; `made_at` gives the two times). M is the maker of the file
+(`maker_of`: in a stage run its own stage; in an agent run the last stage
+that declared the file, else the last finished stage). Only a stage run
+makes an Output stale. The note is derived each time the canvas is read and
+is never stored; it ends when a newer run, a resume or a delete changes the
+facts. `stale_sentence` (and the frontend's `staleSentence`, with the local
+day and time "24 Oct 09:15") gives the sentence of the badge, the inspector
+pane and the downstream `[warn]` line; the backend texts keep the ISO times.
+A downstream run wired from a stale Output is not refused: `runtime/wiring.py`
+returns its `StaleUpstream` items, and the run writes one `Warning:` line in
+its report header and one `[warn]` line in `run.log` at each start and each
+resume. `get_canvas` gives the stale note too, and its `latest_run` is the
+newest workflow run, with its `kind`. An in-memory **run index** (D3a,
 `ProjectStore`, per project and agent, built lazily from `run.json` files)
-serves this resolution and the run read model without a disk read per
+serves this resolution, the stale notes and the run read model without a disk read per
 Output. It is a cache of files, never a source of truth: each entry keeps
 a `(mtime_ns, size)` stamp of its `run.json`, and the index is refreshed
 once per agent per project read (`get_project`), re-reading every entry
@@ -1220,11 +1311,10 @@ redacted; `ScriptRecord` gets the exit code, `ended` (`exit`, `timeout`,
 `killed`, `cancelled`, `infrastructure`), the duration and `made` (at most
 200 names, `made_truncated`); the report gets one `## Script — <date>`
 section. Status (R5): exit 0 `finished`; otherwise `failed`; a cancel
-`cancelled`. `resume` refuses a script run. The "one live agent run per
-agent" rule does not apply: script runs and an agent run of one agent run
-together. Outputs follow agent runs only, and a pin to a script run is
-refused (`store/commands/agents.py`). `not_declared` lists the latest run of
-each kind per agent (R6).
+`cancelled`. `resume` refuses a script run. The "one live workflow run per
+agent" rule does not apply to script runs: script runs and a workflow run
+(an agent run or a stage run) of one agent run together. A script run is never a candidate of an Output (above).
+`not_declared` lists the latest run of each kind per agent (R6).
 
 **History.** `requirements.in` and `requirements.txt` are on the mirror's
 recording surface, so a VS Code edit is a `disk_edit` entry;
@@ -1254,6 +1344,131 @@ agent live at once, the workspace-write attribution can name the other run
 (both are records); a Sync pressed in the narrow window while a rename, a
 delete or an undo is in progress is not refused (worst case an orphan
 venv).
+
+### Stage runs and Save a copy (SPEC.md §4, §5, §11) — built, Pass 8
+
+**A stage run** (`kind: "stage"`) runs one stage of an agent's workflow in a
+new run folder; the later stages do not run. A **workflow run** is a run of
+kind `agent` or `stage` (`WORKFLOW_KINDS`). The human starts it with the Run
+icon of a stage row (`Run stage <folder> alone`) or with "Run this stage"
+in the stage pane (`inspector/StageRun.tsx`); the Assistant with
+`start_run(agent, stage)`. All go to `POST
+/projects/{p}/agents/{a}/stage-runs` with `{stage}`, and then to
+`RunManager.start_stage`.
+
+- **The planner** (`runtime/stage_run.py`) is pure: no I/O, no clock. The
+  needed stages are the folders before the stage in the current workflow.
+  `choose_source` takes the runs of the agent as read and chooses one
+  source: the workflow run that holds every needed stage (`holds`: an agent
+  run whose stage finished, or a stage run that copied it or ran it; a live
+  run and a script run hold nothing; a run of each end status counts) with
+  the latest finish time of the last needed stage (`made_at`), then the
+  newest run. With no source it gives the refusal `upstream_not_produced`,
+  which names the stage that must run first. It also gives the warnings: a
+  newer result of a needed stage that the source does not use, a needed
+  stage that declared no file, and a declared path that is not copied (a
+  path that the app cannot use, a path outside the source run folder, or a
+  record of the source run such as `run.json`). `check_files` checks the
+  source files with the sizes that the store measured
+  (`store.regular_file_sizes`): a file that is gone or is not a regular file
+  gives `upstream_not_produced`; more than 256 MiB in one file or 1 GiB in
+  all gives `copy_too_large`. `plan_view` makes the `StageRunPlan` of `GET
+  …/stage-runs/plan?stage=`: the source, the copied stages and files, the
+  size, the warnings, or the refusal. A refusal of the plan is in the body
+  (200); only a missing project is a 404. The plan is redacted.
+- **The start** (`_check_stage_run`) makes these checks, in this order:
+  the backend is not stopping (`backend_stopping`) and no sync runs
+  (`environment_not_ready`); the agent and the stage exist (`not_found`,
+  "Agent 'a' has no stage '25-x'"); the model (`model_not_configured`); the
+  wiring, as for Run; no workflow run of the agent is live
+  (`run_in_progress`, in the two directions; a live script run does not
+  refuse). Then the agent is claimed and the run id made, with no await
+  between, then the planner runs, then the environment check. A refused
+  start leaves no run folder. The folder, `run.json` with its
+  `StageRunRecord` (the stage, its position and the stage count at the
+  start, the source, each `CopiedStage` with the run in which it really
+  ran and its finish time, `copy_done`, the counts and the warnings) and the
+  report header (`report.stage_run_header`) are written, and then the route
+  answers.
+- **The copy** is the first step of the run's task. `CopyRunFiles` copies
+  each declared path from the source run folder to the same relative path
+  in the new folder. It runs in a worker thread under the project lock
+  (`in_thread`; a cancel waits for the thread to end), streams each file
+  (`confined.write_stream`, the read stops at the limit plus one byte),
+  follows no link and copies only regular files. It checks each path and
+  the limits again. It is a record of the run: one logged entry, authored by
+  the run, in `NEVER_UNDOABLE`. Then `copy_done` and the counts are written,
+  and `run.log` gets `[copy] <n> files, <size> from run <S> (<stages>)` (or
+  `[copy] no file to copy from run <S> (…)`) and one `[warn]` line for each
+  warning (only at the first start). A failed copy ends the run `failed`
+  with "The copy from run <S> failed: <detail>."; a stage run that ends with
+  0 attempts gets the report line "Stage <stage> did not run. <reason>." and
+  an `[end]` line.
+- **The stage** then runs through `_drive` with one stage, the same loop,
+  scope gate, masking and compaction as a stage of a full run. The system
+  message does not change ("stage 2 of 3"), so the cache prefix is the same
+  as in a full run. The first user message adds the stage-run line ("This
+  is a stage run: … copied from run <S> …", or "… This is the first stage,
+  so there are no earlier results."), and its prior-outputs section is
+  "Produced by earlier stages (copied from run <S>)".
+- **Resume** of a failed, cancelled or interrupted stage run uses the same
+  folder. It copies again only when `copy_done` is false, from the recorded
+  source; a source that is gone gives `not_found` ("Run <S> is gone. Start a
+  new stage run."). A stage with 0 attempts gets no `(INTERRUPTED)` section
+  (this is also true for a full run that the backend stopped between two
+  stages).
+- **The UI.** The stage row's Run icon is disabled with its reason when the
+  agent has no model or a workflow run of the agent is live; a refusal is
+  a toast. The stage pane shows the plan line ("Uses the results of … from
+  run <S> (finished …)", "First stage: uses only the wired inputs", or the
+  refusal) and the warnings, and gets the plan again when a run of the
+  agent or its `agent.json` changes. Every run list shows the `stage
+  <folder>` badge; the Runs panel adds "Source: run <S>" (or "No earlier
+  stage") and Resume. The Console picker names a stage run, and its
+  `[copy]` and `[warn]` lines are events. The project status gives the
+  stage position at the start.
+
+**Save a copy** (`SaveCopy`, `POST /projects/{p}/copy` with `{path,
+stamp}`). Each file window has the icon button "Save a copy", after Run and
+before VS Code; it is disabled while the window is dirty and while its
+request runs. The browser sends `stamp`, its own local date and time as
+`YYYY-MM-DD-HHMM` (`windows/copyStamp.ts`); the server checks only its form
+(`check_stamp`: ASCII digits, a real date and time) and reads no clock. The
+copy goes into `files/` as `<stem>-<stamp><suffix>`, then `-2`, `-3` … while
+the name is taken (case-folded; a link at the name counts). `fit_name` cuts
+the stem so that the name keeps 255 characters and 255 bytes. The sources:
+`assert_copy_source` accepts a path under `files/`, `agents/` or
+`environment/` with a name below it, and refuses the rest, a temp name, a
+name the app cannot use and every store-owned path with `copy_source`
+(400). A link (at any component) gives `path_outside_project`; a folder, a
+FIFO or a missing file gives `not_found`; a missing `files/` gives
+`not_found` ("The folder files/ is missing."); more than 100 MiB gives
+`file_too_large` (413). The handler runs in a worker thread under the
+project lock, with the mirror update in the same thread. `Tx.copy_new`
+streams into a temp file and ends with `os.link`, which never replaces a
+file: a file that appears at the name takes the next name. After the link,
+an inode check: a temp file that changed gives `write_conflict` (409) and no
+copy stays. A file system that cannot make a hard link gives
+`copy_not_supported` (507). The copy is one undoable user entry ("saved a
+copy of <path> as files/<name>"); the watcher records no second entry. The
+copy is "Not on canvas" in the Files panel, and a delete of the source run
+does not touch it. The success toast is "Saved a copy as files/<name>.".
+
+**The project lock and a thread.** A command with `in_thread`
+(`CopyRunFiles`, `SaveCopy`) runs in a worker thread while it holds the
+project lock, so the event loop and the other projects do not wait; the
+commands of the same project wait. An undo, a redo or an undo-turn that
+waited behind such a command is checked again under the lock
+(`_fresh_revert`): when an undoable entry or a revert landed in between, it
+is refused with `history_out_of_date`, also for an API call with no
+`expect`. The watcher's startup scan of the mirror (`store.scan_mirror`)
+runs under the project lock, so it cannot read the mirror while a thread
+writes it.
+
+**Upgrade.** The export format is version 2 (`transfer_format.py`): an
+export of version 1 does not import, and the user exports the project again.
+An `agent.json` that still holds a `pin` key reads with no error; the next
+write of the agent's settings removes the key.
 
 ### The loop is the seam Phase 3 reuses
 
@@ -1746,8 +1961,8 @@ task that first raises it. Phase 1's codes: `path_outside_project` (400),
 | `out_of_scope` | 403 | an agent tool asked for a path outside its read, write or execute scope (`runtime/scope.py`) |
 | `model_not_configured` | 409 | a run was started for an agent whose `agent.json` names no model (a label that is set but not in the registry is a plain `not_found`) |
 | `model_in_use` | 409 | deleting a model entry that agents still reference — `detail` names them |
-| `run_in_progress` | 409 | a second run, a resume, a delete, or a structural edit while that agent's run is live |
-| `upstream_not_produced` | 409 | wiring names an upstream Output that cannot yet be resolved to a produced file, or the agent has no stages |
+| `run_in_progress` | 409 | a second run, a resume, a delete, or a structural edit while a workflow run of that agent (an agent run or a stage run, Pass 8) is live |
+| `upstream_not_produced` | 409 | wiring names an upstream Output that cannot yet be resolved to a produced file, or the agent has no stages; a stage run has no source run, or a declared source file is gone (Pass 8) |
 | `model_unreachable` | 502 | a connection test reached the boundary with a `ModelError`; its kind goes in `detail` |
 
 Phase 3 added one: `turn_in_progress` (409) — a second turn was posted while
@@ -1809,6 +2024,21 @@ An import can also give older codes: `import_too_many` and `import_too_large`
 appeared at the new id during the final move, and `path_outside_project` when
 `.wocai-staging` is a link or a file. A project id with a leading dot gives
 `invalid_name`.
+
+Pass 8 (TASK-069, CR-019) added three, in `_STATUS_FOR_CODE`:
+
+| Code | Status | Raised when |
+|---|---|---|
+| `copy_too_large` | 413 | the results that a stage run copies are more than 256 MiB in one file or 1 GiB in all |
+| `copy_source` | 400 | Save a copy got a source that it does not accept: not under `files/`, `agents/` or `environment/`, a store-owned path, a temp name, or a name the app cannot use |
+| `copy_not_supported` | 507 | the file system of `files/` cannot make the hard link at the end of a Save a copy |
+
+Save a copy also gives older codes: `write_conflict` (409) when its temp file
+changed before the link, `file_too_large` (413) above 100 MiB,
+`path_outside_project` for a link, `not_found` for a folder, a special file,
+a missing file or a missing `files/`, and 422 for a stamp of the wrong form.
+A path over 4096 bytes in UTF-8 gives `invalid_name` everywhere
+(`normalize_relpath`, before the parse).
 
 Anything else — EACCES, EIO, ENOSPC — is left to surface as a 500: that
 boundary translates, it does not swallow. Paths in messages are named relative
@@ -2066,8 +2296,8 @@ These are the load-bearing rules. Full statements live in
   zip, and a key cut over two blocks is found. A hit refuses the export and
   names the file, never the key (`KeyScanner` has no `repr` that shows a key;
   a parse error message that would show a decoded key is cut). A URL with a
-  user name or a password in a requirements file also refuses it. Every Output
-  pin is `null`, and `canvas.json` and each `agent.json` are written again from
+  user name or a password in a requirements file also refuses it.
+  `canvas.json` and each `agent.json` are written again from
   the parsed model, so a field the model does not know never goes out. The
   token is 128 bits, valid 10 minutes, bound to the author, and good for one
   GET; a cross-site GET is refused before the ticket is taken. The zip file is
@@ -2090,8 +2320,9 @@ These are the load-bearing rules. Full statements live in
   `__pycache__` or temp name, nothing deeper than 32 levels or longer than 1,024
   bytes, no two names equal after NFC and case folding, no path that is a file
   and a folder. It refuses a link, a device, an encrypted entry, a method
-  other than stored or deflate, a manifest that is not valid version 1 with one
-  root folder, a pin that is not null, an unknown field, and a requirements
+  other than stored or deflate, a manifest that is not valid version 2 with one
+  root folder (a version 1 export: "This export has format version 1. This
+  Wocai reads version 2 only."), an unknown field, and a requirements
   file over 256 KiB or not UTF-8. The limits (5,000 files, 256 MiB a file,
   1 GiB in all; CR-017) are checked in the directory and again while the bytes
   are read. The export refuses the same sizes, so a project too large to
@@ -2121,6 +2352,23 @@ These are the load-bearing rules. Full statements live in
     `import_no_space`, and the staging folder is removed.
   - The key scan does not find a key inside a compressed or encoded file, a
     key cut over two lines, or a secret of another service.
+- **Copy rails (Pass 8, CR-019).** The store makes every copy. A stage run
+  copies only the declared paths in its source run folder, to the same
+  relative paths, through `confined.write_stream` (O_NOFOLLOW at each
+  component, regular files only, a copy and never a hard link, at most
+  256 MiB a file and 1 GiB in all, the read stopped at the limit plus one
+  byte); a record of the run (`run.json`, `run-report.md`, `run.log`) is
+  never a target. Save a copy reads only under `files/`, `agents/` or
+  `environment/`, never a store-owned path, and writes only a new name in
+  `files/` (`write_stream_new` ends with `os.link`, which cannot replace a
+  file; then the inode check). A path is at most 4096 bytes in UTF-8, and a
+  link loop gives `path_outside_project`. *Known limits*: both copies run
+  in a worker thread under the project lock, so the other commands of that
+  project wait (at most 100 MiB for Save a copy, 1 GiB for a stage run); a
+  cancel of a stage run waits for its copy to end; a copy of a file that a
+  live script writes at that moment can hold a part of it; the other writes
+  of the store end with `os.replace` of a temp file with a known name, with
+  no inode check (as before Pass 8).
 - **User config (Phase 9).** `UserConfigStore` writes under
   `config/users/<author id>/` with mode 0600, checks the id with
   `validate_segment`, caps a layout at 65,536 bytes, and answers a corrupt
@@ -2199,8 +2447,8 @@ code is written.
    [`.docs/plans/phase-5-polish.md`](plans/phase-5-polish.md) (8 tasks; the
    fifteen spec deltas ruled as CR-005). The production image and compose
    file, the static mount and the Host/Origin guards, live spend and the
-   rails as records, the stage timeline with hard stops, run links and
-   Output pinning, the setup flow, "Open in VS Code", the Assistant's
+   rails as records, the stage timeline with hard stops, run links,
+   the setup flow, "Open in VS Code", the Assistant's
    memory, the Playwright happy path (`npm run e2e`), the SPEC §11 audit
    ([`.docs/plans/phase-5-audit.md`](plans/phase-5-audit.md)) and its
    fixes, and BUG-006, 007, 010–023 closed. The exit checks are in
@@ -2270,6 +2518,14 @@ code is written.
    switcher). A security review ran on the diff; its findings and fixes, and
    the known limits it left, are in the exit record
    [`.docs/plans/phase-9-exit-test.md`](plans/phase-9-exit-test.md).
+After Phase 9, the follow-up passes (`.docs/todo.md`): Pass 1 (what is
+broken), Pass 2 (the Assistant puts files on the canvas, the model's
+reasoning), Pass 3 (keyboard, focus and look), Pass 4 (backend hardening),
+Pass 5 (export and import of a project), Pass 7 (context compaction) and
+Pass 8 (stage runs, Output pins removed, Save a copy, BUG-045; built
+2026-10-25 to `.docs/plans/pass-8-stage-run.md`, 13 tasks, spec deltas
+CR-019, open until the user reviews the rulings).
+
 10. **Users** — *deferred 2026-10-18 by the user* (CR-017). Each person runs
    their own set of containers; the design is in SPEC.md §16, and its plan,
    TASK-075, is in the post-v1 backlog.
@@ -2288,14 +2544,12 @@ code is written.
   pruning, and the history API and its frames. Phase 5: the static mount
   and the guards (`test_static.py`, `test_ws_shutdown.py`,
   `test_origin_guard.py`), the live spend and the rails
-  (`test_run_manager.py`), pinning
-  (`test_pin_output.py`), the hostile log and partial entries
+  (`test_run_manager.py`), the hostile log and partial entries
   (`test_history_hostile.py`, `test_partial_entries.py`), memory
   (`test_assistant_memory.py`). Phase 6: `canvas.json` v2 and the output
   template (`test_canvas.py`, `test_object_commands.py`), derived Output
   nodes, broken chain edges and run-index invalidation (`test_read_model.py`),
-  the template pin (`test_pin_output.py`, now covering `UpdateAgentSettings`'s
-  narrow pin field rather than the deleted `PinOutput`), the stale-save guard
+  the stale-save guard
   and `GET /raw` (`test_file_and_graph_commands.py`, `test_api.py`,
   security-reviewed), persisted Assistant messages and paging
   (`test_transcript_store.py`, `test_assistant_service.py`,
@@ -2323,15 +2577,15 @@ code is written.
   states, the install join, the redaction of the log
   (`test_environment_manager.py`); the routes, two Sync presses, create,
   rename and delete (`test_environment_api.py`, `test_project_lifecycle.py`);
-  script runs — folder, record, report, streams, a crash, Outputs and pins,
-  a script run beside an agent run, the key refusal (`test_script_runs.py`,
-  `test_pin_output.py`); the Assistant's two tools and the undo guard
+  script runs — folder, record, report, streams, a crash, Outputs,
+  a script run beside an agent run, the key refusal (`test_script_runs.py`);
+  the Assistant's two tools and the undo guard
   (`test_phase8c_assistant.py`). uv runs `--offline`
   against a folder of small wheels built with `zipfile` in the session
   (`tests/wheels.py`); no test uses the network. Pass 5: the export plan —
   the allow-list, the left-out count, no link followed, the refusals
-  (`test_export_plan.py`); the zip under the lock — keys, user-info URLs, null
-  pins, a snapshot that never suspends inside the lock (`test_export_snapshot.py`);
+  (`test_export_plan.py`); the zip under the lock — keys, user-info URLs,
+  a snapshot that never suspends inside the lock (`test_export_snapshot.py`);
   the routes, the tickets, the busy refusals and the sweep
   (`test_export_api.py`); the key scan on streamed bytes (`test_key_scan.py`);
   the zip directory before `ZipFile()` (`test_zip_directory.py`); every name,
@@ -2342,7 +2596,15 @@ code is written.
   folder in the picker and the watcher (`test_paths.py`, `test_watcher.py`,
   `test_project_lifecycle.py`). The hostile zips are built by hand with
   `tests/zip_helpers.py`; `tests/transfer_fixtures.py` makes a project and its
-  export.
+  export. Pass 8: the stage-run record and its helpers
+  (`test_stage_run_records.py`); the pure planner — the source rule, the
+  refusals, the warnings, the limits (`test_stage_run_planner.py`); the copy
+  of a stage run — the paths, links, special files, the limits, the thread
+  (`test_copy_run_files.py`); Output resolution and stale notes
+  (`test_output_resolution.py`); Save a copy — the names, the sources, the
+  stamp, the limits, the races, Undo and Redo, the thread
+  (`test_save_copy.py`, `test_name_limit.py`); no pin anywhere
+  (`test_pin_removal.py`); the routes and their codes (`test_run_api.py`).
 - **Integration** — `tests/test_phase2_integration.py`: two tests that build a
   project through the real API and drive a multi-stage workflow — including a
   deliberately crashing script, to prove self-recovery — with
@@ -2356,7 +2618,12 @@ code is written.
   the way the model would). `tests/test_phase4_integration.py`: the two
   SPEC §15 history flows on the same world (`tests/phase_harness.py`,
   `make_world(watch=True)` starts the watcher as the lifespan does). No
-  automated test spends a token; every integration test runs against a real
+  automated test spends a token. `tests/test_stage_runs.py` (Pass 8): the
+  design's stage-run integration tests on the same world (a full run, then a
+  stage run of 20; a chain of stage runs; a failed source; no source;
+  `run_in_progress` in the two directions; Resume with and without a new
+  copy; a delete that ends the staleness; `start_run` with `stage`; a stale
+  upstream; a crashing script). Every integration test runs against a real
   worker subprocess (`tests/worker_harness.py`, the session-wide
   `script_worker` fixture, Phase 8B) — no in-process shortcut.
 - **Live smoke** — manual and explicitly invoked only. The Phase 2 live half
@@ -2364,15 +2631,19 @@ code is written.
   The host bind mount (what the container's watcher tests cannot reach) is
   checked by hand, recorded in each phase's exit-test record.
 - **Frontend** — store, pure-logic and component tests under Vitest (the
-  latter with `@testing-library/react`, added Phase 6): 1365 across 98 files (2026-10-18, Pass 7). Backend:
-  2331 passed, 1 skipped on the same day.
+  latter with `@testing-library/react`, added Phase 6): 1411 across 104 files (2026-10-25, Pass 8). Backend:
+  2516 passed, 1 skipped on the same day.
   The Playwright happy path (`frontend/e2e/happy-path.spec.ts`, `npm run
   e2e`, Chromium) drags an input drop and an agent through the palette,
   dockview and React Flow, declares an output through the inspector's
   `OutputsEditor` (never the API — the output template is the only source of
   Outputs), wires it, chooses the model, runs under the mock, and
   double-clicks the docked Output once it resolves to open its file in a
-  floating window (and the Console shows the run); a second scenario sends an
+  floating window (and the Console shows the run); then it starts a stage run
+  with the stage row's Run icon (the `stage 10-extract` badge in the Runs
+  panel), and Save a copy in the Output's file window gives the toast and a
+  copy under `files/`, marked "Not on canvas" in the Files panel (Pass 8);
+  a second scenario sends an
   Assistant message, reloads the page and confirms the reply is still there.
   `frontend/e2e/redesign.spec.ts` (Phase 9) adds three more: the appearance
   applies at once and survives a reload; a file imported into one project and
