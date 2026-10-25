@@ -1101,6 +1101,27 @@ async def test_a_run_stopped_before_its_first_step_still_logs_the_stop(world):
     assert store.read_run("demo", "extractor", state.run_id, live=set()).status == "interrupted"
 
 
+async def test_a_resume_after_a_stop_before_the_first_attempt_writes_no_interrupted_section(world):
+    """P18: a stage that the stop left with no attempt gets no (INTERRUPTED)
+    section at resume. "The backend stopped during this attempt after 0
+    iterations" would tell of an attempt that never started."""
+    store, config, _ = world
+    runner = manager(store, config, hanging_model(asyncio.Event()))
+    state = await runner.start("demo", "extractor", USER)
+    await runner.stop(timeout_s=5)
+    stopped = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert stopped.stages[0].status == "pending" and stopped.stages[0].attempts == 0
+
+    again = manager(store, config, ScriptedModel([finish([], "one"), finish([], "two")]))
+    await again.resume("demo", "extractor", state.run_id, USER)
+    await settle(again)
+    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    assert final.status == "finished" and final.stages[0].attempts == 1
+    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
+    assert "(INTERRUPTED)" not in report
+    assert "The backend stopped during this attempt" not in report
+
+
 async def test_no_run_starts_or_resumes_once_the_backend_is_stopping(world):
     """W3: an Assistant turn still in flight could start a run after stop();
     nothing would cancel it, and it would fail when the model client closed."""

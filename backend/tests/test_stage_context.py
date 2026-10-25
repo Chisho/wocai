@@ -292,3 +292,39 @@ def test_a_list_with_hidden_names_says_how_many():
     scripts = opening.split("Scripts attached to this stage:")[1]
     assert "(none)" not in scripts.split("\n\n")[0]
     assert "hidden" not in context()[1].content
+
+
+STAGE_RUN_LINE = (
+    "This is a stage run: only this stage runs, and the later stages do not run in this run."
+)
+
+
+def test_the_stage_run_line_comes_after_the_run_folder_line_and_the_system_message_does_not_change():
+    """Pass 8: the facts of a stage run go in the first user message only, so
+    a stage run of stage 20 shares its cache prefix with stage 20 of a full
+    run (8D R1)."""
+    full = context(position=(2, 3))
+    staged = context(
+        position=(2, 3),
+        manifest=MANIFEST.model_copy(update={"prior_source": "20261025-100000", "stage_run": True}),
+    )
+    assert staged[0].content == full[0].content
+    parts = staged[1].content.split("\n\n")
+    assert parts[:3] == [
+        "Run stage 10-extract.",
+        "Your run folder for this run is agents/extractor/runs/r1.",
+        f"{STAGE_RUN_LINE} The results of the earlier stages were copied from run "
+        "20261025-100000 into your run folder.",
+    ]
+    assert (
+        "Produced by earlier stages (copied from run 20261025-100000):\n"
+        "  agents/extractor/runs/r1/00-notes.md"
+    ) in staged[1].content
+    assert "Produced by earlier stages of this run:" not in staged[1].content
+    assert "Produced by earlier stages of this run:\n" in full[1].content
+    assert "stage run" not in full[1].content
+
+    first = context(manifest=Manifest(stage_run=True))[1].content.split("\n\n")
+    assert first[2] == (
+        f"{STAGE_RUN_LINE} This is the first stage, so there are no earlier results."
+    )

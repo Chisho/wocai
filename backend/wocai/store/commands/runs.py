@@ -173,11 +173,15 @@ def _copy_run_files(tx: Tx, cmd: CopyRunFiles) -> CommandResult:
     for target, source in planned.items():
         # The stream keeps the limits too: a source that grows after the
         # check stops at the file limit or at what is left of the total.
-        copied += tx.copy_from(
-            target,
-            source,
-            max_bytes=min(STAGE_COPY_FILE_MAX_BYTES, STAGE_COPY_TOTAL_MAX_BYTES - copied),
-        )
+        try:
+            copied += tx.copy_from(
+                target,
+                source,
+                max_bytes=min(STAGE_COPY_FILE_MAX_BYTES, STAGE_COPY_TOTAL_MAX_BYTES - copied),
+            )
+        except OSError as exc:
+            # A full disk names no file. The run's reason must name it.
+            raise OSError(exc.errno, f"{source} could not be copied: {exc.strerror}") from exc
     return CommandResult(changed_paths=list(planned), canvas_changed=True)
 
 

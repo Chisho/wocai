@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from wocai.models.types import Usage
 from wocai.runtime.masking import describe
-from wocai.store.runstate import CompactionRecord, MaskRecord, compaction_failure_words
+from wocai.store.runstate import (
+    CompactionRecord,
+    MaskRecord,
+    StageRunRecord,
+    compaction_failure_words,
+)
+from wocai.store.sizes import size_text
 from wocai.store.store import hidden_note
 
 _SUFFIX = {
@@ -16,12 +22,76 @@ _SUFFIX = {
 }
 
 
-def report_header(*, run_id: str, agent: str, model: dict[str, str], created_at: str) -> str:
+COPIED_SHOWN = 50
+"""The copied paths that the header of a stage run names; then it says how
+many more there are."""
+
+
+def report_header(
+    *,
+    run_id: str,
+    agent: str,
+    model: dict[str, str],
+    created_at: str,
+    warnings: Sequence[str] = (),
+) -> str:
+    """The first lines of an agent run's report. `warnings` are the lines of
+    the stale upstream Outputs (Pass 8, C12), one `Warning:` line each."""
     return (
         f"# Run Report — {agent} / {run_id}\n\n"
         f"Started: {created_at}\n"
         f"Model: {model.get('name', '?')} (configured as {model.get('label', '?')})\n"
+        + _warning_lines(warnings)
     )
+
+
+def stage_run_header(
+    *,
+    run_id: str,
+    agent: str,
+    model: dict[str, str],
+    created_at: str,
+    record: StageRunRecord,
+    sources: Mapping[str, str],
+    sizes_total: int,
+    warnings: Sequence[str],
+) -> str:
+    """The first lines of a stage run's report (Pass 8, design §4): the one
+    stage that runs, the source run, what each earlier stage gives and from
+    which run, and the files to copy. `sources` maps each path of this run
+    folder to its path in the source run folder, in the order of the copy;
+    `sizes_total` is their size in bytes. The record's warnings come first,
+    then `warnings`, the lines of the stale upstream Outputs.
+
+    It is written before the copy. When the copy does not end, a line under
+    it says so."""
+    lines = [
+        f"# Stage run {run_id}",
+        "",
+        f"Agent: {agent}. Model: {model.get('label', '?')} ({model.get('name', '?')}). "
+        f"Started: {created_at}.",
+        f"Stage: {record.stage} ({record.position} of {record.total}). Only this stage runs. "
+        "The later stages do not run.",
+    ]
+    if record.source is None:
+        lines.append("No earlier stage: no source run. Only the wired inputs.")
+    else:
+        last = record.copied[-1].folder
+        lines.append(f"Source run: {record.source}, the newest run in which {last} finished.")
+        lines += [
+            f"  {stage.folder}: made in run {stage.made_in}; {len(stage.outputs)} files copied."
+            for stage in record.copied
+        ]
+        lines.append(f"Copied into this folder ({len(sources)} files, {size_text(sizes_total)}):")
+        listed = list(sources.items())
+        lines += [f"  {target} (from {source})" for target, source in listed[:COPIED_SHOWN]]
+        if len(listed) > COPIED_SHOWN:
+            lines.append(f"  … and {len(listed) - COPIED_SHOWN} more")
+    return "\n".join(lines) + "\n" + _warning_lines([*record.warnings, *warnings])
+
+
+def _warning_lines(warnings: Sequence[str]) -> str:
+    return "".join(f"Warning: {line}\n" for line in warnings)
 
 
 def stage_section(

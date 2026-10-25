@@ -9,6 +9,7 @@ not stop the event loop and a cancel does not release the lock early."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import os
@@ -500,3 +501,17 @@ async def test_a_temp_name_is_refused_as_a_target_and_as_a_source(store):
 async def test_regular_file_sizes_is_none_for_a_path_over_the_system_limit(store):
     long = "/".join(["d" * 250] * 20)  # every segment is legal; the whole is too long
     assert store.regular_file_sizes(P, [f"{S_DIR}/{long}"]) == {f"{S_DIR}/{long}": None}
+
+
+async def test_a_write_that_fails_names_the_file_it_copied(store, monkeypatch):
+    """Pass 8 Task 7: a full disk names no file, and the reason of the run
+    whose copy failed must name it."""
+
+    def full_disk(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(confined, "write_stream", full_disk)
+    with pytest.raises(OSError) as exc:
+        await store.apply(_copy(f"{T_DIR}/pages.json"), TARGET)
+    assert exc.value.errno == errno.ENOSPC
+    assert exc.value.strerror == f"{S_DIR}/pages.json could not be copied: No space left on device"

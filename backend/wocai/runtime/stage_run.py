@@ -83,6 +83,11 @@ def needed_text(folders: Sequence[str]) -> str:
     return f"{folders[0]} to {folders[-1]}"
 
 
+def no_stage(agent: str, stage: str) -> Refusal:
+    """R-stage: `stage` is not a folder of the agent's current workflow."""
+    return Refusal(code="not_found", message=f"Agent '{agent}' has no stage '{stage}'")
+
+
 def choose_source(
     *, agent: str, stage: str, workflow: list[str], runs: list[RunState], run_id: str
 ) -> SourceChoice | Refusal:
@@ -90,7 +95,7 @@ def choose_source(
     copy from it and the warnings; or the refusal that names what must run
     first. `runs` are the runs of the agent as read; a live run holds nothing."""
     if stage not in workflow:
-        return Refusal(code="not_found", message=f"Agent '{agent}' has no stage '{stage}'")
+        return no_stage(agent, stage)
     needed = workflow[: workflow.index(stage)]
     if not needed:
         return SourceChoice(source=None, copied=[], sources=[], warnings=[])
