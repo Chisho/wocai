@@ -1,6 +1,6 @@
 # Wocai — Work Canvas AI
 
-**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17 (two amendments), 2026-10-18 (two amendments)**
+**Design specification — 2026-09-02, amended 2026-09-03, 2026-09-16, 2026-09-17, 2026-09-18, 2026-09-23, 2026-09-24, 2026-09-25, 2026-09-26, 2026-09-27, 2026-09-28, 2026-10-01, 2026-10-15 (two amendments), 2026-10-16, 2026-10-17 (two amendments), 2026-10-18 (two amendments), 2026-10-25**
 
 Status: approved design. This document defines vision, architecture, and
 behavior. It intentionally contains no code; each build phase (§15) gets its
@@ -42,7 +42,7 @@ original could not describe: serving the built frontend from the image
 flow's last step (§14); the host projects path's form (§4); spend, the
 rails and how a stage ended as records in `run.json` and the hard-stop
 message (§3, §11); the `(INTERRUPTED)` section written at resume (§5);
-script limits read at every stage (§11); Output pinning (§2); the
+script limits read at every stage (§11); the
 browser test's harness (§13); partial entries after a failed command
 (§7); the runs live when a disk edit was recorded (§7); Inputs at any
 depth under `files/` (§2, §4); and the Assistant's memory (§3, §6). The
@@ -223,6 +223,30 @@ longer lists compaction as future work. The design is
 `.docs/plans/pass-7-context-compaction-design.md`; the reasoning is
 recorded as CR-018 in `.docs/todo.md`.
 
+Amended 2026-10-25, with the user's approval (the decisions D1–D9 and Q1
+of 2026-10-25): stage runs, Output pins removed, and Save a copy. A stage
+run runs one stage of an agent's workflow in a new run folder, from the
+declared results of the earlier stages of one source run that the app
+chooses; the later stages do not run. An Output always shows the file of
+the newest successful run that made it; the user cannot choose that run.
+Save a copy keeps the file of a file window as a dated copy in `files/`.
+The changes: the one rule for the run of an Output, and the stale state
+after a successful stage run (§2); the stage outputs (§2); the run kind
+`stage`, its `stage_run` record, its report header and its `run.log`
+lines, the output template entries, and export format version 2 (§3); the
+Run icon on a stage row, the stage inspector, the Output row and its
+inspector line, the `stage` badge, Resume on a stage run, and Save a copy
+in the file windows (§4); a new part "Stage runs", the stage-run lines of
+the first user message, and the edits of the run lifecycle, the Run
+actions, the environment check and script runs (§5); `start_run` with
+`stage` (§6); the copies of a stage run as records, and Save a copy as an
+undoable user edit (§7); the copy rails and the version 2 import (§11); the
+stale state, an Output that is never missing, and the new codes
+`copy_too_large` and `copy_source` (§12); the tests (§13); and §16, which
+keeps only the chain run. The design is
+`.docs/plans/pass-8-stage-run-design.md`; the reasoning is recorded as
+CR-019 in `.docs/todo.md`.
+
 ---
 
 ## 1. Vision
@@ -329,22 +353,67 @@ under an agent's folder can also run alone, with no model, as a script run
 (§5). Every script runs in the project's environment (§5).
 
 **Outputs.** An agent declares what it delivers in its **output
-template**: an ordered list in `agent.json` of entries with a file name, a
-one-line description and a pin. The template is the only source of Outputs:
+template**: an ordered list in `agent.json` of entries, each with a file
+name and a one-line description. The template is the only source of Outputs:
 every entry is one Output node, docked to the agent node in template order,
 derived from `agent.json` when the canvas is read — `canvas.json` stores no
 Output node. An Output exists *before* any run and renders as a placeholder
-until a run produces a file of that name. By default it follows the latest
-**successful** run; the user may pin it to one run (the pin is a field of
-the template entry, so pinning is an ordinary, undoable edit of
-`agent.json`). A failed run's file shows on an Output only when that run is
-pinned. Deleting the pinned run unpins the entry. A chain edge from an entry
-that is later removed from the template renders as broken until the user
-deletes it (§12).
+until a run produces a file of that name. The user cannot choose the run
+that an Output shows; the app chooses it with one rule:
+
+1. The **candidates** are the runs of the agent with the status `finished`
+   that are an **agent run**, or a **stage run** (§5) whose own stage
+   declared that file through `finish_stage`. A file that a stage run only
+   copied from its source does not count; a stage that overwrites a copied
+   file and declares it made that file.
+2. The Output follows the newest candidate, by its creation time, then its
+   run id.
+3. It shows a file when that run holds a file of that name at its folder
+   root, else a placeholder. It never falls back to an older run.
+
+A script run is never a candidate. A failed run's file never shows on an
+Output: the user opens it from the Runs panel or the Files panel, and can
+keep it with Save a copy (§4). An Output is a file or a placeholder; it is
+never "missing" (§12). A chain edge from an entry that is later removed
+from the template renders as broken until the user deletes it (§12).
+
+**Stale Outputs.** After a successful stage run of stage N, the Outputs
+that later stages made from the old results of N are **stale**. They stay
+stale until a run makes them again. An Output is stale when all of these
+are true:
+
+- it shows the file of run R;
+- a successful stage run T of stage N exists;
+- N is before M in R's own stage order;
+- T finished N after R's stage N was made.
+
+M is the stage that made the file in R: in a stage run, its own stage; in
+an agent run, the last stage of R whose declared outputs hold the file, or
+R's last finished stage when no stage declared it. R's own stage order is
+its copied stages, then its stages; a stage run of a stage that is not in
+that order (a renamed stage) does not make the Output stale. The time at
+which R's stage N was made is the time when N finished in R; for a copied
+stage, the finish time that the copy record carries (§3). Only a
+successful **stage run** makes an Output stale: a full run that finishes N
+again and then fails at a later stage does not, because no Output moved.
+The app derives the stale state from the `run.json` files when it reads
+the canvas; nothing stores it. It ends with no record, when a newer
+successful full run, a resume that finishes a run, a stage run of M whose
+source holds T's stage N, or a delete of T changes the facts. The Output
+row shows a "stale" badge (§4) with this sentence, and the Output's
+inspector shows the same sentence: "Stale. Run <R> made this file in stage
+30-report from the results of 20-classify of <date>. Stage run <T> made new
+results of 20-classify on <date>. To make this file again, run stage
+30-report alone, or run the agent." The note names the newest such T. A
+stale Output is a state, not an error (§12). An agent wired from a stale
+Output is not marked, its chain edge has the usual look, and its runs are
+not refused: their report header and their `run.log` name the stale
+upstream (§5). A copy made with Save a copy is never stale.
 
 **Stage outputs.** What a stage declares through `finish_stage` is shown on
-its stage row inside the agent node — openable, and promotable to the output
-template — and is never a node of its own.
+its stage row inside the agent node — the declared outputs of the newest
+workflow run (an agent run or a stage run) that ran that stage — openable,
+and promotable to the output template — and is never a node of its own.
 
 ---
 
@@ -371,8 +440,10 @@ projects/<project>/
       20-classify/
         rules.md
     workspace/             # agent's free scratch space (persists across runs)
-    runs/<run-id>/         # per-run (an agent run or a script run): outputs, run.json, run-report.md,
-                           #   run.log, agent-written files; a script run also has stdout.txt, stderr.txt
+    runs/<run-id>/         # per-run (an agent run, a stage run or a script run): outputs, run.json,
+                           #   run-report.md, run.log, agent-written files; a stage run also has the
+                           #   copies of the earlier stages' results; a script run also has stdout.txt,
+                           #   stderr.txt
   environment/             # the project's Python packages (§5)
     requirements.in        # the packages the project wants — the human and the Assistant edit it
     requirements.txt       # the exact pins — written by Sync
@@ -402,6 +473,10 @@ directly in `projects/<project>/`, and the user's config is in
   references a file that vanished, the node renders in a
   "missing backing file" state (§12) — the app never silently
   self-repairs or crashes.
+- `agent.json` holds the agent's model label, its budgets and its output
+  template. Each template entry is `{name, description}`. A key that the
+  app does not know is ignored when `agent.json` is read, and the next
+  write of the file does not write it again.
 - `canvas.json`, `history/`, `runs/<run-id>/run.json` and the `assistant/`
   folder are store-owned; everything else in a project is plain, human-editable
   content. `run.json` holds a run's status, its per-stage token spend and
@@ -416,8 +491,41 @@ directly in `projects/<project>/`, and the user's config is in
   short codes only, never a key and never the text of a summary.
   Everything a human needs to read is in `run-report.md`; `run.json`
   is the machine copy. `run.json` also records the run's `kind`: `agent`
-  (a run of the workflow) or `script` (one script, §5). The field is
-  required: a `run.json` with no `kind` is not read as a run.
+  (a run of the workflow), `stage` (a run of one stage of the workflow,
+  §5) or `script` (one script, §5). The field is required: a `run.json`
+  with no `kind` is not read as a run. A run of kind `stage`, and only such
+  a run, has a `stage_run` record: the stage that runs, its position and
+  the number of stages in the workflow at the start, the source run (none
+  for the first stage), each copied stage (its folder, the run in which it
+  really ran, the time it finished there, and the copied paths in this
+  run's folder), whether the copy ended, the number of files and bytes
+  copied, and the warnings of the start (redacted). When the source is
+  itself a stage run, a stage that it copied keeps the run in which it
+  really ran and that finish time, so the record names the run that did
+  the work, also after the source is deleted. A stage run's `stages` hold
+  one stage, the stage that runs; the copied stages have no attempts and no
+  spend.
+- A stage run's `run-report.md` starts with this header, then the stage's
+  usual `## Stage <nn> — <date>` sections (§5):
+
+  ```
+  # Stage run <run-id>
+
+  Agent: <agent>. Model: <label> (<name>). Started: <time>.
+  Stage: 20-classify (2 of 3). Only this stage runs. The later stages do not run.
+  Source run: <S>, the newest run in which 10-extract finished.
+    10-extract: made in run <S>; 2 files copied.
+  Copied into this folder (3 files, 12.4 MB):
+    agents/a/runs/<T>/pages.json (from agents/a/runs/<S>/pages.json)
+    …
+  Warning: <the warnings of the start, if any>
+  ```
+
+  The copied list names at most 50 paths and says when it is cut. For the
+  first stage, the header says "No earlier stage: no source run. Only the
+  wired inputs." in place of the source and the copies. The header of a
+  run (of each workflow kind) also has one line for each stale upstream
+  Output: "Upstream Output report.md of agent A is stale: …".
   `assistant/transcript.md` is the Assistant's conversation,
   human-readable; `transcript.jsonl` is the same turns for the app (status,
   changes, spend) and `assistant.log` is the Assistant's tool trail — the
@@ -435,7 +543,11 @@ directly in `projects/<project>/`, and the user's config is in
   `stderr.txt` of a script run do not change. After the `[compact]` line of
   a done compaction, the summary text follows as continuation lines that
   start with four spaces and `summary | ` (§5). The Console shows the
-  three kinds of continuation lines under the event above them.
+  three kinds of continuation lines under the event above them. A stage
+  run writes `[copy] 3 files, 12.4 MB from run <S> (10-extract,
+  20-classify)` when its copy ends, and one `[warn]` line for each warning
+  of its start (§5). A run of each workflow kind writes one `[warn]` line
+  for each stale upstream Output (§2).
 - A user's own settings are **config**, not project state, and are not in a
   project. `config/users/<author id>/` holds `settings.json` (the
   appearance, the Assistant's model and the pins), `layouts/<project>.json`
@@ -469,7 +581,7 @@ directly in `projects/<project>/`, and the user's config is in
   git it, move it between home and work. It contains **no secrets** —
   model API keys live in app config, never in projects (§8).
 - **An export** (§4) is a `.zip` with one manifest, `wocai-export.json`
-  (`format` "wocai-project", `version` 1, `project`, `exported_at`, the app
+  (`format` "wocai-project", `version` 2, `project`, `exported_at`, the app
   version; no author), and one folder `<project id>/` that holds **only the
   app's parts**: `canvas.json`, `files/`, and for each agent `soul.md`,
   `agent.json`, `workflow/` and `workspace/`, and
@@ -478,10 +590,10 @@ directly in `projects/<project>/`, and the user's config is in
   every `__pycache__` folder, temp names, names the app cannot use (§12),
   and every link or special file. It never holds `history/`, `assistant/`
   (the project memory included), `runs/`, `environment/logs/`, or anything
-  of `config/`. Every Output pin is `null` in an export, because the runs
-  do not go out; the source project does not change. One kind of export
-  serves a share and a move: a move loses the history, the chat and the
-  runs.
+  of `config/`. One kind of export serves a share and a move: a move loses
+  the history, the chat and the runs. Format version 2 started on
+  2026-10-25 (an output template entry lost a field); an export of version
+  1 does not import (§11), and the user exports the project again.
 - A project id never starts with ".": the app keeps such names in the
   projects root for itself (an import's staging folder, §11).
 - The **project store** component (§9) is the only code that touches
@@ -537,7 +649,8 @@ which opens the **project switcher**: the user's pinned projects, each with
 a live status line ("Running · stage 20 (2 of 3) · 1 min", "Failed at stage
 30", "Finished · Yesterday", "No runs yet", "Assistant is working…"), and
 "All projects…" (no keyboard shortcut). A run that is live comes first in the
-line, then the Assistant, then the last run that ended. On the right: the connection state (a dot; a word only
+line, then the Assistant, then the last run that ended. For a stage run,
+the stage numbers are its position in the workflow at its start. On the right: the connection state (a dot; a word only
 when it is not normal), Open in VS Code, Undo and Redo (their tooltips name
 the action), History, View and Settings.
 
@@ -611,9 +724,12 @@ extension. Marks:
 - An Input file with no node on the canvas has a small dot, "Not on
   canvas"; the filter of that name lists them. Drag a tile onto the canvas
   to make an Input node.
-- A file in an agent's latest run of each kind (agent and script) that
-  neither the output template nor any stage declared has a dot, "Not
-  declared", and "Promote to output template" in its menu.
+- A file in an agent's latest run of each kind (agent, stage and script)
+  that neither the output template nor any stage declared has a dot, "Not
+  declared", and "Promote to output template" in its menu. The files that
+  a stage run copied from its source are not listed.
+- A Save a copy (below) lands under `files/` as an ordinary file, marked
+  "Not on canvas".
 
 Double-click opens a file in a file window. The menu also has Open in VS
 Code, Show on canvas, Rename and Delete; a user's rename and delete are
@@ -656,7 +772,9 @@ path before it writes the first file.
 **Console:** the live log of a run — stage headings, tool calls with their
 main argument, script output, tracebacks in full, results — with a run
 picker (the running run, else the last one), an "All / Errors" filter,
-Follow (stay at the end) and "Open run.log". It reads the run's `run.log`
+Follow (stay at the end) and "Open run.log". The picker names a stage run
+`<agent> · stage 20-classify · <when> · <status>`, and its `[copy]` and
+`[warn]` lines show as events. It reads the run's `run.log`
 and offers buttons that open `stdout.txt` and `stderr.txt` in file windows;
 it adds no state. It shows the last 256 KiB
 of a log first, and follows the `file.changed` events of the run's files
@@ -670,7 +788,9 @@ it.
 **Runs panel:** the runs of the project, newest first, each with its state,
 cost and time, and the stage timeline of the selected run (spend against
 budget, the cache hit rate, hard-stop messages); Delete on each run, Resume
-on agent runs.
+on agent runs and stage runs. A stage run has a `stage 20-classify` badge
+and a detail line "Source: run <S>" (or "No earlier stage"), and its
+timeline shows its one stage.
 
 **Settings:** a sheet with a sidebar of sections: Appearance, Models,
 Assistant (the user's Assistant model and app-wide memory), Run defaults,
@@ -680,6 +800,19 @@ it is empty, because there is no sign-in (§1, §16).
 **Inspector and file windows:** the inspector is a summary of the selected
 object — its name, path and status, its settings (an agent's model, budgets
 and output template), an Open button and an "Open in VS Code" button.
+
+- **A stage** has a "Run this stage" button (a stage run, §5), one line
+  from the stage run's plan ("Uses the results of 10-extract from run <S>
+  (finished <when>)", "First stage: uses only the wired inputs", or the
+  refusal text), and the plan's warnings. It gets the plan again when a run
+  of the agent changes.
+- **An Output** has one line: with a file, "Shows the file of run <R>
+  (<agent run | stage run of 20-classify>, finished <when>)"; for a
+  placeholder, "Not produced yet. This Output shows the file of the newest
+  successful agent run, or of a newer successful stage run that made it.
+  That run has no file of this name."; and the stale sentence (§2) when it
+  applies.
+
 Content opens in **file windows**: floating windows over the whole shell,
 movable, resizable, brought to the front on focus, minimizable to a chip
 bar. Text files open in a code editor; files under `runs/` open read-only;
@@ -696,6 +829,32 @@ if the file changed since (the Assistant, a run or VS Code wrote it), the
 save is refused and the window offers to reload, to overwrite, or to show
 the difference. In a maximized window, Escape first restores it, then
 closes it.
+
+**Save a copy:** each file window (a text, Markdown, image or other file,
+also a file under `runs/`) has a Save a copy icon button in its title bar,
+after Run and before VS Code, with the label "Save a copy" and the title
+"Save a copy of this file in files/, with the date and time in its name".
+It copies the file as it is on disk into `files/` as
+`<stem>-<YYYY-MM-DD-HHMM><ext>`, with the date and time of the browser's
+own clock (local time): the browser sends this stamp, and the server checks
+only its form. For example, `report.md` gives `report-2026-10-25-1432.md`;
+`archive.tar.gz` gives `archive.tar-2026-10-25-1432.gz`; `Makefile` gives
+`Makefile-2026-10-25-1432`. While that name is taken in `files/` (case
+folded; a link at the name counts), the next tries are `-2`, `-3`… after the
+stamp (`report-2026-10-25-1432-2.md`). The stem is cut so that the name
+keeps 255 characters and 255 bytes in UTF-8; the stamp, the number and the
+extension stay whole. The button is disabled while the window has unsaved
+changes ("Save your changes first. A copy takes the file as it is on
+disk.") and while its request runs. A success shows the toast "Saved a copy
+as files/report-2026-10-25-1432.md."; a refusal shows the server's message
+as an error. The window stays on the source file. The copy is an ordinary
+project file: it shows in the Files panel under `files/`, marked "Not on
+canvas", and the user can drag it onto the canvas as an Input and wire it
+into an agent. A new run, an edit of the source or a delete of the source
+run does not change it. One copy is one undoable entry (§7); the sources it
+accepts and its limit of 100 MiB are in §11. To give a downstream agent one
+fixed version of an Output, the user saves a copy and wires the copy as an
+Input.
 
 **Keyboard shortcuts:** the Markdown toggle is Cmd/Ctrl+E. The app catches
 it while a Markdown window is the active file window, also when the keyboard
@@ -719,8 +878,17 @@ unsaved changes ("Save the file first"): a run uses the file on disk. A
 modal dialog asks for the arguments (one line, split like a shell command
 line) and says when the run starts. The run shows in the Runs panel and the
 Console. A
-script run has a `script` badge in every run list. The inspector's run list
-of an agent shows both kinds: Delete on each run, Resume on agent runs only.
+script run has a `script` badge, and a stage run a `stage 20-classify`
+badge, in every run list. The inspector's run list of an agent shows the
+three kinds: Delete on each run, Resume on agent runs and stage runs, never
+on a script run.
+
+**Run on a stage:** each stage row of an agent node has a small Run icon,
+first among the row's actions, with the label "Run stage 20-classify
+alone". It starts a stage run (§5). It is disabled, with the reason in its
+title, when the agent has no model or a workflow run of the agent is live.
+A refusal shows as a toast with the server's message. The row does not ask
+for the plan; the stage inspector shows it (above).
 
 **Canvas interactions (all manual, no LLM involved):**
 
@@ -739,12 +907,16 @@ of an agent shows both kinds: Delete on each run, Resume on agent runs only.
 - Agent nodes render their stages as an ordered list of rows and their
   outputs docked below; stages can be reordered (renumbering the folders),
   inserted, removed. Outputs are added, removed and reordered by editing the
-  output template.
+  output template. An Output row shows the hint "run <R>", with the title
+  "The newest successful run that made this file", and a stale Output (§2)
+  has a "stale" badge: a word in the warning tone, not a color alone, with
+  the stale sentence as its title.
 - Edit any `.md` or `.py` in a file window; saves go through the same API
   as every other mutation (one write path — see §7).
 
 **Live rendering:** WebSocket events drive the canvas — a running stage
-glows, a docked Output resolves to its file when a run finishes, the files
+glows, a docked Output resolves to its file when a run finishes (and shows
+or loses its stale badge), the files
 a stage declares appear on its stage row,
 Assistant edits animate in as they happen, watcher-detected disk edits
 refresh the affected node.
@@ -774,12 +946,14 @@ Pressing Run on an agent (human button or Assistant tool):
 0. Check the project environment (below). If it is not ready, the run
    refuses to start and says what to do.
 1. Resolve wiring: collect connected Input files and upstream Output
-   files (each Output resolved through its pin). If a wired Input is not
+   files (each Output resolved as §2 says). If a wired Input is not
    on disk, a chain edge is broken, or a required upstream Output has no
    file yet, the run refuses to start and names what must run first
    (Req_Extractor's "stop and name the stage" rule, generalized). A run
-   also refuses when the agent has no model, no stage, or an agent run
-   that is live.
+   also refuses when the agent has no model, no stage, or a workflow run
+   (an agent run or a stage run) that is live. A stale upstream Output
+   (§2) does not stop the run: the run writes one `[warn]` line to
+   `run.log` and one line in the report header that names it.
 2. Create `runs/<run-id>/` (timestamp-based id).
 3. Execute the workflow **stage by stage, in order**. Each stage runs the
    agent loop (below) until the stage finishes, fails, or hits a limit.
@@ -798,7 +972,7 @@ Pressing Run on an agent (human button or Assistant tool):
    keeps each stage's iterations and spend cumulative
    across attempts, with the latest attempt's own figures beside them.
 5. Runs do not change the canvas. The agent's template Outputs already
-   exist and resolve through their pin policy once the run succeeds. Other
+   exist and resolve as §2 says once the run succeeds. Other
    files a stage **declared** through `finish_stage` are stage outputs,
    shown on that stage's row. Files the run produced and nobody declared
    stay in the run folder and show in the Files panel as "Not declared"
@@ -811,7 +985,9 @@ Running a chain (A's output → B) is sequential runs with wiring carrying
 files forward. Re-running after a failure resumes from the failed stage:
 prior stages' outputs are files that already exist. A live run can be
 cancelled: it ends `cancelled`, keeps its files, and resumes from its stage
-like a failed one. A finished run and a script run cannot be resumed.
+like a failed one. A finished run and a script run cannot be resumed. A
+failed, cancelled or interrupted stage run resumes like an agent run
+("Stage runs", below).
 
 ### The agent loop (per stage)
 
@@ -836,6 +1012,16 @@ the fixed text first, so that the provider's prompt cache can hit (see
   `Your run folder for this run is <path>.`, the manifest (each path in
   two forms: as a tool takes it, and as a script sees it from the run
   folder), the deliverables and, on a resumed stage, the resume facts last.
+
+In a **stage run** ("Stage runs", below), the system message does not
+change: it gives the stage position from the workflow at the start
+("stage 2 of 3"), the same text as for that stage in a full run, so the
+two share their cache prefix. The first user message has one more line
+after the run folder line: "This is a stage run: only this stage runs, and
+the later stages do not run in this run. The results of the earlier stages
+were copied from run <S> into your run folder." Its prior-outputs section
+has the title "Produced by earlier stages (copied from run <S>)" and lists
+the copied paths.
 
 A resumed stage's first user message also states the attempt number and how
 the previous attempt ended (its `ended_by` and its message), and tells the
@@ -1207,8 +1393,8 @@ folder, and the run report.
 
 Every object that can run has a Run action, for the human and for the
 Assistant, through the same path, and the result is a real run folder. In
-v1 two objects can run: an agent (an agent run) and a script (a script
-run). A stage run and a chain run are future work.
+v1 three objects can run: an agent (an agent run), a stage (a stage run,
+below) and a script (a script run). A chain run is future work.
 
 ### The project environment
 
@@ -1239,7 +1425,7 @@ of a project at a time, and two for the app.
 The app derives the state from the files and one question to the worker
 (the hash in the marker of the venv). Nothing stores the state.
 
-- **Sync.** Refused (`environment_busy`) while a run of either kind or a
+- **Sync.** Refused (`environment_busy`) while a run of any kind or a
   different sync is live in the project. If `requirements.in` is missing,
   Sync first writes the default list. When the pins are not current, the
   worker compiles `requirements.in` and gives uv the old pins as
@@ -1252,7 +1438,8 @@ The app derives the state from the files and one question to the worker
 - **Update.** The same as Sync, but it always compiles, with `--upgrade`,
   so every pin moves to the newest allowed version, and it builds a new
   venv, so no file left in the old venv stays.
-- **At the start of a run** (an agent run, a script run or a resume):
+- **At the start of a run** (an agent run, a stage run, a script run or a
+  resume):
   `ready` starts. `not_built` installs from the pins (the same versions, so
   it is safe), writes an `install` log, then starts; a second run start in
   the same project during that install waits for it and does not refuse.
@@ -1299,16 +1486,127 @@ of that agent; a link to the script of a different agent is refused.
   or a kill → `failed`; a worker failure → `failed`, ended by
   `infrastructure`; a cancel → `cancelled`. A script run cannot be resumed:
   start a new one.
-- A script run can run while an agent run of the same agent runs; the
-  "one live run per agent" rule applies to agent runs only. Two script
-  runs of one agent can run at the same time.
-- **A script run never changes an Output.** Outputs follow the latest
-  successful **agent** run, or their pin; a pin to a script run is refused.
-  The files a script run made show in the Files panel as "Not declared"
-  (§12).
+- A script run can run while a workflow run (an agent run or a stage run)
+  of the same agent runs; the "one live workflow run per agent" rule
+  applies to agent runs and stage runs only. Two script runs of one agent
+  can run at the same time.
+- **A script run never changes an Output.** Outputs follow the rule of §2;
+  a script run is never a candidate. The files a script run made show in
+  the Files panel as "Not declared" (§12).
 - A script path or argument that holds a configured key is refused before
   the run starts: the command line goes to the worker, which holds no key.
 - It is deleted like any run. It is not undoable.
+
+### Stage runs
+
+A **stage run** runs one stage of an agent's workflow, and only that stage,
+in a new run folder (`kind: "stage"`, §3). The later stages do not run. It
+serves after a change to the rules of one stage, after a run failed at that
+stage, and to test a workflow. The human starts it with the Run icon of a
+stage row or "Run this stage" in the stage inspector (§4); the Assistant
+with `start_run` and its `stage` (§6); both through the same path. It uses
+the agent's model, budgets and rails, and the same loop, scope gate,
+masking and compaction as a stage of a full run. A **workflow run** is a
+run of kind `agent` or `stage`; a script run is not a workflow run.
+
+- **The needed stages** of stage N are the stage folders before N in the
+  **current** workflow, by number prefix, matched by their full folder
+  name. A stage that was renamed or moved has a new folder name, so no run
+  holds it.
+- **What is copied.** Only the stage results: the paths that each needed
+  stage declared through `finish_stage`. Undeclared files are not copied,
+  and neither is the workspace: it is shared, and the stage sees it as it
+  is now.
+- **A run holds stage k** when it is an agent run whose stage k finished,
+  or a stage run that copied k (and its copy ended) or whose own stage k
+  finished. A live run holds nothing. A run of each end status counts
+  (`finished`, `failed`, `cancelled`, `interrupted`), so a run that failed
+  at stage N is a good source for N. A script run never holds a stage.
+- **The source rule.** The source is **one** run: the workflow run of this
+  agent that holds every needed stage and has the latest finish time of the
+  last needed stage (for a copied stage, the finish time that the copy
+  record carries, §3). A tie goes to the newest run by creation time, then
+  run id. The user does not choose the source. One run keeps the inputs
+  consistent: each stage's results were made from the stages before it in
+  the same run, so the inputs are never a mix that no run saw together.
+  After a stage run T of N, a stage run of N+1 takes T as its source. A
+  stage run of N+2 takes the newest run that holds 1 to N+1, and warns
+  (below); to carry the change of N further, the user runs N+1, then N+2,
+  or runs the agent.
+- **The first stage** has no needed stage: no source, no copy and no
+  warning. It reads the wired inputs, the upstream Outputs and the
+  workspace. The Outputs of the later stages do not move, and they become
+  stale (§2).
+- **No source.** When no run holds the needed stages, the start refuses
+  with `upstream_not_produced` (409) and names the stage that must run
+  first: the first stage after the longest first part of the needed stages
+  that one run holds.
+  - No run holds the first needed stage: "Stage 30-report needs the
+    results of 10-extract and 20-classify. No run has finished 10-extract.
+    Run the agent, or run stage 10-extract first."
+  - Otherwise: "Stage 30-report needs the results of 10-extract to
+    20-classify. No run has finished all of them. Run stage 20-classify
+    first (it uses run <S> for 10-extract), or run the agent."
+  - For a renamed or moved stage, the message adds: "A stage that was
+    renamed or moved counts as a new stage."
+- **The source files** are checked at the start and again by the copy.
+  Each declared path must be a regular file in the source run folder; a
+  link or a special file is refused. A missing file stops the start with
+  `upstream_not_produced`: "Run <S> declared <path> for stage 10-extract,
+  but the file is gone or is not a regular file. Run stage 10-extract
+  again, or delete run <S>." There is no fallback to an older run and no
+  repair. The copy limits are in §11 (`copy_too_large`). A path that two
+  stages declared is copied one time.
+- **The warnings** do not stop the start. When another run holds a needed
+  stage k with a later finish time than the source has for k, one line
+  names the newest such run: "Run <U> has newer results of 10-extract
+  (finished <time>). This stage run does not use them: no run has the
+  stages after them, up to 20-classify. To use them, run stage 20-classify
+  first, then this stage." When a needed stage declared no file in the
+  source run: "Stage 10-extract declared no result in run <S>, so nothing
+  of it was copied. If this stage needs a file of it, run stage 10-extract
+  again and declare the file in finish_stage." Each warning goes to the
+  report header (§3), the plan in the stage inspector (§4) and `run.log`.
+- **The start** checks, the cheap checks first: the backend is not
+  stopping, and no sync runs (`environment_not_ready`); the agent exists,
+  and the stage is a folder of the current workflow (`not_found`: "Agent
+  'a' has no stage '25-x'"); the agent's model is set and configured
+  (`model_not_configured`); the wiring, as for Run; no workflow run of the
+  agent is live (`run_in_progress`; a live script run does not refuse it);
+  the source rule, the source files and the limits; then the environment,
+  as for Run. A refused start leaves no run folder. The stage inspector
+  gets a read-only **plan** from the same checks (the source, the copied
+  stages and files, the size, the warnings or the refusal), with no
+  environment check and no write.
+- **The copy** is the first step of the run, after the start answers, so a
+  large copy does not hold the request. The project store copies each
+  declared file to the same relative path under the new run folder: a
+  copy, never a link, of a regular file in the source run folder, with no
+  link followed. The copies are records of the run (§7). `run.log` gets
+  the `[copy]` line (§3). A failed copy (a full disk, a file that went in
+  the meantime) ends the run `failed`; the stage stays `pending`, and the
+  reason names the file. The copy takes each file as it is **now** in the
+  source folder: when a later stage of the source run changed an earlier
+  stage's declared file, the copy holds the changed content. The report
+  lists each copied path.
+- **Resume** of a failed, cancelled or interrupted stage run uses the same
+  folder and the next attempt, with the resume facts (above). It copies
+  again only when the copy did not end, from the same recorded source,
+  checked again. When the source is gone, Resume refuses: "Run <S> is gone.
+  Start a new stage run."
+- **Cancel, Delete and the backend stop** work as for every run. A delete
+  of a stage run removes its copies with it, and ends the staleness that
+  came from it (§2). A source run can be deleted: the stage runs that name
+  it keep its id as text. A delete of a run does not touch a Save a copy of
+  one of its files (§4).
+- **One live workflow run per agent.** An agent run and a stage run of the
+  same agent never run at the same time (`run_in_progress`, in the two
+  directions). A script run can run beside either.
+- **Outputs.** A successful stage run moves only the Outputs whose files
+  its own stage declared (§2). A failed stage run moves no Output. A newer
+  successful full run moves every Output, as before.
+- **The project status** of a live stage run gives its position in the
+  workflow at the start ("Running · stage 20 (2 of 3)").
 
 ---
 
@@ -1325,7 +1623,7 @@ tool-loop engine** as agents, with a builder's toolset:
 |---|---|
 | Canvas | `get_canvas` (full graph as structured JSON: nodes, wiring, file listings), `add_node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update_node` (including an agent's output template), `remove_node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move_node` |
 | Authoring | read/write any project file — souls, rules, scripts, inputs, `environment/requirements.in`, and, unlike agents, every agent's `workspace/` and `runs/` folders — **except** the runtime's own `run.json`, `run-report.md` and `run.log`; `agent.json`, whose model reference and output template are set through `update_node` so they are checked (the model against the model manager); and `environment/requirements.txt` and `environment/logs/`, which Sync writes; and the store-owned files of §3. Its `read_file` has the agents' limit and paging, plus `tail` for the end of a file |
-| Runs | `start_run`, `resume_run`, `wait_for_run`, `get_run_status`, `run_script`, read run reports, logs, and outputs |
+| Runs | `start_run` (with an optional `stage`, below), `resume_run`, `wait_for_run`, `get_run_status`, `run_script`, read run reports, logs, and outputs |
 | Environment | `sync_environment` |
 | Memory | `remember`, `forget` |
 
@@ -1339,6 +1637,18 @@ tool-loop engine** as agents, with a builder's toolset:
   needs on the canvas and that is not in the project yet, it first writes
   under `files/` (Authoring) or asks the user to import. The files on the
   user's own computer are the one part of the canvas work it cannot reach.
+- `start_run(agent, stage)` takes an optional `stage`: "The folder of one
+  stage, for example 20-classify. With it, only that stage runs, in a new
+  run folder, from the results of the earlier stages of the newest run that
+  has them. The later stages do not run, and the Outputs that they made
+  show as stale." With `stage`, it starts a stage run (§5) through the same
+  path as the human's button; a refusal comes back as a tool error with the
+  same message. There is no new tool. The run summary gives the run's
+  `kind` and, for a stage run, the stage, the source and the warnings;
+  `get_canvas` gives the stale note of a stale Output (§2). The system
+  prompt says when to use a stage run (after a change to the rules of one
+  stage, or a failure at that stage), and that the Outputs of later stages
+  are stale until a run makes them again.
 - `run_script(path, args=[])` starts a script run (§5) and waits for it.
   It returns the run id, the exit code, how the script ended, the **last
   4,000 characters** of stdout and of stderr, and the paths of
@@ -1545,8 +1855,8 @@ works even on edits made in VS Code.
 6. The before-content blobs also hold the watcher's last-known copy of
    each file it records, up to a per-file cap — that copy is what an undo
    of a disk edit restores.
-7. **An output template edit is a file edit.** Adding, removing or
-   pinning an Output edits `agent.json` and is undoable like any other edit,
+7. **An output template edit is a file edit.** Adding or removing an
+   Output edits `agent.json` and is undoable like any other edit,
    including when it is made in VS Code; a removal made through the API
    also removes that Output's chain edges in the same entry. Runs never
    change the canvas.
@@ -1568,6 +1878,18 @@ works even on edits made in VS Code.
     `environment/`, or when it holds an entry of the Assistant turn that
     started the sync — so one Assistant turn stays one undo step. Every
     other undo and redo is allowed during a sync.
+11. **The copies of a stage run** (§5) are records of the run, authored by
+    the run: one logged entry that cannot be undone, as for the run folder.
+    A delete of the stage run removes them.
+12. **Save a copy is a user edit** (§4): one entry, authored by the user,
+    that can be undone. Its summary names the source and the copy ("saved a
+    copy of agents/a/runs/<id>/report.md as
+    files/report-2026-10-25-1432.md"). Undo removes the copy; Redo puts it
+    back, with the history's usual rule for a large file (the cap for one
+    file), as for an import. The copy belongs to the user: a delete of the
+    source run, an edit of the source or a new run does not change it, and
+    an Undo of the copy after the source run is gone still removes it. The
+    write goes through the store, so the watcher records no second entry.
 
 ---
 
@@ -1843,6 +2165,38 @@ remote-host work (§16).
   refuses a link in a source. The caps (§4) are checked while the upload is
   read. A 422 answer carries only `loc`, `msg` and `type` of each error,
   never the input; a position must be a finite number.
+- **Copy rails (stage runs and Save a copy):** the project store makes
+  every copy (one write path); it opens each source with no link followed
+  and copies only a regular file, never a link or a special file.
+  - *A stage run* (§5) copies only the declared paths that are in its source
+    run folder, to the same relative paths in its own run folder. The copy
+    is a copy, not a link: a hard link would let the stage change the source
+    run's record. It is streamed, so a large file is not read into memory
+    at one time. The limits are the project export limits: at most 256 MiB
+    a file and 1 GiB in all. Above them, the start refuses with
+    `copy_too_large` (413): "The results to copy are <size>, more than
+    1 GiB. Run the agent instead."
+  - *Save a copy* (§4) accepts a source whose first folder is `files`,
+    `agents` or `environment` (the scopes of the Files panel), with each
+    file of an agent: `soul.md`, `agent.json`, `workflow/`, `workspace/`,
+    and `runs/` with its records (`run.json`, `run-report.md`, `run.log`,
+    `stdout.txt`). It refuses with `copy_source` (400): the project root,
+    `canvas.json`, `history/`, `assistant/` (also the memory file, which an
+    export also keeps out), a temp name, a name the app cannot use (§12)
+    and `..`; every store-owned file is checked again, fail closed. The
+    source is opened with no link at any component of its path. A file
+    larger than 100 MiB (the limit of one imported file) is refused with
+    `file_too_large` (413): "<path> is <size>. A copy can be at most
+    100 MiB. Copy it in VS Code."; the read is capped at the limit plus one
+    byte. The copy goes only into `files/`, never overwrites a file and
+    never writes a store-owned file. When `files/` is not a folder, the copy
+    refuses with `not_found`, "The folder files/ is missing.", and does not
+    repair it. The stamp in the name must have the form `YYYY-MM-DD-HHMM`
+    and be a valid date and time; the server checks only its form, because
+    the browser sends its local time (§4). Known limits: a copy reads and
+    writes up to 100 MiB under the project lock, so the other commands of
+    the project wait for it; a copy of a file that a live script writes at
+    that moment can hold a part of it, as the file window does.
 - **Request size:** the app refuses a request body that is too large
   before it stores any of it: for the upload route, the import cap of
   256 MiB plus 1 MiB for the form encoding; for the project import route,
@@ -1894,7 +2248,10 @@ remote-host work (§16).
     levels or longer than 1,024 bytes; two names equal after NFC and case
     folding; a path that is a file in one entry and a folder in another.
     It accepts only the entries that an export can hold, with exact names,
-    and a manifest that is valid, version 1, and names the one root folder.
+    and a manifest that is valid, version 2, and names the one root folder.
+    An export of version 1 (made before 2026-10-25) is refused at the
+    manifest: "This export has format version 1. This Wocai reads version 2
+    only." The user exports the project again.
     The root folder name is not a path inside the project: the import
     checks only that it is a valid project id from which a project id can
     be made (the temp and `__pycache__` rules do not apply to it).
@@ -1902,7 +2259,7 @@ remote-host work (§16).
     encrypted entry, and a method other than stored or deflate; it reads
     each entry to its end (the CRC); it never extracts a nested archive.
     Imported files get mode 0644 and folders 0755; the zip's modes and
-    times are not used. A pin that is not null, an unknown field in
+    times are not used. An unknown field in
     `agent.json`, `canvas.json` or the manifest, and a requirements file
     over 256 KiB or not UTF-8 are refused.
   - An import writes through the store into a staging folder with a random
@@ -1944,14 +2301,15 @@ remote-host work (§16).
   "missing backing file" state rather than crashing or silently
   self-repairing; a one-click reconcile offers to drop the node or
   re-point it. Docked Outputs follow the output template instead: an
-  Output whose pinned run or file is gone renders as missing, and a chain
+  Output shows a file or a placeholder (§2) and never renders as missing,
+  and a chain
   edge whose Output was removed from the template renders as broken until
   the user deletes it; a chain edge with neither end left to draw is
   listed in a canvas banner with a delete action. An agent whose
   `agent.json` is missing or not valid shows no Outputs, and its node says
   what is wrong with the file. The Files panel (§4) marks files under
   `files/` with no node ("Not on canvas"), and files in an agent's latest
-  run of each kind (agent and script) that neither the output template nor
+  run of each kind (agent, stage and script) that neither the output template nor
   any stage declared ("Not declared"); the first can be dragged onto the
   canvas, the second promoted to the template. A file or folder whose name
   the app cannot use (not UTF-8, or a name that Windows does not allow,
@@ -1969,6 +2327,14 @@ remote-host work (§16).
   refuses (`environment_not_ready`) and names the action and the failed
   log. When the worker does not answer, Sync and Run fail with "script
   worker unavailable" (`worker_unavailable`).
+- **Stale Outputs:** a stale Output (§2) is a state, not an error. It
+  shows its file with the stale badge and its sentence, and it does not
+  stop a run that reads it (§5).
+- **Copies:** a stage run whose results to copy are over the limits is
+  refused with `copy_too_large` (413); a Save a copy of a source that it
+  does not accept is refused with `copy_source` (400), and of a file over
+  100 MiB with `file_too_large` (413) (§11). Each refusal names the file or
+  the size.
 - **Save conflicts:** a save over a file that changed since the editor
   loaded it is refused, never merged silently (§4).
 - **Project import:** a file that is not a Wocai export, a format version
@@ -2016,6 +2382,43 @@ browser test runs against a separate backend on a
   temporary root, with a scripted OpenAI-compatible endpoint standing in
   for the model; it is started by `npm run e2e`, not by the unit suites,
   and it never reads the repository's `config/`.
+- **Stage runs and Save a copy:** with the fake LLM and the mock server;
+  no test spends tokens. Unit tests of the pure parts: the source rule (the
+  newest run by the finish time of the last needed stage; failed, cancelled
+  and interrupted runs count; live runs and script runs never count; what
+  a stage run holds; a resumed old run that finished later wins; a renamed
+  or moved stage; the "run first" stage; the first stage; the warnings;
+  ties); the stale rule (a newer successful stage run of an earlier stage
+  makes an Output stale; a stage run in the source chain, a newer full run,
+  a full run that failed later and a failed stage run do not; the fallback
+  to the last finished stage; a deleted stage run ends it; a renamed stage
+  does not make it); the Output rule (a stage run that made the file wins,
+  one that only copied it does not; an Output is never missing; an
+  `agent.json` with a key that the app does not know reads with no error);
+  the copy of a stage run (the same relative paths; a link, a special file
+  and a path outside the source folder refused; the limits; a record, not
+  undoable); and the copy name (the stamp, `-2`, `-3`, a stem cut to 255
+  characters and to 255 bytes, no suffix, two dots), the accepted and
+  refused sources and the stamp form. Store tests of Save a copy: the same
+  bytes, also of a binary file; a link and a FIFO refused; over 100 MiB
+  refused; a missing `files/`; the history entry, Undo and Redo; a delete
+  of the source run leaves the copy; the watcher records no second entry.
+  Integration tests with the real store, run manager, loop and scope gate:
+  a full run and then a stage run of 20 (only stage 20's model calls, the
+  copies, the system message byte-equal to stage 20's in the full run, the
+  Output of 20 on the stage run, the Output of 30 stale, the Output of 10
+  not moved); a chain of stage runs; a failed run as the source; no source
+  (no run folder stays); `run_in_progress` in the two directions and a
+  script run beside it; no model and an environment that is not ready; a
+  deleted source file and `copy_too_large`; Resume with and without a new
+  copy; a delete that ends the staleness; `start_run` with `stage`; a
+  downstream agent that names its stale upstream; a crashing script as a
+  tool result; a Save a copy of an Output that a second full run does not
+  change. The browser
+  happy path has two more steps: after the run, the Run icon of a stage row
+  starts a stage run, which shows in the Runs panel with its `stage` badge;
+  Save a copy in the docked Output's file window shows its toast, and the
+  copy shows in the Files panel under `files/`, marked "Not on canvas".
 - **Design (Phase 9):** the contrast test checks every text and surface
   pair that `.docs/design-system/brand.md` names, in both themes and with
   every accent, and the color-literal test keeps every color in the
@@ -2217,9 +2620,7 @@ implementation plan. Phases 1–2 carry the risk; 3–4 build on their APIs.
   volume option for projects, the Docker host in the "Open in VS Code" link
   (Dev Containers over SSH — probe first), HTTPS, and no path from a script
   to the published port.
-- **Stage run and chain run (TASK-069, TASK-070):** run one stage in a new
-  run folder from the outputs of a source run; run an agent, then each
-  agent downstream.
+- **Chain run (TASK-070):** run an agent, then each agent downstream.
 - **Images for the model (TASK-062):** an image content part in the adapter
   contract and a per-model "supports images" flag, so the model sees an
   attached image, not only its name.

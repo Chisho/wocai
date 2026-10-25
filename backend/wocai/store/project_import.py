@@ -22,8 +22,7 @@ export cannot hold, with the same rules the export uses
 - the limits of the directory: files, one file, all files (ruling R3: only
   the files under the root folder count);
 - the content (L6): `canvas.json` and `agent.json` with no field that the
-  model does not know, valid, every pin null; requirements files with a
-  cap and UTF-8.
+  model does not know, and valid; requirements files with a cap and UTF-8.
 
 Every name in a message goes through `printable_cut`. One error names the
 first problem.
@@ -258,7 +257,8 @@ def _manifest(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo]) -> ExportManife
     if not isinstance(content, dict) or content.get("format") != transfer_format.EXPORT_FORMAT:
         raise _refused(_NOT_AN_EXPORT)
     version = content.get("version")
-    # True == 1 and 1.0 == 1 in Python, and pydantic takes them as 1.
+    # Only an int: 2.0 == 2 in Python (and True == 1), and pydantic takes a
+    # float with no fraction as an int.
     if type(version) is not int or version != transfer_format.EXPORT_VERSION:
         raise _refused(
             f"This export has format version {printable_cut(json.dumps(version))}. "
@@ -530,13 +530,6 @@ def plan_import(zf: zipfile.ZipFile) -> ImportPlan:
         if entry.kind != "file" or not shapes_the_canvas(entry.relpath):
             continue
         data, parsed = _checked_json(zf, entry, AgentSettings, "settings")
-        for output in parsed.outputs:
-            if output.pin is not None:
-                raise _refused(
-                    f"{printable_cut(entry.relpath)} holds a pinned Output, "
-                    f"{printable_cut(output.name)}; an export writes every pin as null. "
-                    "Nothing was imported."
-                )
         checked[entry.relpath] = data
         agents[entry.relpath.split("/")[1]] = parsed.model
     for relpath in (ENV_IN, ENV_TXT):

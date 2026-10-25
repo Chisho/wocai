@@ -57,7 +57,7 @@ And on top of that, Phase 5: the production image and compose file (one
 process serves the API and the built UI; Host and Origin guards), live
 per-call spend with the rails and how each stage ended recorded in
 `run.json`, the stage timeline with hard-stop messages, run-folder links,
-Output pinning, the first-run setup flow, "Open in VS Code" links, the
+the first-run setup flow, "Open in VS Code" links, the
 Assistant's memory (`remember`/`forget`), the Playwright happy path, the
 SPEC §11 audit and its fixes, and BUG-006, 007, 010–023 closed. Phase 5's
 exit checks ran on 2026-09-18
@@ -66,8 +66,8 @@ exit checks ran on 2026-09-18
 overhaul: the agent is one compound canvas node that owns its workflow and
 its **output template** in `agent.json` (Output nodes are derived from it,
 never stored in `canvas.json`, which is version 2 with no workflow node and
-no `data_out` edge); runs never write the canvas and Outputs resolve through
-their pin; a dockview panel shell, floating file windows with a stale-save
+no `data_out` edge); runs never write the canvas and Outputs resolve from
+the runs when the canvas is read; a dockview panel shell, floating file windows with a stale-save
 guard, the Assistant's replies saved and paged, Markdown, tool cards and
 attachments, prominent "Open in VS Code" buttons, one dark design system,
 generated API types. Phase 6's exit test passed on 2026-09-24
@@ -99,7 +99,7 @@ first so the provider's prompt cache can hit, the cached tokens and the hit
 rate are recorded and shown, and old read-only tool results are masked in
 the request (a view; the stored list does not change), with the Masking
 settings and a model's context window in Settings. Open: those items,
-the post-v1 backlog in `.docs/todo.md` (TASK-062, TASK-064, TASK-069, TASK-070, TASK-072, TASK-073, TASK-075) and SPEC §16.
+the post-v1 backlog in `.docs/todo.md` (TASK-062, TASK-064, TASK-070, TASK-072, TASK-073, TASK-075) and SPEC §16.
 Phase 9, the interface redesign, is built (2026-10-01; TASK-074; plan
 `.docs/plans/phase-9-interface-redesign.md`, rulings R1–R25, spec deltas
 CR-011, open until the user reviews them; exit record
@@ -116,8 +116,8 @@ the user's machine ran on 2026-10-02 (the results, and what stays open —
 Firefox and a live look at "reduce motion" — are in the exit record); they
 found BUG-039 to BUG-044, and the shortcut ruling X13 (Cmd/Ctrl+E caught
 while a Markdown window is active; no All projects shortcut). The open work
-after Phase 9 is in seven follow-up passes in `.docs/todo.md` (TASK-077 to
-TASK-081, TASK-083 and TASK-071; Pass 1 done 2026-10-15, with CR-013: a reply cut at the output
+after Phase 9 is in eight follow-up passes in `.docs/todo.md` (TASK-077 to
+TASK-081, TASK-083, TASK-071 and TASK-069; Pass 1 done 2026-10-15, with CR-013: a reply cut at the output
 limit fails loudly; Pass 2 done 2026-10-16, with CR-012 — the Assistant puts
 project files on the canvas — and CR-014 — the model's reasoning, kept and
 sent back when a model entry's `send_reasoning` is on, `reasoning_effort`,
@@ -133,10 +133,19 @@ or an Assistant turn sends a summary that the same model writes, in place of
 its older steps (a view, never an edit; on by default; at most 3 summaries for
 each attempt or turn; a provider refusal for a request that is too large gives
 one forced summary; each one is recorded in `run.log` or `assistant.log`,
-`run.json`, the report and the UI)): what is broken, the
+`run.json`, the report and the UI); Pass 8 done 2026-10-25, with CR-019 (open
+until the user reviews the rulings): stage runs — one stage runs alone in a
+new run folder (`kind: "stage"`), from the declared results of the earlier
+stages, copied from one source run that the app chooses; with no such run
+the start is refused and names the stage that must run first; the Outputs
+that later stages made from older results show "stale" — the Output pins
+removed (an Output shows the file of the newest successful run that made it;
+export format version 2), Save a copy in each file window (a copy into
+`files/` with the browser's local date and time in its name, one undoable
+edit), and BUG-045 (the Settings controls wait for the user's settings)): what is broken, the
 Assistant putting files on the canvas
 (CR-012, SPEC amended 2026-10-15), keyboard and look, backend hardening,
-export and import, and the user's review. On 2026-10-18 (CR-017) the user
+export and import, context compaction, stage runs, and the user's review. On 2026-10-18 (CR-017) the user
 set the project export and import limits to 1 GiB in all and 256 MiB a
 file (an export over them is refused), and deferred Phase 10.
 Phase 10 (users: sign-in with an email allow list and a one-time code, a
@@ -157,8 +166,8 @@ OpenAI-compatible adapter, model manager), `wocai/runtime/` (`WorkerClient`,
 the project environment's state, Sync and Update in `environment.py`, the
 scope gate, tools, the loop, the pure masking view in `masking.py` and the pure compaction module in
 `compaction.py`, stage
-context, run report, wiring, and the run manager with agent runs and script
-runs),
+context, run report, wiring, the pure stage-run planner in `stage_run.py`,
+and the run manager with agent runs, stage runs and script runs),
 `wocai/worker/` (the script worker: a minimal ASGI app on a Unix socket —
 `POST /run`, `GET /health`, and `POST /env/state`, `/env/sync`,
 `/env/delete`, which drive uv to build one venv per project — with no API

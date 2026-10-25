@@ -121,25 +121,3 @@ async def disconnect(
 ) -> MutationResponse:
     cmd = Disconnect(project=project_id, edge=edge_id)
     return await run(store, cmd, author, project_id)
-
-
-class PinRequest(BaseModel):
-    node_id: str
-    run_id: str | None
-
-
-@router.post("/projects/{project_id}/outputs/pin")
-async def pin_output(
-    project_id: str,
-    body: PinRequest,
-    store: ProjectStore = Depends(get_store),
-    author: Author = Depends(current_author),
-) -> MutationResponse:
-    """A template edit (SPEC §2): sets the pin of the Output `node_id` names
-    in its agent's agent.json. `run_id` null unpins.
-
-    The Output id travels in the body, not the path: it holds its template
-    name, and a nested name (`out/report.md`) has a `/` that no path segment
-    can carry — Starlette decodes `%2F` before it routes."""
-    cmd = store.pin_command(project_id, body.node_id, body.run_id)
-    return await run(store, cmd, author, project_id)

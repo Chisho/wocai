@@ -75,14 +75,6 @@ function recordRequests() {
   return calls
 }
 
-it('pins an Output by carrying its id in the body, so a nested name still routes (I-1)', async () => {
-  const calls = recordRequests()
-  await api.pinOutput('demo', 'out:n_1:out/a b#c%.md', 'r1')
-  expect(calls[0].url).toBe('/api/projects/demo/outputs/pin')
-  expect(calls[0].init?.method).toBe('POST')
-  expect(JSON.parse(String(calls[0].init?.body))).toEqual({ node_id: 'out:n_1:out/a b#c%.md', run_id: 'r1' })
-})
-
 it('encodes every id that goes in a URL path segment', async () => {
   const calls = recordRequests()
   const odd = 'a b#c?d%e'

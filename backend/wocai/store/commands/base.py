@@ -10,7 +10,7 @@ package's `__init__` importing every module is what wires the tables up.
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Callable, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -21,8 +21,17 @@ from wocai.store.revert import revert as _revert
 from wocai.store.tx import Tx
 
 
+RevertGuard = Callable[[list[HistoryEntry]], None]
+"""A check of the entries that a revert takes; it raises PathError to refuse."""
+
+
 class Command(BaseModel):
     """Base for every mutation. Subclasses are the only way to change disk state."""
+
+    in_thread: ClassVar[bool] = False
+    """True for a file command whose handler can take seconds (the copy of a
+    stage run, 1 GiB at most). `apply` then runs the handler in a worker
+    thread, under the project lock, so that the event loop goes on (P3)."""
 
     def locked_projects(self) -> tuple[str, ...]:
         """Project ids this command mutates.
@@ -133,16 +142,30 @@ class Revert(Command):
 
     Built only by ProjectStore.undo/redo/undo_range, which pick the entries
     from the derived cursor and pass them in whole so the handler needs no
-    access to the log. `later` is every entry newer than the oldest one
-    reverted, so a conflict can name who changed the path since. `redo` is
-    only for the summary's wording — an undo of an undo entry IS a redo.
+    access to the log. `seen_seq` is the log's next seq when they were
+    picked: `apply` checks under the lock that no undoable entry and no
+    revert came since (a copy can hold the lock for seconds, and commands
+    queued in front of the revert run between its pick and its handler).
+    `later` is every entry newer than the oldest one reverted, so a
+    conflict can name who changed the path since; `apply` builds it under
+    the lock. `redo` is only for the summary's wording — an undo of an undo
+    entry IS a redo.
+
+    `guard` is the caller's check of what else writes in the project (the
+    route's `_guard`: a turn, a sync, a run). The route does it before the
+    lock; `apply` does it again under the lock, after `_fresh_revert`, with
+    the entries to revert. A run's records do not make a revert out of
+    date, so a turn, a sync or a run that started while the revert waited
+    behind a copy is seen only by this second check. It raises to refuse.
     """
 
     project: str
     entries: list[HistoryEntry]
+    seen_seq: int
     later: list[HistoryEntry] = Field(default_factory=list)
     force: bool = False
     redo: bool = False
+    guard: RevertGuard | None = Field(default=None, exclude=True, repr=False)
 
     @property
     def undo_of(self) -> list[str]:

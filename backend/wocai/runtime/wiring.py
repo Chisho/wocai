@@ -2,13 +2,27 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from wocai.store.outputs import StaleNote
 from wocai.store.paths import PathError
 from wocai.store.store import NodeView, ProjectView
+
+
+class StaleUpstream(BaseModel):
+    """An upstream Output wired into the run whose file is stale (C12): the
+    run starts, and its log and its report say so."""
+
+    name: str
+    agent: str
+    path: str
+    note: StaleNote
 
 
 class Wiring(BaseModel):
     inputs: tuple[str, ...] = ()
     upstream: tuple[str, ...] = ()
+    stale: tuple[StaleUpstream, ...] = ()
+    """The stale ones of `upstream`, with their notes. For the warnings of
+    the run only: never written into run.json."""
 
 
 def resolve_wiring(view: ProjectView, agent_path: str) -> Wiring:
@@ -16,7 +30,7 @@ def resolve_wiring(view: ProjectView, agent_path: str) -> Wiring:
 
     A pure function over the project view — it needs no disk of its own,
     because the view already carries each node's `status` computed fresh from
-    disk, and each Output's `resolved_path` through its pin (SPEC §5.1). That
+    disk, and each Output's `resolved_path` (SPEC §5.1). That
     is what keeps the runtime from learning the folder layout.
 
     Refuses rather than proceeding when something wired in is not there.
@@ -33,6 +47,7 @@ def resolve_wiring(view: ProjectView, agent_path: str) -> Wiring:
 
     inputs: list[str] = []
     upstream: list[str] = []
+    stale: list[StaleUpstream] = []
 
     for edge in view.canvas.edges:
         if edge.target != agent.id:
@@ -52,11 +67,23 @@ def resolve_wiring(view: ProjectView, agent_path: str) -> Wiring:
         if edge.type == "data_in":
             inputs.append(_require_present(nodes[edge.source]))
         elif edge.type == "chain":
-            upstream.append(_require_produced(nodes[edge.source]))
+            source = nodes[edge.source]
+            path = _require_produced(source)
+            upstream.append(path)
+            if source.stale is not None:
+                stale.append(
+                    StaleUpstream(
+                        name=source.label, agent=_producer(source), path=path, note=source.stale
+                    )
+                )
 
     # Sorted so two runs of the same unchanged graph record the same wiring;
     # canvas.json's node order is an artifact of how it was built.
-    return Wiring(inputs=tuple(sorted(inputs)), upstream=tuple(sorted(upstream)))
+    return Wiring(
+        inputs=tuple(sorted(inputs)),
+        upstream=tuple(sorted(upstream)),
+        stale=tuple(sorted(stale, key=lambda item: item.path)),
+    )
 
 
 def _require_present(node: NodeView) -> str:
@@ -70,18 +97,17 @@ def _require_present(node: NodeView) -> str:
 
 
 def _require_produced(node: NodeView) -> str:
-    """An Output's file, through its pin — or the refusal that names the
-    agent that must run first (SPEC §5.1)."""
+    """An Output's file — or the refusal that names the agent that must
+    run first (SPEC §5.1)."""
     if node.status == "ok" and node.resolved_path is not None:
         return node.resolved_path
-    producer = node.path.split("/")[1] if node.path.startswith("agents/") else "the upstream agent"
-    if node.pin is not None:
-        raise PathError(
-            "upstream_not_produced",
-            f"{node.label} of {producer!r} is pinned to run {node.pin}, which no longer "
-            f"holds it — unpin it or run {producer!r} again.",
-        )
     raise PathError(
         "upstream_not_produced",
-        f"{node.label} has not been produced yet — run {producer!r} first.",
+        f"{node.label} has not been produced yet — run {_producer(node)!r} first.",
     )
+
+
+def _producer(node: NodeView) -> str:
+    """The agent folder name of an Output (its `path` is that agent's
+    agent.json)."""
+    return node.path.split("/")[1] if node.path.startswith("agents/") else "the upstream agent"

@@ -18,6 +18,7 @@ from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Canvas, Edge, Node, new_id
 from wocai.store.paths import PathError, normalize_relpath, relpath_for_model
+from wocai.store.sizes import files_text
 
 HISTORY_DIR = "history"
 LOG_FILE = "log.jsonl"
@@ -486,6 +487,9 @@ def describe(command_name: str, cmd, result) -> str:
         "DeleteStage": lambda: f"deleted stage {g('folder')} of {g('agent')}",
         "CreateScript": lambda: f"added script '{g('name')}' in {g('owner')}",
         "ImportFiles": lambda: _import_summary(cmd, result),
+        "SaveCopy": lambda: (
+            f"saved a copy of {normalize_relpath(g('path')).as_posix()} as {result.changed_paths[0]}"
+        ),
         "WriteFile": lambda: f"wrote {g('path')}",
         "DeleteFile": lambda: f"deleted {g('path')}",
         "AppendFile": lambda: f"appended to {g('path')}",
@@ -495,6 +499,10 @@ def describe(command_name: str, cmd, result) -> str:
         "RepointNode": lambda: f"re-pointed a node at {g('path')}",
         "RemoveNode": lambda: "removed a node" + (" and deleted its files" if g("delete_backing") else ""),
         "DeleteRun": lambda: f"deleted run {g('run_id')} of {g('agent')}",
+        "CopyRunFiles": lambda: (
+            f"copied {files_text(len(result.changed_paths))} of run {g('source_run')} "
+            f"into run {g('run_id')} of {g('agent')}"
+        ),
         "WriteEnvironmentLog": lambda: f"wrote environment log {g('name')}",
         "DeleteEnvironmentLog": lambda: f"deleted environment log {g('name')}",
         "Connect": lambda: f"wired {g('source')} → {g('target')} ({g('type')})",

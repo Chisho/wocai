@@ -41,6 +41,12 @@ class Manifest(BaseModel):
     workspace_hidden: int = 0
     stage_scripts: tuple[str, ...] = ()
     stage_scripts_hidden: int = 0
+    stage_run: bool = False
+    """True in a stage run (Pass 8): only this stage runs, and the first user
+    message says so."""
+    prior_source: str | None = None
+    """In a stage run, the run that `prior_outputs` were copied from; None
+    for the first stage and in a full run."""
 
 
 class PreviousAttempt(BaseModel):
@@ -143,6 +149,21 @@ def _resume(previous: PreviousAttempt, run_folder: str) -> str:
     )
 
 
+_STAGE_RUN = (
+    "This is a stage run: only this stage runs, and the later stages do not run in this run."
+)
+
+
+def _stage_run(source: str | None) -> str:
+    """The line that tells a stage that it runs alone (Pass 8)."""
+    if source is None:
+        return f"{_STAGE_RUN} This is the first stage, so there are no earlier results."
+    return (
+        f"{_STAGE_RUN} The results of the earlier stages were copied from run {source} "
+        "into your run folder."
+    )
+
+
 def _deliverables(deliverables: tuple[Deliverable, ...], run_folder: str) -> str:
     """The output template, as the files the run folder must end up holding.
     An Output shows the file of that name in the run's folder, so the name
@@ -185,7 +206,10 @@ def build_stage_context(
     on an identical prefix, so every fact that changes per run goes in the
     first user message (Phase 8D R1): the run folder, the manifest, the
     deliverables and, on a resumed stage, the resume facts. The resume facts
-    come last, as the thing to act on first (CR-002 delta E, BUG-033).
+    come last, as the thing to act on first (CR-002 delta E, BUG-033). A
+    stage run (Pass 8) is said in the first user message only, after the
+    run folder: the system message of stage 20 run alone is the system
+    message of stage 20 in a full run.
 
     The system message goes from the most shared text to the least shared:
     the working agreement (the same for every agent and stage), then the
@@ -208,13 +232,16 @@ def build_stage_context(
         [
             f"Run stage {stage_folder}.",
             f"Your run folder for this run is {run_folder}.",
+            *([_stage_run(manifest.prior_source)] if manifest.stage_run else []),
             "What you can reach:",
             "\n".join(
                 [
                     _section("Files wired into this run", manifest.inputs, run_folder),
                     _section("Outputs of upstream runs", manifest.upstream, run_folder),
                     _section(
-                        "Produced by earlier stages of this run",
+                        f"Produced by earlier stages (copied from run {manifest.prior_source})"
+                        if manifest.prior_source is not None
+                        else "Produced by earlier stages of this run",
                         manifest.prior_outputs,
                         run_folder,
                     ),

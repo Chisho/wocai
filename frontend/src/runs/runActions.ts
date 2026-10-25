@@ -2,7 +2,7 @@ import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { RunView } from '../api/runTypes'
 import { useCanvasStore } from '../store/canvasStore'
-import { useRunStore } from '../store/runStore'
+import { isWorkflowRun, useRunStore } from '../store/runStore'
 import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 
@@ -12,20 +12,22 @@ export function isLiveRun(run: RunView): boolean {
   return LIVE.has(run.status)
 }
 
-/** SPEC §5: a run of the workflow continues from the stage that stopped. A
- *  script run has no stage: the user runs it again. */
+/** SPEC §5: a run of the workflow — an agent run or a stage run —
+ *  continues from the stage that stopped. A script run has no stage: the
+ *  user runs it again. */
 export function canResume(run: RunView): boolean {
-  return run.kind === 'agent' && (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted')
+  return isWorkflowRun(run) && (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted')
 }
 
 /**
  * Start, resume or cancel. The run in the answer goes into the store at
  * once; the `run.changed` frames come after it. When the environment is
  * not ready for the run (Phase 8C), the Environment panel opens: its state
- * and its failed log are there.
+ * and its failed log are there. The promise it gives back settles when the
+ * call has ended, as a success or as a toast; it never rejects.
  */
-export function runCall(call: Promise<RunView>): void {
-  call
+export function runCall(call: Promise<RunView>): Promise<void> {
+  return call
     .then((run) => useRunStore.getState().upsertRun(run))
     .catch((failure) => {
       useToastStore.getState().push({ kind: 'error', message: errorMessage(failure) })

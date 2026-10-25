@@ -22,9 +22,9 @@ const input: NodeView = {
   status: 'ok',
   description: null,
   parent: null,
-  pin: null,
   position: { x: 0, y: 0 },
   resolved_path: null,
+  stale: null,
   template_error: null,
 }
 
@@ -59,7 +59,7 @@ describe('FileMenu', () => {
     render(<FileMenu projectId="demo" target={target('agents/a/runs/r1/out/report.md')} onClose={() => {}} onDeleted={() => {}} />)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Promote to output template' }))
     expect(spy).toHaveBeenCalledWith('demo', 'a', {
-      append_output: { name: 'out/report.md', description: '', pin: null },
+      append_output: { name: 'out/report.md', description: '' },
     })
   })
 

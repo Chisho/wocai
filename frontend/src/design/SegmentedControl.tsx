@@ -20,16 +20,20 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  disabled = false,
 }: {
   label: string
   options: readonly SegmentOption<T>[]
   value: T
   onChange: (value: T) => void
+  /** Every segment is off; the caller says why in a note near the control. */
+  disabled?: boolean
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const current = Math.max(0, options.findIndex((option) => option.value === value))
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return
     const next = nextIndex(event.key, current, options.length)
     if (next === null) return
     event.preventDefault()
@@ -48,6 +52,7 @@ export function SegmentedControl<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          disabled={disabled}
           tabIndex={index === current ? 0 : -1}
           title={option.title}
           aria-label={typeof option.label === 'string' ? undefined : option.title}

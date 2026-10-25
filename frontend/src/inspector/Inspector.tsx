@@ -10,7 +10,8 @@ import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AgentSettings } from './AgentSettings'
 import { displayPathFor, primaryFilePath, vscodeKindFor } from './displayPath'
-import { OutputPin } from './OutputPin'
+import { OutputInfo } from './OutputInfo'
+import { StageRun } from './StageRun'
 
 /**
  * Reconcile controls for a node whose backing file vanished from disk
@@ -147,7 +148,9 @@ function ObjectHeader({ projectId, node }: { projectId: string; node: NodeView }
 
 /**
  * The selected object's summary (D9, SPEC §4): name, type, path, status, its
- * settings for an agent, and its run history through `AgentSettings`.
+ * settings for an agent, and its run history through `AgentSettings`; for a
+ * stage, the stage-run pane (`StageRun`, Pass 8); for an Output, the run
+ * whose file it shows (`OutputInfo`).
  * Content itself — `soul.md`, `rules.md`, a script, an Output's resolved
  * file — no longer renders here; it opens in a file window (D8) through the
  * header's Open button, a stage/output row's double-click, or any of the
@@ -177,23 +180,7 @@ export function Inspector({
       <ObjectHeader projectId={projectId} node={node} />
 
       {node.type === 'output' ? (
-        // `OutputPin` is both the pin control and, below it, what decides
-        // whether there is a resolved run file to say anything more about.
-        <>
-          <OutputPin projectId={projectId} node={node} />
-          {node.status === 'missing' ? (
-            <div className="inspector-missing">
-              <p>The pinned run — or its file — is gone from disk.</p>
-              <code className="inspector-missing-path">{node.pin}</code>
-            </div>
-          ) : !node.resolved_path ? (
-            // SPEC §2: a pre-run Output is a legitimate placeholder, not an
-            // error — there is nothing on disk to read yet.
-            <div className="inspector-placeholder">
-              Not produced yet — no succeeded run has written this file. It resolves to the newest succeeded run that does, unless pinned to one.
-            </div>
-          ) : null}
-        </>
+        <OutputInfo projectId={projectId} node={node} />
       ) : node.status === 'missing' ? (
         <MissingReconcile projectId={projectId} node={node} />
       ) : node.type === 'agent' ? (
@@ -208,6 +195,9 @@ export function Inspector({
         ) : (
           <AgentSettings projectId={projectId} agent={node} onOpenSettings={onOpenSettings} />
         )
+      ) : node.type === 'stage' ? (
+        // Pass 8: run this one stage alone; its `rules.md` opens in a window.
+        <StageRun projectId={projectId} stage={node} />
       ) : null}
     </aside>
   )

@@ -5,9 +5,10 @@ import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { ModelPayload } from '../api/runTypes'
 import { ModelForm } from '../settings/ModelForm.tsx'
+import { SettingsLoadNote } from '../settings/SettingsLoadNote'
 import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
-import { useUserStore } from '../store/userStore'
+import { useUserSettingsReady, useUserStore } from '../store/userStore'
 import { setupStep, type SetupStep } from './setup'
 
 const ORDER: readonly SetupStep[] = ['model', 'assistant', 'project']
@@ -54,6 +55,7 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
   const reloadModels = useAppStore((s) => s.reloadModels)
   const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
   const patchUser = useUserStore((s) => s.patch)
+  const { ready: userReady } = useUserSettingsReady()
   const pushToast = useToastStore((s) => s.push)
   const step = setupStep(models, assistantModel)
   const [test, setTest] = useState<string | null>(null)
@@ -145,7 +147,7 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
         >
           <label className="setup-field">
             <span>Assistant model</span>
-            <select value={assistant} onChange={(event) => setAssistant(event.target.value)}>
+            <select value={assistant} disabled={!userReady} onChange={(event) => setAssistant(event.target.value)}>
               <option value="">Choose a model</option>
               {models.map((model) => (
                 <option key={model.label} value={model.label}>
@@ -154,11 +156,12 @@ export function Setup({ onOpen, onSkip }: { onOpen: (projectId: string) => void;
               ))}
             </select>
           </label>
+          <SettingsLoadNote />
           <div className="setup-actions">
             <button
               type="button"
               className="wc-btn primary lg"
-              disabled={!assistant}
+              disabled={!assistant || !userReady}
               onClick={() => void patchUser({ assistant_model: assistant })}
             >
               Use this model

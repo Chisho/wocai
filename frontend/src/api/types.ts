@@ -14,6 +14,7 @@ export type NodeView = Wire<components['schemas']['NodeView']>
 export type EdgeView = components['schemas']['EdgeView']
 export type ProjectView = Wire<components['schemas']['ProjectView']>
 export type MutationResponse = Wire<components['schemas']['MutationResponse']>
+export type SavedCopy = Wire<components['schemas']['SavedCopy']>
 export type FileContent = components['schemas']['FileContent']
 
 /** `POST /projects/{p}/export` (Pass 5): the facts about the zip the server

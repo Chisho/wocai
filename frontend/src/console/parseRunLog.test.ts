@@ -158,6 +158,32 @@ describe('parseRunLog', () => {
     expect(lines.some((l) => isStreamNote(l))).toBe(false)
   })
 
+  it('parseRunLog keeps copy and warn lines as events under no stage', () => {
+    const lines = parseRunLog(
+      [
+        `${T} [warn] Stage 10-extract declared no result in run r1, so nothing of it was copied.`,
+        `${T} [copy] 3 files, 12 MB from run r1 (10-extract, 20-classify)`,
+        `${T} [iteration] 30-report #1 calling m`,
+        `${T} [end] 30-report #1 stage finished`,
+        // A resume writes the upstream warnings again, after the stage lines.
+        `${T} [warn] 20-classify: Upstream Output report.md of agent b is stale: Stale.`,
+        `${T} [copy] no file to copy from run r1 (10-extract)`,
+        `${T} [iteration] 30-report #2 calling m`,
+      ].join('\n'),
+    )
+    expect(lines.map((l) => [l.kind, l.stage, l.text])).toEqual([
+      ['event', null, 'Stage 10-extract declared no result in run r1, so nothing of it was copied.'],
+      ['event', null, '3 files, 12 MB from run r1 (10-extract, 20-classify)'],
+      ['stage', '30-report', '30-report'],
+      ['event', '30-report', 'calling m'],
+      ['end', '30-report', 'stage finished'],
+      ['event', null, '20-classify: Upstream Output report.md of agent b is stale: Stale.'],
+      ['event', null, 'no file to copy from run r1 (10-extract)'],
+      ['stage', '30-report', '30-report'],
+      ['event', '30-report', 'calling m'],
+    ])
+  })
+
   it('skips empty lines and keeps a line out of the format as an event', () => {
     expect(parseRunLog('\n\nsomething else\n')).toEqual([{ kind: 'event', time: null, stage: null, text: 'something else' }])
   })

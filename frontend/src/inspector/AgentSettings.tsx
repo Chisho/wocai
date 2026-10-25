@@ -7,6 +7,7 @@ import type { NodeView } from '../api/types'
 import { outputsOf, templateFromOutputNodes } from '../canvas/outputs'
 import { RunLinks } from '../runs/RunLinks'
 import { canResume, deleteRun, runCall } from '../runs/runActions'
+import { stageRunBadge, stageRunSource } from '../runs/runStatus'
 import { ScriptDetail } from '../runs/ScriptDetail'
 import type { SectionId } from '../settings/SettingsSheet'
 import { StageTimeline } from '../runs/StageTimelineView'
@@ -14,7 +15,7 @@ import { LoadFailed } from '../shell/LoadFailed'
 import { useLoad } from '../shell/useLoad'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
-import { runsForAgent, spendLabel, stageSummary, useRunStore } from '../store/runStore'
+import { isWorkflowRun, runsForAgent, spendLabel, stageSummary, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
 import { budgetsPatch, modelPatch } from './agentSettingsForm'
 import { OutputsEditor } from './OutputsEditor'
@@ -73,8 +74,8 @@ export function AgentSettings({
   })
   const settings = state.status === 'ready' ? state.value : null
 
-  // Both kinds (Phase 8C): this list is where a run is deleted (SPEC §7),
-  // a script run too.
+  // Each kind: this list is where a run is deleted (SPEC §7), a script run
+  // and a stage run too.
   const mine = useMemo(() => runsForAgent(runs, agent.path, { kind: 'any' }), [runs, agent.path])
   // The current output template, read off the canvas view's own derived
   // Output rows (D2) rather than this pane's one-time settings fetch —
@@ -83,8 +84,9 @@ export function AgentSettings({
   // live baseline to reseed from or flag a conflict against, never a copy
   // that can only go stale until this whole pane remounts.
   const liveOutputs = useMemo(() => templateFromOutputNodes(outputsOf(nodes, agent.id)), [nodes, agent.id])
-  // Agent runs only: a live script run does not block an agent run.
-  const live = mine.find((run) => run.kind === 'agent' && (run.status === 'running' || run.status === 'pending'))
+  // Workflow runs only (agent and stage runs): the server allows one live
+  // workflow run per agent, and a live script run does not block one.
+  const live = mine.find((run) => isWorkflowRun(run) && (run.status === 'running' || run.status === 'pending'))
 
   // A narrow PATCH only (D2's partial-merge design): `patch` carries exactly
   // the field(s) this one edit changed — `modelPatch`/`budgetsPatch` below
@@ -171,7 +173,7 @@ export function AgentSettings({
         ))}
       </div>
 
-      <OutputsEditor projectId={projectId} agentId={agent.id} slug={slug} outputs={liveOutputs} />
+      <OutputsEditor projectId={projectId} slug={slug} outputs={liveOutputs} />
 
       <div className="agent-settings-run">
         <button
@@ -203,6 +205,7 @@ export function AgentSettings({
             <div className="run-item-head">
               <code>{run.run_id}</code>
               {run.kind === 'script' && <span className="run-kind-badge">script</span>}
+              {run.stage_run && <span className="run-kind-badge">{stageRunBadge(run.stage_run)}</span>}
               <span className={`run-status run-status-${run.status}`}>{run.status}</span>
               <span className="run-spend">{spendLabel(run.usage, run.usage_known)}</span>
             </div>
@@ -211,6 +214,7 @@ export function AgentSettings({
             ) : (
               <div className="run-item-detail">
                 {stageSummary(run)} · {run.model.label}
+                {run.stage_run && ` · ${stageRunSource(run.stage_run)}`}
               </div>
             )}
             {run.reason && <div className="run-reason">{run.reason}</div>}

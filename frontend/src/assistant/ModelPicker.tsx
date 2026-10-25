@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 
 import { useAppStore } from '../store/appStore'
-import { useUserStore } from '../store/userStore'
+import { settingsWaitText } from '../settings/settingsWaitText'
+import { useUserSettingsReady, useUserStore } from '../store/userStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
 import { providerOf } from './provider'
 
@@ -16,6 +17,9 @@ export function ModelPicker({ onManageModels }: { onManageModels: () => void }) 
   const models = useAppStore((s) => s.models)
   const current = useUserStore((s) => s.settings?.assistant_model ?? null)
   const patch = useUserStore((s) => s.patch)
+  const { ready, error } = useUserSettingsReady()
+  // Until the settings are there, the user's model is not known: say so.
+  const label = ready ? (current ?? 'Choose a model') : error === null ? 'Loading…' : 'Not loaded'
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -39,11 +43,12 @@ export function ModelPicker({ onManageModels }: { onManageModels: () => void }) 
         className="wc-model-btn"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Assistant model: ${current ?? 'none'}`}
-        title="The model of the Assistant"
+        aria-label={`Assistant model: ${ready ? (current ?? 'none') : label}`}
+        disabled={!ready}
+        title={ready ? 'The model of the Assistant' : settingsWaitText({ error })}
         onClick={() => setOpen((value) => !value)}
       >
-        <span>{current ?? 'Choose a model'}</span>
+        <span>{label}</span>
         <ChevronDown className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
       </button>
       {open && (

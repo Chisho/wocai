@@ -70,7 +70,7 @@ from wocai.store.commands import (
 from wocai.store.config import ConfigStore, memory_line, remove_fact
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
-from wocai.store.runstate import RUNTIME_OWNED, RunState
+from wocai.store.runstate import RUNTIME_OWNED, WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import Change
@@ -146,14 +146,13 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "stage (the folder moves with it). 'model' (a configured model label) and/or "
             "'budgets' set an agent's settings — this is the only way to set the model, "
             "so the label is checked against the registry. 'outputs' replaces the whole "
-            "output template — a list of {name, description, pin} entries, in delivery "
+            "output template — a list of {name, description} entries, in delivery "
             "order — declaring what the agent produces; an Output is never added with "
             "add_node, it docks to the agent node the moment its template entry exists, "
             "as a placeholder until a run produces the file. 'order' (every stage folder "
             "of an agent, in the wanted order) renumbers the agent's stages. 'path' "
-            "re-points a node at a different backing file. 'pinned_run' pins an Output "
-            "(an entry of the output template) to one run's file, null follows the latest "
-            "successful run. Refused while the agent has a run in progress."
+            "re-points a node at a different backing file. Refused while the agent has a "
+            "run in progress."
         ),
         parameters={
             "type": "object",
@@ -175,14 +174,12 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
                         "properties": {
                             "name": {"type": "string"},
                             "description": {"type": "string"},
-                            "pin": {"type": ["string", "null"]},
                         },
                         "required": ["name"],
                     },
                 },
                 "order": {"type": "array", "items": {"type": "string"}},
                 "path": {"type": "string"},
-                "pinned_run": {"type": ["string", "null"]},
             },
             "required": ["node_id"],
         },
@@ -317,14 +314,27 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
     ToolSpec(
         name="start_run",
         description=(
-            "Start a run of an agent's whole workflow. Returns at once with the run id; "
+            "Start a run of an agent's whole workflow, or of one stage when you give "
+            "'stage'. Returns at once with the run id; "
             "the run continues in the background — call wait_for_run to see how it "
             "ends. Refused when the agent has no model, no stages, a wired input that "
-            "is not on disk, or a run already in progress."
+            "is not on disk, or a run already in progress. A stage run is also refused "
+            "when no run has the results of the earlier stages."
         ),
         parameters={
             "type": "object",
-            "properties": {"agent": {"type": "string"}},
+            "properties": {
+                "agent": {"type": "string"},
+                "stage": {
+                    "type": "string",
+                    "description": (
+                        "The folder of one stage, for example 20-classify. With it, only that "
+                        "stage runs, in a new run folder, from the results of the earlier "
+                        "stages of the newest run that has them. The later stages do not run, "
+                        "and the Outputs that they made show as stale."
+                    ),
+                },
+            },
             "required": ["agent"],
         },
     ),
@@ -516,8 +526,9 @@ class AssistantToolset:
             except PathError:
                 stages = []
             runs = self._store.list_runs(self._project, name, live=live)
-            # The workflow's latest run; a script run is not one (Phase 8C).
-            latest = next((run for run in runs if run.kind == "agent"), None)
+            # The workflow's latest run, an agent run or a stage run (P17); a
+            # script run is not one (Phase 8C).
+            latest = next((run for run in runs if run.kind in WORKFLOW_KINDS), None)
             latest_script = next((run for run in runs if run.kind == "script"), None)
             agents[name] = {
                 "node_id": node.id,
@@ -528,6 +539,7 @@ class AssistantToolset:
                 if latest is None
                 else {
                     "run_id": latest.run_id,
+                    "kind": latest.kind,
                     "status": latest.status,
                     "reason": latest.reason,
                     # Cheap: the run index already holds the whole RunState
@@ -555,8 +567,8 @@ class AssistantToolset:
                     "status": n.status,
                     "parent": n.parent,
                     "description": n.description,
-                    "pin": n.pin,
                     "resolved_path": n.resolved_path,
+                    "stale": n.stale.model_dump() if n.stale is not None else None,
                 }
                 for n in view.canvas.nodes
             ],
@@ -662,7 +674,7 @@ class AssistantToolset:
         node_id = _require(arguments, "node_id", "update_node")
         node = self._node(node_id)
         wanted = [
-            k for k in ("name", "model", "budgets", "outputs", "order", "path", "pinned_run")
+            k for k in ("name", "model", "budgets", "outputs", "order", "path")
             if k in arguments
         ]
         settings_change = {"model", "budgets"} & set(wanted)
@@ -670,7 +682,7 @@ class AssistantToolset:
         if len(distinct) != 1:
             return _error(
                 "update_node changes one thing per call: 'name', 'model' and/or 'budgets', "
-                "'outputs', 'order', 'path', or 'pinned_run'."
+                "'outputs', 'order', or 'path'."
             )
         agent = node.path.split("/")[1] if node.path.startswith("agents/") else None
 
@@ -725,7 +737,7 @@ class AssistantToolset:
             raw = arguments["outputs"]
             if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
                 return _error(
-                    "'outputs' must be a list of {name, description, pin} objects — the "
+                    "'outputs' must be a list of {name, description} objects — the "
                     "whole template, in delivery order."
                 )
             entries = [OutputEntry(**entry) for entry in raw]
@@ -748,16 +760,6 @@ class AssistantToolset:
             folders = self._store.stage_folders(self._project, agent)
             self._record("ReorderStages", f"reordered '{agent}' stages: {', '.join(folders)}", [f"agents/{agent}/workflow"], node_id)
             return _ok(node_id=node_id, stages=folders)
-
-        if "pinned_run" in wanted:
-            run_id = arguments.get("pinned_run")
-            if run_id is not None and not isinstance(run_id, str):
-                return _error("'pinned_run' must be a run id (a string) or null to unpin.")
-            await self._apply(self._store.pin_command(self._project, node_id, run_id))
-            after = self._node(node_id)
-            summary = f"pinned {node.label} to run {run_id}" if run_id else f"unpinned {node.label}"
-            self._record("UpdateAgentSettings", summary, [after.path], node_id)
-            return _ok(node_id=node_id, resolved_path=after.resolved_path, pinned_run=after.pin)
 
         path = _require(arguments, "path", "update_node")
         await self._apply(RepointNode(project=self._project, node=node_id, path=path))
@@ -889,8 +891,17 @@ class AssistantToolset:
 
     async def _tool_start_run(self, arguments: dict) -> ToolResult:
         agent = _require(arguments, "agent", "start_run")
-        state = await self._runs.start(self._project, agent, self._author)
-        self._record("start_run", f"started run {state.run_id} of '{agent}'", [], None)
+        stage = arguments.get("stage")
+        if stage is None:
+            state = await self._runs.start(self._project, agent, self._author)
+            self._record("start_run", f"started run {state.run_id} of '{agent}'", [], None)
+        elif isinstance(stage, str):
+            state = await self._runs.start_stage(self._project, agent, stage, self._author)
+            self._record(
+                "start_run", f"started stage run {state.run_id} of '{agent}' ({stage})", [], None
+            )
+        else:
+            return _error("start_run's 'stage' must be a stage folder, like 20-classify.")
         return _ok(**run_summary(state))
 
     async def _tool_resume_run(self, arguments: dict) -> ToolResult:
@@ -1068,11 +1079,13 @@ def _error(message: str) -> ToolResult:
 def run_summary(state: RunState) -> dict[str, Any]:
     """A run as the Assistant reads it: status, per-stage outcome, where the
     report is. No token figures — the panel shows spend; the model acts on
-    outcomes."""
+    outcomes. A stage run adds the stage, the run it copied from and the
+    warnings of the copy."""
     folder = f"agents/{state.agent}/runs/{state.run_id}"
-    return {
+    summary: dict[str, Any] = {
         "run_id": state.run_id,
         "agent": state.agent,
+        "kind": state.kind,
         "status": state.status,
         "reason": state.reason,
         "stages": [
@@ -1082,6 +1095,13 @@ def run_summary(state: RunState) -> dict[str, Any]:
         "report": f"{folder}/run-report.md",
         "log": f"{folder}/run.log",
     }
+    if state.stage_run is not None:
+        summary["stage_run"] = {
+            "stage": state.stage_run.stage,
+            "source": state.stage_run.source,
+            "warnings": list(state.stage_run.warnings),
+        }
+    return summary
 
 
 _RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)

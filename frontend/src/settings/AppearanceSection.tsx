@@ -11,7 +11,8 @@ import {
 } from '../design/appearance'
 import { nextIndex } from '../design/roving'
 import { SegmentedControl, type SegmentOption } from '../design/SegmentedControl'
-import { useUserStore } from '../store/userStore'
+import { useUserSettingsReady, useUserStore } from '../store/userStore'
+import { SettingsLoadNote } from './SettingsLoadNote'
 
 const THEME_OPTIONS: readonly SegmentOption<Theme>[] = [
   { value: 'light', label: 'Light' },
@@ -48,6 +49,7 @@ const TEXT_SIZE_OPTIONS: readonly SegmentOption<TextSize>[] = TEXT_SIZES.map((va
 export function AppearanceSection() {
   const appearance = useUserStore((s) => s.settings?.appearance ?? DEFAULT_APPEARANCE)
   const patch = useUserStore((s) => s.patch)
+  const { ready } = useUserSettingsReady()
   const swatches = useRef<(HTMLButtonElement | null)[]>([])
   const accentIndex = Math.max(0, ACCENTS.indexOf(appearance.accent))
 
@@ -56,6 +58,7 @@ export function AppearanceSection() {
   }
 
   const onSwatchKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!ready) return
     const next = nextIndex(event.key, accentIndex, ACCENTS.length)
     if (next === null) return
     event.preventDefault()
@@ -72,6 +75,7 @@ export function AppearanceSection() {
             label="Appearance"
             options={THEME_OPTIONS}
             value={appearance.theme}
+            disabled={!ready}
             onChange={(theme) => change({ theme })}
           />
         </div>
@@ -92,6 +96,7 @@ export function AppearanceSection() {
                 aria-checked={accent === appearance.accent}
                 aria-label={ACCENT_LABELS[accent]}
                 title={ACCENT_LABELS[accent]}
+                disabled={!ready}
                 tabIndex={index === accentIndex ? 0 : -1}
                 onClick={() => change({ accent })}
               />
@@ -104,10 +109,12 @@ export function AppearanceSection() {
             label="Text size"
             options={TEXT_SIZE_OPTIONS}
             value={appearance.text_size}
+            disabled={!ready}
             onChange={(text_size) => change({ text_size })}
           />
         </div>
       </div>
+      <SettingsLoadNote />
       <p className="form-note">
         A change applies at once. Wocai keeps these settings for you on the server, so they also apply in
         a different browser.

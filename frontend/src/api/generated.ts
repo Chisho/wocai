@@ -422,6 +422,48 @@ export interface paths {
         patch: operations["write_agent_settings_api_projects__project_id__agents__agent__settings_patch"];
         trace?: never;
     };
+    "/api/projects/{project_id}/agents/{agent}/stage-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Stage Run
+         * @description Answers when the run folder, its header and run.json exist; the copy
+         *     and the stage run on, and the end comes as a `run.changed` event.
+         */
+        post: operations["start_stage_run_api_projects__project_id__agents__agent__stage_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/agents/{agent}/stage-runs/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stage Run Plan
+         * @description What a stage run of `stage` would use. A refusal is in the body, not an
+         *     error (P8); only a missing project is a 404.
+         */
+        get: operations["stage_run_plan_api_projects__project_id__agents__agent__stage_runs_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/agents/{agent}/stages": {
         parameters: {
             query?: never;
@@ -510,6 +552,28 @@ export interface paths {
         put?: never;
         /** Cancel Turn */
         post: operations["cancel_turn_api_projects__project_id__assistant_turns__turn_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Copy
+         * @description Save a copy (SPEC §4, Pass 8 D8): the file as it is on disk, copied
+         *     into files/ with the stamp of the request in its name. The route reads
+         *     no clock. One undoable entry of the user.
+         */
+        post: operations["save_copy_api_projects__project_id__copy_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -902,31 +966,6 @@ export interface paths {
         patch: operations["patch_node_api_projects__project_id__nodes__node_id__patch"];
         trace?: never;
     };
-    "/api/projects/{project_id}/outputs/pin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Pin Output
-         * @description A template edit (SPEC §2): sets the pin of the Output `node_id` names
-         *     in its agent's agent.json. `run_id` null unpins.
-         *
-         *     The Output id travels in the body, not the path: it holds its template
-         *     name, and a nested name (`out/report.md`) has a `/` that no path segment
-         *     can carry — Starlette decodes `%2F` before it routes.
-         */
-        post: operations["pin_output_api_projects__project_id__outputs_pin_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/{project_id}/raw": {
         parameters: {
             query?: never;
@@ -1245,6 +1284,27 @@ export interface components {
              * @default true
              */
             usage_reported: boolean;
+        };
+        /**
+         * CopiedStage
+         * @description The results of one earlier stage, copied into a stage run (Pass 8).
+         */
+        CopiedStage: {
+            /** Finished At */
+            finished_at: string;
+            /** Folder */
+            folder: string;
+            /** Made In */
+            made_in: string;
+            /** Outputs */
+            outputs: string[];
+        };
+        /** CopyBody */
+        CopyBody: {
+            /** Path */
+            path: string;
+            /** Stamp */
+            stamp: string;
         };
         /**
          * Defaults
@@ -1758,10 +1818,10 @@ export interface components {
          *     `output` is a view type only: one NodeView per entry of an agent's
          *     output template, id `out:<agent node id>:<name>`, `parent` the agent
          *     node, no position, `path` the `agent.json` that declares it. Its file
-         *     is `resolved_path` — through the pin, or the newest succeeded run —
-         *     and its status says which case holds (SPEC §2, §12):
-         *     `ok` (that run holds the file), `placeholder` (no such run yet),
-         *     `missing` (the pinned run, or its file, is gone).
+         *     is `resolved_path`, the file of that name in the newest successful run
+         *     that made it (`outputs.output_run`), and its status is `ok` (that run
+         *     holds the file) or `placeholder` (no such run, or it has no file of
+         *     that name). An Output is never `missing` (SPEC §2, §12).
          */
         NodeView: {
             /** Description */
@@ -1774,11 +1834,10 @@ export interface components {
             parent?: string | null;
             /** Path */
             path: string;
-            /** Pin */
-            pin?: string | null;
             position?: components["schemas"]["Position"] | null;
             /** Resolved Path */
             resolved_path?: string | null;
+            stale?: components["schemas"]["StaleNote"] | null;
             /**
              * Status
              * @enum {string}
@@ -1805,21 +1864,23 @@ export interface components {
             description: string;
             /** Name */
             name: string;
-            /** Pin */
-            pin?: string | null;
-        };
-        /** PinRequest */
-        PinRequest: {
-            /** Node Id */
-            node_id: string;
-            /** Run Id */
-            run_id: string | null;
         };
         /** PlaceRequest */
         PlaceRequest: {
             /** Path */
             path: string;
             position: components["schemas"]["Position"];
+        };
+        /** PlannedStage */
+        PlannedStage: {
+            /** Files */
+            files: number;
+            /** Finished At */
+            finished_at: string;
+            /** Folder */
+            folder: string;
+            /** Made In */
+            made_in: string;
         };
         /**
          * Position
@@ -1930,7 +1991,7 @@ export interface components {
              */
             kind: "running" | "failed" | "finished" | "cancelled" | "interrupted" | "idle";
             /** Run Kind */
-            run_kind?: ("agent" | "script") | null;
+            run_kind?: ("agent" | "script" | "stage") | null;
             /** Stage */
             stage?: string | null;
             /** Stage Count */
@@ -1973,6 +2034,13 @@ export interface components {
             not_on_canvas: string[];
             /** Not On Canvas Hidden */
             not_on_canvas_hidden: number;
+        };
+        /** Refusal */
+        Refusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
         };
         /** Rename */
         Rename: {
@@ -2029,7 +2097,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "agent" | "script";
+            kind: "agent" | "script" | "stage";
             masking_settings?: components["schemas"]["Masking"] | null;
             /** Masking Trigger Tokens */
             masking_trigger_tokens?: number | null;
@@ -2047,6 +2115,7 @@ export interface components {
             run_id: string;
             script?: components["schemas"]["ScriptRecord"] | null;
             script_limits?: components["schemas"]["ScriptLimits"] | null;
+            stage_run?: components["schemas"]["StageRunRecord"] | null;
             /** Stages */
             stages?: components["schemas"]["StageState"][];
             /**
@@ -2075,6 +2144,20 @@ export interface components {
             container_name: string | null;
             /** Projects Root */
             projects_root: string;
+        };
+        /** SavedCopy */
+        SavedCopy: {
+            /** Edge Id */
+            edge_id?: string | null;
+            /** Node Id */
+            node_id?: string | null;
+            /** Path */
+            path: string;
+            project: components["schemas"]["ProjectView"];
+            /** Renamed */
+            renamed?: {
+                [key: string]: string;
+            };
         };
         /**
          * ScriptLimits
@@ -2170,6 +2253,67 @@ export interface components {
             /** Order */
             order: string[];
         };
+        /** StageRunBody */
+        StageRunBody: {
+            /** Stage */
+            stage: string;
+        };
+        /**
+         * StageRunPlan
+         * @description What a stage run would use, or why it cannot start (the plan route).
+         */
+        StageRunPlan: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Position */
+            position: number;
+            refusal: components["schemas"]["Refusal"] | null;
+            /** Source */
+            source: string | null;
+            /** Stage */
+            stage: string;
+            /** Stages */
+            stages: components["schemas"]["PlannedStage"][];
+            /** Total */
+            total: number;
+            /** Warnings */
+            warnings: string[];
+        };
+        /**
+         * StageRunRecord
+         * @description What a stage run is and what it copied (Pass 8).
+         */
+        StageRunRecord: {
+            /** Copied */
+            copied?: components["schemas"]["CopiedStage"][];
+            /**
+             * Copied Bytes
+             * @default 0
+             */
+            copied_bytes: number;
+            /**
+             * Copied Files
+             * @default 0
+             */
+            copied_files: number;
+            /**
+             * Copy Done
+             * @default false
+             */
+            copy_done: boolean;
+            /** Position */
+            position: number;
+            /** Source */
+            source: string | null;
+            /** Stage */
+            stage: string;
+            /** Total */
+            total: number;
+            /** Warnings */
+            warnings?: string[];
+        };
         /** StageState */
         StageState: {
             /**
@@ -2226,6 +2370,26 @@ export interface components {
              * @default true
              */
             usage_known: boolean;
+        };
+        /**
+         * StaleNote
+         * @description Why an Output is stale: stage run `stage_run` (T) made new results of
+         *     `stage` (N) at `since`, after run `run` (R) made the Output's file in
+         *     stage `made_by` (M) from the results of N of `based_on`.
+         */
+        StaleNote: {
+            /** Based On */
+            based_on: string;
+            /** Made By */
+            made_by: string;
+            /** Run */
+            run: string;
+            /** Since */
+            since: string;
+            /** Stage */
+            stage: string;
+            /** Stage Run */
+            stage_run: string;
         };
         /**
          * Step
@@ -3573,6 +3737,76 @@ export interface operations {
             };
         };
     };
+    start_stage_run_api_projects__project_id__agents__agent__stage_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageRunBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stage_run_plan_api_projects__project_id__agents__agent__stage_runs_plan_get: {
+        parameters: {
+            query: {
+                stage: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageRunPlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_stage_api_projects__project_id__agents__agent__stages_post: {
         parameters: {
             query?: never;
@@ -3803,6 +4037,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TurnView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_copy_api_projects__project_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCopy"];
                 };
             };
             /** @description Validation Error */
@@ -4571,41 +4840,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NodePatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    pin_output_api_projects__project_id__outputs_pin_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PinRequest"];
             };
         };
         responses: {

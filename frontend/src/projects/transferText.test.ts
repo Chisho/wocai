@@ -29,6 +29,7 @@ describe('transferText', () => {
 
   it('gives the size, then the left-out note, then each warning', () => {
     expect(exportFactsLines(view())).toEqual(['Size: 2.0 KB (12 files, 5.0 MB before compression)'])
+    expect(exportFactsLines(view({ files: 1 }))).toEqual(['Size: 2.0 KB (1 file, 5.0 MB before compression)'])
     expect(exportFactsLines(view({ left_out: 1, warnings: ['w1', 'w2'] }))).toEqual([
       'Size: 2.0 KB (12 files, 5.0 MB before compression)',
       leftOutNote(1),

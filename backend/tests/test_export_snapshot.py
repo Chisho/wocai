@@ -1,5 +1,5 @@
 """Pass 5 Task 4 (M3, L2, I2): the export zip, written under the project lock
-with the key scan and null pins. The observable surface is the zip file in
+with the key scan. The observable surface is the zip file in
 the export area and the project folder on disk."""
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ async def test_the_zip_has_one_root_folder_and_the_manifest(demo):
     assert all(n.startswith("demo/") for n in names[1:])
     manifest = json.loads(zf.read("wocai-export.json"))
     assert set(manifest) == {"format", "version", "project", "exported_at", "app"}
-    assert (manifest["format"], manifest["version"], manifest["project"]) == ("wocai-project", 1, "demo")
+    assert (manifest["format"], manifest["version"], manifest["project"]) == ("wocai-project", 2, "demo")
     assert manifest["app"] == "0.1.0"
     ExportManifest.model_validate(manifest)
 
@@ -68,22 +68,22 @@ async def test_the_canvas_goes_out_as_the_app_writes_it(demo):
     assert zf.read("demo/canvas.json").decode("utf-8") == canvas_text(read_canvas(root))
 
 
-async def test_every_pin_is_null_in_the_export_and_the_source_does_not_change(demo):
+async def test_an_agent_json_goes_out_as_the_app_writes_it_and_the_source_does_not_change(demo):
     root = demo.project_root("demo")
     settings = {
         "model": "m1",
         "budgets": {"stage_token_budget": None, "max_iterations": None},
-        "outputs": [
-            {"name": "report.md", "pin": "20260101-000000"},
-            {"name": "notes.md", "pin": None},
-        ],
+        "outputs": [{"name": "report.md"}, {"name": "notes.md", "description": "Notes."}],
         "colour": "red",
     }
     source = (json.dumps(settings, indent=2) + "\n").encode("utf-8")
     put(root, "agents/x/agent.json", source)
     zf = await export(demo)
     out = json.loads(zf.read("demo/agents/x/agent.json"))
-    assert [entry["pin"] for entry in out["outputs"]] == [None, None]
+    assert out["outputs"] == [
+        {"name": "report.md", "description": ""},
+        {"name": "notes.md", "description": "Notes."},
+    ]
     assert out["model"] == "m1"
     assert "colour" not in out  # an unknown field never goes out
     assert (root / "agents/x/agent.json").read_bytes() == source
@@ -179,12 +179,12 @@ async def test_a_requirements_file_an_import_would_refuse_refuses_the_export(dem
 
 
 async def test_an_agent_json_that_does_not_parse_refuses_the_export(demo, tmp_path):
-    put(demo.project_root("demo"), "agents/x/agent.json", b'{"outputs": [{"name": "a", "pin": "../x"}]}')
+    put(demo.project_root("demo"), "agents/x/agent.json", b'{"outputs": [{"name": "../x"}]}')
     with pytest.raises(PathError) as exc:
         await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
     assert exc.value.code == "export_refused"
     assert "agents/x/agent.json" in exc.value.message
-    assert exc.value.detail and "outputs.0.pin" in exc.value.detail
+    assert exc.value.detail and "outputs.0.name" in exc.value.detail
     assert list((tmp_path / "exports").iterdir()) == []
 
 

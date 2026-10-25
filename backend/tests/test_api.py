@@ -133,7 +133,7 @@ async def test_an_unknown_project_is_a_404_envelope(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 46
+MUTATING_ROUTE_COUNT = 47
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -267,11 +267,6 @@ async def test_every_route_is_reachable_through_http(client):
         output_node_id = f"out:{agent_node_id}:report.md"
         docked = {n["id"]: n for n in template.json()["project"]["canvas"]["nodes"]}
         assert docked[output_node_id]["status"] == "placeholder"
-        pinned = await http.post(
-            "/api/projects/walk/outputs/pin",
-            json={"node_id": output_node_id, "run_id": None},
-        )
-        assert pinned.status_code == 200, pinned.text
 
         assert (await http.get("/api/me/settings")).status_code == 200
         assert (
@@ -788,10 +783,10 @@ async def test_the_file_route_refuses_a_key_in_the_project_memory_file(client):
 
 
 @pytest.mark.parametrize("name", ["out/report.md", "a b#c%d.md"])
-async def test_an_output_whose_name_holds_url_characters_is_pinned_over_http(client, name):
-    """I-1 (Phase 6 review): the Output id carries its template name, and a
-    nested name's `/` (or a `#` or `%`) cannot ride in a path segment —
-    the id travels in the body instead, so every legal name pins."""
+async def test_an_output_whose_name_holds_url_characters_resolves_over_http(client, name):
+    """I-1 (Phase 6 review): the Output id carries its template name, also a
+    nested name's `/` (or a `#` or `%`), and the Output shows the file of
+    that name from the newest succeeded run."""
     from tests.run_fixtures import make_run
 
     http, app = client
@@ -809,18 +804,8 @@ async def test_an_output_whose_name_holds_url_characters_is_pinned_over_http(cli
         await make_run(app.state.store, "r2", {name: "two"})
         node_id = f"out:{agent_node_id}:{name}"
 
-        pinned = await http.post(
-            "/api/projects/demo/outputs/pin", json={"node_id": node_id, "run_id": "r1"}
-        )
-        assert pinned.status_code == 200, pinned.text
-        node = next(n for n in pinned.json()["project"]["canvas"]["nodes"] if n["id"] == node_id)
-        assert node["pin"] == "r1"
-        assert node["resolved_path"] == f"agents/extractor/runs/r1/{name}"
-
-        unpinned = await http.post(
-            "/api/projects/demo/outputs/pin", json={"node_id": node_id, "run_id": None}
-        )
-        assert unpinned.status_code == 200, unpinned.text
-        node = next(n for n in unpinned.json()["project"]["canvas"]["nodes"] if n["id"] == node_id)
-        assert node["pin"] is None
+        project = await http.get("/api/projects/demo")
+        assert project.status_code == 200, project.text
+        node = next(n for n in project.json()["canvas"]["nodes"] if n["id"] == node_id)
+        assert node["status"] == "ok"
         assert node["resolved_path"] == f"agents/extractor/runs/r2/{name}"

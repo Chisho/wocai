@@ -6,6 +6,7 @@ import shlex
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from wocai.models.types import ModelError, Usage
 from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
@@ -18,11 +19,21 @@ from wocai.runtime.report import (
     report_header,
     script_header,
     script_section,
+    stage_run_header,
     stage_section,
     stream_lines,
     summary_lines,
 )
 from wocai.runtime.scope import AgentScope
+from wocai.runtime.stage_run import (
+    Refusal,
+    SourceChoice,
+    StageRunPlan,
+    check_files,
+    choose_source,
+    no_stage,
+    plan_view,
+)
 from wocai.runtime.tools import (
     CLEARABLE,
     AgentToolset,
@@ -35,24 +46,32 @@ from wocai.runtime.worker_client import WorkerClient, WorkerRefused, WorkerUnava
 from wocai.store.commands import (
     AppendFile,
     Author,
+    CopyRunFiles,
     CreateRunFolder,
     WriteFile,
     WriteRunState,
 )
 from wocai.store.config import ConfigStore
+from wocai.store.outputs import stale_sentence
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 from wocai.store.runstate import (
     RUN_LOG_FILE,
     RUN_REPORT_FILE,
+    WORKFLOW_KINDS,
     Budget,
+    CopiedStage,
     MaskRecord,
     RunKind,
     RunState,
     ScriptRecord,
     StageCompaction,
+    StageRunRecord,
     StageState,
     run_dir,
+    source_path,
+    stage_position,
 )
+from wocai.store.sizes import files_text, size_text
 from wocai.store.store import FolderNames, FolderWalk, ProjectStore
 from wocai.worker.schema import ScriptLimits
 
@@ -119,6 +138,52 @@ def _stream_block(streams: ScriptStreams) -> str:
     )
 
 
+def _sentence(text: str) -> str:
+    return text if text.endswith(".") else f"{text}."
+
+
+def _upstream_warnings(wiring: Wiring) -> list[str]:
+    """W-upstream: one line for each stale upstream Output wired into the
+    run (C12). The run starts, and its report and its log say so."""
+    return [
+        f"Upstream Output {item.name} of agent {item.agent} is stale: {stale_sentence(item.note)}"
+        for item in wiring.stale
+    ]
+
+
+def _copy_targets(copied: list[CopiedStage]) -> dict[str, str]:
+    """Each path of the stage run folder that the copy writes, and the stage
+    that declared it, in the order of the copy. A path declared by two
+    stages is one path (the first stage keeps it)."""
+    targets: dict[str, str] = {}
+    for stage in copied:
+        for path in stage.outputs:
+            targets.setdefault(path, stage.folder)
+    return targets
+
+
+_PLAN_RUN_ID = ""
+"""The run id that a plan with no claim gives the planner: no run has it. The
+planner makes each path of the new run folder as `run_dir(agent, run_id)`,
+"/" and the rest of the path, so `source_path` gives the right source from
+it too; the plan shows only the counts of those paths."""
+
+
+class _StageStart(NamedTuple):
+    """What the checks of a stage run found (design §8, steps 1–6)."""
+
+    run_id: str
+    """The minted id with the claim; `_PLAN_RUN_ID` with no claim."""
+    workflow: list[str]
+    wiring: Wiring
+    model_label: str
+    choice: SourceChoice
+    totals: tuple[int, int] | Refusal
+    """`(files, bytes)` of the copy, or the refusal of the source files. The
+    plan shows that refusal with the source; a start with the claim raises
+    it."""
+
+
 class RunManager:
     """Turns a graph into a run and drives it (SPEC §5).
 
@@ -126,10 +191,13 @@ class RunManager:
     folder exists and the first state is written, so the UI renders "running"
     immediately rather than holding an HTTP request open for minutes.
 
-    Two kinds of run (Phase 8C): an agent run drives the agent's workflow,
-    at most one per agent at a time; a script run runs one script of the
-    agent in the project's environment, with no model, and can run beside
-    it. Every start of either kind checks the environment first.
+    Three kinds of run: an agent run drives the agent's workflow; a stage
+    run (Pass 8) drives one stage of it, from the results of the earlier
+    stages copied in from an earlier run; a script run (Phase 8C) runs one
+    script of the agent in the project's environment, with no model. The
+    agent and stage runs are the workflow runs: at most one of them per
+    agent at a time. A script run can run beside one. Every start checks
+    the environment first.
     """
 
     def __init__(
@@ -159,7 +227,7 @@ class RunManager:
         # Script runs whose `## Script` section is written: a cancel that
         # lands after it does not write a second one.
         self._script_sections: set[str] = set()
-        # Agent runs only, by `project/agent`: the one-agent-run rule.
+        # Workflow runs only, by `project/agent`: the one-workflow-run rule.
         # Reserved synchronously by `_preflight`, before any await. `_tasks` is
         # only populated at the end of `_spawn`, several awaits later, so
         # guarding on it alone leaves a window in which two starts both pass —
@@ -197,20 +265,23 @@ class RunManager:
         return set(self._kinds)
 
     def active_run_for(self, project: str, agent: str) -> str | None:
-        """The live agent run of this agent. A script run is not one."""
-        return self._live_of_kind(project, agent, "agent")
+        """The live workflow run (agent or stage) of this agent. A script run
+        is not one."""
+        return self._live_of_kind(project, agent, WORKFLOW_KINDS)
 
     def live_script_run_for(self, project: str, agent: str) -> str | None:
         """A live script run of this agent (there can be more than one)."""
-        return self._live_of_kind(project, agent, "script")
+        return self._live_of_kind(project, agent, frozenset({"script"}))
 
-    def _live_of_kind(self, project: str, agent: str, kind: RunKind) -> str | None:
+    def _live_of_kind(
+        self, project: str, agent: str, kinds: frozenset[str]
+    ) -> str | None:
         prefix = f"{project}/{agent}/"
         return next(
             (
                 key.split("/")[2]
                 for key in self._tasks
-                if key.startswith(prefix) and self._kinds.get(key) == kind
+                if key.startswith(prefix) and self._kinds.get(key) in kinds
             ),
             None,
         )
@@ -272,6 +343,7 @@ class RunManager:
             entry = self._config.entry(model_label)
             stages = self._require_stages(project, agent)
             run_id = self._mint_run_id(project, agent, "agent")
+            redact = self._config.redactor()
             # Every write this run makes is authored by the RUN, not by the person
             # who pressed the button. SPEC §7 makes undoability follow the author:
             # files an agent produced are records of something that happened and
@@ -300,7 +372,11 @@ class RunManager:
                 run_id,
                 RUN_REPORT_FILE,
                 report_header(
-                    run_id=run_id, agent=agent, model=state.model, created_at=state.created_at
+                    run_id=run_id,
+                    agent=agent,
+                    model=state.model,
+                    created_at=state.created_at,
+                    warnings=[redact(line) for line in _upstream_warnings(wiring)],
                 ),
                 author,
             )
@@ -309,6 +385,123 @@ class RunManager:
             self._release(project, agent, "agent", run_id)
             raise
         self._spawn(state, author, lambda: self._drive(state, wiring, author, 0))
+        return state
+
+    def plan_stage(self, project: str, agent: str, stage: str) -> StageRunPlan:
+        """What a stage run of `stage` would use, or why it cannot start: the
+        checks of `start_stage` (design §8, steps 1–6) with no claim, no
+        environment check and no write. A refusal of a check is in the plan
+        (P8); only a missing project raises. The plan goes to the frontend,
+        so its text is redacted, as `start_stage` redacts what it records."""
+        self._store.project_root(project)
+        redact = self._config.redactor()
+        try:
+            checked = self._check_stage_run(project, agent, stage, claim=False)
+        except PathError as exc:
+            position, total = self._stage_place(project, agent, stage)
+            plan = plan_view(
+                stage, position, total, Refusal(code=exc.code, message=exc.message), None
+            )
+        else:
+            plan = plan_view(
+                stage,
+                checked.workflow.index(stage) + 1,
+                len(checked.workflow),
+                checked.choice,
+                checked.totals,
+            )
+        return plan.model_copy(
+            update={
+                "stage": redact(plan.stage),
+                "warnings": [redact(line) for line in plan.warnings],
+                "refusal": (
+                    Refusal(code=plan.refusal.code, message=redact(plan.refusal.message))
+                    if plan.refusal is not None
+                    else None
+                ),
+            }
+        )
+
+    async def start_stage(
+        self, project: str, agent: str, stage: str, requested_by: Author
+    ) -> RunState:
+        """Run one stage of the agent's workflow alone (Pass 8), in a new run
+        folder, from the results of the earlier stages of the newest run
+        that holds them all. Returns when the run folder, its header and
+        run.json exist; the copy and the stage run on in the run's task.
+
+        The refusals come first and leave nothing (no folder, no claim).
+        Then the environment check; from its return to the claim there is
+        no await, as in `start`."""
+        refusal = self.plan_stage(project, agent, stage).refusal
+        if refusal is not None:
+            raise PathError(refusal.code, refusal.message)
+        await self._environments.ensure_ready(project)
+        try:
+            checked = self._check_stage_run(project, agent, stage, claim=True)
+        except PathError as exc:
+            # The state changed during the environment check. This refusal
+            # goes to the caller too, so it is redacted as the plan's is.
+            redact = self._config.redactor()
+            detail = redact(exc.detail) if exc.detail is not None else None
+            raise PathError(exc.code, redact(exc.message), detail) from None
+        run_id = checked.run_id
+        try:
+            assert isinstance(checked.totals, tuple)  # with the claim, a refusal raises
+            entry = self._config.entry(checked.model_label)
+            author = _runtime_author(run_id)
+            redact = self._config.redactor()
+            choice = checked.choice
+            record = StageRunRecord(
+                stage=stage,
+                position=checked.workflow.index(stage) + 1,
+                total=len(checked.workflow),
+                source=choice.source.run_id if choice.source is not None else None,
+                copied=choice.copied,
+                copy_done=choice.source is None,
+                warnings=[redact(line) for line in choice.warnings],
+            )
+            state = RunState(
+                run_id=run_id,
+                project=project,
+                agent=agent,
+                kind="stage",
+                status="running",
+                created_at=_now(),
+                model={"label": entry.label, "name": entry.model},
+                inputs=list(checked.wiring.inputs),
+                upstream=list(checked.wiring.upstream),
+                stages=[StageState(folder=stage)],
+                stage_run=record,
+            )
+            await self._store.apply(
+                CreateRunFolder(project=project, agent=agent, run_id=run_id), author
+            )
+            await self._append(
+                project, agent, run_id, RUN_REPORT_FILE,
+                stage_run_header(
+                    run_id=run_id,
+                    agent=agent,
+                    model=state.model,
+                    created_at=state.created_at,
+                    record=record,
+                    sources={
+                        target: source_path(agent, record.source, run_id, target)
+                        for target in _copy_targets(record.copied)
+                    }
+                    if record.source is not None
+                    else {},
+                    sizes_total=checked.totals[1],
+                    warnings=[redact(line) for line in _upstream_warnings(checked.wiring)],
+                ),
+                author,
+            )
+            await self._persist(state, author)
+        except BaseException:
+            self._release(project, agent, "stage", run_id)
+            raise
+        wiring = checked.wiring
+        self._spawn(state, author, lambda: self._drive_stage(state, wiring, author))
         return state
 
     async def start_script(
@@ -386,20 +579,28 @@ class RunManager:
         # Held from here, as a start holds its minted id: `_prepare_resume`
         # writes the `running` record and its `run.changed` before `_spawn`,
         # and the project status reads a run not in `_kinds` as interrupted.
-        self._kinds[f"{project}/{agent}/{run_id}"] = "agent"
+        # Held as its own kind (P11): a stage run stays a stage run.
+        kind = state.kind
+        self._kinds[f"{project}/{agent}/{run_id}"] = kind
         try:
             state = await self._prepare_resume(
                 state, project, agent, run_id, index, wiring, model_label, author
             )
         except BaseException:
-            self._release(project, agent, "agent", run_id)
+            self._release(project, agent, kind, run_id)
             raise
-        self._spawn(state, author, lambda: self._drive(state, wiring, author, index))
+        if state.stage_run is not None:
+            self._spawn(state, author, lambda: self._drive_stage(state, wiring, author))
+        else:
+            self._spawn(state, author, lambda: self._drive(state, wiring, author, index))
         return state
 
     def _resumable(self, project: str, agent: str, run_id: str) -> tuple[RunState, int]:
         """The run as read now and the index of its first unfinished stage,
-        or the refusal. Synchronous."""
+        or the refusal. Synchronous. A workflow run (agent or stage) can be
+        resumed; a stage run whose copy did not end needs its source again
+        (P16): the source run folder, and each file to copy as a regular
+        file in it, checked here, before the claim."""
         self._refuse_while_stopping()
         if self.active_run_for(project, agent):
             raise PathError("run_in_progress", f"Agent {agent!r} already has a run in progress")
@@ -424,7 +625,34 @@ class RunManager:
         )
         if index is None:
             raise PathError("name_conflict", f"Run {run_id} has no unfinished stage to resume")
+        record = state.stage_run
+        if record is not None and not record.copy_done:
+            self._require_copy_source(project, agent, run_id, record)
         return state, index
+
+    def _require_copy_source(
+        self, project: str, agent: str, run_id: str, record: StageRunRecord
+    ) -> None:
+        """The source of a copy that is to be done again: R-resume-gone when
+        its run folder is gone, else the refusal of its files. A record with
+        a copy to do and no source is a run.json edited by hand (the start
+        of a first stage has nothing to copy): refused, as the other runs
+        that cannot be resumed are."""
+        if record.source is None:
+            raise PathError(
+                "name_conflict",
+                f"Run {run_id} is a stage run whose copy did not end, but its run.json names "
+                "no source run. Start a new stage run.",
+            )
+        try:
+            self._store.list_dir(project, run_dir(agent, record.source))
+        except PathError:
+            raise PathError(
+                "not_found", f"Run {record.source} is gone. Start a new stage run."
+            ) from None
+        totals = self._check_sources(project, agent, run_id, record.source, record.copied)
+        if isinstance(totals, Refusal):
+            raise PathError(totals.code, totals.message)
 
     async def _prepare_resume(
         self, state: RunState, project: str, agent: str, run_id: str, index: int,
@@ -474,14 +702,16 @@ class RunManager:
                 ),
                 author,
             )
-        if was == "interrupted":
+        if was == "interrupted" and stage.attempts > 0:
             # The attempt a backend stop ended never got its section (BUG-010).
             # Written now, at resume, because resume is the first moment the
             # runtime legitimately writes in this run folder again; a run
             # that is never resumed keeps its derived status and no section
             # (CR-005 delta 6). The attempt's own figures and the stage totals
             # were both persisted live by _run_stage, so the closing line is
-            # honest after a restart.
+            # honest after a restart. A stage with no attempt gets none
+            # (P18): the stop came before it started (between two stages, or
+            # during the copy of a stage run), and no attempt is to report.
             await self._append(
                 project, agent, run_id, RUN_REPORT_FILE,
                 "\n" + stage_section(
@@ -624,17 +854,99 @@ class RunManager:
             raise PathError("not_found", f"{path} is not a file in this project.")
         return resolved
 
-    def _preflight(self, project: str, agent: str, *, claim: bool = True) -> tuple[Wiring, str]:
+    def _require_stage(self, project: str, agent: str, stage: str) -> list[str]:
+        """The agent's current workflow, which must have the folder `stage`."""
+        workflow = self._store.stage_folders(project, agent)
+        if stage not in workflow:
+            refusal = no_stage(agent, stage)
+            raise PathError(refusal.code, refusal.message)
+        return workflow
+
+    def _stage_place(self, project: str, agent: str, stage: str) -> tuple[int, int]:
+        """The position of `stage` and the stage count, for a refused plan;
+        0 when it cannot be read or the stage is not there."""
+        try:
+            workflow = self._store.stage_folders(project, agent)
+        except PathError:
+            return 0, 0
+        return (workflow.index(stage) + 1 if stage in workflow else 0), len(workflow)
+
+    def _check_stage_run(
+        self, project: str, agent: str, stage: str, *, claim: bool
+    ) -> _StageStart:
+        """The checks of a stage run (design §8, steps 1–6), synchronous:
+        the start refusals, the stage, the model, the wiring, no live
+        workflow run of the agent, then the source rule and the source
+        files with the limits. A refusal raises, except a refusal of the
+        source files with no claim: the plan shows it with its source.
+
+        With `claim`, the agent is claimed and the run id minted before the
+        source rule (no await in between). A refusal after that gives both
+        back."""
+        wiring, model_label = self._preflight(project, agent, claim=claim, stage=stage)
+        run_id: str | None = None
+        try:
+            run_id = self._mint_run_id(project, agent, "stage") if claim else _PLAN_RUN_ID
+            workflow = self._require_stage(project, agent, stage)
+            choice = choose_source(
+                agent=agent,
+                stage=stage,
+                workflow=workflow,
+                runs=self._store.list_runs(project, agent, live=self.live_run_ids(project)),
+                run_id=run_id,
+            )
+            if isinstance(choice, Refusal):
+                raise PathError(choice.code, choice.message)
+            totals = (
+                self._check_sources(project, agent, run_id, choice.source.run_id, choice.copied)
+                if choice.source is not None
+                else (0, 0)
+            )
+            if claim and isinstance(totals, Refusal):
+                raise PathError(totals.code, totals.message)
+        except BaseException:
+            if claim:
+                self._release(project, agent, "stage", run_id)
+            raise
+        return _StageStart(run_id, workflow, wiring, model_label, choice, totals)
+
+    def _check_sources(
+        self, project: str, agent: str, run_id: str, source: str, copied: list[CopiedStage]
+    ) -> tuple[int, int] | Refusal:
+        """`check_files` of the files that a copy into the run `run_id` reads
+        from the run `source`, as the store measures them now: each one a
+        regular file in the source run folder, within the limits (R-gone,
+        R-file, R-total). The copied paths are the planner's normalized
+        paths, so the sources made from them are the planner's sources."""
+        owners = {
+            source_path(agent, source, run_id, target): stage
+            for target, stage in _copy_targets(copied).items()
+        }
+        sources = list(owners)
+        return check_files(
+            SourceChoice(source=None, copied=copied, sources=sources, warnings=[]),
+            self._store.regular_file_sizes(project, sources),
+            source_id=source,
+            owner=owners.__getitem__,
+        )
+
+    def _preflight(
+        self, project: str, agent: str, *, claim: bool = True, stage: str | None = None
+    ) -> tuple[Wiring, str]:
         """Everything that can refuse a run, before anything is created.
 
         Order matters: a run that fails its preflight must leave NO folder
         behind, or the run list fills with empty runs that never happened.
         With `claim=False` it only refuses: the cheap check before the
         environment check, which is done again, with the claim, after it.
+        With `stage` (a stage run), the stage must be a folder of the
+        current workflow, checked before the model.
         """
         self._refuse_while_stopping()
         self._refuse_during_sync(project)
         self._require_agent(project, agent)
+        if stage is not None:
+            self._require_stage(project, agent, stage)
         settings = self._store.agent_settings(project, agent)
         if not settings.model:
             raise PathError(
@@ -669,10 +981,11 @@ class RunManager:
 
     def _release(self, project: str, agent: str, kind: RunKind, run_id: str | None) -> None:
         """Give back what a start holds, when it is refused before its run
-        spawns: the minted id, and the agent's claim for an agent run."""
+        spawns, or when its run ends: the minted id, and the agent's claim
+        for a workflow run (agent or stage)."""
         if run_id is not None:
             self._kinds.pop(f"{project}/{agent}/{run_id}", None)
-        if kind == "agent":
+        if kind in WORKFLOW_KINDS:
             self._starting.discard(f"{project}/{agent}")
 
     def _spawn(
@@ -745,6 +1058,76 @@ class RunManager:
 
         self._tasks[key] = asyncio.create_task(supervise())
 
+    async def _drive_stage(self, state: RunState, wiring: Wiring, author: Author) -> None:
+        """A stage run's task (Pass 8): its warnings in run.log, the copy
+        when it has not ended, then the one stage, as `_drive` drives each
+        stage. A copy that fails ends the run `failed`, with a reason that
+        names the file; the stage stays `pending`, and Resume copies again.
+        The record's warnings are logged one time, at the first start (SPEC
+        §3): a resume has `resumed_at`."""
+        record = state.stage_run
+        assert record is not None
+        if state.resumed_at is None:
+            for line in record.warnings:
+                await self._append(
+                    state.project, state.agent, state.run_id, RUN_LOG_FILE,
+                    log_line(_now(), "warn", line), author,
+                )
+        if not record.copy_done:
+            if not await self._copy_step(state, author):
+                return
+        await self._drive(state, wiring, author, 0)
+
+    async def _copy_step(self, state: RunState, author: Author) -> bool:
+        """Copy the declared results of the earlier stages from the source
+        run into this run folder: one `CopyRunFiles`, authored by the run,
+        never undoable. False when the copy failed: the run is then ended
+        `failed`, with a reason that names the file.
+
+        Only the copy itself is a failed copy. When it ended, the record says
+        so and how much was copied, then run.json and the `[copy]` line are
+        written: an error in those writes is an infrastructure failure of
+        the run, which the supervisor in `_spawn` records."""
+        record = state.stage_run
+        assert record is not None and record.source is not None
+        folders = ", ".join(stage.folder for stage in record.copied)
+        targets = list(_copy_targets(record.copied))
+        if targets:
+            try:
+                result = await self._store.apply(
+                    CopyRunFiles(
+                        project=state.project,
+                        agent=state.agent,
+                        run_id=state.run_id,
+                        source_run=record.source,
+                        paths=targets,
+                    ),
+                    author,
+                )
+            except (PathError, OSError) as exc:
+                detail = exc.message if isinstance(exc, PathError) else exc.strerror or str(exc)
+                reason = self._config.redactor()(
+                    f"The copy from run {record.source} failed: {_sentence(detail)}"
+                )
+                await self._finish(state, "failed", reason, author)
+                return False
+            sizes = self._store.regular_file_sizes(state.project, result.changed_paths)
+            record.copied_files = len(result.changed_paths)
+            record.copied_bytes = sum(size or 0 for size in sizes.values())
+            line = (
+                f"{files_text(record.copied_files)}, {size_text(record.copied_bytes)} from run "
+                f"{record.source} ({folders})"
+            )
+        else:
+            line = f"no file to copy from run {record.source} ({folders})"
+        record.copy_done = True
+        await self._persist(state, author)
+        await self._append(
+            state.project, state.agent, state.run_id, RUN_LOG_FILE,
+            log_line(_now(), "copy", line), author,
+        )
+        return True
+
     async def _drive(
         self, state: RunState, wiring: Wiring, author: Author, from_index: int
     ) -> None:
@@ -754,7 +1137,17 @@ class RunManager:
         # section and stored reason below goes through it (Phase 8B final
         # review — `ModelError.message` can hold a provider's response body).
         redact = self._config.redactor()
-        produced: list[str] = [
+        # A stale upstream Output does not stop the run (C12): each start
+        # and each resume says so, from the wiring it resolved.
+        for line in _upstream_warnings(wiring):
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_LOG_FILE,
+                log_line(_now(), "warn", redact(line)), author,
+            )
+        # A stage run's earlier results are its copies (Pass 8); it has no
+        # stage of its own before `from_index`.
+        copied = state.stage_run.copied if state.stage_run is not None else []
+        produced: list[str] = [path for stage in copied for path in stage.outputs] + [
             path for stage in state.stages[:from_index] for path in stage.outputs
         ]
 
@@ -920,7 +1313,7 @@ class RunManager:
             rules=self._store.read_file(state.project, f"{folder}/rules.md").text or "",
             agent=state.agent,
             stage_folder=stage.folder,
-            position=(index + 1, len(state.stages)),
+            position=stage_position(state, index),
             run_folder=run_folder,
             manifest=Manifest(
                 deliverables=tuple(
@@ -937,6 +1330,8 @@ class RunManager:
                 workspace_hidden=workspace.skipped,
                 stage_scripts=tuple(scripts.paths),
                 stage_scripts_hidden=scripts.skipped,
+                stage_run=state.stage_run is not None,
+                prior_source=state.stage_run.source if state.stage_run is not None else None,
             ),
             previous=previous,
         )
@@ -1195,6 +1590,8 @@ class RunManager:
         running = next((stage.folder for stage in state.stages if stage.status == "running"), None)
         if state.kind == "script":
             where = "during the script"
+        elif state.stage_run is not None and not state.stage_run.copy_done:
+            where = "during the copy"
         elif running:
             where = f"during {running}"
         else:
@@ -1219,6 +1616,20 @@ class RunManager:
             if state.script.ended is None:
                 state.script.ended = "cancelled" if status == "cancelled" else "infrastructure"
             await self._write_script_section(state, author)
+        record = state.stage_run
+        unstarted = record is not None and all(stage.attempts == 0 for stage in state.stages)
+        if record is not None and unstarted:
+            # A stage run that ends before its stage started (Pass 8): in
+            # the copy, or after it. The stage has no section. The header
+            # above says what was to be copied; this line says that the
+            # stage did not run, and why.
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_REPORT_FILE,
+                f"\nStage {record.stage} did not run. {_sentence(reason or status)}\n",
+                author,
+            )
+        if state.script is not None or unstarted:
+            # No stage section tells how the run ended: run.log does.
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,
                 log_line(_now(), "end", f"{status}: {reason}" if reason else status),

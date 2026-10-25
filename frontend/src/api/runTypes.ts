@@ -67,10 +67,22 @@ export type StageCompaction = Wire<components['schemas']['StageCompaction']>
 export type StageState = Wire<components['schemas']['StageState']>
 export type RunView = Wire<components['schemas']['RunView']>
 
+/** What a stage run is and what it copied (Pass 8): on `RunView.stage_run`
+ *  of a run of kind `stage`, and null on every other run. */
+export type StageRunRecord = Wire<components['schemas']['StageRunRecord']>
+
+/** What a stage run of one stage would use, or why it cannot start: the
+ *  answer of the plan route, a read with no write. */
+export type StageRunPlan = Wire<components['schemas']['StageRunPlan']>
+
+/** Why an Output is stale (Pass 8, SPEC §7): derived by the server when it
+ *  reads the canvas, never stored. On `NodeView.stale`. */
+export type StaleNote = Wire<components['schemas']['StaleNote']>
+
 export type AgentSettingsView = Wire<components['schemas']['AgentSettingsBody']>
 
 /** One entry of an agent's output template (SPEC §2, D2): a file name
- *  relative to its run folder, a one-line description and an optional pin. */
+ *  relative to its run folder, and a one-line description. */
 export type OutputEntry = Wire<components['schemas']['OutputEntry']>
 export type TestConnectionResult = Wire<components['schemas']['TestConnectionResult']>
 

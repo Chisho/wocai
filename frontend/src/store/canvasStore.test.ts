@@ -12,8 +12,8 @@ const node = (id: string, x = 0, y = 0): NodeView => ({
   label: `${id}.txt`,
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
+  stale: null,
   template_error: null,
 })
 

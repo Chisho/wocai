@@ -222,7 +222,7 @@ async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_temp
     assert settings == {
         "model": "backup",
         "budgets": {"stage_token_budget": 700, "max_iterations": 9},
-        "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+        "outputs": [{"name": "report.md", "description": "The report."}],
         "append_output": None,
     }
 
@@ -641,7 +641,7 @@ async def test_a_settings_patch_sets_only_the_fields_it_carries(app_and_mock):
     assert settings == {
         "model": "glm",
         "budgets": {"stage_token_budget": 900, "max_iterations": None},
-        "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+        "outputs": [{"name": "report.md", "description": "The report."}],
         "append_output": None,
     }
 

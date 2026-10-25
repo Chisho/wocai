@@ -12,11 +12,11 @@ following a link (security C1).
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from wocai.store import confined
 from wocai.store.history import BlobStore, FileOp, sha256
-from wocai.store.paths import refuse_unusable, resolve_in_project
+from wocai.store.paths import PathError, refuse_unusable, resolve_in_project
 
 if TYPE_CHECKING:
     from wocai.store.mirror import Mirror
@@ -95,6 +95,50 @@ class Tx:
         self._ensure_parents(relpath)
         confined.write_bytes(self.root, relpath, data)
         self._write_op(relpath, before, data, captured)
+
+    def copy_from(self, relpath: str, source_relpath: str, *, max_bytes: int) -> int:
+        """Copy the project file `source_relpath` to `relpath` in blocks
+        (`confined.write_stream`): a file of 256 MiB is never held in
+        memory. The source is opened through `confined.open_file`: a link at
+        any component and anything but a regular file are refused. The
+        source is opened before a parent folder is made, so a refused
+        source writes nothing. Gives the bytes copied."""
+        self._check(source_relpath)
+        before, captured = self._snapshot(relpath)
+        with confined.open_file(self.root, source_relpath) as source:
+            self._ensure_parents(relpath)
+            size, digest = confined.write_stream(self.root, relpath, source, max_bytes=max_bytes)
+        after = digest if self.capture else None
+        self.ops.append(FileOp(op="write", path=relpath, before=before, after=after, captured=captured))
+        return size
+
+    def copy_new(
+        self,
+        folder: str,
+        names: Iterable[str],
+        source_relpath: str,
+        *,
+        max_bytes: int,
+        too_large: Callable[[int], PathError],
+    ) -> str:
+        """Copy the project file `source_relpath` to a NEW file in the
+        existing `folder`, at the first of `names` that nothing holds when
+        the file is made (`confined.write_stream_new`): it never replaces a
+        file, also one that appears after the caller looked (Save a copy).
+        The copy is streamed, never held whole in memory. Nothing was at the
+        name, so the op's `before` is None. Gives the path written."""
+        self._check(source_relpath)
+        self._check(folder)
+        with confined.open_file(self.root, source_relpath) as source:
+            name, _size, digest = confined.write_stream_new(
+                self.root, folder, names, source, max_bytes=max_bytes, too_large=too_large
+            )
+        relpath = f"{folder}/{name}"
+        after = digest if self.capture else None
+        self.ops.append(
+            FileOp(op="write", path=relpath, before=None, after=after, captured=self.capture)
+        )
+        return relpath
 
     def write_text(self, relpath: str, text: str) -> None:
         # utf-8, LF pinned: the caller's own "\n" is written as it is.

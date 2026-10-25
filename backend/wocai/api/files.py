@@ -1,16 +1,30 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from wocai.api.deps import current_author, get_config, get_runs, get_store
 from wocai.api.objects import MutationResponse, assert_no_live_run, respond, run
 from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position
-from wocai.store.commands import Author, DeleteFile, ImportedFile, ImportFiles, MoveFile, WriteFile
-from wocai.store.commands.files import ImportCaps
+from wocai.store.commands import (
+    Author,
+    DeleteFile,
+    ImportedFile,
+    ImportFiles,
+    MoveFile,
+    SaveCopy,
+    WriteFile,
+)
+from wocai.store.commands.files import ImportCaps, check_stamp
 from wocai.store.config import ConfigStore
-from wocai.store.paths import ASSISTANT_MEMORY, PathError, assert_import_target, normalize_relpath
+from wocai.store.paths import (
+    ASSISTANT_MEMORY,
+    MAX_RELPATH_BYTES,
+    PathError,
+    assert_import_target,
+    normalize_relpath,
+)
 from wocai.store.store import (
     RANGE_MAX_BYTES,
     RANGE_MIN_BYTES,
@@ -265,3 +279,36 @@ async def move_file(
         if len(parts) >= 2 and parts[0] == "agents":
             assert_no_live_run(runs, project_id, parts[1])
     return await run(store, MoveFile(project=project_id, path=body.path, to=body.to), author, project_id)
+
+
+class CopyBody(BaseModel):
+    path: str = Field(max_length=MAX_RELPATH_BYTES)
+    """The file to copy: under files/, agents/ or environment/."""
+    stamp: str
+    """The browser's local date and time, `YYYY-MM-DD-HHMM` (C26, Q1)."""
+
+    @field_validator("stamp")
+    @classmethod
+    def _stamp(cls, value: str) -> str:
+        return check_stamp(value)
+
+
+class SavedCopy(MutationResponse):
+    path: str
+    """The copy: `files/<stem>-<stamp><suffix>`, or with `-2`, `-3` …"""
+
+
+@router.post("/projects/{project_id}/copy")
+async def save_copy(
+    project_id: str,
+    body: CopyBody,
+    store: ProjectStore = Depends(get_store),
+    author: Author = Depends(current_author),
+) -> SavedCopy:
+    """Save a copy (SPEC §4, Pass 8 D8): the file as it is on disk, copied
+    into files/ with the stamp of the request in its name. The route reads
+    no clock. One undoable entry of the user."""
+    result = await store.apply(
+        SaveCopy(project=project_id, path=body.path, stamp=body.stamp), author
+    )
+    return SavedCopy(**dict(respond(store, result, project_id)), path=result.changed_paths[0])

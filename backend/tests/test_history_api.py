@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from pathlib import Path
 
 import httpx
@@ -6,9 +8,11 @@ import pytest
 from tests.env_helpers import created_env
 from tests.phase_harness import drain
 from wocai.main import create_app
+from wocai.runtime.environment import _Slot
+from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Position
-from wocai.store.commands import CreateAgent, CreateProject, WriteFile
+from wocai.store.commands import CopyRunFiles, CreateAgent, CreateProject, CreateRunFolder, WriteFile
 
 
 @pytest.fixture
@@ -148,3 +152,101 @@ async def test_one_entry_shape_reaches_the_client_from_get_frame_and_response(cl
     assert "before" not in listed["files"][0] and listed["state"] == "live"
     res = await http.post("/api/projects/demo/history/undo", json={})
     assert set(res.json()["entry"]) == set(listed)
+
+
+# -- the guards again under the lock (Pass 8 final wave, M1) ------------
+
+
+async def _until(predicate, timeout: float = 5.0) -> None:
+    """Poll for a positive signal; fail when it does not come."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        assert loop.time() < deadline, "the signal did not come"
+        await asyncio.sleep(0.005)
+
+
+def _waiters(lock: asyncio.Lock) -> int:
+    return len(lock._waiters or ())
+
+
+def _start_turn(app):
+    app.state.assistant._claimed.add("demo")
+    return lambda: app.state.assistant._claimed.discard("demo")
+
+
+def _start_sync(app):
+    task = asyncio.ensure_future(asyncio.Event().wait())
+    app.state.environments._live["demo"] = _Slot("sync", task, Author())
+
+    def end() -> None:
+        app.state.environments._live.pop("demo", None)
+        task.cancel()
+
+    return end
+
+
+def _start_run(app):
+    app.state.runs._starting.add("demo/x")
+    return lambda: app.state.runs._starting.discard("demo/x")
+
+
+@pytest.mark.parametrize(
+    ("edited", "start", "code"),
+    [
+        ("files/a.md", _start_turn, "turn_in_progress"),
+        ("environment/requirements.in", _start_sync, "environment_busy"),
+        ("agents/x/soul.md", _start_run, "run_in_progress"),
+    ],
+)
+async def test_an_undo_queued_behind_a_stage_run_copy_is_checked_again_under_the_lock(
+    client, monkeypatch, edited, start, code
+):
+    """The route checks the turn, the sync and the runs before the lock. A
+    copy of a stage run holds the lock for seconds, and a run's records do
+    not make the undo out of date (R8). So a turn, a sync or a run that
+    starts while the undo waits must refuse it under the lock, with the
+    code of the route's check, and the undo changes nothing."""
+    http, app, tmp_path = client
+    store = app.state.store
+    project = tmp_path / "projects/demo"
+    runner = Author(kind="agent_run", id="T")
+    await store.apply(CreateAgent(project="demo", name="x", position=Position(x=0, y=0)), Author())
+    await store.apply(CreateRunFolder(project="demo", agent="x", run_id="S"), Author(kind="agent_run", id="S"))
+    await store.apply(CreateRunFolder(project="demo", agent="x", run_id="T"), runner)
+    (project / "agents/x/runs/S/pages.json").write_bytes(b"{}\n")
+    await store.apply(WriteFile(project="demo", path=edited, text="the edit\n"), Author())
+    edit = store.history("demo").entries[-1]
+
+    original = confined.write_stream
+    entered, release = threading.Event(), threading.Event()
+
+    def held_stream(*args, **kwargs):
+        entered.set()
+        assert release.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(confined, "write_stream", held_stream)
+    copy = CopyRunFiles(
+        project="demo", agent="x", run_id="T", source_run="S", paths=["agents/x/runs/T/pages.json"]
+    )
+    copying = asyncio.create_task(store.apply(copy, runner))
+    end = None
+    try:
+        await _until(entered.is_set)
+        lock = store._locks["demo"]
+        undo = asyncio.create_task(http.post("/api/projects/demo/history/undo", json={"expect": edit.id}))
+        await _until(lambda: _waiters(lock) == 1)  # the route's check passed; it waits at the lock
+        end = start(app)
+        release.set()
+        await copying
+        res = await undo
+    finally:
+        release.set()
+        if end is not None:
+            end()
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == code
+    assert (project / edited).read_text() == "the edit\n"
+    assert [e.command for e in store.history("demo").entries[-2:]] == ["WriteFile", "CopyRunFiles"]
+    assert store.history_status("demo").undo.id == edit.id

@@ -252,3 +252,17 @@ def test_the_assistant_runs_scripts_and_syncs_the_environment_itself():
         "If sync_environment fails, read its log_tail or the log at log_path, correct "
         "environment/requirements.in, and sync again." in system
     )
+
+
+def test_the_prompt_has_the_stage_run_sentences_and_no_pin():
+    """Pass 8: when to run one stage alone, and that later Outputs go stale.
+    The Output pin is gone from the prompt (design §10)."""
+    system = _flat(context()[0].content)
+    assert (
+        "Use start_run with 'stage' to run one stage alone: after you changed the rules of "
+        "that stage, or after a run failed at that stage. It uses the results of the earlier "
+        "stages from the newest run that has them; the Outputs that later stages made show as "
+        "stale until a run makes them again."
+    ) in system
+    assert "pinned_run" not in system
+    assert not re.search(r"\bpin(ned)?\b", system.replace("exact pins", ""))

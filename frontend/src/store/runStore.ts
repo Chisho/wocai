@@ -6,18 +6,29 @@ import type { WsEvent } from '../api/types'
 export type RunsById = Record<string, RunView>
 
 /**
- * Which runs a query counts (Phase 8C). A script run is a run of the
- * agent's folder, but not of its workflow: it has no stages and no
- * outputs, so the agent card, its run list, the Output pins and the edge
- * animation count agent runs only. The run monitor shows both kinds.
+ * Which runs a query counts. A workflow run (kind `agent` or `stage`, Pass 8)
+ * runs the agent's stages with its model; one live workflow run per agent
+ * is the rule of the server. A script run (Phase 8C) is a run of the
+ * agent's folder, but not of its workflow: it has no stages and no outputs.
+ * So the agent card, its stage rows and the edge animation count the
+ * workflow runs (the default); the run monitor shows every kind.
  */
 export interface RunFilter {
-  kind?: RunView['kind'] | 'any'
+  kind?: RunView['kind'] | 'workflow' | 'any'
+}
+
+const WORKFLOW_KINDS: ReadonlySet<RunView['kind']> = new Set(['agent', 'stage'])
+
+/** A run of the agent's stages: an agent run or a stage run. */
+export function isWorkflowRun(run: RunView): boolean {
+  return WORKFLOW_KINDS.has(run.kind)
 }
 
 function matches(run: RunView, filter: RunFilter | undefined): boolean {
-  const kind = filter?.kind ?? 'agent'
-  return kind === 'any' || run.kind === kind
+  const kind = filter?.kind ?? 'workflow'
+  if (kind === 'any') return true
+  if (kind === 'workflow') return isWorkflowRun(run)
+  return run.kind === kind
 }
 
 /**
@@ -101,8 +112,11 @@ export function hitRateLabel(usage: Usage, usageKnown: boolean, cacheReported: b
   return `${Math.floor((usage.cached_tokens * 100) / usage.prompt_tokens)}% cached`
 }
 
-/** "20-classify · 1/2" — where a run stands, in one line. */
+/** "20-classify · 1/2" — where a run stands, in one line. A stage run runs
+ *  one stage of the workflow, so "0/1" would read as the whole workflow:
+ *  it says "20-classify · stage run" instead. */
 export function stageSummary(run: RunView): string {
+  if (run.stage_run) return `${run.stage_run.stage} · stage run`
   const done = run.stages.filter((s) => s.status === 'finished' || s.status === 'skipped').length
   const current =
     run.stages.find((s) => s.status === 'running') ??

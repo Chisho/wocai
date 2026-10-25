@@ -22,6 +22,7 @@ from wocai.store.commands.base import (
     Command,
     CommandResult,
     Revert,
+    RevertGuard,
 )
 from wocai.store.commands.agents import (
     AgentSettings,
@@ -32,7 +33,6 @@ from wocai.store.commands.agents import (
     DeleteAgent,
     DeleteStage,
     OutputEntry,
-    PinEdit,
     RenameAgent,
     RenameStage,
     ReorderStages,
@@ -61,9 +61,11 @@ from wocai.store.commands.files import (
     ImportProject,
     RecordAssistantTurn,
     RenameProject,
+    SaveCopy,
     WriteFile,
 )
 from wocai.store.commands.runs import (
+    CopyRunFiles,
     CreateRunFolder,
     DeleteRun,
     WriteRunState,
@@ -77,6 +79,7 @@ __all__ = [
     "Command",
     "CommandResult",
     "Revert",
+    "RevertGuard",
     "AgentSettings",
     "Budgets",
     "CreateAgent",
@@ -85,7 +88,6 @@ __all__ = [
     "DeleteAgent",
     "DeleteStage",
     "OutputEntry",
-    "PinEdit",
     "RenameAgent",
     "RenameStage",
     "ReorderStages",
@@ -111,7 +113,9 @@ __all__ = [
     "ImportProject",
     "RecordAssistantTurn",
     "RenameProject",
+    "SaveCopy",
     "WriteFile",
+    "CopyRunFiles",
     "CreateRunFolder",
     "DeleteRun",
     "WriteRunState",

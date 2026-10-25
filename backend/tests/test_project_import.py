@@ -41,7 +41,7 @@ CANVAS = b'{"version": 2, "nodes": [], "edges": []}'
 SETTINGS = {
     "model": "glm",
     "budgets": {"stage_token_budget": None, "max_iterations": None},
-    "outputs": [{"name": "report.md", "description": "", "pin": None}],
+    "outputs": [{"name": "report.md", "description": ""}],
 }
 
 
@@ -193,8 +193,6 @@ async def test_an_export_imports_as_a_new_project_with_the_same_files(store, dem
             assert written == b"six==1.16.0\n"
         else:
             assert written == content, relpath
-    settings = json.loads((root / "agents" / "x" / "agent.json").read_text())
-    assert all(output["pin"] is None for output in settings["outputs"])
     assert sorted(store.project_ids()) == ["demo", "demo-2"]
     assert staging_left(store) == []
     assert not (root / "history" / "log.jsonl").exists()
@@ -220,7 +218,7 @@ async def test_every_export_of_an_odd_but_valid_project_imports(store):
     settings = {
         "model": "glm",
         "budgets": {"stage_token_budget": None, "max_iterations": None},
-        "outputs": [{"name": "report.md", "description": "", "pin": "20261017-120000-abcd"}],
+        "outputs": [{"name": "report.md"}],
         "colour": "red",
     }
     (root / "agents" / "x" / "agent.json").write_text(json.dumps(settings))
@@ -236,7 +234,7 @@ async def test_every_export_of_an_odd_but_valid_project_imports(store):
     assert not (new / "files" / ".env").exists()
     assert not (new / "files" / "bad\x7fname.txt").exists()
     written = json.loads((new / "agents" / "x" / "agent.json").read_text())
-    assert written["outputs"][0]["pin"] is None and "colour" not in written
+    assert written["outputs"] == [{"name": "report.md", "description": ""}] and "colour" not in written
     assert result.agents == [ImportedAgent(agent="x", model="glm")]
     # The imported project exports and imports again; its export names it "demo-2".
     again = await store.import_project(io.BytesIO(await export_zip(store, result.project_id)), USER)

@@ -30,7 +30,7 @@ from wocai.store.paths import (
     slugify,
     validate_segment,
 )
-from wocai.store.runstate import RUNTIME_OWNED, read_run_state, run_dir
+from wocai.store.runstate import RUNTIME_OWNED
 from wocai.store.scaffold import scaffold_agent, scaffold_stage
 from wocai.store.tx import Tx
 
@@ -389,9 +389,6 @@ class OutputEntry(BaseModel):
 
     name: str
     description: str = ""
-    pin: str | None = None
-    """None follows the newest succeeded run; a run id pins this Output to
-    that run's file."""
 
     @field_validator("name")
     @classmethod
@@ -404,16 +401,6 @@ class OutputEntry(BaseModel):
         if name.casefold() in _RUNTIME_OWNED_FOLDED:
             raise ValueError(f"{name} is the runtime's own record, not something an agent delivers")
         return name
-
-    @field_validator("pin")
-    @classmethod
-    def _run_id(cls, value: str | None) -> str | None:
-        if value is not None:
-            try:
-                validate_segment(value)
-            except PathError as exc:
-                raise ValueError(exc.message) from exc
-        return value
 
 
 class AgentSettings(BaseModel):
@@ -472,30 +459,15 @@ def read_agent_settings(root: Path, agent: str) -> AgentSettings:
         ) from exc
 
 
-class PinEdit(BaseModel):
-    """One entry's pin, by name — the narrow shape `UpdateAgentSettings.pin`
-    carries so a pin never rebuilds the whole output list from a read taken
-    outside the lock (TASK-052 review finding)."""
-
-    name: str
-    run_id: str | None
-    """None unpins; a run id pins the entry to that run's file."""
-
-
 class UpdateAgentSettings(Command):
     """A partial edit of `agent.json`: only the fields the caller set
     (`model_fields_set`) are merged into the document on disk, under the
     project lock, so a model change never drops the output template and a
     template edit never drops the model.
 
-    `pin` is narrower still: it names one template entry and its new pin,
-    so pinning never touches the rest of the template — a route or a tool
-    that only wants to pin sends no `outputs` at all, and the merge (which
-    entry has which pin, whether the run holds the file) happens here,
-    under the lock, from the CURRENT document on disk rather than from a
-    settings snapshot the caller read before acquiring it. `pin` and
-    `outputs` are never sent together. `append_output` is as narrow as `pin`:
-    one new entry, appended under the lock.
+    `append_output` is narrower still: one new entry, appended here, under
+    the lock, to the template of the CURRENT document on disk rather than
+    to a settings snapshot the caller read before acquiring it.
 
     A canvas command for one reason (SPEC §7 item 7): an Output removed from
     the template takes its chain edges with it, in the same entry. A disk
@@ -506,12 +478,10 @@ class UpdateAgentSettings(Command):
     model: str | None = None
     budgets: Budgets = Field(default_factory=Budgets)
     outputs: list[OutputEntry] = Field(default_factory=list)
-    pin: PinEdit | None = None
     append_output: OutputEntry | None = None
     """One entry added at the end of the output template (R11, the Files
-    panel's Promote), merged here under the lock like `pin`, so the rest of
-    the template comes from the document on disk. Never sent with `outputs`
-    or `pin`."""
+    panel's Promote), merged here under the lock, so the rest of the
+    template comes from the document on disk. Never sent with `outputs`."""
 
 
 _SETTINGS_FIELDS = frozenset({"model", "budgets", "outputs"})
@@ -525,10 +495,10 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
     current = read_agent_settings(tx.root, cmd.agent)
     changes = cmd.model_dump(include=set(cmd.model_fields_set & _SETTINGS_FIELDS))
     if cmd.append_output is not None:
-        if "outputs" in cmd.model_fields_set or cmd.pin is not None:
+        if "outputs" in cmd.model_fields_set:
             raise PathError(
                 "invalid_name",
-                "append_output cannot be combined with an outputs edit or a pin in the same command",
+                "append_output cannot be combined with an outputs edit in the same command",
             )
         name = cmd.append_output.name
         if name.casefold() in {entry.name.casefold() for entry in current.outputs}:
@@ -536,37 +506,6 @@ def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -
                 "name_conflict", f"{name!r} is already in the output template of agent {cmd.agent!r}"
             )
         changes["outputs"] = [*current.outputs, cmd.append_output]
-    if cmd.pin is not None:
-        if "outputs" in cmd.model_fields_set:
-            raise PathError(
-                "invalid_name", "pin cannot be combined with an outputs edit in the same command"
-            )
-        pin = cmd.pin
-        if pin.name not in {entry.name for entry in current.outputs}:
-            raise PathError(
-                "not_found", f"{pin.name!r} is not in the output template of agent {cmd.agent!r}"
-            )
-        if pin.run_id is not None:
-            validate_segment(pin.run_id)
-            pinned = f"{run_dir(cmd.agent, pin.run_id)}/{pin.name}"
-            resolve_in_project(tx.root, pinned)
-            if not confined.is_file(tx.root, pinned):
-                raise PathError(
-                    "not_found", f"Run {pin.run_id!r} of {cmd.agent!r} holds no {pin.name!r}"
-                )
-            # Fail closed: a run whose run.json is gone or does not parse
-            # cannot show that it is an agent run.
-            state = read_run_state(tx.root, cmd.agent, pin.run_id)
-            if state is None or state.kind != "agent":
-                raise PathError(
-                    "invalid_name",
-                    f"Run {pin.run_id!r} has no readable record or is a script run; "
-                    "an Output can pin only an agent run",
-                )
-        changes["outputs"] = [
-            entry.model_copy(update={"pin": pin.run_id}) if entry.name == pin.name else entry
-            for entry in current.outputs
-        ]
     try:
         merged = AgentSettings.model_validate({**current.model_dump(), **changes})
     except ValidationError as exc:

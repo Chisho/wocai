@@ -31,13 +31,21 @@ export function stageNumber(node: NodeView): number {
 }
 
 /**
- * What this stage declared through `finish_stage` in the given run (D4), as
- * full project-relative paths (`agents/<agent>/runs/<run-id>/<name>`) — the
- * exact shape `RunView.stages[*].outputs` carries. Empty when there is no run
- * yet, or when this run hasn't reached (or ever produced anything from) this
- * stage — never a node of its own, only ever shown on the stage's own row.
+ * What this stage declared through `finish_stage` (D4), as full
+ * project-relative paths (`agents/<agent>/runs/<run-id>/<name>`) — the exact
+ * shape `RunView.stages[*].outputs` carries. `runs` is the agent's workflow
+ * runs, newest first; the run that counts is the newest one with a state of
+ * this stage. A stage run (Pass 8) has a state of its one stage only, so the
+ * rows of the other stages keep the results of the run before it. Empty
+ * when no run has the stage, or when that run hasn't reached (or ever
+ * produced anything from) it — never a node of its own, only ever shown on
+ * the stage's own row.
  */
-export function stageOutputsOf(stage: NodeView, run: RunView | undefined): string[] {
-  if (!run) return []
-  return run.stages.find((s) => s.folder === stageFolder(stage))?.outputs ?? []
+export function stageOutputsOf(stage: NodeView, runs: RunView[]): string[] {
+  const folder = stageFolder(stage)
+  for (const run of runs) {
+    const state = run.stages.find((s) => s.folder === folder)
+    if (state) return state.outputs
+  }
+  return []
 }

@@ -13,12 +13,14 @@ from wocai.store.commands import (
     Author,
     CreateAgent,
     CreateProject,
-    CreateStage,
+    CreateRunFolder,
     ImportedFile,
     ImportFiles,
     UpdateAgentSettings,
+    WriteRunState,
 )
 from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.runstate import RunState, StageRunRecord, StageState
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 
@@ -124,24 +126,6 @@ async def test_add_output_is_refused_and_points_at_the_output_template(world):
     assert [n.type for n in store.get_project("demo").canvas.nodes] == ["agent"]
 
 
-async def test_update_node_pins_an_output_to_a_run(world):
-    store, _, _, toolset = world
-    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", outputs=[{"name": "report.md"}]), USER
-    )
-    await make_run(store, "r1", {"report.md": "one"})
-    await make_run(store, "r2", {"report.md": "two"})
-    out_id = f"out:{agent['node_id']}:report.md"
-    pinned = payload(await call(toolset, "update_node", node_id=out_id, pinned_run="r1"))
-    assert pinned["pinned_run"] == "r1"
-    assert pinned["resolved_path"] == "agents/extractor/runs/r1/report.md"
-    assert toolset.changes[-1].command == "UpdateAgentSettings"
-    snap = json.loads((await call(toolset, "get_canvas")).content)
-    node = next(n for n in snap["nodes"] if n["id"] == out_id)
-    assert node["pin"] == "r1" and node["resolved_path"] == "agents/extractor/runs/r1/report.md"
-
-
 async def test_update_node_sets_the_output_template(world):
     """D2/TASK-053: the same partial semantics `model`/`budgets` get — the
     tool sends the whole list it was given, the handler merges it under the
@@ -157,7 +141,7 @@ async def test_update_node_sets_the_output_template(world):
             outputs=[{"name": "report.md", "description": "The report."}],
         )
     )
-    assert declared["outputs"] == [{"name": "report.md", "description": "The report.", "pin": None}]
+    assert declared["outputs"] == [{"name": "report.md", "description": "The report."}]
     assert store.agent_settings("demo", "extractor").outputs[0].name == "report.md"
     assert toolset.changes[-1].command == "UpdateAgentSettings"
     out_id = f"out:{agent['node_id']}:report.md"
@@ -174,7 +158,7 @@ async def test_update_node_sets_the_output_template(world):
     bad = await call(toolset, "update_node", node_id=agent["node_id"], outputs="not a list")
     assert bad.is_error and "list" in bad.content
 
-    # A bare string is not the schema's shape ({name, description, pin}
+    # A bare string is not the schema's shape ({name, description}
     # objects only) — refused, not treated as shorthand for {"name": ...}.
     not_objects = await call(
         toolset, "update_node", node_id=agent["node_id"], outputs=["report.md"]
@@ -350,6 +334,56 @@ async def test_get_canvas_names_the_latest_agent_run_and_the_latest_script_run_a
     agent = snap["agents"]["extractor"]
     assert agent["latest_run"]["run_id"] == "r1"
     assert agent["latest_script_run"] == {"run_id": "r2", "status": "failed"}
+
+
+async def test_get_canvas_has_stale_and_the_latest_workflow_run_with_its_kind(world):
+    """P17: the latest run is the newest workflow run (an agent run or a stage
+    run, never a script run), with its kind; each node carries `stale`."""
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(
+        await call(toolset, "update_node", node_id=agent["node_id"], outputs=[{"name": "report.md"}])
+    )
+    await make_run(store, "r1", {"report.md": "one"}, agent="extractor", declared=("report.md",))
+    full = store.list_runs("demo", "extractor")[0]
+    stage = full.stages[0]
+    later = RunState(
+        run_id="r2", project="demo", agent="extractor", kind="stage", status="finished",
+        created_at="2026-09-02T00:00:00Z", finished_at="2026-09-02T00:01:00Z",
+        stages=[StageState(folder="05-prepare", status="finished", finished_at="2026-09-02T00:00:30Z")],
+        stage_run=StageRunRecord(stage="05-prepare", position=1, total=2, source=None, copy_done=True),
+    )
+    # The full run knew 05-prepare before 10-work: the stage run of it is newer.
+    await store.apply(
+        WriteRunState(
+            project="demo", agent="extractor", run_id="r1",
+            state=full.model_copy(
+                update={
+                    "stages": [
+                        StageState(folder="05-prepare", status="finished", finished_at="2026-09-01T00:00:10Z"),
+                        stage,
+                    ]
+                }
+            ),
+        ),
+        Author(kind="agent_run", id="r1"),
+    )
+    await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r2"), Author(kind="agent_run", id="r2"))
+    await store.apply(
+        WriteRunState(project="demo", agent="extractor", run_id="r2", state=later),
+        Author(kind="agent_run", id="r2"),
+    )
+    await make_run(store, "r3", {"out.txt": "x"}, agent="extractor", kind="script")
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    latest = snap["agents"]["extractor"]["latest_run"]
+    assert (latest["run_id"], latest["kind"]) == ("r2", "stage")
+    nodes = {n["id"]: n for n in snap["nodes"]}
+    assert nodes[agent["node_id"]]["stale"] is None
+    note = nodes[f"out:{agent['node_id']}:report.md"]["stale"]
+    assert note == {
+        "stage_run": "r2", "stage": "05-prepare", "made_by": "10-work", "run": "r1",
+        "since": "2026-09-02T00:00:30Z", "based_on": "2026-09-01T00:00:10Z",
+    }
 
 
 async def test_every_mutation_is_authored_by_the_turn(world, monkeypatch):

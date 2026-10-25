@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import type { UserSettings } from '../api/userTypes'
+import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
 import { AppearanceSection } from './AppearanceSection'
 
@@ -16,7 +17,8 @@ const USER: UserSettings = {
 const patch = () => vi.mocked(api.patchMySettings)
 
 beforeEach(() => {
-  useUserStore.setState({ settings: USER })
+  useUserStore.setState({ settings: USER, loaded: true, loadError: null })
+  useToastStore.getState().reset()
   vi.spyOn(api, 'patchMySettings').mockImplementation(async (sent) => ({
     ...USER,
     appearance: sent.appearance ?? USER.appearance,
@@ -76,5 +78,84 @@ describe('AppearanceSection', () => {
     fireEvent.keyDown(automatic, { key: 'Home' })
     expect(patch()).toHaveBeenLastCalledWith({ appearance: { theme: 'light', accent: 'graphite', text_size: 'default' } })
     expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Light' }))
+  })
+
+  it('the appearance controls are disabled before the load and a click sends nothing', () => {
+    useUserStore.setState({ settings: null, loaded: false })
+    render(<AppearanceSection />)
+    expect(screen.getByText('Loading your settings…')).toBeTruthy()
+    const radios = screen.getAllByRole('radio') as HTMLButtonElement[]
+    expect(radios).toHaveLength(13)
+    expect(radios.every((radio) => radio.disabled)).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Purple' }))
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Blue' }), { key: 'ArrowRight' })
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Default' }), { key: 'ArrowRight' })
+    expect(patch()).not.toHaveBeenCalled()
+    // The components stop it themselves: the store guard would push a toast.
+    expect(useToastStore.getState().toasts).toEqual([])
+  })
+
+  it('after the load a choice sends the saved values plus the change', async () => {
+    const saved = { theme: 'dark', accent: 'green', text_size: 'large' } as const
+    vi.spyOn(api, 'getMySettings').mockResolvedValue({ ...USER, appearance: saved })
+    useUserStore.setState({ settings: null, loaded: false })
+    render(<AppearanceSection />)
+    await act(() => useUserStore.getState().load())
+    expect(screen.queryByText('Loading your settings…')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('')
+    fireEvent.click(screen.getByRole('radio', { name: 'Pink' }))
+    expect(patch()).toHaveBeenLastCalledWith({ appearance: { ...saved, accent: 'pink' } })
+  })
+
+  it('a failed load shows the error and Try again loads again', async () => {
+    const load = vi
+      .spyOn(api, 'getMySettings')
+      .mockRejectedValueOnce(new ApiError(500, 'internal', 'The server is busy'))
+      .mockResolvedValueOnce(USER)
+    useUserStore.setState({ settings: null, loaded: false })
+    render(<AppearanceSection />)
+    await act(() => useUserStore.getState().load())
+    expect(screen.getByText('Your settings could not be loaded: The server is busy.')).toBeTruthy()
+    expect((screen.getByRole('radio', { name: 'Dark' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull())
+    expect(load).toHaveBeenCalledTimes(2)
+    expect((screen.getByRole('radio', { name: 'Dark' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('keeps the live region mounted, so that the change of its text is announced', async () => {
+    useUserStore.setState({ settings: null, loaded: false })
+    render(<AppearanceSection />)
+    const region = screen.getByRole('status')
+    expect(region.textContent).toBe('Loading your settings…')
+    vi.spyOn(api, 'getMySettings').mockResolvedValue(USER)
+    await act(() => useUserStore.getState().load())
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region.textContent).toBe('')
+  })
+
+  it('shows a server message that ends in a full stop with one full stop', async () => {
+    vi.spyOn(api, 'getMySettings').mockRejectedValue(new ApiError(500, 'invalid_settings', 'The settings file is not valid.'))
+    useUserStore.setState({ settings: null, loaded: false })
+    render(<AppearanceSection />)
+    await act(() => useUserStore.getState().load())
+    expect(screen.getByRole('status').textContent).toBe('Your settings could not be loaded: The settings file is not valid.')
+  })
+
+  it('Try again is off while the retry runs, and the old error stays', async () => {
+    let answer: (value: UserSettings) => void = () => {}
+    vi.spyOn(api, 'getMySettings')
+      .mockRejectedValueOnce(new ApiError(500, 'internal', 'The server is busy'))
+      .mockImplementationOnce(() => new Promise<UserSettings>((resolve) => (answer = resolve)))
+    useUserStore.setState({ settings: null, loaded: false })
+    render(<AppearanceSection />)
+    await act(() => useUserStore.getState().load())
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    const retry = screen.getByRole('button', { name: 'Try again' }) as HTMLButtonElement
+    expect(retry.disabled).toBe(true)
+    expect(screen.getByText('Your settings could not be loaded: The server is busy.')).toBeTruthy()
+    await act(async () => answer(USER))
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })

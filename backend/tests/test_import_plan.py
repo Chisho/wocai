@@ -28,7 +28,7 @@ CANVAS = ZipSpec("demo/canvas.json", b'{"version": 2, "nodes": [], "edges": []}'
 SETTINGS = {
     "model": "glm",
     "budgets": {"stage_token_budget": None, "max_iterations": None},
-    "outputs": [{"name": "report.md", "description": "", "pin": None}],
+    "outputs": [{"name": "report.md", "description": ""}],
 }
 
 
@@ -158,12 +158,12 @@ def test_a_manifest_that_is_not_json_is_not_a_wocai_export(data):
 
 
 def test_an_unknown_format_version_is_refused():
-    error = refused_specs([CANVAS], manifest=manifest(version=2))
-    assert error.message == "This export has format version 2. This Wocai reads version 1 only."
+    error = refused_specs([CANVAS], manifest=manifest(version=3))
+    assert error.message == "This export has format version 3. This Wocai reads version 2 only."
 
 
-@pytest.mark.parametrize("version", [True, 1.0, "1"])
-def test_a_version_that_only_looks_like_1_is_refused(version):
+@pytest.mark.parametrize("version", [2.0, "2"])
+def test_a_version_that_only_looks_like_2_is_refused(version):
     assert "format version" in refused_specs([CANVAS], manifest=manifest(version=version)).message
 
 
@@ -480,7 +480,7 @@ def test_an_unknown_field_in_a_node_position_is_refused():
 
 
 def test_an_unknown_field_in_an_output_entry_is_refused():
-    settings = {**SETTINGS, "outputs": [{"name": "r.md", "pin": None, "colour": "red"}]}
+    settings = {**SETTINGS, "outputs": [{"name": "r.md", "colour": "red"}]}
     error = refused_specs([CANVAS, agent_json(settings)])
     assert "agents/x/agent.json" in error.message and "outputs.0.colour" in error.message
 
@@ -490,12 +490,6 @@ def test_an_agent_json_that_is_not_valid_is_refused():
     error = refused_specs([CANVAS, agent_json(settings)])
     assert "agents/x/agent.json" in error.message
     assert "max_iterations" in (error.detail or "")
-
-
-def test_a_pin_that_is_not_null_is_refused():
-    settings = {**SETTINGS, "outputs": [{"name": "r.md", "pin": "20260101-000000"}]}
-    error = refused_specs([CANVAS, agent_json(settings)])
-    assert "pin" in error.message and "r.md" in error.message
 
 
 def test_a_requirements_file_over_256_kib_or_not_utf8_is_refused():

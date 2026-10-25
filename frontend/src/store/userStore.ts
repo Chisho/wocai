@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
@@ -20,6 +21,10 @@ interface UserState {
   /** True once the first `load` has ended, with the settings or without them.
    *  The canvas waits for it, so that its first fit reads the saved text size. */
   loaded: boolean
+  /** True while a `load` runs, the first one or a retry. */
+  loading: boolean
+  /** The words of the last failed `load`; null after a load that worked. */
+  loadError: string | null
   load: () => Promise<void>
   patch: (p: UserSettingsPatch) => Promise<void>
   pin: (project: string) => Promise<void>
@@ -57,23 +62,33 @@ export const useUserStore = create<UserState>((set, get) => {
     settings: null,
     confirmed: null,
     loaded: false,
+    loading: false,
+    loadError: null,
 
     load: async () => {
+      set({ loading: true })
       try {
         const settings = await api.getMySettings()
-        set({ settings, confirmed: settings })
+        set({ settings, confirmed: settings, loadError: null })
         applyAppearance(settings.appearance)
       } catch (failure) {
+        set({ loadError: errorMessage(failure) })
         fail(failure)
       } finally {
-        set({ loaded: true })
+        set({ loaded: true, loading: false })
       }
     },
 
     patch: async (p) => {
-      const mine = ++latestAction
+      // Before the load, the screen shows defaults. A patch built on them
+      // would replace the saved appearance on the server (BUG-045).
       const before = get().settings
-      if (p.appearance && before) {
+      if (before === null) {
+        useToastStore.getState().push({ kind: 'error', message: 'Your settings have not loaded yet.' })
+        return
+      }
+      const mine = ++latestAction
+      if (p.appearance) {
         applyAppearance(p.appearance)
         set({ settings: { ...before, appearance: p.appearance } })
       }
@@ -103,3 +118,12 @@ export const useUserStore = create<UserState>((set, get) => {
     },
   }
 })
+
+/** What a control that changes the user's settings needs to know: it works
+ *  only when the settings are there (`ready`); `error` is why they are not,
+ *  after a failed load. */
+export function useUserSettingsReady(): { ready: boolean; loading: boolean; error: string | null } {
+  return useUserStore(
+    useShallow((s) => ({ ready: s.settings !== null, loading: s.loading, error: s.loadError })),
+  )
+}

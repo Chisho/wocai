@@ -4,7 +4,9 @@
  * inspector's OutputsEditor (never created from the canvas — D2) → run with
  * the fake LLM → the docked Output turns from a placeholder into a resolved
  * file → opening it shows the produced content in a floating file window
- * (D8). Runs against backend/tests/e2e_backend.py (a temporary root; the
+ * (D8) → Pass 8: a stage run from the stage row's Run icon → Save a copy of
+ * the Output's file, which shows in the Files panel as "Not on canvas".
+ * Runs against backend/tests/e2e_backend.py (a temporary root; the
  * scripted mock plays the agent). It never spends a token: the only model
  * entry in this world is `e2e-fake`, whose key is `e2e-not-a-real-key` and whose
  * base URL is the mock on localhost; the test asserts the run was made with
@@ -159,6 +161,39 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   // 10. Close it.
   await win.getByRole('button', { name: 'Close' }).click()
   await expect(win).toHaveCount(0)
+
+  // 11. Pass 8: a stage run. The Run icon of the stage row starts it; the
+  // Runs panel shows the run with its stage badge, and the run ends. The
+  // only stage is the first one, so the run has no source.
+  await page.getByRole('button', { name: 'Run stage 10-extract alone', exact: true }).click()
+  // The Console is the active tab of its group since step 8.
+  await page.locator('.dv-tab', { hasText: /^Runs$/ }).click()
+  await expect(page.getByTestId('runs-panel').getByText('stage 10-extract')).toBeVisible({ timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        const all = await page.request.get(`${BACKEND}/api/projects/e2e/runs`).then((r) => r.json())
+        return all.runs.find((run: { kind: string }) => run.kind === 'stage')?.status
+      },
+      { timeout: 30_000 },
+    )
+    .toBe('finished')
+
+  // 12. Pass 8: Save a copy of the docked Output's file. The name has the
+  // browser's local date and time.
+  await output.dblclick()
+  await expect(win).toHaveCount(1)
+  await win.getByRole('button', { name: 'Save a copy' }).click()
+  const saved = page.getByText(/Saved a copy as files\/report-\d{4}-\d{2}-\d{2}-\d{4}\.md\./)
+  await expect(saved).toBeVisible()
+  const copyPath = (await saved.textContent())?.match(/files\/report-\d{4}-\d{2}-\d{2}-\d{4}\.md/)?.[0]
+  expect(copyPath).toBeTruthy()
+
+  // 13. The copy is in the Files panel under files/ (where the panel opens),
+  // marked "Not on canvas": a copy makes no node.
+  const copyTile = page.getByTestId('files-panel').getByTestId(`file-tile-${copyPath}`)
+  await expect(copyTile).toBeVisible()
+  await expect(copyTile.getByRole('img', { name: 'Not on canvas' })).toBeVisible()
 })
 
 test("the Assistant's replies survive a reload", async ({ page }) => {

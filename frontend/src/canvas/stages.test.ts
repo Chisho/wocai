@@ -13,8 +13,8 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   label: '10-x',
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
+  stale: null,
   template_error: null,
   ...overrides,
 })
@@ -39,7 +39,7 @@ const stageState = (folder: string, outputs: string[] = []): StageState => ({
   ended_by: null,
 })
 
-const run = (stages: StageState[]): RunView => ({
+const run = (stages: StageState[], overrides: Partial<RunView> = {}): RunView => ({
   project: 'demo',
   agent: 'a',
   agent_path: 'agents/a',
@@ -60,7 +60,8 @@ const run = (stages: StageState[]): RunView => ({
   reason: null,
   budget: null,
   script_limits: null,
-  script: null,
+  script: null, stage_run: null,
+  ...overrides,
 })
 
 describe('stagesOf', () => {
@@ -101,17 +102,31 @@ describe('stageOutputsOf', () => {
   const stage = node({ path: 'agents/a/workflow/20-classify' })
 
   it('is empty when there is no run yet', () => {
-    expect(stageOutputsOf(stage, undefined)).toEqual([])
+    expect(stageOutputsOf(stage, [])).toEqual([])
   })
 
-  it('is empty when the run has not declared anything for this stage', () => {
-    expect(stageOutputsOf(stage, run([stageState('10-extract'), stageState('20-classify')]))).toEqual([])
+  it('is empty when the newest run has not declared anything for this stage', () => {
+    const older = run([stageState('20-classify', ['agents/a/runs/r0/old.md'])], { run_id: 'r0' })
+    expect(stageOutputsOf(stage, [run([stageState('10-extract'), stageState('20-classify')]), older])).toEqual([])
   })
 
   it("reads the matching stage's declared outputs from the run", () => {
     const outputs = ['agents/a/runs/r1/report.md']
     expect(
-      stageOutputsOf(stage, run([stageState('10-extract'), stageState('20-classify', outputs)])),
+      stageOutputsOf(stage, [run([stageState('10-extract'), stageState('20-classify', outputs)])]),
     ).toEqual(outputs)
+  })
+
+  it('stageOutputsOf takes the newest workflow run that ran the stage', () => {
+    // Newest first: a stage run of 20-classify, then a full run.
+    const full = run(
+      [stageState('10-extract', ['agents/a/runs/r1/pages.json']), stageState('20-classify', ['agents/a/runs/r1/labels.json'])],
+      { run_id: 'r1' },
+    )
+    const stageRun = run([stageState('20-classify', ['agents/a/runs/t1/labels.json'])], { run_id: 't1', kind: 'stage' })
+    const extract = node({ path: 'agents/a/workflow/10-extract' })
+    expect(stageOutputsOf(stage, [stageRun, full])).toEqual(['agents/a/runs/t1/labels.json'])
+    // The stage run has no state of 10-extract: its row keeps the full run's results.
+    expect(stageOutputsOf(extract, [stageRun, full])).toEqual(['agents/a/runs/r1/pages.json'])
   })
 })

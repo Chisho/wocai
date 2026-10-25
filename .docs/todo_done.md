@@ -1266,6 +1266,67 @@ Suites at the end (after the fixes of the final whole-branch review,
 passed (98 files); `tsc -b`, lint (oxlint, no warning) and build clean;
 e2e 17 passed. The OpenAPI schema did not change.
 
+#### TASK-069 — Pass 8: Stage run, Output pins removed, Save a copy — *done 2026-10-25*
+
+CR-019 (SPEC §2, §3, §4, §5, §6, §7, §11, §12, §13, §16; the amendment of
+2026-10-25, with the user's approval of the design, of D7–D9 and of Q1, the
+browser's local stamp). Design `.docs/plans/pass-8-stage-run-design.md`,
+plan `.docs/plans/pass-8-stage-run.md`. Built in 13 tasks, with a review
+(and a security review for the copies) after each task and fix rounds;
+commits `6154a21..HEAD` on the branch `pass-8-stage-run` (not yet merged).
+The pass also fixed BUG-045.
+
+- **Output pins removed (D7).** No `pin` field in `agent.json`, no
+  `outputs/pin` route, no `pinned_run` argument of `update_node`, no
+  `OutputPin` control. An `agent.json` that holds a `pin` key reads with no
+  error, and the next write drops it. The export format is version 2; a
+  version 1 export is refused at the manifest.
+- **Output resolution and stale (`store/outputs.py`).** An Output shows the
+  file of the newest `finished` agent run, or of a newer `finished` stage
+  run whose own stage declared the file; it never falls back and is never
+  missing. After a successful stage run of an earlier stage, the Output is
+  stale (`StaleNote` on `NodeView.stale`, derived when the canvas is read).
+  A downstream run of a stale Output starts, with a `Warning:` line in its
+  report header and a `[warn]` line in `run.log`.
+- **Stage runs.** `kind: "stage"`, the `StageRunRecord`; the pure planner
+  `runtime/stage_run.py` (one source run, the refusals that name the stage
+  to run first, the warnings, the limits 256 MiB a file and 1 GiB in all);
+  `RunManager.plan_stage` and `start_stage`; `CopyRunFiles` (a record, in a
+  worker thread under the project lock, streamed, no link followed); the
+  stage-run header of the report, the `[copy]` and `[warn]` lines, the
+  stage-run lines of the first user message; Resume copies again only when
+  the copy did not end. No `(INTERRUPTED)` section for a stage with 0
+  attempts. Routes `POST …/stage-runs` and `GET …/stage-runs/plan`;
+  `start_run(agent, stage)` for the Assistant, and the prompt sentences.
+- **Save a copy (D8, Q1).** `POST /projects/{p}/copy` with `{path, stamp}`;
+  the browser's local `YYYY-MM-DD-HHMM`, the server checks only its form;
+  `files/<stem>-<stamp><ext>`, then `-2` …; one undoable user entry. It
+  runs in a worker thread under the project lock, ends with `os.link` (it
+  never replaces a file) and an inode check. New codes `copy_too_large`
+  (413), `copy_source` (400) and `copy_not_supported` (507). A path is at
+  most 4096 bytes in UTF-8; a link loop is refused. The watcher's startup
+  scan of the mirror runs under the project lock.
+- **Frontend.** The stage row's Run icon; "Run this stage" and the plan line
+  in the stage pane (`StageRun.tsx`); the Output pane (`OutputInfo.tsx`),
+  the "run <R>" hint and the "stale" badge; the `stage` badge, "Source: run
+  <S>" and Resume in the run lists; the Console's `[copy]` and `[warn]`
+  events; Save a copy in each file window (`copyStamp.ts`).
+- **Docs.** `.docs/architecture.md` (the section "Stage runs and Save a
+  copy", Output resolution, the codes, the trust boundaries),
+  `Wocai/USER-GUIDE.md` ("Run one stage", "Keep a version of a file", the
+  upgrade note), `.claude/CLAUDE.md`. The SPEC is not changed by the build:
+  the differences between the SPEC text and the build are listed in CR-019
+  for the user's review.
+
+Suites at the end (2026-10-25): backend pytest 2516 passed, 1 skipped;
+frontend vitest 1411 passed (104 files); `tsc -b` and oxlint clean; e2e 17
+passed (the happy path has the stage-run and Save a copy steps). Left for
+later (from the reviews): the count texts say "1 files" for one file; a
+cancel of a stage run waits for its whole copy; the 422 of a bad stamp
+starts with pydantic's "Value error, "; the other store writes end with
+`os.replace` of a temp file with a known name, with no inode check; the
+Output rows on the canvas cannot get keyboard focus.
+
 #### TASK-068 — 8D Token economy: caching and masking — *done 2026-09-28*
 
 Plan `.docs/plans/phase-8d-token-economy.md` (rulings R1–R16), design
@@ -2044,6 +2105,20 @@ measured in a browser at the four text sizes (TASK-079, 3a and 3b).
 
 The time column is 9ch wide and does not wrap, checked at the four text
 sizes (TASK-079, 3a).
+
+### BUG-045 — Settings controls act before the user's settings have loaded — *fixed 2026-10-25*
+
+Found 2026-10-18 by the e2e work of Pass 5: while `userStore.load` had not
+ended, a choice in Appearance was built on the defaults, and `patch` sent
+the whole appearance, so the other two choices of the user went back to
+the defaults on the server. Fixed in Pass 8 (TASK-069, design C17,
+`322a4d6`, `f2c4657`): `userStore` has `loading` and `loadError`, and
+`patch` refuses a change before the load ("Your settings have not loaded
+yet."); the Appearance and Assistant sections and the Assistant-model step
+of Setup are disabled until the settings load, with a live note ("Loading
+your settings…", or "Your settings could not be loaded: <error>." and Try
+again); the model button of the message box says "Loading…" or "Not
+loaded". No SPEC change.
 
 ## CR — Change Requests
 

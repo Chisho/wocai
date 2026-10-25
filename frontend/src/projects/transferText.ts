@@ -15,7 +15,7 @@ export function leftOutNote(count: number): string | null {
  *  left-out note, then each warning of the server. */
 export function exportFactsLines(view: ProjectExportView): string[] {
   const lines = [
-    `Size: ${formatSize(view.zip_bytes)} (${view.files} files, ${formatSize(view.content_bytes)} before compression)`,
+    `Size: ${formatSize(view.zip_bytes)} (${view.files} ${view.files === 1 ? 'file' : 'files'}, ${formatSize(view.content_bytes)} before compression)`,
   ]
   const note = leftOutNote(view.left_out)
   if (note) lines.push(note)

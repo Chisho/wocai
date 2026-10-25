@@ -37,6 +37,7 @@ const scriptRun: RunView = {
     made_truncated: false,
     made_hidden: 0,
   },
+  stage_run: null,
   run_id: '20260927-100000-script',
 }
 

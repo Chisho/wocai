@@ -5,11 +5,18 @@ from wocai.runtime.report import (
     compaction_report_line,
     log_line,
     report_header,
+    stage_run_header,
     stage_section,
     stream_lines,
     summary_lines,
 )
-from wocai.store.runstate import CompactionRecord, MaskRecord, StageCompaction
+from wocai.store.runstate import (
+    CompactionRecord,
+    CopiedStage,
+    MaskRecord,
+    StageCompaction,
+    StageRunRecord,
+)
 from wocai.worker.schema import TRUNCATION_NOTE_START
 
 
@@ -294,6 +301,124 @@ def test_the_header_names_the_run_the_agent_and_the_model():
     assert "extractor" in header
     assert "glm-5.3-flash" in header
     assert header.startswith("# ")
+
+
+def test_a_full_run_header_gives_each_warning_after_the_model_line():
+    header = report_header(
+        run_id="r1",
+        agent="b",
+        model={"label": "zai", "name": "glm-5.3-flash"},
+        created_at="2026-10-25T10:00:00Z",
+        warnings=["Upstream Output report.md of agent a is stale: x", "second"],
+    )
+    assert header == (
+        "# Run Report — b / r1\n\n"
+        "Started: 2026-10-25T10:00:00Z\n"
+        "Model: glm-5.3-flash (configured as zai)\n"
+        "Warning: Upstream Output report.md of agent a is stale: x\n"
+        "Warning: second\n"
+    )
+
+
+MODEL = {"label": "zai", "name": "glm-5.3-flash"}
+T_DIR = "agents/a/runs/T"
+S_DIR = "agents/a/runs/S"
+
+
+def test_the_stage_run_header_is_exact():
+    record = StageRunRecord(
+        stage="30-report",
+        position=3,
+        total=4,
+        source="S",
+        copied=[
+            CopiedStage(
+                folder="10-extract", made_in="R", finished_at="2026-10-25T09:10:00Z",
+                outputs=[f"{T_DIR}/pages.json", f"{T_DIR}/notes/a.md"],
+            ),
+            CopiedStage(
+                folder="20-classify", made_in="S", finished_at="2026-10-25T09:20:00Z",
+                outputs=[f"{T_DIR}/labels.csv"],
+            ),
+        ],
+        warnings=["Run U has newer results of 10-extract."],
+    )
+    sources = {
+        f"{T_DIR}/pages.json": f"{S_DIR}/pages.json",
+        f"{T_DIR}/notes/a.md": f"{S_DIR}/notes/a.md",
+        f"{T_DIR}/labels.csv": f"{S_DIR}/labels.csv",
+    }
+    header = stage_run_header(
+        run_id="T",
+        agent="a",
+        model=MODEL,
+        created_at="2026-10-25T10:00:00Z",
+        record=record,
+        sources=sources,
+        sizes_total=13_002_342,
+        warnings=["Upstream Output x.md of agent z is stale: y"],
+    )
+    assert header == (
+        "# Stage run T\n"
+        "\n"
+        "Agent: a. Model: zai (glm-5.3-flash). Started: 2026-10-25T10:00:00Z.\n"
+        "Stage: 30-report (3 of 4). Only this stage runs. The later stages do not run.\n"
+        "Source run: S, the newest run in which 20-classify finished.\n"
+        "  10-extract: made in run R; 2 files copied.\n"
+        "  20-classify: made in run S; 1 file copied.\n"
+        "Copied into this folder (3 files, 12 MB):\n"
+        f"  {T_DIR}/pages.json (from {S_DIR}/pages.json)\n"
+        f"  {T_DIR}/notes/a.md (from {S_DIR}/notes/a.md)\n"
+        f"  {T_DIR}/labels.csv (from {S_DIR}/labels.csv)\n"
+        "Warning: Run U has newer results of 10-extract.\n"
+        "Warning: Upstream Output x.md of agent z is stale: y\n"
+    )
+
+    many = {f"{T_DIR}/f{n:02d}.txt": f"{S_DIR}/f{n:02d}.txt" for n in range(52)}
+    cut = stage_run_header(
+        run_id="T",
+        agent="a",
+        model=MODEL,
+        created_at="2026-10-25T10:00:00Z",
+        record=record.model_copy(
+            update={
+                "copied": [
+                    CopiedStage(
+                        folder="10-extract", made_in="S", finished_at="t", outputs=list(many)
+                    )
+                ],
+                "warnings": [],
+            }
+        ),
+        sources=many,
+        sizes_total=52,
+        warnings=[],
+    )
+    lines = cut.splitlines()
+    assert "Copied into this folder (52 files, 52 B):" in lines
+    listed = [line for line in lines if line.startswith(f"  {T_DIR}/")]
+    assert len(listed) == 50 and listed[-1] == f"  {T_DIR}/f49.txt (from {S_DIR}/f49.txt)"
+    assert lines[-1] == "  … and 2 more"
+
+
+def test_the_first_stage_header_says_no_earlier_stage():
+    header = stage_run_header(
+        run_id="T",
+        agent="a",
+        model=MODEL,
+        created_at="2026-10-25T10:00:00Z",
+        record=StageRunRecord(stage="10-extract", position=1, total=3, source=None, copy_done=True),
+        sources={},
+        sizes_total=0,
+        warnings=[],
+    )
+    assert header == (
+        "# Stage run T\n"
+        "\n"
+        "Agent: a. Model: zai (glm-5.3-flash). Started: 2026-10-25T10:00:00Z.\n"
+        "Stage: 10-extract (1 of 3). Only this stage runs. The later stages do not run.\n"
+        "No earlier stage: no source run. Only the wired inputs.\n"
+    )
 
 
 def test_a_log_line_is_one_timestamped_line():

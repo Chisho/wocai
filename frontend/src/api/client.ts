@@ -13,6 +13,7 @@ import type {
   ProjectImportView,
   ProjectListView,
   ProjectView,
+  SavedCopy,
   XY,
 } from './types'
 import type {
@@ -24,6 +25,7 @@ import type {
   RunListView,
   RunView,
   RuntimeView,
+  StageRunPlan,
   TestConnectionResult,
 } from './runTypes'
 import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
@@ -281,6 +283,8 @@ export const api = {
     request<MutationResponse>(`/api/projects/${seg(p)}/import`, json(body)),
   moveFile: (p: string, path: string, to: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/move`, json({ path, to })),
+  saveCopy: (p: string, path: string, stamp: string) =>
+    request<SavedCopy>(`/api/projects/${seg(p)}/copy`, json({ path, stamp })),
   deleteFile: (p: string, path: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/file?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
 
@@ -325,6 +329,16 @@ export const api = {
   // to the script as they are.
   startScriptRun: (p: string, agent: string, path: string, args: string[]) =>
     request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/script-runs`, json({ path, args })),
+  // One stage of the agent run alone (Pass 8): `stage` is its folder name.
+  // The earlier stages' results come from the newest run that has them all.
+  startStageRun: (p: string, agent: string, stage: string) =>
+    request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/stage-runs`, json({ stage })),
+  // What that start would use, or why it cannot start: a refusal is in the
+  // body (200); only a missing project is an error.
+  getStageRunPlan: (p: string, agent: string, stage: string) =>
+    request<StageRunPlan>(
+      `/api/projects/${seg(p)}/agents/${seg(agent)}/stage-runs/plan?stage=${encodeURIComponent(stage)}`,
+    ),
   deleteRun: (p: string, agent: string, runId: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents/${seg(agent)}/runs/${seg(runId)}`, {
       method: 'DELETE',
@@ -372,12 +386,6 @@ export const api = {
     request<MutationResponse>(`/api/projects/${seg(p)}/edges`, json({ source, target, type })),
   disconnect: (p: string, edge: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/edges/${seg(edge)}`, { method: 'DELETE' }),
-
-  // The Output id rides in the body, not the path: it holds its template
-  // name, and a nested name (`out/report.md`) has a `/` no path segment can
-  // carry (I-1, Phase 6 review).
-  pinOutput: (p: string, node: string, runId: string | null) =>
-    request<MutationResponse>(`/api/projects/${seg(p)}/outputs/pin`, json({ node_id: node, run_id: runId })),
 
   // The user's own settings (Phase 9, R1): kept in
   // `config/users/<author id>/` on the server, never in a project and never

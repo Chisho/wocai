@@ -2,19 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import errno
+import functools
 import hashlib
 import logging
 import os
 import re
 import secrets
 import shutil
+import stat
 import threading
 import zipfile
 from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple
+from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -25,7 +28,6 @@ from wocai.store.canvas import (
     EndpointType,
     Node,
     output_id,
-    parse_output_id,
     read_canvas,
     write_canvas,
 )
@@ -39,6 +41,7 @@ from wocai.store.commands import (
     Author,
     Command,
     CommandResult,
+    CopyRunFiles,
     CreateProject,
     CreateRunFolder,
     DeleteEnvironmentLog,
@@ -48,12 +51,11 @@ from wocai.store.commands import (
     ImportFiles,
     ImportProject,
     OutputEntry,
-    PinEdit,
     RecordAssistantTurn,
     ReconcileDiskChange,
     RenameProject,
     Revert,
-    UpdateAgentSettings,
+    RevertGuard,
     WriteEnvironmentLog,
     WriteRunState,
     read_agent_settings,
@@ -80,13 +82,16 @@ from wocai.store.history import (
 from wocai.store.keyscan import KeyScanner
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
 from wocai.store.mirror import Mirror, is_temp_path
+from wocai.store.outputs import StaleNote, output_run, stale_note
 from wocai.store.paths import (
     CANVAS_FILE,
+    SCOPE_ROOTS,
     STAGING_DIR,
     PathError,
     assert_import_source,
     assert_import_target,
     is_store_owned,
+    is_too_long,
     is_usable_relpath,
     normalize_relpath,
     resolve_in_project,
@@ -108,9 +113,12 @@ from wocai.store.runstate import (
     SCRIPT_STREAM_FILES,
     RunState,
     StageState,
+    declared_paths,
+    plain_path,
     read_run_state,
     run_dir,
     runs_dir,
+    stage_position,
 )
 from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord, parse_turn_line
 from wocai.store.tx import Tx
@@ -135,7 +143,7 @@ TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTu
 # captured, never undoable (SPEC §7.1; DeleteRun per CR-002 delta G; the
 # environment logs per Phase 8C).
 NEVER_UNDOABLE = frozenset(
-    {CreateRunFolder, DeleteRun, WriteEnvironmentLog, DeleteEnvironmentLog}
+    {CreateRunFolder, CopyRunFiles, DeleteRun, WriteEnvironmentLog, DeleteEnvironmentLog}
 )
 
 
@@ -151,6 +159,65 @@ def _is_trail_append(cmd: Command) -> bool:
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_T = TypeVar("_T")
+
+
+async def _run_to_end(future: asyncio.Future[_T]) -> tuple[asyncio.Future[_T], bool]:
+    """Wait for `future` (a handler in a worker thread, from
+    `run_in_executor`) to its end, also when the task that awaits it is
+    cancelled (P3). A thread cannot be stopped, and the project lock must
+    stay held while it writes. So a cancel does not go to `future`:
+    `asyncio.wait` does not cancel what it waits for, and the loop waits
+    again after each cancel. `future` is a bare future, not a task, so a
+    cancel of every task (a shutdown) cannot reach it either. Gives the
+    done future (its result or its error) and whether a cancel came; the
+    caller then raises CancelledError again."""
+    cancelled = False
+    while not future.done():
+        try:
+            await asyncio.wait((future,))
+        except asyncio.CancelledError:
+            cancelled = True
+    return future, cancelled
+
+
+def _handle_in_thread(handler, tx: Tx, cmd: Command, mirror: Mirror) -> CommandResult:
+    """An `in_thread` handler, then the mirror's update for its writes, in
+    the same worker thread and under the same lock. The mirror reads and
+    hashes each surface file the handler wrote: for a Save a copy of
+    100 MiB that must not stop the event loop either (security Low-4)."""
+    result = handler(tx, cmd)
+    mirror.update_from_ops(tx.ops)
+    return result
+
+
+def _fresh_revert(index: HistoryIndex, cmd: Revert) -> Revert:
+    """The revert as the lock sees the log: refused with history_out_of_date
+    when the log moved after its entries were picked, else with `later`
+    built from the log now.
+
+    The log moved when an entry with `seq >= cmd.seen_seq` is undoable (its
+    author is in UNDOABLE_KINDS) or is a revert: then the pick, the `expect`
+    check and the route's guard looked at an older state (a copy held the
+    lock, and commands queued in front of the revert ran). A run's records
+    (a copy, a run folder, run files) do not move the undo cursor and do
+    not clear redo (`history.derive`), so they do not make a revert stale;
+    they go into `later`. A picked entry that the prune removed is stale
+    too."""
+    moved = any(
+        e.seq >= cmd.seen_seq and (e.author.kind in UNDOABLE_KINDS or e.undo_of)
+        for e in index.entries
+    )
+    if moved or any(e.id not in index.by_id for e in cmd.entries):
+        raise PathError(
+            "history_out_of_date", "History moved since this button was drawn — look again"
+        )
+    oldest = min(cmd.entries, key=lambda e: e.seq)
+    chosen = {e.id for e in cmd.entries}
+    later = [e for e in index.entries if e.seq > oldest.seq and e.id not in chosen]
+    return cmd.model_copy(update={"later": later})
 
 
 def _failure_text(exc: BaseException, root: Path) -> str:
@@ -193,13 +260,14 @@ class ProjectStatus(BaseModel):
     the newest run of the project, a live run first; `idle` with no run."""
 
     kind: Literal["running", "failed", "finished", "cancelled", "interrupted", "idle"]
-    run_kind: Literal["agent", "script"] | None = None
+    run_kind: Literal["agent", "script", "stage"] | None = None
     agent: str | None = None
     stage: str | None = None
     """The stage folder the line names, e.g. "20-extract": the running
     stage, or the one the run failed, was cancelled or was interrupted at."""
     stage_index: int | None = None
-    """1-based position of `stage` among the run's stages."""
+    """1-based position of `stage` in the workflow: among the run's stages,
+    or, for a stage run, as its record gives it (P10)."""
     stage_count: int | None = None
     started_at: str | None = None
     ended_at: str | None = None
@@ -236,13 +304,15 @@ def _project_status(runs: list[RunState], assistant_working: bool) -> ProjectSta
     run = max(live or runs, key=lambda item: (item.created_at, item.run_id))
     kind = "running" if run.status == "pending" else run.status
     current = None if kind == "finished" else _current_stage(run)
+    # P10: a stage run gives the position of its one stage in the workflow.
+    position, count = stage_position(run, current[0] if current else 0)
     return ProjectStatus(
         kind=kind,
         run_kind=run.kind,
         agent=run.agent,
         stage=current[1].folder if current else None,
-        stage_index=current[0] + 1 if current else None,
-        stage_count=len(run.stages) or None,
+        stage_index=position if current else None,
+        stage_count=count or None,
         started_at=(run.resumed_at or run.created_at) if kind == "running" else run.created_at,
         ended_at=run.finished_at,
         assistant_working=assistant_working,
@@ -255,22 +325,22 @@ class NodeView(Node):
     `output` is a view type only: one NodeView per entry of an agent's
     output template, id `out:<agent node id>:<name>`, `parent` the agent
     node, no position, `path` the `agent.json` that declares it. Its file
-    is `resolved_path` — through the pin, or the newest succeeded run —
-    and its status says which case holds (SPEC §2, §12):
-    `ok` (that run holds the file), `placeholder` (no such run yet),
-    `missing` (the pinned run, or its file, is gone)."""
+    is `resolved_path`, the file of that name in the newest successful run
+    that made it (`outputs.output_run`), and its status is `ok` (that run
+    holds the file) or `placeholder` (no such run, or it has no file of
+    that name). An Output is never `missing` (SPEC §2, §12)."""
 
     type: EndpointType
     label: str
     status: Literal["ok", "missing", "placeholder"]
     description: str | None = None
     """Outputs only: the template entry's one-line description."""
-    pin: str | None = None
-    """Outputs only: the run the entry is pinned to; None follows the newest
-    succeeded run."""
     resolved_path: str | None = None
-    """Outputs only: the run file the Output shows (or, when `missing`, the
-    file its pin names). None while it is a placeholder."""
+    """Outputs only: the run file the Output shows. None while it is a
+    placeholder."""
+    stale: StaleNote | None = None
+    """Outputs with status `ok` only: why the file is stale (design §7), or
+    None. Derived on each read, never stored."""
     template_error: str | None = None
     """Agents only: why the output template could not be read — agent.json
     is gone or does not parse or validate. The agent then shows no Outputs,
@@ -329,10 +399,6 @@ thumbnail's head, each next read of a log."""
 RANGE_MIN_BYTES = 4
 """The fewest bytes one `read_range` asks for: four bytes hold one whole
 UTF-8 character, so each read moves on."""
-SCOPE_ROOTS = ("files", "agents", "environment")
-"""The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
-is files/; Workflow is agents/ and environment/. Nothing else is listed or
-indexed."""
 
 
 class ListingEntry(BaseModel):
@@ -737,14 +803,15 @@ def _folders(root: Path, relpath: str) -> list[str]:
 
 
 def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[str]:
-    """The newest run folder of each kind, oldest first; `runs` is the
-    agent's run index, which gives each run's kind.
+    """The newest run folder of each of the three kinds (agent, stage,
+    script), oldest first; `runs` is the agent's run index, which gives each
+    run's kind.
 
     A folder whose run.json is not written yet (or does not parse) has no
-    kind. When it is the newest folder of all, it is the agent run that is
-    starting, and `not_declared` lists what it has made so far; any other such
-    folder is not shown. Run ids are `YYYYMMDD-HHMMSS`, so lexical order is
-    chronological order.
+    kind. When it is the newest folder of all, it is a run that is starting,
+    and it takes the place of the agent run: `not_declared` lists what it
+    has made so far. Any other such folder is not shown. Run ids are
+    `YYYYMMDD-HHMMSS`, so lexical order is chronological order.
     """
     runs_root = runs_dir(agent)
     if not confined.is_dir(root, runs_root):
@@ -857,8 +924,8 @@ class ProjectStore:
             except PathError as exc:
                 templates[slug] = []
                 template_errors[slug] = exc.message
-        # Refreshed once per agent here, then handed down: every unpinned
-        # Output and `not_declared` ask the same question of it, and each refresh
+        # Refreshed once per agent here, then handed down: every Output
+        # and `not_declared` ask the same question of it, and each refresh
         # stats every run.json the agent has.
         runs = {slug: self._run_index(project_id, root, slug) for slug in templates}
         nodes: list[NodeView] = []
@@ -917,24 +984,18 @@ class ProjectStore:
     def _output_view(
         self, root: Path, agent: Node, slug: str, entry: OutputEntry, runs: dict[str, RunState]
     ) -> NodeView:
-        """SPEC §2, D3: a pinned entry shows its run's file; an unpinned one
-        the newest succeeded agent run's — a script run is never an answer
-        of the workflow (Phase 8C), and a pin cannot name one. One existence check per Output — `runs`,
-        the agent's run index, answers which run that is."""
-        status, resolved = "placeholder", None
-        if entry.pin is not None:
-            resolved = f"{run_dir(slug, entry.pin)}/{entry.name}"
-            status = "ok" if self._is_file(root, resolved) else "missing"
-        else:
-            succeeded = [
-                (state.created_at, run_id)
-                for run_id, state in runs.items()
-                if state.kind == "agent" and state.status == "finished"
-            ]
-            if succeeded:
-                candidate = f"{run_dir(slug, max(succeeded)[1])}/{entry.name}"
-                if self._is_file(root, candidate):
-                    status, resolved = "ok", candidate
+        """SPEC §2, design §5: an entry shows the file of the newest
+        successful agent run, or of a newer successful stage run whose stage
+        made it — a script run is never an answer of the workflow (Phase
+        8C). One existence check per Output — `runs`, the agent's run index,
+        answers which run that is, and whether the file is stale (§7)."""
+        status, resolved, stale = "placeholder", None, None
+        run_id = output_run(runs, slug, entry.name)
+        if run_id is not None:
+            candidate = f"{run_dir(slug, run_id)}/{entry.name}"
+            if self._is_file(root, candidate):
+                status, resolved = "ok", candidate
+                stale = stale_note(runs, slug, run_id, entry.name)
         return NodeView(
             id=output_id(agent.id, entry.name),
             type="output",
@@ -943,8 +1004,8 @@ class ProjectStore:
             label=entry.name,
             status=status,
             description=entry.description,
-            pin=entry.pin,
             resolved_path=resolved,
+            stale=stale,
         )
 
     @staticmethod
@@ -989,13 +1050,17 @@ class ProjectStore:
         canvas never lies" failing in the quiet direction.
 
         Only the LATEST run of each kind per agent, deliberately: the newest
-        agent run and the newest script run (Phase 8C), so a script run does
-        not hide what the agent run before it left. Every run of every agent
-        would grow without bound and bury today's work under last week's,
-        and older runs are reachable from the Runs panel. A script run's
-        stdout.txt and stderr.txt are the runtime's record of the script and
-        stay out, as RUNTIME_OWNED does. A temp name is not listed. A name
-        the app cannot use is not listed either, and is counted (SPEC §12).
+        agent run, the newest stage run and the newest script run (Phase 8C,
+        Pass 8), so one kind does not hide what the run of another kind
+        before it left. The files that a stage run copied in are declared
+        paths of their stages (`declared_paths`), so a copy is never listed.
+        A declared path is compared in its plain form (`plain_path`). Every
+        run of every agent would grow without bound and bury today's work
+        under last week's, and older runs are reachable from the Runs panel.
+        A script run's stdout.txt and stderr.txt are the runtime's record of
+        the script and stay out, as RUNTIME_OWNED does. A temp name is not
+        listed. A name the app cannot use is not listed either, and is
+        counted (SPEC §12).
         """
         found: list[str] = []
         for slug, template in templates.items():
@@ -1003,7 +1068,7 @@ class ProjectStore:
             names = {entry.name for entry in template}
             for latest in _latest_run_ids(root, slug, agent_runs):
                 state = agent_runs.get(latest)
-                declared = {path for stage in state.stages for path in stage.outputs} if state else set()
+                declared = {plain_path(p) for p in declared_paths(state)} if state else set()
                 hidden = RUNTIME_OWNED | (
                     SCRIPT_STREAM_FILES if state is not None and state.kind == "script" else set()
                 )
@@ -1086,33 +1151,6 @@ class ProjectStore:
         agents = _run_index_agents(paths)
         if agents:
             self._drop_runs(project_id, agents)
-
-    def pin_command(self, project_id: str, node_id: str, run_id: str | None) -> UpdateAgentSettings:
-        """The template edit that pins one Output to `run_id` (None unpins)
-        — how the pin route and the Assistant spell a pin (SPEC §2: pinning
-        is an ordinary, undoable edit of agent.json).
-
-        Only the node id is parsed and the agent resolved here, from
-        `canvas.json`; the merge — which entry has which pin, and whether
-        `run_id` holds the file — happens in the handler, under the project
-        lock, against the settings document as it stands there and then.
-        Building the whole `outputs` list here, from a read taken before the
-        lock, would let a concurrent template edit be silently overwritten by
-        this pin's stale copy of the rest of the list (TASK-052 review
-        finding) — so this sends only the one entry's name and its new pin.
-        """
-        root = self.project_root(project_id)
-        parsed = parse_output_id(node_id)
-        if parsed is None:
-            raise PathError("invalid_name", "Only an Output can be pinned to a run")
-        agent_id, name = parsed
-        agent = read_canvas(root).node(agent_id)
-        slug = _agent_slug(agent) if agent is not None else None
-        if slug is None:
-            raise PathError("not_found", f"No agent node {agent_id!r}")
-        return UpdateAgentSettings(
-            project=project_id, agent=slug, pin=PinEdit(name=name, run_id=run_id)
-        )
 
     def read_file(
         self, project_id: str, relpath: str, *, max_bytes: int | None = None
@@ -1532,6 +1570,33 @@ class ProjectStore:
         resolve_in_project(root, relpath)
         return confined.is_file(root, relpath)
 
+    def regular_file_sizes(self, project_id: str, relpaths: list[str]) -> dict[str, int | None]:
+        """The size of each path that is a regular file, else None: a
+        missing path, a link at any component, a folder or a special file.
+        Nothing is followed (`confined.lstat`). A path over the system's
+        length limit, or over `MAX_RELPATH_BYTES`, is None too: no file can
+        be there. The stage-run planner reads its sources with this before a
+        start (Pass 8). A name the app cannot use raises, as everywhere."""
+        root = self.project_root(project_id)
+        sizes: dict[str, int | None] = {}
+        for relpath in relpaths:
+            if is_too_long(relpath):
+                sizes[relpath] = None
+                continue
+            normalize_relpath(relpath)
+            try:
+                found = confined.lstat(root, relpath)
+            except PathError:
+                found = None  # a link at a folder of the path
+            except OSError as exc:
+                if exc.errno != errno.ENAMETOOLONG:
+                    raise
+                found = None
+            sizes[relpath] = (
+                found.st_size if found is not None and stat.S_ISREG(found.st_mode) else None
+            )
+        return sizes
+
     async def import_from_project(
         self, target: str, source: str, paths: list[str], into: str, author: Author
     ) -> CommandResult:
@@ -1867,6 +1932,17 @@ class ProjectStore:
             m.load()
         return m
 
+    async def scan_mirror(self, project_id: str) -> tuple[list[str], bool]:
+        """The watcher's startup scan of one project: the surface paths
+        that differ from the mirror, and whether this is the first scan
+        (no mirror yet, or one that did not parse). Under the project lock:
+        an `in_thread` command changes the mirror in its worker thread, so
+        every reader of the mirror holds the lock (security Low-B)."""
+        async with self._hold((project_id,)):
+            mirror = self.mirror(project_id)
+            first_scan = mirror.unreadable or (not mirror.state and not mirror.exists())
+            return mirror.scan(), first_scan
+
     def forget_history(self, project_id: str) -> None:
         """After a rename or delete: the index, the mirror and the run index
         belong to a folder that moved."""
@@ -1878,7 +1954,13 @@ class ProjectStore:
         return self.defaults.history_blob_cap_bytes
 
     async def undo(
-        self, project_id: str, author: Author, *, expect: str | None = None, force: bool = False
+        self,
+        project_id: str,
+        author: Author,
+        *,
+        expect: str | None = None,
+        force: bool = False,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         cursor = self.history_status(project_id)
         if cursor.undo is None:
@@ -1887,10 +1969,18 @@ class ProjectStore:
             raise PathError(
                 "history_out_of_date", "History moved since this button was drawn — look again"
             )
-        return await self._revert(project_id, author, [cursor.undo], force=force, redo=False)
+        return await self._revert(
+            project_id, author, [cursor.undo], force=force, redo=False, guard=guard
+        )
 
     async def redo(
-        self, project_id: str, author: Author, *, expect: str | None = None, force: bool = False
+        self,
+        project_id: str,
+        author: Author,
+        *,
+        expect: str | None = None,
+        force: bool = False,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         cursor = self.history_status(project_id)
         if cursor.redo is None:
@@ -1899,7 +1989,9 @@ class ProjectStore:
             raise PathError(
                 "history_out_of_date", "History moved since this button was drawn — look again"
             )
-        return await self._revert(project_id, author, [cursor.redo], force=force, redo=True)
+        return await self._revert(
+            project_id, author, [cursor.redo], force=force, redo=True, guard=guard
+        )
 
     async def undo_range(
         self, project_id: str, author: Author, *, from_entry_id: str, force: bool = False
@@ -1939,11 +2031,17 @@ class ProjectStore:
         return self._range_from(project_id, mine[0].id)
 
     async def undo_turn(
-        self, project_id: str, author: Author, *, turn_id: str, force: bool = False
+        self,
+        project_id: str,
+        author: Author,
+        *,
+        turn_id: str,
+        force: bool = False,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         """CR-004 delta 5: the turn and everything undoable after it, as one revert."""
         chosen = self.turn_range(project_id, turn_id)
-        return await self._revert(project_id, author, chosen, force=force, redo=False)
+        return await self._revert(project_id, author, chosen, force=force, redo=False, guard=guard)
 
     async def reconcile_folder(
         self, project_id: str, relpath: str, author: Author
@@ -1965,14 +2063,22 @@ class ProjectStore:
         *,
         force: bool,
         redo: bool,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         """One Revert over `entries`, newest first. Returns the entry `apply`
-        just appended — the Revert itself — and the fresh project view."""
+        just appended — the Revert itself — and the fresh project view.
+        `seen_seq` lets `apply` see, under the lock, whether the log moved
+        after `entries` were picked (`_fresh_revert`); `apply` then does the
+        caller's `guard` again (`Revert.guard`)."""
         index = self.history(project_id)
-        oldest = min(entries, key=lambda e: e.seq)
-        chosen = {e.id for e in entries}
-        later = [e for e in index.entries if e.seq > oldest.seq and e.id not in chosen]
-        cmd = Revert(project=project_id, entries=entries, later=later, force=force, redo=redo)
+        cmd = Revert(
+            project=project_id,
+            entries=entries,
+            seen_seq=index.next_seq,
+            force=force,
+            redo=redo,
+            guard=guard,
+        )
         await self.apply(cmd, author)
         return index.entries[-1], self.get_project(project_id)
 
@@ -1998,6 +2104,21 @@ class ProjectStore:
         between — which is what makes those reads and the `later` list
         safe, and keeps frames in the order of the entries. An `await` that
         yields inside `apply` would break that.
+
+        The one exception is a command with `in_thread` (`CopyRunFiles`,
+        P3, and `SaveCopy`): `apply` awaits its handler's thread inside the lock, for
+        seconds. Then a queue forms at the lock, and the commands queued in
+        front of a revert run between its reads and its handler. So the
+        reads before the lock are no longer enough: `apply` checks a Revert
+        again under the lock (`_fresh_revert`). It refuses the revert with
+        history_out_of_date when an undoable entry or a revert came after
+        the pick, and builds `later` from the log as the lock sees it. A
+        run's records in between do not move the cursor and do not make a
+        revert stale, so `apply` then does the route's guard again
+        (`Revert.guard`): a turn, a sync or a run that started while the
+        revert waited refuses it with the code of that guard. After the
+        thread, nothing suspends up to the frame, so the frames stay in the
+        order of the entries.
         """
         async with AsyncExitStack() as stack:
             for project_id in sorted(set(project_ids)):
@@ -2013,6 +2134,7 @@ class ProjectStore:
             raise PathError("not_found", f"No handler for {type(cmd).__name__}")
 
         partial: tuple[HistoryEntry, Cursor, set[str], CommandResult] | None = None
+        cancelled = False
         try:
             async with self._hold(cmd.locked_projects()):
                 if project_handler is not None:
@@ -2038,6 +2160,13 @@ class ProjectStore:
                     project_id = cmd.project  # type: ignore[attr-defined]
                     root = self.project_root(project_id)
                     index = self.history(project_id)
+                    if isinstance(cmd, Revert):
+                        # Under the lock: the pick was made before it (I2),
+                        # and the guard of the route too (a turn, a sync or
+                        # a run can start while the revert waits behind a copy).
+                        cmd = _fresh_revert(index, cmd)
+                        if cmd.guard is not None:
+                            cmd.guard(cmd.entries)
                     capture = author.kind in UNDOABLE_KINDS and type(cmd) not in NEVER_UNDOABLE
                     mirror = self.mirror(project_id)
                     tx = Tx(
@@ -2048,8 +2177,24 @@ class ProjectStore:
                         mirror=mirror,
                     )
                     canvas_ops = []
+                    mirrored = False
                     try:
-                        if file_handler is not None:
+                        if file_handler is not None and type(cmd).in_thread:
+                            # P3: a copy of up to 1 GiB must not stop the event
+                            # loop. The handler runs in a worker thread, under the
+                            # lock; a cancel waits for the thread (the lock is
+                            # never released while it writes), the entry is
+                            # recorded as usual, then CancelledError is raised.
+                            # The mirror follows the writes in the same thread.
+                            done, cancelled = await _run_to_end(
+                                asyncio.get_running_loop().run_in_executor(
+                                    None,
+                                    functools.partial(_handle_in_thread, file_handler, tx, cmd, mirror),
+                                )
+                            )
+                            result = done.result()
+                            mirrored = True
+                        elif file_handler is not None:
                             # Holds the project lock like any other command, but skips
                             # the read_canvas / write_canvas round trip: these commands
                             # write files and cannot change the graph.
@@ -2071,6 +2216,10 @@ class ProjectStore:
                         if tx.ops:
                             self._drop_runs(project_id)
                         partial = self._record_partial(index, mirror, tx, cmd, author, capture, exc)
+                        if cancelled:
+                            # The task was cancelled during the thread: it ends
+                            # cancelled; the handler's error is the cause.
+                            raise asyncio.CancelledError from exc
                         raise
                     self._update_run_index(project_id, cmd, result, tx)
                     # The mirror follows every surface path this command wrote,
@@ -2080,7 +2229,7 @@ class ProjectStore:
                     # that landed in between.
                     if isinstance(cmd, ReconcileDiskChange):
                         canvas_ops = _canvas_ops_for_disk_edit(root, index.blobs, tx.ops)
-                    else:
+                    elif not mirrored:
                         mirror.update_from_ops(tx.ops)
                     if mirror.dirty:
                         mirror.save()
@@ -2145,6 +2294,8 @@ class ProjectStore:
                     log.exception("could not announce the partial entry for %s", type(cmd).__name__)
         if not result.noop:
             await self._notify(project_id, cmd, author, result, entry, cursor, undone)
+        if cancelled:
+            raise asyncio.CancelledError
         return result
 
     def _record_partial(

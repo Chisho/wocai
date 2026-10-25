@@ -6,8 +6,8 @@ import type { PathKind } from '../vscode'
  * (D2, SPEC §12): for every node type but Output, that's `path` itself. An
  * Output's own `path` is the `agent.json` that *declares* its template entry
  * — never the file the Output stands for — so its header instead shows and
- * opens `resolved_path`, the run file the pin (or the latest successful run)
- * resolves it to. A placeholder Output — no run has produced it yet — has no
+ * opens `resolved_path`, the run file of the newest successful run that
+ * made it. A placeholder Output — no run has produced it yet — has no
  * `resolved_path`, so this returns `null`: nothing to show, nothing to open.
  */
 export function displayPathFor(node: { type: NodeType; path: string; resolved_path: string | null }): string | null {

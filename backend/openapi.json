@@ -452,6 +452,57 @@
         "title": "CompactionRecord",
         "type": "object"
       },
+      "CopiedStage": {
+        "description": "The results of one earlier stage, copied into a stage run (Pass 8).",
+        "properties": {
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "made_in": {
+            "title": "Made In",
+            "type": "string"
+          },
+          "outputs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outputs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "made_in",
+          "finished_at",
+          "outputs"
+        ],
+        "title": "CopiedStage",
+        "type": "object"
+      },
+      "CopyBody": {
+        "properties": {
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          },
+          "stamp": {
+            "title": "Stamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "stamp"
+        ],
+        "title": "CopyBody",
+        "type": "object"
+      },
       "Defaults": {
         "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\nThe two loop rails are off by default: `None` is \"no limit\", so a stage\nends only through finish_stage, fail_stage, a model error or a cancel.\nA number is a real cap. Every set rail is bounded (security M-5): a\nzero or negative rail is a rail that lies \u2014 a timeout of 0 kills every\nscript \"after the time limit\", a negative budget ends every stage at\nits first check \u2014 so the API refuses it with the field named. The\nmemory cap alone accepts 0, which `_memory_cap_hook` documents as\n\"no cap\".",
         "properties": {
@@ -1740,7 +1791,7 @@
         "type": "object"
       },
       "NodeView": {
-        "description": "A node plus everything derived from disk. Never persisted.\n\n`output` is a view type only: one NodeView per entry of an agent's\noutput template, id `out:<agent node id>:<name>`, `parent` the agent\nnode, no position, `path` the `agent.json` that declares it. Its file\nis `resolved_path` \u2014 through the pin, or the newest succeeded run \u2014\nand its status says which case holds (SPEC \u00a72, \u00a712):\n`ok` (that run holds the file), `placeholder` (no such run yet),\n`missing` (the pinned run, or its file, is gone).",
+        "description": "A node plus everything derived from disk. Never persisted.\n\n`output` is a view type only: one NodeView per entry of an agent's\noutput template, id `out:<agent node id>:<name>`, `parent` the agent\nnode, no position, `path` the `agent.json` that declares it. Its file\nis `resolved_path`, the file of that name in the newest successful run\nthat made it (`outputs.output_run`), and its status is `ok` (that run\nholds the file) or `placeholder` (no such run, or it has no file of\nthat name). An Output is never `missing` (SPEC \u00a72, \u00a712).",
         "properties": {
           "description": {
             "anyOf": [
@@ -1776,17 +1827,6 @@
             "title": "Path",
             "type": "string"
           },
-          "pin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pin"
-          },
           "position": {
             "anyOf": [
               {
@@ -1807,6 +1847,16 @@
               }
             ],
             "title": "Resolved Path"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaleNote"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "enum": [
@@ -1861,48 +1911,12 @@
           "name": {
             "title": "Name",
             "type": "string"
-          },
-          "pin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pin"
           }
         },
         "required": [
           "name"
         ],
         "title": "OutputEntry",
-        "type": "object"
-      },
-      "PinRequest": {
-        "properties": {
-          "node_id": {
-            "title": "Node Id",
-            "type": "string"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
-          }
-        },
-        "required": [
-          "node_id",
-          "run_id"
-        ],
-        "title": "PinRequest",
         "type": "object"
       },
       "PlaceRequest": {
@@ -1920,6 +1934,34 @@
           "position"
         ],
         "title": "PlaceRequest",
+        "type": "object"
+      },
+      "PlannedStage": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "made_in": {
+            "title": "Made In",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "made_in",
+          "finished_at",
+          "files"
+        ],
+        "title": "PlannedStage",
         "type": "object"
       },
       "Position": {
@@ -2169,7 +2211,8 @@
               {
                 "enum": [
                   "agent",
-                  "script"
+                  "script",
+                  "stage"
                 ],
                 "type": "string"
               },
@@ -2332,6 +2375,24 @@
         "title": "ProjectView",
         "type": "object"
       },
+      "Refusal": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Refusal",
+        "type": "object"
+      },
       "Rename": {
         "properties": {
           "name": {
@@ -2471,7 +2532,8 @@
           "kind": {
             "enum": [
               "agent",
-              "script"
+              "script",
+              "stage"
             ],
             "title": "Kind",
             "type": "string"
@@ -2554,6 +2616,16 @@
               }
             ]
           },
+          "stage_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageRunRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stages": {
             "items": {
               "$ref": "#/components/schemas/StageState"
@@ -2625,6 +2697,52 @@
           "projects_root"
         ],
         "title": "RuntimeView",
+        "type": "object"
+      },
+      "SavedCopy": {
+        "properties": {
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Id"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectView"
+          },
+          "renamed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Renamed",
+            "type": "object"
+          }
+        },
+        "required": [
+          "project",
+          "path"
+        ],
+        "title": "SavedCopy",
         "type": "object"
       },
       "ScriptLimits": {
@@ -2846,6 +2964,159 @@
         "title": "StageOrder",
         "type": "object"
       },
+      "StageRunBody": {
+        "properties": {
+          "stage": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "StageRunBody",
+        "type": "object"
+      },
+      "StageRunPlan": {
+        "description": "What a stage run would use, or why it cannot start (the plan route).",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Refusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedStage"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stage",
+          "position",
+          "total",
+          "source",
+          "stages",
+          "files",
+          "bytes",
+          "warnings",
+          "refusal"
+        ],
+        "title": "StageRunPlan",
+        "type": "object"
+      },
+      "StageRunRecord": {
+        "description": "What a stage run is and what it copied (Pass 8).",
+        "properties": {
+          "copied": {
+            "items": {
+              "$ref": "#/components/schemas/CopiedStage"
+            },
+            "title": "Copied",
+            "type": "array"
+          },
+          "copied_bytes": {
+            "default": 0,
+            "title": "Copied Bytes",
+            "type": "integer"
+          },
+          "copied_files": {
+            "default": 0,
+            "title": "Copied Files",
+            "type": "integer"
+          },
+          "copy_done": {
+            "default": false,
+            "title": "Copy Done",
+            "type": "boolean"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stage",
+          "position",
+          "total",
+          "source"
+        ],
+        "title": "StageRunRecord",
+        "type": "object"
+      },
       "StageState": {
         "properties": {
           "attempt_cache_reported": {
@@ -2982,6 +3253,45 @@
           "folder"
         ],
         "title": "StageState",
+        "type": "object"
+      },
+      "StaleNote": {
+        "description": "Why an Output is stale: stage run `stage_run` (T) made new results of\n`stage` (N) at `since`, after run `run` (R) made the Output's file in\nstage `made_by` (M) from the results of N of `based_on`.",
+        "properties": {
+          "based_on": {
+            "title": "Based On",
+            "type": "string"
+          },
+          "made_by": {
+            "title": "Made By",
+            "type": "string"
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "stage_run": {
+            "title": "Stage Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_run",
+          "stage",
+          "made_by",
+          "run",
+          "since",
+          "based_on"
+        ],
+        "title": "StaleNote",
         "type": "object"
       },
       "Step": {
@@ -4949,6 +5259,125 @@
         "summary": "Write Agent Settings"
       }
     },
+    "/api/projects/{project_id}/agents/{agent}/stage-runs": {
+      "post": {
+        "description": "Answers when the run folder, its header and run.json exist; the copy\nand the stage run on, and the end comes as a `run.changed` event.",
+        "operationId": "start_stage_run_api_projects__project_id__agents__agent__stage_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Stage Run"
+      }
+    },
+    "/api/projects/{project_id}/agents/{agent}/stage-runs/plan": {
+      "get": {
+        "description": "What a stage run of `stage` would use. A refusal is in the body, not an\nerror (P8); only a missing project is a 404.",
+        "operationId": "stage_run_plan_api_projects__project_id__agents__agent__stage_runs_plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Stage",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageRunPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stage Run Plan"
+      }
+    },
     "/api/projects/{project_id}/agents/{agent}/stages": {
       "post": {
         "operationId": "create_stage_api_projects__project_id__agents__agent__stages_post",
@@ -5348,6 +5777,56 @@
           }
         },
         "summary": "Cancel Turn"
+      }
+    },
+    "/api/projects/{project_id}/copy": {
+      "post": {
+        "description": "Save a copy (SPEC \u00a74, Pass 8 D8): the file as it is on disk, copied\ninto files/ with the stamp of the request in its name. The route reads\nno clock. One undoable entry of the user.",
+        "operationId": "save_copy_api_projects__project_id__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedCopy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Copy"
       }
     },
     "/api/projects/{project_id}/edges": {
@@ -6489,56 +6968,6 @@
           }
         },
         "summary": "Patch Node"
-      }
-    },
-    "/api/projects/{project_id}/outputs/pin": {
-      "post": {
-        "description": "A template edit (SPEC \u00a72): sets the pin of the Output `node_id` names\nin its agent's agent.json. `run_id` null unpins.\n\nThe Output id travels in the body, not the path: it holds its template\nname, and a nested name (`out/report.md`) has a `/` that no path segment\ncan carry \u2014 Starlette decodes `%2F` before it routes.",
-        "operationId": "pin_output_api_projects__project_id__outputs_pin_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PinRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MutationResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pin Output"
       }
     },
     "/api/projects/{project_id}/raw": {

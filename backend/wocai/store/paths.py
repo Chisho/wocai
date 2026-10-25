@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import re
 import unicodedata
 from pathlib import Path, PurePosixPath
@@ -31,6 +32,10 @@ _RESERVED_NAMES = (
 # both limits (SPEC §4).
 MAX_SEGMENT_LENGTH = 255
 MAX_SEGMENT_BYTES = 255
+MAX_RELPATH_BYTES = 4096
+"""A project-relative path is at most 4096 bytes in UTF-8: Linux's PATH_MAX.
+A longer path cannot be opened by name, and it is refused before it is
+parsed, so a path of many thousand parts costs no time (security Low-3)."""
 MAX_PROJECT_ID_LENGTH = 250
 """A project id leaves room for `<id>.json`, the user's layout file of the
 project (`config/users/<user>/layouts/`), within one path segment."""
@@ -112,7 +117,22 @@ def validate_segment(segment: str) -> None:
         raise PathError("invalid_name", f"{segment!r} is a reserved Windows device name")
 
 
+def _relpath_bytes(relpath: str) -> int:
+    return len(relpath.encode("utf-8", "surrogatepass"))
+
+
+def is_too_long(relpath: str) -> bool:
+    """True for a path over `MAX_RELPATH_BYTES`: no file can be there."""
+    return _relpath_bytes(relpath) > MAX_RELPATH_BYTES
+
+
 def normalize_relpath(relpath: str) -> PurePosixPath:
+    if is_too_long(relpath):
+        raise PathError(
+            "invalid_name",
+            f"{printable_cut(relpath, 80)} is {_relpath_bytes(relpath)} bytes in UTF-8; "
+            f"the limit for a path is {MAX_RELPATH_BYTES} bytes",
+        )
     if relpath.startswith("/"):
         raise PathError("path_outside_project", "Absolute paths are not allowed")
     candidate = PurePosixPath(relpath)
@@ -185,11 +205,21 @@ def resolve_in_project(project_root: Path, relpath: str) -> Path:
     """Resolve `relpath` inside `project_root`, or raise. Fails closed.
 
     resolve() follows symlinks, so the containment check below also rejects a
-    symlink inside the project that points outside it.
+    symlink inside the project that points outside it. A link loop is a
+    link refusal too: Python 3.12 raises RuntimeError for it, a later
+    Python OSError ELOOP.
     """
     relative = normalize_relpath(relpath)
     root = project_root.resolve()
-    resolved = (root / relative).resolve()
+    try:
+        resolved = (root / relative).resolve()
+    except (RuntimeError, OSError) as exc:
+        if isinstance(exc, OSError) and exc.errno != errno.ELOOP:
+            raise
+        raise PathError(
+            "path_outside_project",
+            f"{relpath!r} goes through a symbolic link loop; the project store does not follow links",
+        ) from None
     if resolved != root and root not in resolved.parents:
         raise PathError("path_outside_project", f"{relpath!r} resolves outside the project")
     return resolved
@@ -276,6 +306,37 @@ def assert_import_source(relpath: str) -> None:
             f"{relpath!r} cannot be imported. Import files under files/, an agent's "
             "workspace/ or a run folder (not run.json).",
         )
+
+
+SCOPE_ROOTS = ("files", "agents", "environment")
+"""The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
+is files/; Workflow is agents/ and environment/. Nothing else is listed or
+indexed, and Save a copy copies nothing else."""
+
+
+def copy_source_refused(relpath: str) -> PathError:
+    """The refusal of a Save a copy source (`copy_source`, 400)."""
+    return PathError(
+        "copy_source",
+        f"{printable_cut(relpath)} cannot be copied. "
+        "Save a copy of a file under files/, agents/ or environment/.",
+    )
+
+
+def assert_copy_source(relpath: str) -> None:
+    """Refuse a file that Save a copy may not copy (Pass 8, C25): its first
+    folder must be exactly `files`, `agents` or `environment`, with at
+    least one name below it. That takes each file of an agent, the records
+    of its runs too. A store-owned path is refused again, fail closed. A
+    path that the app cannot use (`..`, a name that Windows does not allow)
+    is refused with the same code. A check by name: the read goes through
+    `confined`, which follows no link."""
+    try:
+        parts = normalize_relpath(relpath).parts
+    except PathError:
+        raise copy_source_refused(relpath) from None
+    if len(parts) < 2 or parts[0] not in SCOPE_ROOTS or is_store_owned(relpath):
+        raise copy_source_refused(relpath)
 
 
 def is_store_owned(relpath: str) -> bool:
