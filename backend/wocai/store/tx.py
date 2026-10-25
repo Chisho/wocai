@@ -96,6 +96,22 @@ class Tx:
         confined.write_bytes(self.root, relpath, data)
         self._write_op(relpath, before, data, captured)
 
+    def copy_from(self, relpath: str, source_relpath: str, *, max_bytes: int) -> int:
+        """Copy the project file `source_relpath` to `relpath` in blocks
+        (`confined.write_stream`): a file of 256 MiB is never held in
+        memory. The source is opened through `confined.open_file`: a link at
+        any component and anything but a regular file are refused. The
+        source is opened before a parent folder is made, so a refused
+        source writes nothing. Gives the bytes copied."""
+        self._check(source_relpath)
+        before, captured = self._snapshot(relpath)
+        with confined.open_file(self.root, source_relpath) as source:
+            self._ensure_parents(relpath)
+            size, digest = confined.write_stream(self.root, relpath, source, max_bytes=max_bytes)
+        after = digest if self.capture else None
+        self.ops.append(FileOp(op="write", path=relpath, before=before, after=after, captured=captured))
+        return size
+
     def write_text(self, relpath: str, text: str) -> None:
         # utf-8, LF pinned: the caller's own "\n" is written as it is.
         self.write_bytes(relpath, text.encode("utf-8"))

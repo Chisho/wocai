@@ -8,13 +8,24 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import threading
 import zipfile
 from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple
+from typing import (
+    Any,
+    Awaitable,
+    BinaryIO,
+    Callable,
+    Coroutine,
+    Iterator,
+    Literal,
+    NamedTuple,
+    TypeVar,
+)
 
 from pydantic import BaseModel, ValidationError
 
@@ -38,6 +49,7 @@ from wocai.store.commands import (
     Author,
     Command,
     CommandResult,
+    CopyRunFiles,
     CreateProject,
     CreateRunFolder,
     DeleteEnvironmentLog,
@@ -132,7 +144,7 @@ TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTu
 # captured, never undoable (SPEC §7.1; DeleteRun per CR-002 delta G; the
 # environment logs per Phase 8C).
 NEVER_UNDOABLE = frozenset(
-    {CreateRunFolder, DeleteRun, WriteEnvironmentLog, DeleteEnvironmentLog}
+    {CreateRunFolder, CopyRunFiles, DeleteRun, WriteEnvironmentLog, DeleteEnvironmentLog}
 )
 
 
@@ -148,6 +160,27 @@ def _is_trail_append(cmd: Command) -> bool:
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_T = TypeVar("_T")
+
+
+async def _run_to_end(work: Coroutine[Any, Any, _T]) -> tuple[asyncio.Future[_T], bool]:
+    """Run `work` (a handler in a worker thread) to its end, also when the
+    task that awaits it is cancelled (P3). A thread cannot be stopped, and
+    the project lock must stay held while it writes. So a cancel does not
+    go to `work`: `asyncio.wait` does not cancel what it waits for, and the
+    loop waits again after each cancel. Gives the done future (its result
+    or its error) and whether a cancel came; the caller then raises
+    CancelledError again."""
+    future = asyncio.ensure_future(work)
+    cancelled = False
+    while not future.done():
+        try:
+            await asyncio.wait((future,))
+        except asyncio.CancelledError:
+            cancelled = True
+    return future, cancelled
 
 
 def _failure_text(exc: BaseException, root: Path) -> str:
@@ -1493,6 +1526,25 @@ class ProjectStore:
         resolve_in_project(root, relpath)
         return confined.is_file(root, relpath)
 
+    def regular_file_sizes(self, project_id: str, relpaths: list[str]) -> dict[str, int | None]:
+        """The size of each path that is a regular file, else None: a
+        missing path, a link at any component, a folder or a special file.
+        Nothing is followed (`confined.lstat`). The stage-run planner reads
+        its sources with this before a start (Pass 8). A name the app cannot
+        use raises, as everywhere."""
+        root = self.project_root(project_id)
+        sizes: dict[str, int | None] = {}
+        for relpath in relpaths:
+            normalize_relpath(relpath)
+            try:
+                found = confined.lstat(root, relpath)
+            except PathError:
+                found = None  # a link at a folder of the path
+            sizes[relpath] = (
+                found.st_size if found is not None and stat.S_ISREG(found.st_mode) else None
+            )
+        return sizes
+
     async def import_from_project(
         self, target: str, source: str, paths: list[str], into: str, author: Author
     ) -> CommandResult:
@@ -1959,6 +2011,15 @@ class ProjectStore:
         between — which is what makes those reads and the `later` list
         safe, and keeps frames in the order of the entries. An `await` that
         yields inside `apply` would break that.
+
+        The one exception is a command with `in_thread` (`CopyRunFiles`,
+        P3): `apply` awaits its handler's thread inside the lock. Every
+        other command of the project waits at the lock until the thread has
+        ended and the entry is appended, so none runs in between. The
+        entry is an agent_run record that is never undoable: it does not
+        move the undo cursor and does not clear redo, so a cursor read that
+        `undo`/`redo` made during the copy is still the cursor after it.
+        After the thread, nothing suspends up to the frame.
         """
         async with AsyncExitStack() as stack:
             for project_id in sorted(set(project_ids)):
@@ -1974,6 +2035,7 @@ class ProjectStore:
             raise PathError("not_found", f"No handler for {type(cmd).__name__}")
 
         partial: tuple[HistoryEntry, Cursor, set[str], CommandResult] | None = None
+        cancelled = False
         try:
             async with self._hold(cmd.locked_projects()):
                 if project_handler is not None:
@@ -2010,7 +2072,17 @@ class ProjectStore:
                     )
                     canvas_ops = []
                     try:
-                        if file_handler is not None:
+                        if file_handler is not None and type(cmd).in_thread:
+                            # P3: a copy of up to 1 GiB must not stop the event
+                            # loop. The handler runs in a worker thread, under the
+                            # lock; a cancel waits for the thread (the lock is
+                            # never released while it writes), the entry is
+                            # recorded as usual, then CancelledError is raised.
+                            done, cancelled = await _run_to_end(
+                                asyncio.to_thread(file_handler, tx, cmd)
+                            )
+                            result = done.result()
+                        elif file_handler is not None:
                             # Holds the project lock like any other command, but skips
                             # the read_canvas / write_canvas round trip: these commands
                             # write files and cannot change the graph.
@@ -2032,6 +2104,10 @@ class ProjectStore:
                         if tx.ops:
                             self._drop_runs(project_id)
                         partial = self._record_partial(index, mirror, tx, cmd, author, capture, exc)
+                        if cancelled:
+                            # The task was cancelled during the thread: it ends
+                            # cancelled; the handler's error is the cause.
+                            raise asyncio.CancelledError from exc
                         raise
                     self._update_run_index(project_id, cmd, result, tx)
                     # The mirror follows every surface path this command wrote,
@@ -2106,6 +2182,8 @@ class ProjectStore:
                     log.exception("could not announce the partial entry for %s", type(cmd).__name__)
         if not result.noop:
             await self._notify(project_id, cmd, author, result, entry, cursor, undone)
+        if cancelled:
+            raise asyncio.CancelledError
         return result
 
     def _record_partial(

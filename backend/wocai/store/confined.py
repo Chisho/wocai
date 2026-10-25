@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, Iterator, Literal
 
 from wocai.store.paths import PathError, normalize_relpath
+from wocai.store.sizes import size_text
 
 Kind = Literal["file", "dir", "link", "other"]
 
@@ -437,6 +438,42 @@ def write_bytes(root: Path, relpath: str, data: bytes, *, tmp_name: str | None =
             with suppress(OSError):
                 os.unlink(tmp, dir_fd=dir_fd)
             raise
+
+
+def write_stream(
+    root: Path, relpath: str, source: BinaryIO, *, max_bytes: int, block: int = 1_048_576
+) -> tuple[int, str]:
+    """A whole-file write from `source`, as `write_bytes` does it (a temp
+    file in the verified parent folder, fsync, a rename; a link at the name
+    is refused), but in blocks of `block` bytes: a large file is never held
+    in memory. More than `max_bytes` raises PathError("copy_too_large") and
+    removes the temp file. Gives the bytes written and their sha256."""
+    with _parent(root, relpath) as (dir_fd, name):
+        _refuse_link(dir_fd, name, relpath)
+        tmp = temp_name_for(name)
+        fd = _create_exclusive(dir_fd, tmp, relpath)
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                while chunk := source.read(block):
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise PathError(
+                            "copy_too_large",
+                            f"{relpath} is more than {size_text(max_bytes)}, the limit for "
+                            "this copy. Nothing was written at this name.",
+                        )
+                    digest.update(chunk)
+                    handle.write(chunk)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(tmp, dir_fd=dir_fd)
+            raise
+    return size, digest.hexdigest()
 
 
 def write_text(root: Path, relpath: str, text: str, *, tmp_name: str | None = None) -> None:

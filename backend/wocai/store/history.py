@@ -495,6 +495,10 @@ def describe(command_name: str, cmd, result) -> str:
         "RepointNode": lambda: f"re-pointed a node at {g('path')}",
         "RemoveNode": lambda: "removed a node" + (" and deleted its files" if g("delete_backing") else ""),
         "DeleteRun": lambda: f"deleted run {g('run_id')} of {g('agent')}",
+        "CopyRunFiles": lambda: (
+            f"copied {len(result.changed_paths)} files of run {g('source_run')} "
+            f"into run {g('run_id')} of {g('agent')}"
+        ),
         "WriteEnvironmentLog": lambda: f"wrote environment log {g('name')}",
         "DeleteEnvironmentLog": lambda: f"deleted environment log {g('name')}",
         "Connect": lambda: f"wired {g('source')} → {g('target')} ({g('type')})",

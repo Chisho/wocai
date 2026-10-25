@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel
 
-from wocai.store import transfer_format
+from wocai.store.commands.runs import STAGE_COPY_FILE_MAX_BYTES, STAGE_COPY_TOTAL_MAX_BYTES
 from wocai.store.paths import is_usable_relpath, printable_cut
 from wocai.store.runstate import (
     RUNTIME_OWNED,
@@ -32,10 +32,6 @@ from wocai.store.runstate import (
     stage_order,
 )
 from wocai.store.sizes import size_text
-
-STAGE_COPY_FILE_MAX_BYTES = transfer_format.PROJECT_IMPORT_FILE_MAX_BYTES
-STAGE_COPY_TOTAL_MAX_BYTES = transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES
-"""The copy limits: the export limits, 256 MiB a file and 1 GiB in all (C9)."""
 
 _RENAMED = " A stage that was renamed or moved counts as a new stage."
 

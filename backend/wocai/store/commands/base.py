@@ -10,7 +10,7 @@ package's `__init__` importing every module is what wires the tables up.
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Callable, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -23,6 +23,11 @@ from wocai.store.tx import Tx
 
 class Command(BaseModel):
     """Base for every mutation. Subclasses are the only way to change disk state."""
+
+    in_thread: ClassVar[bool] = False
+    """True for a file command whose handler can take seconds (the copy of a
+    stage run, 1 GiB at most). `apply` then runs the handler in a worker
+    thread, under the project lock, so that the event loop goes on (P3)."""
 
     def locked_projects(self) -> tuple[str, ...]:
         """Project ids this command mutates.
