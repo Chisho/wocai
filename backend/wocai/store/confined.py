@@ -41,6 +41,9 @@ _APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 _PATH_MAX = os.pathconf("/", "PC_PATH_MAX")
 _FILE_MODE = 0o644
+_NO_HARD_LINK = frozenset({errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK})
+"""The errors of `link` from a file system that cannot make a hard link
+here (a FUSE or network mount, a different device, too many links)."""
 _DIR_MODE = 0o755
 
 
@@ -449,16 +452,17 @@ def _stream_to_temp(
     max_bytes: int,
     too_large: Callable[[int], PathError],
     block: int,
-) -> tuple[int, str]:
+) -> tuple[int, str, tuple[int, int]]:
     """`source` into the new temp file `tmp`, in blocks of `block` bytes,
-    with fsync. More than `max_bytes` raises `too_large(bytes read)`. The
-    caller removes the temp file when this raises. Gives the bytes written
-    and their sha256."""
+    with fsync. The read stops at `max_bytes` plus one byte (SPEC §11):
+    more than `max_bytes` raises `too_large(bytes read)`. The caller
+    removes the temp file when this raises. Gives the bytes written, their
+    sha256 and the (device, inode) of the temp file, from its descriptor."""
     fd = _create_exclusive(dir_fd, tmp, relpath)
     digest = hashlib.sha256()
     size = 0
     with os.fdopen(fd, "wb") as handle:
-        while chunk := source.read(block):
+        while chunk := source.read(min(block, max_bytes + 1 - size)):
             size += len(chunk)
             if size > max_bytes:
                 raise too_large(size)
@@ -466,7 +470,8 @@ def _stream_to_temp(
             handle.write(chunk)
         handle.flush()
         os.fsync(handle.fileno())
-    return size, digest.hexdigest()
+        made = os.fstat(handle.fileno())
+    return size, digest.hexdigest(), (made.st_dev, made.st_ino)
 
 
 def write_stream(
@@ -489,7 +494,7 @@ def write_stream(
         _refuse_link(dir_fd, name, relpath)
         tmp = temp_name_for(name)
         try:
-            written = _stream_to_temp(
+            size, digest, _made = _stream_to_temp(
                 dir_fd, tmp, relpath, source, max_bytes=max_bytes, too_large=too_large, block=block
             )
             os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -497,7 +502,7 @@ def write_stream(
             with suppress(OSError):
                 os.unlink(tmp, dir_fd=dir_fd)
             raise
-    return written
+    return size, digest
 
 
 def write_stream_new(
@@ -517,8 +522,12 @@ def write_stream_new(
     `write_stream`, also with `too_large` for a file that grows. The end is
     a hard link from the temp file to the first of `names` that nothing
     holds: `link` never replaces a file or a link, and a name that is taken
-    when the link is made (EEXIST) goes on to the next name. Then the temp
-    file is removed. Each name is checked as a path segment when its turn
+    when the link is made (EEXIST) goes on to the next name. `link` takes
+    what is at the temp NAME at that time, so the new name must then be the
+    same regular file (device and inode) that this function wrote; else the
+    new name is removed and `write_conflict` is raised. A file system that
+    cannot make a hard link raises `copy_not_supported`. The temp file is
+    always removed. Each name is checked as a path segment when its turn
     comes; the first one before the temp file is made. Gives the name, the
     bytes written and their sha256."""
     on_disk = os.fstat(source.fileno()).st_size
@@ -539,7 +548,7 @@ def write_stream_new(
     try:
         tmp = temp_name_for(name)
         try:
-            size, digest = _stream_to_temp(
+            size, digest, made = _stream_to_temp(
                 fd, tmp, f"{folder}/{name}", source,
                 max_bytes=max_bytes, too_large=too_large, block=block,
             )
@@ -549,12 +558,37 @@ def write_stream_new(
                 except FileExistsError:
                     name = next_name()
                     continue
+                except OSError as exc:
+                    if exc.errno not in _NO_HARD_LINK:
+                        raise
+                    raise PathError(
+                        "copy_not_supported",
+                        f"The file system of {folder}/ cannot make the copy ({exc.strerror}). "
+                        "Copy the file in VS Code.",
+                    ) from None
+                _check_linked(fd, name, made, f"{folder}/{name}")
                 return name, size, digest
         finally:
             with suppress(OSError):
                 os.unlink(tmp, dir_fd=fd)
     finally:
         os.close(fd)
+
+
+def _check_linked(dir_fd: int, name: str, made: tuple[int, int], relpath: str) -> None:
+    """After `link`: the new name must be the regular file that was written
+    (`made` is its device and inode). Something put at the temp name after
+    the write (a link, another file) is removed from the new name again,
+    and the copy is refused."""
+    found = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    if st.S_ISREG(found.st_mode) and (found.st_dev, found.st_ino) == made:
+        return
+    os.unlink(name, dir_fd=dir_fd)
+    raise PathError(
+        "write_conflict",
+        f"{relpath}: the temp file of the copy changed on disk during the copy, "
+        "so the copy was removed. Try again.",
+    )
 
 
 def write_text(root: Path, relpath: str, text: str, *, tmp_name: str | None = None) -> None:

@@ -126,11 +126,9 @@ class ProjectWatcher:
             return
         for project in self._store.project_ids():
             try:
-                mirror = self._store.mirror(project)
                 # No mirror yet, or one that did not parse: the last-known
                 # state is unknown, so nothing here can honestly be undone.
-                first_scan = mirror.unreadable or (not mirror.state and not mirror.exists())
-                changed = mirror.scan()
+                changed, first_scan = await self._store.scan_mirror(project)
                 if changed:
                     await self._reconcile(project, changed, _STARTUP, first_scan=first_scan)
             except Exception:  # noqa: BLE001

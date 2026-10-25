@@ -1931,6 +1931,17 @@ class ProjectStore:
             m.load()
         return m
 
+    async def scan_mirror(self, project_id: str) -> tuple[list[str], bool]:
+        """The watcher's startup scan of one project: the surface paths
+        that differ from the mirror, and whether this is the first scan
+        (no mirror yet, or one that did not parse). Under the project lock:
+        an `in_thread` command changes the mirror in its worker thread, so
+        every reader of the mirror holds the lock (security Low-B)."""
+        async with self._hold((project_id,)):
+            mirror = self.mirror(project_id)
+            first_scan = mirror.unreadable or (not mirror.state and not mirror.exists())
+            return mirror.scan(), first_scan
+
     def forget_history(self, project_id: str) -> None:
         """After a rename or delete: the index, the mirror and the run index
         belong to a folder that moved."""

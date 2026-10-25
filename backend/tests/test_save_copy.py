@@ -7,6 +7,7 @@ checks only its form. One copy is one entry of the user that Undo removes.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import os
@@ -632,3 +633,182 @@ async def test_the_mirror_reads_the_copy_in_the_thread_of_the_copy(store, monkey
     assert threads == [False, True]
     mirror = store.mirror("demo")
     assert mirror.state[COPY].sha == hashlib.sha256(b"the report\n").hexdigest()
+
+
+# -- fix round 2 (the re-review of fix round 1) --------------------------
+
+
+def _temp_names(folder: Path) -> list[str]:
+    return [name for name in os.listdir(folder) if name.startswith(".wocai-")]
+
+
+@posix_only
+@pytest.mark.parametrize("swap", ["a symlink", "a hard link"])
+async def test_a_temp_file_swapped_before_the_link_is_refused_and_removed(store, tmp_path, monkeypatch, swap):
+    """Low-A: the link is made from the NAME of the temp file. A script
+    that puts a link, or another file, at that name after the write must
+    not make the copy: the inode is checked after the link."""
+    root = store.project_root("demo")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("sk-secret", encoding="utf-8")
+    (root / "files" / "other.md").write_text("other", encoding="utf-8")
+    real_link = os.link
+
+    def link(src, dst, *args, **kwargs):
+        fd = kwargs["src_dir_fd"]
+        os.unlink(src, dir_fd=fd)
+        if swap == "a symlink":
+            os.symlink(str(secret), src, dir_fd=fd)
+        else:
+            real_link("other.md", src, src_dir_fd=fd, dst_dir_fd=fd)
+        return real_link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(confined.os, "link", link)
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(save(), USER)
+    monkeypatch.undo()
+    assert exc.value.code == "write_conflict"
+    assert exc.value.message == (
+        f"{COPY}: the temp file of the copy changed on disk during the copy, "
+        "so the copy was removed. Try again."
+    )
+    assert names(root / "files") == ["other.md"]
+    assert (root / "files" / "other.md").read_text(encoding="utf-8") == "other"
+    assert len(store.history("demo").entries) == before
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK])
+async def test_a_file_system_that_cannot_make_a_link_gives_a_clear_refusal(store, monkeypatch, code):
+    """Low-C: the copy needs a hard link in files/. When the file system
+    cannot make one, the refusal says so, and no temp file stays."""
+    root = store.project_root("demo")
+
+    def link(*args, **kwargs):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(confined.os, "link", link)
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.apply(save(), USER)
+    monkeypatch.undo()
+    assert exc.value.code == "copy_not_supported"
+    assert exc.value.message == (
+        f"The file system of files/ cannot make the copy ({os.strerror(code)}). "
+        "Copy the file in VS Code."
+    )
+    assert names(root / "files") == []
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_file_system_that_cannot_make_a_link_is_507_over_http(app_client, monkeypatch):
+    client, root = app_client
+    from wocai.main import _STATUS_FOR_CODE
+
+    assert _STATUS_FOR_CODE["copy_not_supported"] == 507
+
+    def link(*args, **kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(confined.os, "link", link)
+    response = await client.post("/api/projects/demo/copy", json={"path": SOURCE, "stamp": STAMP})
+    monkeypatch.undo()
+    assert response.status_code == 507
+    assert response.json()["error"]["code"] == "copy_not_supported"
+    assert _temp_names(root / "files") == [] and names(root / "files") == []
+
+
+class Counted(Growing):
+    """A source that records the size of each read."""
+
+    def __init__(self, small, data: bytes) -> None:
+        super().__init__(small, data)
+        self.asked: list[int] = []
+
+    def read(self, size: int = -1) -> bytes:
+        self.asked.append(size)
+        return super().read(size)
+
+
+def test_the_read_stops_at_the_limit_plus_one_byte(tmp_path):
+    """Info-2: SPEC §11 caps the read at the limit plus one byte, also with
+    a block larger than what is left."""
+    root = tmp_path / "p"
+    (root / "files").mkdir(parents=True)
+    (tmp_path / "small").write_bytes(b"1")
+    with (tmp_path / "small").open("rb") as small:
+        source = Counted(small, b"x" * 100)
+        with pytest.raises(PathError):
+            confined.write_stream_new(
+                root,
+                "files",
+                _names("a.md"),
+                source,
+                max_bytes=10,
+                too_large=lambda size: PathError("file_too_large", str(size)),
+                block=8,
+            )
+    assert source.asked == [8, 3]
+    assert os.listdir(root / "files") == []
+
+
+async def test_the_startup_scan_reads_the_mirror_under_the_project_lock(store, tmp_path, monkeypatch):
+    """Low-B: a Save a copy changes the mirror in its worker thread, so the
+    startup scan reads the mirror only under the project lock."""
+    from wocai.store.mirror import Mirror
+
+    root = store.project_root("demo")
+    (root / "files" / "offline.md").write_text("edited while the app was off", encoding="utf-8")
+    original = Mirror.scan
+    locked: list[bool] = []
+
+    def spy(self):
+        locked.append(store._locks["demo"].locked())
+        return original(self)
+
+    monkeypatch.setattr(Mirror, "scan", spy)
+    watcher = ProjectWatcher(
+        store=store,
+        projects_root=tmp_path / "projects",
+        live_run_for=lambda project, agent: None,
+        live_runs=lambda project: set(),
+        force_polling=False,
+        poll_ms=200,
+    )
+    await watcher.reconcile_all()
+    assert locked == [True]
+    entry = store.history("demo").entries[-1]
+    assert entry.author == Author(kind="disk_edit", id="startup") and entry.paths == ["files/offline.md"]
+    assert not store._locks["demo"].locked()
+
+
+async def test_the_startup_scan_waits_for_a_copy_in_its_thread(store, tmp_path, monkeypatch):
+    """Low-B: the scan of a project waits at the lock while a copy writes
+    the mirror in its thread."""
+    original = confined.write_stream_new
+    entered, release = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(confined, "write_stream_new", held)
+    copying = asyncio.create_task(store.apply(save(), USER))
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+    watcher = ProjectWatcher(
+        store=store,
+        projects_root=tmp_path / "projects",
+        live_run_for=lambda project, agent: None,
+        live_runs=lambda project: set(),
+        force_polling=False,
+        poll_ms=200,
+    )
+    scan = asyncio.ensure_future(watcher.reconcile_all())
+    await asyncio.sleep(0.05)
+    assert not scan.done()
+    release.set()
+    await copying
+    await scan
+    assert not any(e.author.kind == "disk_edit" for e in store.history("demo").entries)
