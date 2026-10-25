@@ -21,6 +21,8 @@ interface UserState {
   /** True once the first `load` has ended, with the settings or without them.
    *  The canvas waits for it, so that its first fit reads the saved text size. */
   loaded: boolean
+  /** True while a `load` runs, the first one or a retry. */
+  loading: boolean
   /** The words of the last failed `load`; null after a load that worked. */
   loadError: string | null
   load: () => Promise<void>
@@ -60,9 +62,11 @@ export const useUserStore = create<UserState>((set, get) => {
     settings: null,
     confirmed: null,
     loaded: false,
+    loading: false,
     loadError: null,
 
     load: async () => {
+      set({ loading: true })
       try {
         const settings = await api.getMySettings()
         set({ settings, confirmed: settings, loadError: null })
@@ -71,7 +75,7 @@ export const useUserStore = create<UserState>((set, get) => {
         set({ loadError: errorMessage(failure) })
         fail(failure)
       } finally {
-        set({ loaded: true })
+        set({ loaded: true, loading: false })
       }
     },
 
@@ -120,6 +124,6 @@ export const useUserStore = create<UserState>((set, get) => {
  *  after a failed load. */
 export function useUserSettingsReady(): { ready: boolean; loading: boolean; error: string | null } {
   return useUserStore(
-    useShallow((s) => ({ ready: s.settings !== null, loading: !s.loaded, error: s.loadError })),
+    useShallow((s) => ({ ready: s.settings !== null, loading: s.loading, error: s.loadError })),
   )
 }

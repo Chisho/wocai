@@ -15,7 +15,7 @@ const USER: UserSettings = {
 const root = document.documentElement
 
 beforeEach(() => {
-  useUserStore.setState({ settings: null, confirmed: null, loaded: false, loadError: null })
+  useUserStore.setState({ settings: null, confirmed: null, loaded: false, loading: false, loadError: null })
   useToastStore.getState().reset()
 })
 
@@ -54,6 +54,19 @@ describe('userStore', () => {
     await useUserStore.getState().load()
     expect(useUserStore.getState().loadError).toBeNull()
     expect(useUserStore.getState().settings).toEqual(USER)
+  })
+
+  it('says that a load is running until it ends, whatever the end', async () => {
+    let answer: (value: UserSettings) => void = () => {}
+    vi.spyOn(api, 'getMySettings').mockImplementationOnce(() => new Promise<UserSettings>((resolve) => (answer = resolve)))
+    const done = useUserStore.getState().load()
+    expect(useUserStore.getState().loading).toBe(true)
+    answer(USER)
+    await done
+    expect(useUserStore.getState().loading).toBe(false)
+    vi.spyOn(api, 'getMySettings').mockRejectedValueOnce(new ApiError(500, 'internal', 'Busy.'))
+    await useUserStore.getState().load()
+    expect(useUserStore.getState().loading).toBe(false)
   })
 
   it('a patch before the load sends nothing and says why', async () => {

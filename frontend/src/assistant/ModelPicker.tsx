@@ -18,6 +18,8 @@ export function ModelPicker({ onManageModels }: { onManageModels: () => void }) 
   const current = useUserStore((s) => s.settings?.assistant_model ?? null)
   const patch = useUserStore((s) => s.patch)
   const { ready, error } = useUserSettingsReady()
+  // Until the settings are there, the user's model is not known: say so.
+  const label = ready ? (current ?? 'Choose a model') : error === null ? 'Loading…' : 'Not loaded'
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -41,12 +43,12 @@ export function ModelPicker({ onManageModels }: { onManageModels: () => void }) 
         className="wc-model-btn"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Assistant model: ${current ?? 'none'}`}
+        aria-label={`Assistant model: ${ready ? (current ?? 'none') : label}`}
         disabled={!ready}
         title={ready ? 'The model of the Assistant' : settingsWaitText({ error })}
         onClick={() => setOpen((value) => !value)}
       >
-        <span>{current ?? 'Choose a model'}</span>
+        <span>{label}</span>
         <ChevronDown className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
       </button>
       {open && (
