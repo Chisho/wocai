@@ -16,7 +16,7 @@ def resolve_wiring(view: ProjectView, agent_path: str) -> Wiring:
 
     A pure function over the project view — it needs no disk of its own,
     because the view already carries each node's `status` computed fresh from
-    disk, and each Output's `resolved_path` through its pin (SPEC §5.1). That
+    disk, and each Output's `resolved_path` (SPEC §5.1). That
     is what keeps the runtime from learning the folder layout.
 
     Refuses rather than proceeding when something wired in is not there.
@@ -70,17 +70,11 @@ def _require_present(node: NodeView) -> str:
 
 
 def _require_produced(node: NodeView) -> str:
-    """An Output's file, through its pin — or the refusal that names the
-    agent that must run first (SPEC §5.1)."""
+    """An Output's file — or the refusal that names the agent that must
+    run first (SPEC §5.1)."""
     if node.status == "ok" and node.resolved_path is not None:
         return node.resolved_path
     producer = node.path.split("/")[1] if node.path.startswith("agents/") else "the upstream agent"
-    if node.pin is not None:
-        raise PathError(
-            "upstream_not_produced",
-            f"{node.label} of {producer!r} is pinned to run {node.pin}, which no longer "
-            f"holds it — unpin it or run {producer!r} again.",
-        )
     raise PathError(
         "upstream_not_produced",
         f"{node.label} has not been produced yet — run {producer!r} first.",

@@ -16,6 +16,7 @@ from wocai.store.commands import (
     CreateStage,
     DeleteAgent,
     DeleteStage,
+    OutputEntry,
     RenameAgent,
     RenameStage,
     ReorderStages,
@@ -333,7 +334,7 @@ def settings_on_disk(store: ProjectStore, agent: str = "extractor") -> dict:
     )
 
 
-REPORT = {"name": "report.md", "description": "The report.", "pin": None}
+REPORT = {"name": "report.md", "description": "The report."}
 
 
 async def test_settings_are_a_partial_edit_that_keeps_every_field_it_was_not_given(store):
@@ -398,14 +399,7 @@ def test_an_output_name_may_hold_a_subfolder():
     cmd = UpdateAgentSettings(
         project="demo", agent="extractor", outputs=[{"name": "out/report.md"}]
     )
-    assert cmd.outputs[0].name == "out/report.md" and cmd.outputs[0].pin is None
-
-
-def test_a_pin_must_be_a_run_id_not_a_path():
-    with pytest.raises(ValueError):
-        UpdateAgentSettings(
-            project="demo", agent="extractor", outputs=[{"name": "r.md", "pin": "../x"}]
-        )
+    assert cmd.outputs[0].name == "out/report.md"
 
 
 async def test_a_template_naming_one_file_twice_is_refused_and_writes_nothing(store):
@@ -422,6 +416,58 @@ async def test_a_template_naming_one_file_twice_is_refused_and_writes_nothing(st
         )
     assert exc.value.code == "invalid_name" and "twice" in exc.value.detail
     assert settings_on_disk(store) == before
+
+
+async def make_agent_with_report(store: ProjectStore) -> None:
+    await make_agent(store)
+    await store.apply(
+        UpdateAgentSettings(project="demo", agent="extractor", outputs=[REPORT]), USER
+    )
+
+
+async def test_append_output_adds_one_entry(store):
+    """R11: Promote sends one entry; the store appends it under the lock, to
+    the template as it is on disk."""
+    await make_agent_with_report(store)
+    await store.apply(
+        UpdateAgentSettings(
+            project="demo", agent="extractor",
+            append_output=OutputEntry(name="notes.md", description="Promoted."),
+        ),
+        USER,
+    )
+    assert settings_on_disk(store)["outputs"] == [
+        REPORT,
+        {"name": "notes.md", "description": "Promoted."},
+    ]
+    entry = store.history("demo").entries[-1]
+    assert entry.command == "UpdateAgentSettings"
+    assert entry.summary == "changed extractor's output template"
+    await store.undo("demo", USER)
+    assert [item["name"] for item in settings_on_disk(store)["outputs"]] == ["report.md"]
+
+
+async def test_append_output_refuses_a_name_the_template_holds(store):
+    await make_agent_with_report(store)
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            UpdateAgentSettings(project="demo", agent="extractor", append_output=OutputEntry(name="REPORT.md")),
+            USER,
+        )
+    assert exc.value.code == "name_conflict"
+
+
+async def test_append_output_never_comes_with_outputs(store):
+    await make_agent_with_report(store)
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            UpdateAgentSettings(
+                project="demo", agent="extractor", append_output=OutputEntry(name="x.md"), outputs=[]
+            ),
+            USER,
+        )
+    assert exc.value.code == "invalid_name"
+    assert [item["name"] for item in settings_on_disk(store)["outputs"]] == ["report.md"]
 
 
 async def test_removing_a_template_entry_removes_its_chain_edges_in_the_same_command(store):

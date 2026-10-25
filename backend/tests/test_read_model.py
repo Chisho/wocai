@@ -241,15 +241,11 @@ async def test_a_succeeded_run_resolves_the_output_with_no_canvas_write(demo, ag
     assert (demo.project_root("demo") / "canvas.json").read_bytes() == before
 
 
-async def test_a_failed_run_is_shown_only_when_pinned(demo, agent):
-    """R6: under the latest-success rule a failed run's file is no answer —
-    unless the user pins that run."""
+async def test_a_failed_run_is_no_answer(demo, agent):
+    """R6: under the latest-success rule a failed run's file is no answer."""
     await make_run(demo, "r1", {"report.md": "half"}, status="failed")
-    assert outputs(demo)["report.md"].status == "placeholder"
-    node = outputs(demo)["report.md"]
-    await demo.apply(demo.pin_command("demo", node.id, "r1"), USER)
     view = outputs(demo)["report.md"]
-    assert view.status == "ok" and view.resolved_path == "agents/extractor/runs/r1/report.md"
+    assert view.status == "placeholder" and view.resolved_path is None
 
 
 async def test_a_newest_succeeded_run_without_the_file_leaves_a_placeholder(demo, agent):
@@ -258,13 +254,17 @@ async def test_a_newest_succeeded_run_without_the_file_leaves_a_placeholder(demo
     assert outputs(demo)["report.md"].status == "placeholder"
 
 
-async def test_a_pinned_output_whose_run_vanished_on_disk_is_missing(demo, agent):
+async def test_an_output_whose_run_vanished_on_disk_shows_the_older_run(demo, agent):
+    """The canvas never lies: the run folder is gone, so the Output shows the
+    newest succeeded run that is left, or a placeholder."""
     await make_run(demo, "r1", {"report.md": "one"})
-    await demo.apply(demo.pin_command("demo", outputs(demo)["report.md"].id, "r1"), USER)
+    await make_run(demo, "r2", {"report.md": "two"})
+    shutil.rmtree(demo.project_root("demo") / "agents/extractor/runs/r2")
+    view = outputs(demo)["report.md"]
+    assert view.status == "ok" and view.resolved_path == "agents/extractor/runs/r1/report.md"
     shutil.rmtree(demo.project_root("demo") / "agents/extractor/runs/r1")
     view = outputs(demo)["report.md"]
-    assert view.status == "missing"
-    assert view.resolved_path == "agents/extractor/runs/r1/report.md" and view.pin == "r1"
+    assert view.status == "placeholder" and view.resolved_path is None
 
 
 async def test_a_template_edit_on_disk_shows_the_new_output_and_breaks_the_old_edge(demo, agent):
@@ -285,7 +285,7 @@ async def test_a_template_edit_on_disk_shows_the_new_output_and_breaks_the_old_e
     )
     assert [e.status for e in demo.get_project("demo").canvas.edges] == ["ok"]
     settings = json.loads(settings_path(demo).read_text(encoding="utf-8"))
-    settings["outputs"] = [{"name": "summary.md", "description": "", "pin": None}]
+    settings["outputs"] = [{"name": "summary.md", "description": ""}]
     settings_path(demo).write_text(json.dumps(settings), encoding="utf-8")
     view = demo.get_project("demo")
     assert [n.label for n in view.canvas.nodes if n.type == "output"] == ["summary.md"]
@@ -498,11 +498,11 @@ async def test_not_declared_lists_only_what_nothing_on_the_canvas_shows(demo, ag
 
 
 async def test_a_file_an_output_resolves_to_is_never_not_declared(demo, agent):
-    """A pinned run that is not the latest still shows its file on the
-    Output; the latest run's same-named file is a template name."""
+    """The Output shows the latest run's file; that file, and the same name
+    in an older run, are template names."""
     await make_run(demo, "r1", {"report.md": "one"})
     await make_run(demo, "r2", {"report.md": "two", "notes.md": "n"})
-    await demo.apply(demo.pin_command("demo", outputs(demo)["report.md"].id, "r1"), USER)
+    assert outputs(demo)["report.md"].resolved_path == "agents/extractor/runs/r2/report.md"
     assert demo.get_project("demo").not_declared == ["agents/extractor/runs/r2/notes.md"]
 
 

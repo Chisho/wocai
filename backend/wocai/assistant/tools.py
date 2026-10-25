@@ -146,14 +146,13 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "stage (the folder moves with it). 'model' (a configured model label) and/or "
             "'budgets' set an agent's settings — this is the only way to set the model, "
             "so the label is checked against the registry. 'outputs' replaces the whole "
-            "output template — a list of {name, description, pin} entries, in delivery "
+            "output template — a list of {name, description} entries, in delivery "
             "order — declaring what the agent produces; an Output is never added with "
             "add_node, it docks to the agent node the moment its template entry exists, "
             "as a placeholder until a run produces the file. 'order' (every stage folder "
             "of an agent, in the wanted order) renumbers the agent's stages. 'path' "
-            "re-points a node at a different backing file. 'pinned_run' pins an Output "
-            "(an entry of the output template) to one run's file, null follows the latest "
-            "successful run. Refused while the agent has a run in progress."
+            "re-points a node at a different backing file. Refused while the agent has a "
+            "run in progress."
         ),
         parameters={
             "type": "object",
@@ -175,14 +174,12 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
                         "properties": {
                             "name": {"type": "string"},
                             "description": {"type": "string"},
-                            "pin": {"type": ["string", "null"]},
                         },
                         "required": ["name"],
                     },
                 },
                 "order": {"type": "array", "items": {"type": "string"}},
                 "path": {"type": "string"},
-                "pinned_run": {"type": ["string", "null"]},
             },
             "required": ["node_id"],
         },
@@ -555,7 +552,6 @@ class AssistantToolset:
                     "status": n.status,
                     "parent": n.parent,
                     "description": n.description,
-                    "pin": n.pin,
                     "resolved_path": n.resolved_path,
                 }
                 for n in view.canvas.nodes
@@ -662,7 +658,7 @@ class AssistantToolset:
         node_id = _require(arguments, "node_id", "update_node")
         node = self._node(node_id)
         wanted = [
-            k for k in ("name", "model", "budgets", "outputs", "order", "path", "pinned_run")
+            k for k in ("name", "model", "budgets", "outputs", "order", "path")
             if k in arguments
         ]
         settings_change = {"model", "budgets"} & set(wanted)
@@ -670,7 +666,7 @@ class AssistantToolset:
         if len(distinct) != 1:
             return _error(
                 "update_node changes one thing per call: 'name', 'model' and/or 'budgets', "
-                "'outputs', 'order', 'path', or 'pinned_run'."
+                "'outputs', 'order', or 'path'."
             )
         agent = node.path.split("/")[1] if node.path.startswith("agents/") else None
 
@@ -725,7 +721,7 @@ class AssistantToolset:
             raw = arguments["outputs"]
             if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
                 return _error(
-                    "'outputs' must be a list of {name, description, pin} objects — the "
+                    "'outputs' must be a list of {name, description} objects — the "
                     "whole template, in delivery order."
                 )
             entries = [OutputEntry(**entry) for entry in raw]
@@ -748,16 +744,6 @@ class AssistantToolset:
             folders = self._store.stage_folders(self._project, agent)
             self._record("ReorderStages", f"reordered '{agent}' stages: {', '.join(folders)}", [f"agents/{agent}/workflow"], node_id)
             return _ok(node_id=node_id, stages=folders)
-
-        if "pinned_run" in wanted:
-            run_id = arguments.get("pinned_run")
-            if run_id is not None and not isinstance(run_id, str):
-                return _error("'pinned_run' must be a run id (a string) or null to unpin.")
-            await self._apply(self._store.pin_command(self._project, node_id, run_id))
-            after = self._node(node_id)
-            summary = f"pinned {node.label} to run {run_id}" if run_id else f"unpinned {node.label}"
-            self._record("UpdateAgentSettings", summary, [after.path], node_id)
-            return _ok(node_id=node_id, resolved_path=after.resolved_path, pinned_run=after.pin)
 
         path = _require(arguments, "path", "update_node")
         await self._apply(RepointNode(project=self._project, node=node_id, path=path))

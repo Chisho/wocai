@@ -83,12 +83,11 @@ agent's node — never a node of its own.
 - Script: a Python file, in a stage's scripts/ folder or the agent's
   workspace.
 - Output: an entry of the agent's output template (agent.json "outputs":
-  name, description, pin) — docked below the agent node in template order,
-  never added with add_node (it does not take type "output"). Declare what
-  an agent will deliver with update_node's 'outputs' before you run it: an
-  Output exists as a placeholder from the moment it is declared and shows
-  the file of that name from the latest succeeded run, or from the run it
-  is pinned to (deleting a pinned run unpins it).
+  name, description) — docked below the agent node in template order. It
+  shows the file of that name from the newest successful run that made it,
+  and is a placeholder until a run made it. It is never added with add_node
+  (it does not take type "output"): declare what an agent will deliver with
+  update_node's 'outputs' before you run it.
 
 The environment: environment/requirements.in (what the project wants; you
 edit it), environment/requirements.txt (exact pins, written by

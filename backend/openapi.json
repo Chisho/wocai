@@ -1740,7 +1740,7 @@
         "type": "object"
       },
       "NodeView": {
-        "description": "A node plus everything derived from disk. Never persisted.\n\n`output` is a view type only: one NodeView per entry of an agent's\noutput template, id `out:<agent node id>:<name>`, `parent` the agent\nnode, no position, `path` the `agent.json` that declares it. Its file\nis `resolved_path` \u2014 through the pin, or the newest succeeded run \u2014\nand its status says which case holds (SPEC \u00a72, \u00a712):\n`ok` (that run holds the file), `placeholder` (no such run yet),\n`missing` (the pinned run, or its file, is gone).",
+        "description": "A node plus everything derived from disk. Never persisted.\n\n`output` is a view type only: one NodeView per entry of an agent's\noutput template, id `out:<agent node id>:<name>`, `parent` the agent\nnode, no position, `path` the `agent.json` that declares it. Its file\nis `resolved_path`, the file of that name in the newest succeeded run,\nand its status is `ok` (that run holds the file) or `placeholder` (no\nsuch run yet) (SPEC \u00a72, \u00a712).",
         "properties": {
           "description": {
             "anyOf": [
@@ -1775,17 +1775,6 @@
           "path": {
             "title": "Path",
             "type": "string"
-          },
-          "pin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pin"
           },
           "position": {
             "anyOf": [
@@ -1861,48 +1850,12 @@
           "name": {
             "title": "Name",
             "type": "string"
-          },
-          "pin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pin"
           }
         },
         "required": [
           "name"
         ],
         "title": "OutputEntry",
-        "type": "object"
-      },
-      "PinRequest": {
-        "properties": {
-          "node_id": {
-            "title": "Node Id",
-            "type": "string"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id"
-          }
-        },
-        "required": [
-          "node_id",
-          "run_id"
-        ],
-        "title": "PinRequest",
         "type": "object"
       },
       "PlaceRequest": {
@@ -6489,56 +6442,6 @@
           }
         },
         "summary": "Patch Node"
-      }
-    },
-    "/api/projects/{project_id}/outputs/pin": {
-      "post": {
-        "description": "A template edit (SPEC \u00a72): sets the pin of the Output `node_id` names\nin its agent's agent.json. `run_id` null unpins.\n\nThe Output id travels in the body, not the path: it holds its template\nname, and a nested name (`out/report.md`) has a `/` that no path segment\ncan carry \u2014 Starlette decodes `%2F` before it routes.",
-        "operationId": "pin_output_api_projects__project_id__outputs_pin_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PinRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MutationResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pin Output"
       }
     },
     "/api/projects/{project_id}/raw": {

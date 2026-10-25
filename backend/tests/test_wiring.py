@@ -17,7 +17,7 @@ def node(node_id: str, node_type: str, path: str, status: str = "ok") -> NodeVie
     )
 
 
-def output(name: str, status: str, resolved: str | None, pin: str | None = None) -> NodeView:
+def output(name: str, status: str, resolved: str | None) -> NodeView:
     """A derived Output of agent `scanner` (node id `a0`), as get_project
     builds it."""
     return NodeView(
@@ -27,7 +27,6 @@ def output(name: str, status: str, resolved: str | None, pin: str | None = None)
         parent="a0",
         label=name,
         status=status,
-        pin=pin,
         resolved_path=resolved,
     )
 
@@ -81,19 +80,6 @@ def test_an_unproduced_upstream_output_names_the_agent_that_must_run_first():
     assert exc.value.code == "upstream_not_produced"
     assert "pages.csv" in exc.value.message and "'scanner'" in exc.value.message
     assert "run" in exc.value.message.lower()
-
-
-def test_an_output_pinned_to_a_run_that_lost_it_refuses_the_run_and_names_the_pin():
-    upstream = output(
-        "pages.csv", "missing", "agents/scanner/runs/20260902-090000/pages.csv", pin="20260902-090000"
-    )
-    with pytest.raises(PathError) as exc:
-        resolve_wiring(
-            view([AGENT, upstream], [edge("e1", upstream.id, "a1", "chain")]),
-            "agents/extractor",
-        )
-    assert exc.value.code == "upstream_not_produced"
-    assert "20260902-090000" in exc.value.message and "'scanner'" in exc.value.message
 
 
 def test_a_resolved_upstream_output_hands_over_its_resolved_file():

@@ -22,8 +22,7 @@ export cannot hold, with the same rules the export uses
 - the limits of the directory: files, one file, all files (ruling R3: only
   the files under the root folder count);
 - the content (L6): `canvas.json` and `agent.json` with no field that the
-  model does not know, valid, every pin null; requirements files with a
-  cap and UTF-8.
+  model does not know, and valid; requirements files with a cap and UTF-8.
 
 Every name in a message goes through `printable_cut`. One error names the
 first problem.
@@ -530,13 +529,6 @@ def plan_import(zf: zipfile.ZipFile) -> ImportPlan:
         if entry.kind != "file" or not shapes_the_canvas(entry.relpath):
             continue
         data, parsed = _checked_json(zf, entry, AgentSettings, "settings")
-        for output in parsed.outputs:
-            if output.pin is not None:
-                raise _refused(
-                    f"{printable_cut(entry.relpath)} holds a pinned Output, "
-                    f"{printable_cut(output.name)}; an export writes every pin as null. "
-                    "Nothing was imported."
-                )
         checked[entry.relpath] = data
         agents[entry.relpath.split("/")[1]] = parsed.model
     for relpath in (ENV_IN, ENV_TXT):

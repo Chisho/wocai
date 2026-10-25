@@ -126,7 +126,7 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
         json={
             "model": "fake",
             "budgets": {"stage_token_budget": None, "max_iterations": None},
-            "outputs": [{"name": "report.md", "description": "The report.", "pin": None}],
+            "outputs": [{"name": "report.md", "description": "The report."}],
         },
     )
     assert settings.status_code == 200, settings.text

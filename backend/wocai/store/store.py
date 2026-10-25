@@ -25,7 +25,6 @@ from wocai.store.canvas import (
     EndpointType,
     Node,
     output_id,
-    parse_output_id,
     read_canvas,
     write_canvas,
 )
@@ -48,12 +47,10 @@ from wocai.store.commands import (
     ImportFiles,
     ImportProject,
     OutputEntry,
-    PinEdit,
     RecordAssistantTurn,
     ReconcileDiskChange,
     RenameProject,
     Revert,
-    UpdateAgentSettings,
     WriteEnvironmentLog,
     WriteRunState,
     read_agent_settings,
@@ -255,22 +252,18 @@ class NodeView(Node):
     `output` is a view type only: one NodeView per entry of an agent's
     output template, id `out:<agent node id>:<name>`, `parent` the agent
     node, no position, `path` the `agent.json` that declares it. Its file
-    is `resolved_path` — through the pin, or the newest succeeded run —
-    and its status says which case holds (SPEC §2, §12):
-    `ok` (that run holds the file), `placeholder` (no such run yet),
-    `missing` (the pinned run, or its file, is gone)."""
+    is `resolved_path`, the file of that name in the newest succeeded run,
+    and its status is `ok` (that run holds the file) or `placeholder` (no
+    such run yet) (SPEC §2, §12)."""
 
     type: EndpointType
     label: str
     status: Literal["ok", "missing", "placeholder"]
     description: str | None = None
     """Outputs only: the template entry's one-line description."""
-    pin: str | None = None
-    """Outputs only: the run the entry is pinned to; None follows the newest
-    succeeded run."""
     resolved_path: str | None = None
-    """Outputs only: the run file the Output shows (or, when `missing`, the
-    file its pin names). None while it is a placeholder."""
+    """Outputs only: the run file the Output shows. None while it is a
+    placeholder."""
     template_error: str | None = None
     """Agents only: why the output template could not be read — agent.json
     is gone or does not parse or validate. The agent then shows no Outputs,
@@ -857,8 +850,8 @@ class ProjectStore:
             except PathError as exc:
                 templates[slug] = []
                 template_errors[slug] = exc.message
-        # Refreshed once per agent here, then handed down: every unpinned
-        # Output and `not_declared` ask the same question of it, and each refresh
+        # Refreshed once per agent here, then handed down: every Output
+        # and `not_declared` ask the same question of it, and each refresh
         # stats every run.json the agent has.
         runs = {slug: self._run_index(project_id, root, slug) for slug in templates}
         nodes: list[NodeView] = []
@@ -917,24 +910,20 @@ class ProjectStore:
     def _output_view(
         self, root: Path, agent: Node, slug: str, entry: OutputEntry, runs: dict[str, RunState]
     ) -> NodeView:
-        """SPEC §2, D3: a pinned entry shows its run's file; an unpinned one
-        the newest succeeded agent run's — a script run is never an answer
-        of the workflow (Phase 8C), and a pin cannot name one. One existence check per Output — `runs`,
-        the agent's run index, answers which run that is."""
+        """SPEC §2, D3: an entry shows the file of the newest succeeded agent
+        run — a script run is never an answer of the workflow (Phase 8C).
+        One existence check per Output — `runs`, the agent's run index,
+        answers which run that is."""
         status, resolved = "placeholder", None
-        if entry.pin is not None:
-            resolved = f"{run_dir(slug, entry.pin)}/{entry.name}"
-            status = "ok" if self._is_file(root, resolved) else "missing"
-        else:
-            succeeded = [
-                (state.created_at, run_id)
-                for run_id, state in runs.items()
-                if state.kind == "agent" and state.status == "finished"
-            ]
-            if succeeded:
-                candidate = f"{run_dir(slug, max(succeeded)[1])}/{entry.name}"
-                if self._is_file(root, candidate):
-                    status, resolved = "ok", candidate
+        succeeded = [
+            (state.created_at, run_id)
+            for run_id, state in runs.items()
+            if state.kind == "agent" and state.status == "finished"
+        ]
+        if succeeded:
+            candidate = f"{run_dir(slug, max(succeeded)[1])}/{entry.name}"
+            if self._is_file(root, candidate):
+                status, resolved = "ok", candidate
         return NodeView(
             id=output_id(agent.id, entry.name),
             type="output",
@@ -943,7 +932,6 @@ class ProjectStore:
             label=entry.name,
             status=status,
             description=entry.description,
-            pin=entry.pin,
             resolved_path=resolved,
         )
 
@@ -1086,33 +1074,6 @@ class ProjectStore:
         agents = _run_index_agents(paths)
         if agents:
             self._drop_runs(project_id, agents)
-
-    def pin_command(self, project_id: str, node_id: str, run_id: str | None) -> UpdateAgentSettings:
-        """The template edit that pins one Output to `run_id` (None unpins)
-        — how the pin route and the Assistant spell a pin (SPEC §2: pinning
-        is an ordinary, undoable edit of agent.json).
-
-        Only the node id is parsed and the agent resolved here, from
-        `canvas.json`; the merge — which entry has which pin, and whether
-        `run_id` holds the file — happens in the handler, under the project
-        lock, against the settings document as it stands there and then.
-        Building the whole `outputs` list here, from a read taken before the
-        lock, would let a concurrent template edit be silently overwritten by
-        this pin's stale copy of the rest of the list (TASK-052 review
-        finding) — so this sends only the one entry's name and its new pin.
-        """
-        root = self.project_root(project_id)
-        parsed = parse_output_id(node_id)
-        if parsed is None:
-            raise PathError("invalid_name", "Only an Output can be pinned to a run")
-        agent_id, name = parsed
-        agent = read_canvas(root).node(agent_id)
-        slug = _agent_slug(agent) if agent is not None else None
-        if slug is None:
-            raise PathError("not_found", f"No agent node {agent_id!r}")
-        return UpdateAgentSettings(
-            project=project_id, agent=slug, pin=PinEdit(name=name, run_id=run_id)
-        )
 
     def read_file(
         self, project_id: str, relpath: str, *, max_bytes: int | None = None

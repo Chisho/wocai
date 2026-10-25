@@ -13,7 +13,6 @@ from wocai.store.commands import (
     Author,
     CreateAgent,
     CreateProject,
-    CreateStage,
     ImportedFile,
     ImportFiles,
     UpdateAgentSettings,
@@ -124,24 +123,6 @@ async def test_add_output_is_refused_and_points_at_the_output_template(world):
     assert [n.type for n in store.get_project("demo").canvas.nodes] == ["agent"]
 
 
-async def test_update_node_pins_an_output_to_a_run(world):
-    store, _, _, toolset = world
-    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", outputs=[{"name": "report.md"}]), USER
-    )
-    await make_run(store, "r1", {"report.md": "one"})
-    await make_run(store, "r2", {"report.md": "two"})
-    out_id = f"out:{agent['node_id']}:report.md"
-    pinned = payload(await call(toolset, "update_node", node_id=out_id, pinned_run="r1"))
-    assert pinned["pinned_run"] == "r1"
-    assert pinned["resolved_path"] == "agents/extractor/runs/r1/report.md"
-    assert toolset.changes[-1].command == "UpdateAgentSettings"
-    snap = json.loads((await call(toolset, "get_canvas")).content)
-    node = next(n for n in snap["nodes"] if n["id"] == out_id)
-    assert node["pin"] == "r1" and node["resolved_path"] == "agents/extractor/runs/r1/report.md"
-
-
 async def test_update_node_sets_the_output_template(world):
     """D2/TASK-053: the same partial semantics `model`/`budgets` get — the
     tool sends the whole list it was given, the handler merges it under the
@@ -157,7 +138,7 @@ async def test_update_node_sets_the_output_template(world):
             outputs=[{"name": "report.md", "description": "The report."}],
         )
     )
-    assert declared["outputs"] == [{"name": "report.md", "description": "The report.", "pin": None}]
+    assert declared["outputs"] == [{"name": "report.md", "description": "The report."}]
     assert store.agent_settings("demo", "extractor").outputs[0].name == "report.md"
     assert toolset.changes[-1].command == "UpdateAgentSettings"
     out_id = f"out:{agent['node_id']}:report.md"
@@ -174,7 +155,7 @@ async def test_update_node_sets_the_output_template(world):
     bad = await call(toolset, "update_node", node_id=agent["node_id"], outputs="not a list")
     assert bad.is_error and "list" in bad.content
 
-    # A bare string is not the schema's shape ({name, description, pin}
+    # A bare string is not the schema's shape ({name, description}
     # objects only) — refused, not treated as shorthand for {"name": ...}.
     not_objects = await call(
         toolset, "update_node", node_id=agent["node_id"], outputs=["report.md"]

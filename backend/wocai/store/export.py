@@ -10,9 +10,9 @@ zip's root folder (`transfer_format.root_refusal`, ruling R9).
 
 The writer makes the zip from the bytes it reads through `confined`, never
 from a path (H3). The same read feeds the key scan (M3). It writes
-`canvas.json` and each `agent.json` again from the parsed model, with every
-pin null, so a field the model does not know never goes out. The export
-area holds the zip files in the app container only (L2)."""
+`canvas.json` and each `agent.json` again from the parsed model, so a field
+the model does not know never goes out. The export area holds the zip files
+in the app container only (L2)."""
 
 from __future__ import annotations
 
@@ -283,11 +283,7 @@ def _settings_bytes(root: Path, relpath: str, scanner: KeyScanner) -> bytes:
         settings = AgentSettings.model_validate_json(_scanned(relpath, raw, scanner))
     except ValidationError as exc:
         raise _not_valid(relpath, "settings", exc, scanner) from exc
-    # A pin names a run of this machine, and the runs never go out.
-    unpinned = settings.model_copy(
-        update={"outputs": [entry.model_copy(update={"pin": None}) for entry in settings.outputs]}
-    )
-    return settings_text(unpinned).encode("utf-8")
+    return settings_text(settings).encode("utf-8")
 
 
 def _requirements_bytes(root: Path, relpath: str, scanner: KeyScanner) -> bytes:
