@@ -91,7 +91,7 @@ const run: RunView = {
   reason: null,
   budget: null,
   script_limits: null,
-  script: null,
+  script: null, stage_run: null,
 }
 
 function baseProps(data: AgentNodeData): NodeProps<AgentNodeData> {

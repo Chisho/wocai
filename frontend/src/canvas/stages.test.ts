@@ -59,7 +59,7 @@ const run = (stages: StageState[]): RunView => ({
   reason: null,
   budget: null,
   script_limits: null,
-  script: null,
+  script: null, stage_run: null,
 })
 
 describe('stagesOf', () => {

@@ -190,7 +190,7 @@ class ProjectStatus(BaseModel):
     the newest run of the project, a live run first; `idle` with no run."""
 
     kind: Literal["running", "failed", "finished", "cancelled", "interrupted", "idle"]
-    run_kind: Literal["agent", "script"] | None = None
+    run_kind: Literal["agent", "script", "stage"] | None = None
     agent: str | None = None
     stage: str | None = None
     """The stage folder the line names, e.g. "20-extract": the running

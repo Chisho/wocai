@@ -53,7 +53,7 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   reason: null,
   budget: null,
   script_limits: null,
-  script: null,
+  script: null, stage_run: null,
   ...overrides,
 })
 

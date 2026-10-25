@@ -1222,6 +1222,20 @@ export interface components {
             usage_reported: boolean;
         };
         /**
+         * CopiedStage
+         * @description The results of one earlier stage, copied into a stage run (Pass 8).
+         */
+        CopiedStage: {
+            /** Finished At */
+            finished_at: string;
+            /** Folder */
+            folder: string;
+            /** Made In */
+            made_in: string;
+            /** Outputs */
+            outputs: string[];
+        };
+        /**
          * Defaults
          * @description App-level rails (SPEC §11). `agent.json` may override the first two.
          *
@@ -1893,7 +1907,7 @@ export interface components {
              */
             kind: "running" | "failed" | "finished" | "cancelled" | "interrupted" | "idle";
             /** Run Kind */
-            run_kind?: ("agent" | "script") | null;
+            run_kind?: ("agent" | "script" | "stage") | null;
             /** Stage */
             stage?: string | null;
             /** Stage Count */
@@ -1992,7 +2006,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "agent" | "script";
+            kind: "agent" | "script" | "stage";
             masking_settings?: components["schemas"]["Masking"] | null;
             /** Masking Trigger Tokens */
             masking_trigger_tokens?: number | null;
@@ -2010,6 +2024,7 @@ export interface components {
             run_id: string;
             script?: components["schemas"]["ScriptRecord"] | null;
             script_limits?: components["schemas"]["ScriptLimits"] | null;
+            stage_run?: components["schemas"]["StageRunRecord"] | null;
             /** Stages */
             stages?: components["schemas"]["StageState"][];
             /**
@@ -2132,6 +2147,39 @@ export interface components {
         StageOrder: {
             /** Order */
             order: string[];
+        };
+        /**
+         * StageRunRecord
+         * @description What a stage run is and what it copied (Pass 8).
+         */
+        StageRunRecord: {
+            /** Copied */
+            copied?: components["schemas"]["CopiedStage"][];
+            /**
+             * Copied Bytes
+             * @default 0
+             */
+            copied_bytes: number;
+            /**
+             * Copied Files
+             * @default 0
+             */
+            copied_files: number;
+            /**
+             * Copy Done
+             * @default false
+             */
+            copy_done: boolean;
+            /** Position */
+            position: number;
+            /** Source */
+            source: string | null;
+            /** Stage */
+            stage: string;
+            /** Total */
+            total: number;
+            /** Warnings */
+            warnings?: string[];
         };
         /** StageState */
         StageState: {

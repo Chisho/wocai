@@ -31,7 +31,7 @@ const base: RunView = {
   reason: null,
   budget: null,
   script_limits: null,
-  script: null,
+  script: null, stage_run: null,
   run_id: 'r1',
 }
 
