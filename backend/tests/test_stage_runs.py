@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import itertools
+import json
 import re
 import threading
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,8 @@ import pytest
 
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from tests.phase_harness import make_world, settle, with_run_folder
+from wocai.assistant.tools import AssistantToolset, run_summary
+from wocai.models.types import ToolCall
 from wocai.runtime import runs as runs_module
 from wocai.runtime import stage_run as planner
 from wocai.runtime.runs import RunManager
@@ -932,3 +935,96 @@ async def test_resume_of_a_stage_run_with_no_source_and_no_copy_is_refused(world
         "source run. Start a new stage run."
     )
     assert_nothing_held(world)
+
+
+# -- design 10 ---------------------------------------------------------
+
+
+def assistant_toolset(w: World) -> AssistantToolset:
+    return AssistantToolset(
+        store=w.store, config=w.app.state.config, user_config=w.app.state.user_config,
+        user="local", runs=w.runs, environments=w.app.state.environments, project=P,
+        author=Author(kind="assistant", id="20261025-120000"), redact=lambda text: text,
+    )
+
+
+async def call_tool(toolset: AssistantToolset, **arguments):
+    return await toolset.dispatch(
+        ToolCall(id="c1", name="start_run", arguments=json.dumps(arguments))
+    )
+
+
+async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(world):
+    toolset = assistant_toolset(world)
+    refused = await call_tool(toolset, agent=A, stage="20-classify")
+    assert refused.is_error
+    assert refused.content == (
+        "Stage 20-classify needs the results of 10-extract. No run has finished 10-extract. "
+        "Run the agent, or run stage 10-extract first."
+    )
+    unknown = await call_tool(toolset, agent=A, stage="25-x")
+    assert unknown.is_error and unknown.content == "Agent 'a' has no stage '25-x'"
+    not_text = await call_tool(toolset, agent=A, stage=20)
+    assert not_text.is_error
+    assert not_text.content == "start_run's 'stage' must be a stage folder, like 20-classify."
+    assert run_folders(world) == [] and toolset.changes == []
+    assert_nothing_held(world)
+
+    full = await full_run(world)
+    world.adapters[MODEL] = worker(1)
+    started = await call_tool(toolset, agent=A, stage="20-classify")
+    assert not started.is_error, started.content
+    summary = json.loads(started.content)
+    assert summary["kind"] == "stage"
+    assert summary["stage_run"] == {"stage": "20-classify", "source": full.run_id, "warnings": []}
+    assert [stage["folder"] for stage in summary["stages"]] == ["20-classify"]
+    assert toolset.changes[-1].command == "start_run"
+    assert toolset.changes[-1].summary == (
+        f"started stage run {summary['run_id']} of 'a' (20-classify)"
+    )
+    await settle(world.app)
+    done = world.store.read_run(P, A, summary["run_id"], live=set())
+    assert done.status == "finished" and done.kind == "stage"
+
+    world.adapters[MODEL] = worker(3)
+    whole = json.loads((await call_tool(toolset, agent=A)).content)
+    assert whole["kind"] == "agent" and "stage_run" not in whole
+    assert toolset.changes[-1].summary == f"started run {whole['run_id']} of 'a'"
+    await settle(world.app)
+
+
+def test_run_summary_has_the_kind_and_the_stage_run():
+    base = {
+        "project": P, "agent": A, "status": "finished", "created_at": "2026-10-25T09:00:00Z",
+        "model": {"label": MODEL, "name": "fake-1"},
+    }
+    plain = run_summary(
+        RunState.model_validate(
+            {**base, "run_id": "r1", "kind": "agent", "stages": [{"folder": "10-extract"}]}
+        )
+    )
+    assert plain["kind"] == "agent" and "stage_run" not in plain
+    staged = run_summary(
+        RunState.model_validate(
+            {
+                **base, "run_id": "r2", "kind": "stage", "stages": [{"folder": "20-classify"}],
+                "stage_run": {
+                    "stage": "20-classify", "position": 2, "total": 3, "source": "r1",
+                    "warnings": ["Run r1 declared nothing."],
+                },
+            }
+        )
+    )
+    assert staged["kind"] == "stage"
+    assert staged["stage_run"] == {
+        "stage": "20-classify", "source": "r1", "warnings": ["Run r1 declared nothing."],
+    }
+    first = run_summary(
+        RunState.model_validate(
+            {
+                **base, "run_id": "r3", "kind": "stage", "stages": [{"folder": "10-extract"}],
+                "stage_run": {"stage": "10-extract", "position": 1, "total": 3, "source": None},
+            }
+        )
+    )
+    assert first["stage_run"] == {"stage": "10-extract", "source": None, "warnings": []}

@@ -165,6 +165,10 @@ How you work:
   inputs with connect, and declare what it will produce with update_node's
   'outputs' — the agent's deliverables, not something you add_node. Then
   start_run and wait_for_run.
+- Use start_run with 'stage' to run one stage alone: after you changed the
+  rules of that stage, or after a run failed at that stage. It uses the
+  results of the earlier stages from the newest run that has them; the
+  Outputs that later stages made show as stale until a run makes them again.
 - To add a package: edit environment/requirements.in, call
   sync_environment, then call run_script on the script that needs it, read
   its output, fix, repeat. Finish with one full agent run. If

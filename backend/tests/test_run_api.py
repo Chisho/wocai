@@ -29,7 +29,9 @@ async def running_app(tmp_path: Path, monkeypatch):
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
     config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    model = ScriptedModel([finish([], "Stage done."), finish([], "Second stage done.")])
+    model = ScriptedModel(
+        [finish([], "Stage done."), finish([], "Second stage done."), finish([], "A stage run is done.")]
+    )
     app = create_app(model_manager=OneModel(config, model))
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     async with http:
@@ -182,3 +184,85 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
     on_disk = RunState.model_validate_json(store.read_file("demo", f"{folder}/run.json").text)
     assert on_disk.status == "running"
     assert store.read_run("demo", "extractor", run_id, live=set()).status == "interrupted"
+
+
+# -- Pass 8: the stage-run routes --------------------------------------
+
+
+async def test_the_stage_run_route_returns_a_stage_run_view(running_app):
+    http, app = running_app
+    full = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
+    await settle(app)
+    response = await http.post(
+        "/api/projects/demo/agents/extractor/stage-runs", json={"stage": "20-report"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["kind"] == "stage"
+    assert body["agent_path"] == "agents/extractor"
+    assert body["stage_run"]["stage"] == "20-report"
+    assert (body["stage_run"]["position"], body["stage_run"]["total"]) == (2, 2)
+    assert body["stage_run"]["source"] == full
+    assert [stage["folder"] for stage in body["stages"]] == ["20-report"]
+    await settle(app)
+    done = (await http.get(f"/api/projects/demo/agents/extractor/runs/{body['run_id']}")).json()
+    assert done["status"] == "finished" and done["kind"] == "stage"
+
+
+async def test_a_refused_stage_run_start_is_an_error_with_its_code(running_app):
+    http, _ = running_app
+    no_source = await http.post(
+        "/api/projects/demo/agents/extractor/stage-runs", json={"stage": "20-report"}
+    )
+    assert no_source.status_code == 409
+    assert no_source.json()["error"]["code"] == "upstream_not_produced"
+    no_stage = await http.post(
+        "/api/projects/demo/agents/extractor/stage-runs", json={"stage": "25-x"}
+    )
+    assert no_stage.status_code == 404
+    assert no_stage.json()["error"]["message"] == "Agent 'extractor' has no stage '25-x'"
+    assert (await http.get("/api/projects/demo/agents/extractor/runs")).json()["runs"] == []
+
+
+async def test_the_plan_route_gives_the_source_and_a_refusal_in_the_body(running_app):
+    http, app = running_app
+    url = "/api/projects/demo/agents/extractor/stage-runs/plan"
+    refused = await http.get(url, params={"stage": "20-report"})
+    assert refused.status_code == 200, refused.text
+    plan = refused.json()
+    assert plan["refusal"]["code"] == "upstream_not_produced"
+    assert "10-extract" in plan["refusal"]["message"]
+    assert plan["source"] is None
+    assert (plan["position"], plan["total"]) == (2, 2)
+
+    full = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
+    await settle(app)
+    plan = (await http.get(url, params={"stage": "20-report"})).json()
+    assert plan["refusal"] is None
+    assert plan["source"] == full
+    assert [stage["folder"] for stage in plan["stages"]] == ["10-extract"]
+    assert plan["stages"][0]["made_in"] == full
+    assert (await http.get("/api/projects/demo/agents/extractor/runs")).json()["runs"][0]["run_id"] == full
+
+    first = (await http.get(url, params={"stage": "10-extract"})).json()
+    assert first["refusal"] is None and first["source"] is None and first["stages"] == []
+
+    missing = await http.get(
+        "/api/projects/nowhere/agents/extractor/stage-runs/plan", params={"stage": "20-report"}
+    )
+    assert missing.status_code == 404
+
+
+async def test_a_stage_name_over_255_characters_is_422(running_app):
+    http, _ = running_app
+    long = "x" * 256
+    posted = await http.post("/api/projects/demo/agents/extractor/stage-runs", json={"stage": long})
+    assert posted.status_code == 422
+    planned = await http.get(
+        "/api/projects/demo/agents/extractor/stage-runs/plan", params={"stage": long}
+    )
+    assert planned.status_code == 422
+    empty = await http.post("/api/projects/demo/agents/extractor/stage-runs", json={"stage": ""})
+    assert empty.status_code == 422
+    no_query = await http.get("/api/projects/demo/agents/extractor/stage-runs/plan")
+    assert no_query.status_code == 422

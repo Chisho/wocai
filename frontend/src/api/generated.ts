@@ -422,6 +422,48 @@ export interface paths {
         patch: operations["write_agent_settings_api_projects__project_id__agents__agent__settings_patch"];
         trace?: never;
     };
+    "/api/projects/{project_id}/agents/{agent}/stage-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Stage Run
+         * @description Answers when the run folder, its header and run.json exist; the copy
+         *     and the stage run on, and the end comes as a `run.changed` event.
+         */
+        post: operations["start_stage_run_api_projects__project_id__agents__agent__stage_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/agents/{agent}/stage-runs/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stage Run Plan
+         * @description What a stage run of `stage` would use. A refusal is in the body, not an
+         *     error (P8); only a missing project is a 404.
+         */
+        get: operations["stage_run_plan_api_projects__project_id__agents__agent__stage_runs_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/agents/{agent}/stages": {
         parameters: {
             query?: never;
@@ -1800,6 +1842,17 @@ export interface components {
             path: string;
             position: components["schemas"]["Position"];
         };
+        /** PlannedStage */
+        PlannedStage: {
+            /** Files */
+            files: number;
+            /** Finished At */
+            finished_at: string;
+            /** Folder */
+            folder: string;
+            /** Made In */
+            made_in: string;
+        };
         /**
          * Position
          * @description A finite point: JSON has no NaN or Infinity, so `canvas.json` would
@@ -1952,6 +2005,13 @@ export interface components {
             not_on_canvas: string[];
             /** Not On Canvas Hidden */
             not_on_canvas_hidden: number;
+        };
+        /** Refusal */
+        Refusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
         };
         /** Rename */
         Rename: {
@@ -2149,6 +2209,34 @@ export interface components {
         StageOrder: {
             /** Order */
             order: string[];
+        };
+        /** StageRunBody */
+        StageRunBody: {
+            /** Stage */
+            stage: string;
+        };
+        /**
+         * StageRunPlan
+         * @description What a stage run would use, or why it cannot start (the plan route).
+         */
+        StageRunPlan: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Position */
+            position: number;
+            refusal: components["schemas"]["Refusal"] | null;
+            /** Source */
+            source: string | null;
+            /** Stage */
+            stage: string;
+            /** Stages */
+            stages: components["schemas"]["PlannedStage"][];
+            /** Total */
+            total: number;
+            /** Warnings */
+            warnings: string[];
         };
         /**
          * StageRunRecord
@@ -3593,6 +3681,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_stage_run_api_projects__project_id__agents__agent__stage_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageRunBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stage_run_plan_api_projects__project_id__agents__agent__stage_runs_plan_get: {
+        parameters: {
+            query: {
+                stage: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageRunPlan"];
                 };
             };
             /** @description Validation Error */

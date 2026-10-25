@@ -108,6 +108,9 @@ _STATUS_FOR_CODE = {
     "import_busy": 409,
     "import_blocked": 409,
     "import_no_space": 507,
+    # Pass 8 (CR-019).
+    "copy_too_large": 413,
+    "copy_source": 400,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto

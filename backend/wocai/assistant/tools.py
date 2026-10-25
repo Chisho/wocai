@@ -314,14 +314,27 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
     ToolSpec(
         name="start_run",
         description=(
-            "Start a run of an agent's whole workflow. Returns at once with the run id; "
+            "Start a run of an agent's whole workflow, or of one stage when you give "
+            "'stage'. Returns at once with the run id; "
             "the run continues in the background — call wait_for_run to see how it "
             "ends. Refused when the agent has no model, no stages, a wired input that "
-            "is not on disk, or a run already in progress."
+            "is not on disk, or a run already in progress. A stage run is also refused "
+            "when no run has the results of the earlier stages."
         ),
         parameters={
             "type": "object",
-            "properties": {"agent": {"type": "string"}},
+            "properties": {
+                "agent": {"type": "string"},
+                "stage": {
+                    "type": "string",
+                    "description": (
+                        "The folder of one stage, for example 20-classify. With it, only that "
+                        "stage runs, in a new run folder, from the results of the earlier "
+                        "stages of the newest run that has them. The later stages do not run, "
+                        "and the Outputs that they made show as stale."
+                    ),
+                },
+            },
             "required": ["agent"],
         },
     ),
@@ -878,8 +891,17 @@ class AssistantToolset:
 
     async def _tool_start_run(self, arguments: dict) -> ToolResult:
         agent = _require(arguments, "agent", "start_run")
-        state = await self._runs.start(self._project, agent, self._author)
-        self._record("start_run", f"started run {state.run_id} of '{agent}'", [], None)
+        stage = arguments.get("stage")
+        if stage is None:
+            state = await self._runs.start(self._project, agent, self._author)
+            self._record("start_run", f"started run {state.run_id} of '{agent}'", [], None)
+        elif isinstance(stage, str):
+            state = await self._runs.start_stage(self._project, agent, stage, self._author)
+            self._record(
+                "start_run", f"started stage run {state.run_id} of '{agent}' ({stage})", [], None
+            )
+        else:
+            return _error("start_run's 'stage' must be a stage folder, like 20-classify.")
         return _ok(**run_summary(state))
 
     async def _tool_resume_run(self, arguments: dict) -> ToolResult:
@@ -1057,11 +1079,13 @@ def _error(message: str) -> ToolResult:
 def run_summary(state: RunState) -> dict[str, Any]:
     """A run as the Assistant reads it: status, per-stage outcome, where the
     report is. No token figures — the panel shows spend; the model acts on
-    outcomes."""
+    outcomes. A stage run adds the stage, the run it copied from and the
+    warnings of the copy."""
     folder = f"agents/{state.agent}/runs/{state.run_id}"
-    return {
+    summary: dict[str, Any] = {
         "run_id": state.run_id,
         "agent": state.agent,
+        "kind": state.kind,
         "status": state.status,
         "reason": state.reason,
         "stages": [
@@ -1071,6 +1095,13 @@ def run_summary(state: RunState) -> dict[str, Any]:
         "report": f"{folder}/run-report.md",
         "log": f"{folder}/run.log",
     }
+    if state.stage_run is not None:
+        summary["stage_run"] = {
+            "stage": state.stage_run.stage,
+            "source": state.stage_run.source,
+            "warnings": list(state.stage_run.warnings),
+        }
+    return summary
 
 
 _RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
 
 from wocai.api.deps import current_author, get_runs, get_store
 from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.runtime.runs import RunManager
+from wocai.runtime.stage_run import StageRunPlan
 from wocai.runtime.tools import SCRIPT_ARG_MAX_CHARS, SCRIPT_ARGS_MAX, SCRIPT_ARGS_MAX_TOTAL_CHARS
 from wocai.store.commands import Author, DeleteRun
 from wocai.store.paths import PathError
@@ -63,6 +64,36 @@ async def start_run(
     author: Author = Depends(current_author),
 ) -> RunView:
     return run_view(await runs.start(project_id, agent, author))
+
+
+class StageRunBody(BaseModel):
+    stage: str = Field(min_length=1, max_length=255)
+    """The folder of the stage, for example `20-classify`."""
+
+
+@router.post("/projects/{project_id}/agents/{agent}/stage-runs")
+async def start_stage_run(
+    project_id: str,
+    agent: str,
+    body: StageRunBody,
+    runs: RunManager = Depends(get_runs),
+    author: Author = Depends(current_author),
+) -> RunView:
+    """Answers when the run folder, its header and run.json exist; the copy
+    and the stage run on, and the end comes as a `run.changed` event."""
+    return run_view(await runs.start_stage(project_id, agent, body.stage, author))
+
+
+@router.get("/projects/{project_id}/agents/{agent}/stage-runs/plan")
+async def stage_run_plan(
+    project_id: str,
+    agent: str,
+    stage: str = Query(..., min_length=1, max_length=255),
+    runs: RunManager = Depends(get_runs),
+) -> StageRunPlan:
+    """What a stage run of `stage` would use. A refusal is in the body, not an
+    error (P8); only a missing project is a 404."""
+    return runs.plan_stage(project_id, agent, stage)
 
 
 @router.post("/projects/{project_id}/agents/{agent}/script-runs")

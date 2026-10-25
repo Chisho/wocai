@@ -1917,6 +1917,34 @@
         "title": "PlaceRequest",
         "type": "object"
       },
+      "PlannedStage": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "made_in": {
+            "title": "Made In",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "made_in",
+          "finished_at",
+          "files"
+        ],
+        "title": "PlannedStage",
+        "type": "object"
+      },
       "Position": {
         "description": "A finite point: JSON has no NaN or Infinity, so `canvas.json` would\nhold `null` and the whole project would fail to read (security L1).",
         "properties": {
@@ -2326,6 +2354,24 @@
           "not_declared_hidden"
         ],
         "title": "ProjectView",
+        "type": "object"
+      },
+      "Refusal": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Refusal",
         "type": "object"
       },
       "Rename": {
@@ -2851,6 +2897,94 @@
           "order"
         ],
         "title": "StageOrder",
+        "type": "object"
+      },
+      "StageRunBody": {
+        "properties": {
+          "stage": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "StageRunBody",
+        "type": "object"
+      },
+      "StageRunPlan": {
+        "description": "What a stage run would use, or why it cannot start (the plan route).",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Refusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedStage"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stage",
+          "position",
+          "total",
+          "source",
+          "stages",
+          "files",
+          "bytes",
+          "warnings",
+          "refusal"
+        ],
+        "title": "StageRunPlan",
         "type": "object"
       },
       "StageRunRecord": {
@@ -5058,6 +5192,125 @@
           }
         },
         "summary": "Write Agent Settings"
+      }
+    },
+    "/api/projects/{project_id}/agents/{agent}/stage-runs": {
+      "post": {
+        "description": "Answers when the run folder, its header and run.json exist; the copy\nand the stage run on, and the end comes as a `run.changed` event.",
+        "operationId": "start_stage_run_api_projects__project_id__agents__agent__stage_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Stage Run"
+      }
+    },
+    "/api/projects/{project_id}/agents/{agent}/stage-runs/plan": {
+      "get": {
+        "description": "What a stage run of `stage` would use. A refusal is in the body, not an\nerror (P8); only a missing project is a 404.",
+        "operationId": "stage_run_plan_api_projects__project_id__agents__agent__stage_runs_plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Stage",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageRunPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stage Run Plan"
       }
     },
     "/api/projects/{project_id}/agents/{agent}/stages": {
