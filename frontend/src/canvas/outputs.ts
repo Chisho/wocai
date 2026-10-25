@@ -31,25 +31,14 @@ export function parseOutputId(id: string): { agent: string; name: string } | nul
   return { agent: rest.slice(0, sep), name: rest.slice(sep + 1) }
 }
 
-/** The inverse of `parseOutputId` — mirrors the server's `output_id`
- *  (`store/canvas.py`). The pin route (`POST /outputs/pin`) takes this id in its body,
- *  so anything that wants to pin or clear a pin by (agent, name) alone — the
- *  output template editor (`OutputsEditor`) — builds it here rather than
- *  hand-formatting the same string twice. */
-export function outputId(agentNodeId: string, name: string): string {
-  return `${OUTPUT_ID_PREFIX}${agentNodeId}:${name}`
-}
-
 /**
  * The output-template `name` a run file's project-relative path would use:
  * everything after `agents/<agent>/runs/<run-id>/` (the shape `tools.py`'s
  * `_run_prefix` enforces on every `finish_stage` output). A template name may
  * itself contain `/` (D2), so this keeps the whole remainder rather than just
  * the file's own basename. `null` if the path isn't shaped like a run file at
- * all. Used both to offer "promote to template" from a stage's declared
- * outputs (D4) and, in `OutputPin`, to match a run's declared outputs against
- * one template entry precisely — a plain suffix check would also match a
- * nested file that merely ends with the same tail.
+ * all. Used to offer "promote to template" from a stage's declared
+ * outputs (D4).
  */
 export function nameInRun(path: string): string | null {
   const parsed = parseRunPath(path)
@@ -61,7 +50,7 @@ export function nameInRun(path: string): string | null {
  * The current output template, as `UpdateAgentSettings` expects it, read back
  * off the derived Output rows themselves rather than a separate settings
  * fetch (D2): each carries its template entry's `name` (as `label`),
- * `description` and `pin` verbatim. It is `OutputsEditor`'s live baseline
+ * and `description` verbatim. It is `OutputsEditor`'s live baseline
  * (TASK-056b) — the canvas view already IS the current template, kept in
  * step by every `canvas.changed` frame, so the editor does not read
  * `agent.json` a second time.
@@ -70,6 +59,5 @@ export function templateFromOutputNodes(outputs: NodeView[]): OutputEntry[] {
   return outputs.map((output) => ({
     name: output.label,
     description: output.description ?? '',
-    pin: output.pin ?? null,
   }))
 }

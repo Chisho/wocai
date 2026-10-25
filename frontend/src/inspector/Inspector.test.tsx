@@ -20,7 +20,6 @@ const agent: NodeView = {
   label: 'a',
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
   template_error: null,
 }
@@ -75,6 +74,26 @@ describe('Inspector', () => {
 
     expect(await screen.findByTestId('agent-model-select')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open agent.json' })).toBeNull()
+  })
+
+  it('an Output with no file shows the placeholder text, with no pin control', () => {
+    select({
+      ...agent,
+      id: 'out:agents/a:report.md',
+      type: 'output',
+      path: 'agents/a/agent.json',
+      parent: 'agents/a',
+      label: 'report.md',
+      status: 'placeholder',
+    })
+    render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
+
+    expect(
+      screen.getByText(
+        'Not produced yet. This Output shows the file of the newest successful agent run, or of a newer successful stage run that made it. That run has no file of this name.',
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/pin/i)).toBeNull()
   })
 
   it('AgentSettings loads again when the template_error of its agent changes', async () => {

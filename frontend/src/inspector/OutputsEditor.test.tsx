@@ -17,7 +17,6 @@ const emptyMutation: MutationResponse = {
 const entry = (overrides: Partial<OutputEntry>): OutputEntry => ({
   name: 'report.md',
   description: '',
-  pin: null,
   ...overrides,
 })
 
@@ -54,7 +53,6 @@ describe('OutputsEditor', () => {
     render(
       <OutputsEditor
         projectId="demo"
-        agentId="agents/a"
         slug="a"
         outputs={[entry({ name: 'a.md' }), entry({ name: 'b.md' })]}
       />,
@@ -77,7 +75,7 @@ describe('OutputsEditor', () => {
 
   it('adds a row and disables Save until the new name is filled in', () => {
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue(emptyMutation)
-    render(<OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[]} />)
+    render(<OutputsEditor projectId="demo" slug="a" outputs={[]} />)
 
     fireEvent.click(screen.getByTestId('output-add'))
     expect(screen.getByText(/needs a file name/)).toBeTruthy()
@@ -92,7 +90,7 @@ describe('OutputsEditor', () => {
   it('blocks a save on a duplicate or reserved name without calling the server', () => {
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue(emptyMutation)
     render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'report.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'report.md' })]} />,
     )
 
     fireEvent.change(screen.getByTestId('output-name-0'), { target: { value: 'run.json' } })
@@ -105,73 +103,28 @@ describe('OutputsEditor', () => {
   it('leaves Save disabled until something actually changes', () => {
     vi.spyOn(api, 'updateAgentSettings').mockResolvedValue(emptyMutation)
     render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'report.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'report.md' })]} />,
     )
     expect((screen.getByTestId('output-save') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('clears a pin through the pin route, by the confirmed name, not an unsaved rename', async () => {
-    const pinSpy = vi.spyOn(api, 'pinOutput').mockResolvedValue(emptyMutation)
+  it('shows no pin column and no Clear pin', () => {
     render(
-      <OutputsEditor
-        projectId="demo"
-        agentId="agents/a"
-        slug="a"
-        outputs={[entry({ name: 'report.md', pin: 'r1' })]}
-      />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' }), entry({ name: 'b.md' })]} />,
     )
-
-    // An unsaved rename must not change which output the pin route names.
-    fireEvent.change(screen.getByTestId('output-name-0'), { target: { value: 'renamed.md' } })
-    fireEvent.click(screen.getByText('Clear pin'))
-
-    expect(pinSpy).toHaveBeenCalledWith('demo', 'out:agents/a:report.md', null)
-    // The draft itself reflects the clear once it lands — "Clear pin" is
-    // only ever shown for a pinned row.
-    await vi.waitFor(() => expect(screen.queryByText('Clear pin')).toBeNull())
+    expect(screen.queryByText('Clear pin')).toBeNull()
+    expect(screen.queryByText('latest')).toBeNull()
+    expect(document.body.textContent).not.toContain('📌')
+    fireEvent.click(screen.getByTestId('output-add'))
+    expect(screen.queryByText('Clear pin')).toBeNull()
   })
 
-  it('keeps an unsaved edit in another row when a pin is cleared (I-2)', async () => {
-    vi.spyOn(api, 'pinOutput').mockResolvedValue(emptyMutation)
-    const pinned = [entry({ name: 'a.md', pin: 'r1' }), entry({ name: 'b.md' })]
-    const { rerender } = render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={pinned} />,
-    )
-
-    fireEvent.change(screen.getByTestId('output-description-1'), { target: { value: 'unsaved' } })
-    fireEvent.click(screen.getByText('Clear pin'))
-    await vi.waitFor(() => expect(screen.queryByText('Clear pin')).toBeNull())
-
-    // The canvas view the pin changed arrives: the server's template with
-    // row 1's pin cleared, and row 2 as the server holds it.
-    rerender(
-      <OutputsEditor
-        projectId="demo"
-        agentId="agents/a"
-        slug="a"
-        outputs={[entry({ name: 'a.md' }), entry({ name: 'b.md' })]}
-      />,
-    )
-
-    expect((screen.getByTestId('output-description-1') as HTMLInputElement).value).toBe('unsaved')
-    expect(screen.queryByText('Template changed elsewhere.')).toBeNull()
-    expect((screen.getByTestId('output-save') as HTMLButtonElement).disabled).toBe(false)
-  })
-
-  it('sends one write of agent.json at a time: Save and Clear pin wait for the answer', async () => {
+  it('sends one write of agent.json at a time: a second Save waits for the answer', async () => {
     let answer!: (value: MutationResponse) => void
     const updateSpy = vi
       .spyOn(api, 'updateAgentSettings')
       .mockReturnValue(new Promise((resolve) => (answer = resolve)))
-    const pinSpy = vi.spyOn(api, 'pinOutput').mockResolvedValue(emptyMutation)
-    render(
-      <OutputsEditor
-        projectId="demo"
-        agentId="agents/a"
-        slug="a"
-        outputs={[entry({ name: 'a.md', pin: 'r1' }), entry({ name: 'b.md' })]}
-      />,
-    )
+    render(<OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' }), entry({ name: 'b.md' })]} />)
 
     fireEvent.click(screen.getByLabelText('Move a.md down'))
     const save = screen.getByTestId('output-save') as HTMLButtonElement
@@ -179,24 +132,14 @@ describe('OutputsEditor', () => {
     fireEvent.click(save)
     expect(updateSpy).toHaveBeenCalledTimes(1)
     expect(save.disabled).toBe(true)
-    const clear = screen.getByText('Clear pin') as HTMLButtonElement
-    expect(clear.disabled).toBe(true)
-    fireEvent.click(clear)
-    expect(pinSpy).not.toHaveBeenCalled()
 
     await act(async () => answer(emptyMutation))
-    expect((screen.getByText('Clear pin') as HTMLButtonElement).disabled).toBe(false)
-  })
-
-  it('offers no "Clear pin" for a freshly added, unsaved row', () => {
-    render(<OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[]} />)
-    fireEvent.click(screen.getByTestId('output-add'))
-    expect(screen.queryByText('Clear pin')).toBeNull()
+    expect(updateSpy).toHaveBeenCalledTimes(1)
   })
 
   it('reseeds silently when the live template changes and the draft is clean', () => {
     const { rerender } = render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'a.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' })]} />,
     )
     expect((screen.getByTestId('output-name-0') as HTMLInputElement).value).toBe('a.md')
 
@@ -205,7 +148,6 @@ describe('OutputsEditor', () => {
     rerender(
       <OutputsEditor
         projectId="demo"
-        agentId="agents/a"
         slug="a"
         outputs={[entry({ name: 'a.md' }), entry({ name: 'b.md' })]}
       />,
@@ -220,14 +162,13 @@ describe('OutputsEditor', () => {
 
   it('shows "Template changed elsewhere" instead of clobbering a dirty draft', () => {
     const { rerender } = render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'a.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' })]} />,
     )
     fireEvent.change(screen.getByTestId('output-description-0'), { target: { value: 'my own edit' } })
 
     rerender(
       <OutputsEditor
         projectId="demo"
-        agentId="agents/a"
         slug="a"
         outputs={[entry({ name: 'a.md' }), entry({ name: 'b.md' })]}
       />,
@@ -241,11 +182,11 @@ describe('OutputsEditor', () => {
 
   it('"Reload" discards the dirty draft and adopts the live template', () => {
     const { rerender } = render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'a.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' })]} />,
     )
     fireEvent.change(screen.getByTestId('output-description-0'), { target: { value: 'my own edit' } })
     rerender(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'b.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'b.md' })]} />,
     )
     fireEvent.click(screen.getByText('Reload'))
 
@@ -256,11 +197,11 @@ describe('OutputsEditor', () => {
   it('"Keep my edits" dismisses the banner and leaves the draft — the next save overwrites', async () => {
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue(emptyMutation)
     const { rerender } = render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'a.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' })]} />,
     )
     fireEvent.change(screen.getByTestId('output-description-0'), { target: { value: 'my own edit' } })
     rerender(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'b.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'b.md' })]} />,
     )
     fireEvent.click(screen.getByText('Keep my edits'))
 
@@ -269,14 +210,14 @@ describe('OutputsEditor', () => {
 
     fireEvent.click(screen.getByTestId('output-save'))
     expect(updateSpy).toHaveBeenCalledWith('demo', 'a', {
-      outputs: [{ name: 'a.md', description: 'my own edit', pin: null }],
+      outputs: [{ name: 'a.md', description: 'my own edit' }],
     })
   })
 
   it("a save's own resulting live-template update never shows as a conflict against itself", async () => {
     vi.spyOn(api, 'updateAgentSettings').mockResolvedValue(emptyMutation)
     const { rerender } = render(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'a.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'a.md' })]} />,
     )
     fireEvent.change(screen.getByTestId('output-name-0'), { target: { value: 'renamed.md' } })
     fireEvent.click(screen.getByTestId('output-save'))
@@ -285,7 +226,7 @@ describe('OutputsEditor', () => {
     // The canvas view catching up to the save this editor just made — the
     // same content, just arriving as a prop update a render later.
     rerender(
-      <OutputsEditor projectId="demo" agentId="agents/a" slug="a" outputs={[entry({ name: 'renamed.md' })]} />,
+      <OutputsEditor projectId="demo" slug="a" outputs={[entry({ name: 'renamed.md' })]} />,
     )
     expect(screen.queryByText('Template changed elsewhere.')).toBeNull()
   })

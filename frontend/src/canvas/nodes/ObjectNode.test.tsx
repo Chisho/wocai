@@ -17,7 +17,6 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   label: 'tool.py',
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
   template_error: null,
   ...overrides,

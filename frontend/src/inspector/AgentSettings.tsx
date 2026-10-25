@@ -171,7 +171,7 @@ export function AgentSettings({
         ))}
       </div>
 
-      <OutputsEditor projectId={projectId} agentId={agent.id} slug={slug} outputs={liveOutputs} />
+      <OutputsEditor projectId={projectId} slug={slug} outputs={liveOutputs} />
 
       <div className="agent-settings-run">
         <button

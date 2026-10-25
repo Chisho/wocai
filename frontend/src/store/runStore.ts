@@ -8,8 +8,8 @@ export type RunsById = Record<string, RunView>
 /**
  * Which runs a query counts (Phase 8C). A script run is a run of the
  * agent's folder, but not of its workflow: it has no stages and no
- * outputs, so the agent card, its run list, the Output pins and the edge
- * animation count agent runs only. The run monitor shows both kinds.
+ * outputs, so the agent card, its run list and the edge animation
+ * count agent runs only. The run monitor shows both kinds.
  */
 export interface RunFilter {
   kind?: RunView['kind'] | 'any'

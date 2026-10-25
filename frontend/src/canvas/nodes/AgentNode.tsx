@@ -39,9 +39,9 @@ function runOf(resolvedPath: string | null): string | null {
 }
 
 /**
- * One docked Output row (D2/D4): its status, its pin, and which run it
- * currently shows. A click selects it for the inspector's `OutputPin` — the
- * same way clicking any top-level node selects it — `stopPropagation` keeps
+ * One docked Output row (D2/D4): its status, and which run it currently
+ * shows. A click selects it for the inspector — the same way clicking any
+ * top-level node selects it — `stopPropagation` keeps
  * that click from also selecting the agent card the row lives inside (React
  * Flow's own `onNodeClick` is bound to that outer card). A double-click opens
  * its resolved run file in a file window (D8); a placeholder has none yet.
@@ -49,7 +49,6 @@ function runOf(resolvedPath: string | null): string | null {
 function OutputRow({ output }: { output: NodeView }) {
   const select = useCanvasStore((s) => s.select)
   const openWindow = useOpenWindow()
-  const missing = output.status === 'missing'
   const placeholder = output.status === 'placeholder'
   const runId = runOf(output.resolved_path)
 
@@ -57,7 +56,7 @@ function OutputRow({ output }: { output: NodeView }) {
     <div
       data-testid={`node-${output.id}`}
       data-node-type="output"
-      className={`wf-stage-row nodrag${missing ? ' wocai-node-missing' : ''}${placeholder ? ' wocai-node-placeholder' : ''}`}
+      className={`wf-stage-row nodrag${placeholder ? ' wocai-node-placeholder' : ''}`}
       title={output.description || undefined}
       onClick={(event) => {
         event.stopPropagation()
@@ -70,16 +69,11 @@ function OutputRow({ output }: { output: NodeView }) {
     >
       <Handle type="source" position={Position.Right} id={output.id} className="wf-stage-handle" />
       <span className="wf-stage-name">{output.label}</span>
-      {missing && <MissingBadge />}
       {placeholder && <span className="wocai-node-hint">not produced yet</span>}
       {runId && (
-        // SPEC §2: which run this Output currently shows, and whether that is
-        // a pin (📌) or just the latest successful run (the default).
-        <span
-          className="wocai-node-hint"
-          title={output.pin ? `pinned to run ${output.pin}` : 'latest successful run'}
-        >
-          {output.pin ? '📌 ' : ''}run {runId}
+        // SPEC §2: which run this Output currently shows.
+        <span className="wocai-node-hint" title="The newest successful run that made this file">
+          run {runId}
         </span>
       )}
     </div>
@@ -189,7 +183,7 @@ function AgentStages({
     promotingRef.current = true
     setPromoting(true)
     api
-      .updateAgentSettings(projectId, slug, { append_output: { name, description: '', pin: null } })
+      .updateAgentSettings(projectId, slug, { append_output: { name, description: '' } })
       .then((res) => replaceFromServer(res.project))
       .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
       .finally(() => {
@@ -366,7 +360,7 @@ function AgentStages({
  * The agent's configured model (`agent.json`'s `model`, SPEC §2) for the
  * header. Fetched at mount, independently of the inspector's own
  * `AgentSettings` (the same "each pane fetches its own slice" pattern
- * `OutputPin` already uses), and again whenever a `file.changed` names this
+ * `AgentSettings` uses), and again whenever a `file.changed` names this
  * agent's `agent.json` (the watcher or the Assistant rewrote it). The
  * selector reads only that path's counter, so the frames a run sends for its
  * own files do not re-render every agent node.

@@ -10,7 +10,6 @@ import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AgentSettings } from './AgentSettings'
 import { displayPathFor, primaryFilePath, vscodeKindFor } from './displayPath'
-import { OutputPin } from './OutputPin'
 
 /**
  * Reconcile controls for a node whose backing file vanished from disk
@@ -177,23 +176,13 @@ export function Inspector({
       <ObjectHeader projectId={projectId} node={node} />
 
       {node.type === 'output' ? (
-        // `OutputPin` is both the pin control and, below it, what decides
-        // whether there is a resolved run file to say anything more about.
-        <>
-          <OutputPin projectId={projectId} node={node} />
-          {node.status === 'missing' ? (
-            <div className="inspector-missing">
-              <p>The pinned run — or its file — is gone from disk.</p>
-              <code className="inspector-missing-path">{node.pin}</code>
-            </div>
-          ) : !node.resolved_path ? (
-            // SPEC §2: a pre-run Output is a legitimate placeholder, not an
-            // error — there is nothing on disk to read yet.
-            <div className="inspector-placeholder">
-              Not produced yet — no succeeded run has written this file. It resolves to the newest succeeded run that does, unless pinned to one.
-            </div>
-          ) : null}
-        </>
+        // SPEC §2: a pre-run Output is a legitimate placeholder, not an
+        // error — there is nothing on disk to read yet.
+        !node.resolved_path ? (
+          <div className="inspector-placeholder">
+            Not produced yet. This Output shows the file of the newest successful agent run, or of a newer successful stage run that made it. That run has no file of this name.
+          </div>
+        ) : null
       ) : node.status === 'missing' ? (
         <MissingReconcile projectId={projectId} node={node} />
       ) : node.type === 'agent' ? (

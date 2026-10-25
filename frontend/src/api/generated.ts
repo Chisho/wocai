@@ -902,31 +902,6 @@ export interface paths {
         patch: operations["patch_node_api_projects__project_id__nodes__node_id__patch"];
         trace?: never;
     };
-    "/api/projects/{project_id}/outputs/pin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Pin Output
-         * @description A template edit (SPEC §2): sets the pin of the Output `node_id` names
-         *     in its agent's agent.json. `run_id` null unpins.
-         *
-         *     The Output id travels in the body, not the path: it holds its template
-         *     name, and a nested name (`out/report.md`) has a `/` that no path segment
-         *     can carry — Starlette decodes `%2F` before it routes.
-         */
-        post: operations["pin_output_api_projects__project_id__outputs_pin_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/{project_id}/raw": {
         parameters: {
             query?: never;
@@ -1758,10 +1733,9 @@ export interface components {
          *     `output` is a view type only: one NodeView per entry of an agent's
          *     output template, id `out:<agent node id>:<name>`, `parent` the agent
          *     node, no position, `path` the `agent.json` that declares it. Its file
-         *     is `resolved_path` — through the pin, or the newest succeeded run —
-         *     and its status says which case holds (SPEC §2, §12):
-         *     `ok` (that run holds the file), `placeholder` (no such run yet),
-         *     `missing` (the pinned run, or its file, is gone).
+         *     is `resolved_path`, the file of that name in the newest succeeded run,
+         *     and its status is `ok` (that run holds the file) or `placeholder` (no
+         *     such run yet) (SPEC §2, §12).
          */
         NodeView: {
             /** Description */
@@ -1774,8 +1748,6 @@ export interface components {
             parent?: string | null;
             /** Path */
             path: string;
-            /** Pin */
-            pin?: string | null;
             position?: components["schemas"]["Position"] | null;
             /** Resolved Path */
             resolved_path?: string | null;
@@ -1805,15 +1777,6 @@ export interface components {
             description: string;
             /** Name */
             name: string;
-            /** Pin */
-            pin?: string | null;
-        };
-        /** PinRequest */
-        PinRequest: {
-            /** Node Id */
-            node_id: string;
-            /** Run Id */
-            run_id: string | null;
         };
         /** PlaceRequest */
         PlaceRequest: {
@@ -4571,41 +4534,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NodePatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MutationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    pin_output_api_projects__project_id__outputs_pin_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PinRequest"];
             };
         };
         responses: {

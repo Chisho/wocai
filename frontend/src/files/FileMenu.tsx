@@ -137,7 +137,7 @@ export function FileMenu({
 
   const promote = () => {
     if (!run) return
-    submit(api.updateAgentSettings(projectId, run.agent, { append_output: { name: run.rest.join('/'), description: '', pin: null } }))
+    submit(api.updateAgentSettings(projectId, run.agent, { append_output: { name: run.rest.join('/'), description: '' } }))
   }
 
   const show = () => {

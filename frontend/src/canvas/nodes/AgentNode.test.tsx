@@ -19,7 +19,6 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   label: '10-x',
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
   template_error: null,
   ...overrides,
@@ -46,13 +45,6 @@ const outputs = [
     resolved_path: 'agents/a/runs/r1/report.md',
   }),
   node({ id: 'out:agents/a:draft.md', type: 'output', label: 'draft.md', status: 'placeholder' }),
-  node({
-    id: 'out:agents/a:missing.md',
-    type: 'output',
-    label: 'missing.md',
-    status: 'missing',
-    pin: 'r0',
-  }),
 ]
 
 const stageState = (folder: string, status: StageState['status'], outputs: string[] = []): StageState => ({
@@ -154,7 +146,7 @@ describe('AgentNode', () => {
     expect(screen.getByTestId(`node-${stages[0].id}`).className).not.toContain('wocai-node-missing')
   })
 
-  it('renders docked outputs with their ok / placeholder / missing status', async () => {
+  it('renders docked outputs with their ok / placeholder status', async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     renderNode({ node: agent, stages: [], outputs })
 
@@ -162,7 +154,17 @@ describe('AgentNode', () => {
     expect(screen.getByTestId(`node-${outputs[0].id}`).className).not.toMatch(/missing|placeholder/)
     expect(screen.getByTestId(`node-${outputs[1].id}`).className).toContain('wocai-node-placeholder')
     expect(screen.getByText('not produced yet')).toBeTruthy()
-    expect(screen.getByTestId(`node-${outputs[2].id}`).className).toContain('wocai-node-missing')
+  })
+
+  it('renders an Output row with "run r1" and no pin mark', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    renderNode({ node: agent, stages: [], outputs })
+
+    const row = await screen.findByTestId(`node-${outputs[0].id}`)
+    const hint = screen.getByText('run r1')
+    expect(row.contains(hint)).toBe(true)
+    expect(hint.getAttribute('title')).toBe('The newest successful run that made this file')
+    expect(row.textContent).not.toContain('📌')
   })
 
   it("shows the agent's configured model once its settings load", async () => {
@@ -172,7 +174,7 @@ describe('AgentNode', () => {
     expect(await screen.findByText('glm')).toBeTruthy()
   })
 
-  it("lists a stage's declared outputs from the latest run and promotes one to the template", async () => {
+  it("lists a stage's declared outputs from the latest run and promotes one with name and description only", async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
       project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
@@ -188,7 +190,7 @@ describe('AgentNode', () => {
 
     fireEvent.click(screen.getByText('+ template'))
     expect(updateSpy).toHaveBeenCalledWith('demo', 'a', {
-      append_output: { name: 'report.md', description: '', pin: null },
+      append_output: { name: 'report.md', description: '' },
     })
   })
 

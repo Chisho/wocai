@@ -93,7 +93,6 @@ describe('newlyImportedPaths', () => {
     status: 'ok',
     description: null,
     parent: null,
-    pin: null,
     position: null,
     resolved_path: null,
     template_error: null,

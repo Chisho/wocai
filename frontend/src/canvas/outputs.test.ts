@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { NodeView } from '../api/types'
-import { nameInRun, outputId, outputsOf, parseOutputId, templateFromOutputNodes } from './outputs'
+import { nameInRun, outputsOf, parseOutputId, templateFromOutputNodes } from './outputs'
 
 const node = (overrides: Partial<NodeView>): NodeView => ({
   id: 'x',
@@ -12,7 +12,6 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   label: 'x.txt',
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
   template_error: null,
   ...overrides,
@@ -63,14 +62,6 @@ describe('parseOutputId', () => {
   })
 })
 
-describe('outputId', () => {
-  it('builds the id parseOutputId reverses', () => {
-    const id = outputId('agents/a', 'report.md')
-    expect(id).toBe('out:agents/a:report.md')
-    expect(parseOutputId(id)).toEqual({ agent: 'agents/a', name: 'report.md' })
-  })
-})
-
 describe('nameInRun', () => {
   it('reads the template name from a run file path', () => {
     expect(nameInRun('agents/a/runs/r1/report.md')).toBe('report.md')
@@ -88,14 +79,14 @@ describe('nameInRun', () => {
 })
 
 describe('templateFromOutputNodes', () => {
-  it('reads name/description/pin straight off the derived Output rows', () => {
+  it('reads name and description straight off the derived Output rows', () => {
     const outputs = [
-      node({ type: 'output', label: 'report.md', description: 'The report.', pin: 'r1' }),
-      node({ type: 'output', label: 'draft.md', description: null, pin: null }),
+      node({ type: 'output', label: 'report.md', description: 'The report.' }),
+      node({ type: 'output', label: 'draft.md', description: null }),
     ]
     expect(templateFromOutputNodes(outputs)).toEqual([
-      { name: 'report.md', description: 'The report.', pin: 'r1' },
-      { name: 'draft.md', description: '', pin: null },
+      { name: 'report.md', description: 'The report.' },
+      { name: 'draft.md', description: '' },
     ])
   })
 

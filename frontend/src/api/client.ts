@@ -373,12 +373,6 @@ export const api = {
   disconnect: (p: string, edge: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/edges/${seg(edge)}`, { method: 'DELETE' }),
 
-  // The Output id rides in the body, not the path: it holds its template
-  // name, and a nested name (`out/report.md`) has a `/` no path segment can
-  // carry (I-1, Phase 6 review).
-  pinOutput: (p: string, node: string, runId: string | null) =>
-    request<MutationResponse>(`/api/projects/${seg(p)}/outputs/pin`, json({ node_id: node, run_id: runId })),
-
   // The user's own settings (Phase 9, R1): kept in
   // `config/users/<author id>/` on the server, never in a project and never
   // in history. The author id is `local`: Wocai has one user.

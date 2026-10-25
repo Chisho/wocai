@@ -70,7 +70,7 @@ export type RunView = Wire<components['schemas']['RunView']>
 export type AgentSettingsView = Wire<components['schemas']['AgentSettingsBody']>
 
 /** One entry of an agent's output template (SPEC §2, D2): a file name
- *  relative to its run folder, a one-line description and an optional pin. */
+ *  relative to its run folder, and a one-line description. */
 export type OutputEntry = Wire<components['schemas']['OutputEntry']>
 export type TestConnectionResult = Wire<components['schemas']['TestConnectionResult']>
 

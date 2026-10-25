@@ -16,7 +16,6 @@ const AGENT: NodeView = {
   parent: null,
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
   template_error: null,
 }

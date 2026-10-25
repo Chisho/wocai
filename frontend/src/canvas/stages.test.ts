@@ -13,7 +13,6 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   label: '10-x',
   status: 'ok',
   description: null,
-  pin: null,
   resolved_path: null,
   template_error: null,
   ...overrides,

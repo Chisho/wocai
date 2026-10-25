@@ -3061,7 +3061,7 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 }
 
 /* The output template's list editor (D2, TASK-054): one entry is two
-   lines — name and description, then the pin and the row's buttons. */
+   lines — name and description, then the row's buttons. */
 .settings-list-row {
   display: flex;
   flex-wrap: wrap;
@@ -3076,8 +3076,8 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 }
 
 .settings-list-row input {
-  /* Two per line: name and description fill the first line, the pin and
-     the row's buttons share the second. */
+  /* Two per line: name and description fill the first line, the row's
+     buttons share the second. */
   flex: 1 1 calc(50% - var(--space-2));
   min-width: 0;
 }
@@ -3264,12 +3264,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 
 .run-links > .link {
   flex: 0 0 auto;
-}
-
-/* Output pin (SPEC §2, CR-005 delta 8) */
-.output-pin {
-  padding: 12px var(--space-6);
-  border-bottom: 1px solid var(--hairline);
 }
 
 /* -- Assistant chat panel (D7, D10, D11) ---------------------------------- */
