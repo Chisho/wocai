@@ -196,10 +196,10 @@ def test_a_resumed_old_run_that_finished_later_wins() -> None:
     newer = full("r2", t(10), ("10-extract", t(11), ["pages.json"]), ("20-classify", t(12), ["c.json"]))
     choice = chosen("30-report", [resumed, newer])
     assert source_id(choice) == "r1"
+    # r2 has every needed stage, but its 20-classify is older (ruling R6).
     assert choice.warnings == [
         f"Run r2 has newer results of 10-extract (finished {t(11)}). This stage run does not "
-        "use them: no run has the stages after them, up to 20-classify. To use them, run stage "
-        "20-classify first, then this stage."
+        "use them: the 20-classify of run r2 finished before the 20-classify of run r1."
     ]
 
 
@@ -374,6 +374,60 @@ def test_a_declared_run_record_is_left_out_with_a_warning() -> None:
     ]
 
 
+def test_a_declared_path_is_read_by_its_parts() -> None:
+    folder = run_dir(AGENT, "r1")
+    source = full("r1", t(0), ("10-extract", t(1), []), ("20-classify", t(2), []))
+    source.stages[0].outputs = [
+        f"{folder}/./run.json",
+        f"{folder}//RUN.LOG",
+        f"{folder}/x.json",
+        f"{folder}/./x.json",
+        f"{folder}/sub//y.json",
+    ]
+    source.stages[1].outputs = [
+        f"{folder}/../r2/x.json",
+        "agents/a/runs/r2/z.json",
+        f"{folder}",
+        "files/notes.md",
+    ]
+    choice = chosen("30-report", [source])
+    assert choice.warnings == [
+        f"Run r1 declared {folder}/./run.json for stage 10-extract. It is a record of that run, "
+        "so it was not copied.",
+        f"Run r1 declared {folder}//RUN.LOG for stage 10-extract. It is a record of that run, "
+        "so it was not copied.",
+        f"Run r1 declared {folder}/../r2/x.json for stage 20-classify. The app cannot use this "
+        "path, so it was not copied.",
+        "Run r1 declared agents/a/runs/r2/z.json for stage 20-classify. It is not a file in the "
+        "folder of that run, so it was not copied.",
+        f"Run r1 declared {folder} for stage 20-classify. It is not a file in the folder of that "
+        "run, so it was not copied.",
+        "Run r1 declared files/notes.md for stage 20-classify. It is not a file in the folder of "
+        "that run, so it was not copied.",
+    ]
+    # x.json and ./x.json are one file: one source, one target.
+    assert choice.sources == [f"{folder}/x.json", f"{folder}/sub/y.json"]
+    assert choice.copied[0].outputs == [p(NEW, "x.json"), p(NEW, "sub/y.json")]
+    assert choice.copied[1].outputs == []
+
+
+def test_an_unusable_declared_path_is_named_in_a_printable_form() -> None:
+    folder = run_dir(AGENT, "r1")
+    source = full("r1", t(0), ("10-extract", t(1), []), ("20-classify", t(2), ["c.json"]))
+    source.stages[0].outputs = [f"{folder}/bad\nname.json", f"{folder}/" + "n" * 300]
+    choice = chosen("30-report", [source])
+    assert choice.warnings[0] == (
+        f"Run r1 declared {folder}/bad\\x0aname.json for stage 10-extract. The app cannot use "
+        "this path, so it was not copied."
+    )
+    long_name = (f"{folder}/" + "n" * 300)[:200] + "…"
+    assert choice.warnings[1] == (
+        f"Run r1 declared {long_name} for stage 10-extract. The app cannot use this path, so it "
+        "was not copied."
+    )
+    assert choice.sources == [p("r1", "c.json")]
+
+
 def test_a_chain_keeps_the_run_where_the_work_was_made() -> None:
     made = run(
         "s1", created=t(10), kind="stage", stage="20-classify",
@@ -394,6 +448,12 @@ def test_a_chain_keeps_the_run_where_the_work_was_made() -> None:
         PlannedStage(folder="20-classify", made_in="s1", finished_at=t(12), files=1),
     ]
     assert (plan.source, plan.files, plan.bytes, plan.refusal) == ("s1", 2, 300, None)
+
+
+def test_a_plan_of_a_source_choice_needs_the_totals() -> None:
+    choice = chosen("10-extract", [])
+    with pytest.raises(ValueError, match="totals"):
+        plan_view("10-extract", 1, 3, choice, None)
 
 
 def test_a_path_declared_by_two_stages_is_copied_once() -> None:

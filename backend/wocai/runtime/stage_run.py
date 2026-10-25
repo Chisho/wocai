@@ -13,11 +13,13 @@ prerequisite is refused and named (rules.md); it is never made up.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 from pydantic import BaseModel
 
 from wocai.store import transfer_format
+from wocai.store.paths import is_usable_relpath, printable_cut
 from wocai.store.runstate import (
     RUNTIME_OWNED,
     WORKFLOW_KINDS,
@@ -104,8 +106,8 @@ def choose_source(
     warnings: list[str] = []
     copied: list[CopiedStage] = []
     sources: dict[str, None] = {}
-    prefix = run_dir(agent, source.run_id) + "/"
-    target = run_dir(agent, run_id) + "/"
+    prefix = PurePosixPath(run_dir(agent, source.run_id)).parts
+    target = run_dir(agent, run_id)
     for index, folder in enumerate(needed):
         newer = _newer_warning(others, source, needed, index)
         if newer is not None:
@@ -119,19 +121,26 @@ def choose_source(
             )
         outputs: dict[str, None] = {}
         for path in declared:
-            if not path.startswith(prefix):
-                # finish_stage accepts only paths of the run folder; a copy
-                # never reads outside the source run folder.
+            # A declared path is kept as the model wrote it ("./", "//"), and
+            # a run.json can be edited by hand ("..", another folder). Read it
+            # by its parts, so that the record check and the run folder check
+            # cannot be gone around, and one file is one source.
+            said = f"Run {source.run_id} declared {printable_cut(path)} for stage {folder}."
+            if not is_usable_relpath(path):
+                warnings.append(f"{said} The app cannot use this path, so it was not copied.")
                 continue
-            rest = path[len(prefix):]
-            if rest.casefold() in RUNTIME_OWNED:
+            parts = PurePosixPath(path).parts
+            rest = parts[len(prefix):]
+            if parts[: len(prefix)] != prefix or not rest:
                 warnings.append(
-                    f"Run {source.run_id} declared {path} for stage {folder}. It is a record "
-                    "of that run, so it was not copied."
+                    f"{said} It is not a file in the folder of that run, so it was not copied."
                 )
                 continue
-            outputs[target + rest] = None
-            sources[path] = None
+            if len(rest) == 1 and rest[0].casefold() in RUNTIME_OWNED:
+                warnings.append(f"{said} It is a record of that run, so it was not copied.")
+                continue
+            outputs["/".join((target, *rest))] = None
+            sources["/".join(parts)] = None
         made_in, finished_at = _made_where(source, folder)
         copied.append(
             CopiedStage(
@@ -192,12 +201,15 @@ def plan_view(
     totals: tuple[int, int] | Refusal | None,
 ) -> StageRunPlan:
     """The plan as the API gives it. `totals` is what `check_files` returned,
-    or None when `choose_source` refused."""
+    or None when `choose_source` refused. A source choice with no totals is
+    a fault of the caller (ValueError)."""
     if isinstance(choice_or_refusal, Refusal):
         return StageRunPlan(
             stage=stage, position=position, total=total, source=None, stages=[], files=0,
             bytes=0, warnings=[], refusal=choice_or_refusal,
         )
+    if totals is None:
+        raise ValueError("plan_view needs the totals of check_files for a source choice")
     choice = choice_or_refusal
     files, size = totals if isinstance(totals, tuple) else (0, 0)
     return StageRunPlan(
@@ -292,6 +304,13 @@ def _newer_warning(
         # not hold an earlier one (a stage added or renamed since it ran).
         return head + (
             f"run {other.run_id} does not have the results of all the stages before {folder}."
+        )
+    if all(holds(other, needed_folder) for needed_folder in needed):
+        # It holds every needed stage, but the source won on the last one
+        # (for example a resumed old run), ruling R6.
+        return head + (
+            f"the {last} of run {other.run_id} finished before the {last} of run "
+            f"{source.run_id}."
         )
     head += f"no run has the stages after them, up to {last}. "
     following = needed[index + 1]
