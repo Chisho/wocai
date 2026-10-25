@@ -424,9 +424,9 @@ class RunManager:
             raise PathError(refusal.code, refusal.message)
         await self._environments.ensure_ready(project)
         checked = self._check_stage_run(project, agent, stage, claim=True)
-        assert isinstance(checked.totals, tuple)  # with the claim, a refusal raises
         run_id = checked.run_id
         try:
+            assert isinstance(checked.totals, tuple)  # with the claim, a refusal raises
             entry = self._config.entry(checked.model_label)
             author = _runtime_author(run_id)
             redact = self._config.redactor()
@@ -613,8 +613,16 @@ class RunManager:
         self, project: str, agent: str, run_id: str, record: StageRunRecord
     ) -> None:
         """The source of a copy that is to be done again: R-resume-gone when
-        its run folder is gone, else the refusal of its files."""
-        assert record.source is not None  # a first stage has nothing to copy
+        its run folder is gone, else the refusal of its files. A record with
+        a copy to do and no source is a run.json edited by hand (the start
+        of a first stage has nothing to copy): refused, as the other runs
+        that cannot be resumed are."""
+        if record.source is None:
+            raise PathError(
+                "name_conflict",
+                f"Run {run_id} is a stage run whose copy did not end, but its run.json names "
+                "no source run. Start a new stage run.",
+            )
         try:
             self._store.list_dir(project, run_dir(agent, record.source))
         except PathError:
@@ -1033,46 +1041,55 @@ class RunManager:
         """A stage run's task (Pass 8): its warnings in run.log, the copy
         when it has not ended, then the one stage, as `_drive` drives each
         stage. A copy that fails ends the run `failed`, with a reason that
-        names the file; the stage stays `pending`, and Resume copies again."""
+        names the file; the stage stays `pending`, and Resume copies again.
+        The record's warnings are logged one time, at the first start (SPEC
+        §3): a resume has `resumed_at`."""
         record = state.stage_run
         assert record is not None
-        for line in record.warnings:
-            await self._append(
-                state.project, state.agent, state.run_id, RUN_LOG_FILE,
-                log_line(_now(), "warn", line), author,
-            )
+        if state.resumed_at is None:
+            for line in record.warnings:
+                await self._append(
+                    state.project, state.agent, state.run_id, RUN_LOG_FILE,
+                    log_line(_now(), "warn", line), author,
+                )
         if not record.copy_done:
+            if not await self._copy_step(state, author):
+                return
+        await self._drive(state, wiring, author, 0)
+
+    async def _copy_step(self, state: RunState, author: Author) -> bool:
+        """Copy the declared results of the earlier stages from the source
+        run into this run folder: one `CopyRunFiles`, authored by the run,
+        never undoable. False when the copy failed: the run is then ended
+        `failed`, with a reason that names the file.
+
+        Only the copy itself is a failed copy. When it ended, the record says
+        so and how much was copied, then run.json and the `[copy]` line are
+        written: an error in those writes is an infrastructure failure of
+        the run, which the supervisor in `_spawn` records."""
+        record = state.stage_run
+        assert record is not None and record.source is not None
+        folders = ", ".join(stage.folder for stage in record.copied)
+        targets = list(_copy_targets(record.copied))
+        if targets:
             try:
-                await self._copy_step(state, author)
+                result = await self._store.apply(
+                    CopyRunFiles(
+                        project=state.project,
+                        agent=state.agent,
+                        run_id=state.run_id,
+                        source_run=record.source,
+                        paths=targets,
+                    ),
+                    author,
+                )
             except (PathError, OSError) as exc:
                 detail = exc.message if isinstance(exc, PathError) else exc.strerror or str(exc)
                 reason = self._config.redactor()(
                     f"The copy from run {record.source} failed: {_sentence(detail)}"
                 )
                 await self._finish(state, "failed", reason, author)
-                return
-        await self._drive(state, wiring, author, 0)
-
-    async def _copy_step(self, state: RunState, author: Author) -> None:
-        """Copy the declared results of the earlier stages from the source
-        run into this run folder: one `CopyRunFiles`, authored by the run,
-        never undoable. Then the record says how much was copied, and
-        run.log gets its `[copy]` line."""
-        record = state.stage_run
-        assert record is not None and record.source is not None
-        folders = ", ".join(stage.folder for stage in record.copied)
-        targets = list(_copy_targets(record.copied))
-        if targets:
-            result = await self._store.apply(
-                CopyRunFiles(
-                    project=state.project,
-                    agent=state.agent,
-                    run_id=state.run_id,
-                    source_run=record.source,
-                    paths=targets,
-                ),
-                author,
-            )
+                return False
             sizes = self._store.regular_file_sizes(state.project, result.changed_paths)
             record.copied_files = len(result.changed_paths)
             record.copied_bytes = sum(size or 0 for size in sizes.values())
@@ -1088,6 +1105,7 @@ class RunManager:
             state.project, state.agent, state.run_id, RUN_LOG_FILE,
             log_line(_now(), "copy", line), author,
         )
+        return True
 
     async def _drive(
         self, state: RunState, wiring: Wiring, author: Author, from_index: int
@@ -1578,18 +1596,18 @@ class RunManager:
                 state.script.ended = "cancelled" if status == "cancelled" else "infrastructure"
             await self._write_script_section(state, author)
         record = state.stage_run
-        uncopied = record is not None and not record.copy_done
-        if record is not None and uncopied:
-            # A stage run that ends before its copy ended (Pass 8): its
-            # stage never started and has no section. The header above says
-            # what was to be copied; this line says that the stage did not
-            # run, and why.
+        unstarted = record is not None and all(stage.attempts == 0 for stage in state.stages)
+        if record is not None and unstarted:
+            # A stage run that ends before its stage started (Pass 8): in
+            # the copy, or after it. The stage has no section. The header
+            # above says what was to be copied; this line says that the
+            # stage did not run, and why.
             await self._append(
                 state.project, state.agent, state.run_id, RUN_REPORT_FILE,
                 f"\nStage {record.stage} did not run. {_sentence(reason or status)}\n",
                 author,
             )
-        if state.script is not None or uncopied:
+        if state.script is not None or unstarted:
             # No stage section tells how the run ended: run.log does.
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,

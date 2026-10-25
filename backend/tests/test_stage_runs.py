@@ -781,3 +781,154 @@ async def test_the_first_stage_runs_with_no_source_and_no_copy_line(world):
     assert out["labels.csv"].status == "placeholder"
     plan = world.runs.plan_stage(P, A, "10-extract")
     assert (plan.source, plan.stages, plan.refusal, plan.files) == (None, [], None, 0)
+
+
+# -- fix round 1 -------------------------------------------------------
+
+
+async def test_an_error_after_the_copy_fails_the_run_with_a_record_that_agrees(world, monkeypatch):
+    """The copy ended, then a write of the run failed: an infrastructure
+    failure, not a failed copy. The record says that the files are copied
+    and that the stage did not run; a resume runs the stage and copies
+    nothing again."""
+    full = await full_run(world)
+    original = world.runs._append
+    failed: list[str] = []
+
+    async def no_copy_line(project, agent, run_id, name, text, author):
+        if "[copy]" in text and not failed:
+            failed.append(text)
+            raise OSError(errno.EIO, "the log cannot be written")
+        return await original(project, agent, run_id, name, text, author)
+
+    monkeypatch.setattr(world.runs, "_append", no_copy_line)
+    t = await stage_run(world, "20-classify", ScriptedModel([]))
+    assert failed
+    reason = f"OSError: [Errno {errno.EIO}] the log cannot be written"
+    assert t.status == "failed" and t.reason == reason
+    assert t.stage_run.copy_done and t.stage_run.copied_files == 1
+    assert t.stages[0].status == "pending" and t.stages[0].attempts == 0
+    assert f"\nStage 20-classify did not run. {reason}.\n" in report(world, t.run_id)
+    assert f"[end] failed: {reason}\n" in run_log(world, t.run_id)
+    assert_nothing_held(world)
+
+    world.adapters[MODEL] = worker(1)
+    await world.runs.resume(P, A, t.run_id, USER)
+    await settle(world.app)
+    final = world.store.read_run(P, A, t.run_id, live=set())
+    assert final.status == "finished" and final.stages[0].attempts == 1
+    assert len(copy_entries(world, t.run_id)) == 1
+    assert text(world, f"{run_dir(A, t.run_id)}/pages.json") == f"10-extract of {full.run_id}\n"
+
+
+async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, monkeypatch):
+    await full_run(world)
+    original = confined.write_stream
+    entered = threading.Event()
+    release = threading.Event()
+
+    def held_stream(root, relpath, source, *, max_bytes, block=1_048_576):
+        entered.set()
+        assert release.wait(timeout=10)
+        return original(root, relpath, source, max_bytes=max_bytes, block=block)
+
+    monkeypatch.setattr(confined, "write_stream", held_stream)
+    world.adapters[MODEL] = ScriptedModel([])
+    t = await world.runs.start_stage(P, A, "20-classify", USER)
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+    cancelling = asyncio.create_task(world.runs.cancel(P, A, t.run_id))
+    await asyncio.sleep(0.05)
+    release.set()
+    cancelled = await cancelling
+
+    assert cancelled.status == "cancelled" and cancelled.reason == "Cancelled by the user"
+    assert not cancelled.stage_run.copy_done
+    assert cancelled.stages[0].status == "pending" and cancelled.stages[0].attempts == 0
+    assert "\nStage 20-classify did not run. Cancelled by the user.\n" in report(world, t.run_id)
+    assert "[end] cancelled: Cancelled by the user\n" in run_log(world, t.run_id)
+    assert_nothing_held(world)
+
+    monkeypatch.setattr(confined, "write_stream", original)
+    world.adapters[MODEL] = worker(1)
+    await world.runs.resume(P, A, t.run_id, USER)
+    await settle(world.app)
+    final = world.store.read_run(P, A, t.run_id, live=set())
+    assert final.status == "finished" and final.stage_run.copy_done
+    assert final.stages[0].attempts == 1
+    assert len(copy_entries(world, t.run_id)) == 2
+    assert run_log(world, t.run_id).count("[copy] 1 files") == 1
+    assert_nothing_held(world)
+
+
+def declared_nothing_in_10() -> ScriptedModel:
+    """A full run whose stage 10 finishes and declares no file."""
+    return ScriptedModel([finish([], "Nothing to declare."), work, work, work, work])
+
+
+async def test_a_source_stage_that_declared_no_file_warns_and_copies_nothing(world):
+    full = await full_run(world, declared_nothing_in_10())
+    R = full.run_id
+    warning = (
+        f"Stage 10-extract declared no result in run {R}, so nothing of it was copied. If "
+        "this stage needs a file of it, run stage 10-extract again and declare the file in "
+        "finish_stage."
+    )
+    assert world.runs.plan_stage(P, A, "20-classify").warnings == [warning]
+    t = await stage_run(world, "20-classify")
+    assert t.status == "finished"
+    record = t.stage_run
+    assert (record.source, record.warnings, record.copy_done) == (R, [warning], True)
+    assert (record.copied_files, record.copied_bytes) == (0, 0)
+    log = run_log(world, t.run_id)
+    assert f"[warn] {warning}\n" in log
+    assert f"[copy] no file to copy from run {R} (10-extract)\n" in log
+    assert copy_entries(world, t.run_id) == []
+    header = report(world, t.run_id)
+    assert f"  10-extract: made in run {R}; 0 files copied.\n" in header
+    assert f"\nWarning: {warning}\n" in header
+
+
+async def test_the_warnings_of_a_stage_run_are_logged_one_time_also_after_a_resume(world):
+    """SPEC §3: one `[warn]` line for each warning of the start. A stale
+    upstream Output is said again at each start and resume (`_drive`)."""
+    full = await full_run(world, declared_nothing_in_10())
+    t = await stage_run(world, "20-classify", ScriptedModel([fail("tried", "needed")]))
+    assert t.status == "failed"
+    world.adapters[MODEL] = worker(1)
+    await world.runs.resume(P, A, t.run_id, USER)
+    await settle(world.app)
+    assert world.store.read_run(P, A, t.run_id, live=set()).status == "finished"
+    assert run_log(world, t.run_id).count(
+        f"[warn] Stage 10-extract declared no result in run {full.run_id}"
+    ) == 1
+
+
+async def test_resume_of_a_stage_run_with_no_source_and_no_copy_is_refused(world):
+    """A run.json edited by hand: a copy that did not end, but no source
+    run. The resume is refused with a message that names the run."""
+    run_id = "20261025-090000"
+    author = Author(kind="agent_run", id=run_id)
+    await world.store.apply(CreateRunFolder(project=P, agent=A, run_id=run_id), author)
+    state = RunState.model_validate(
+        {
+            "run_id": run_id, "project": P, "agent": A, "kind": "stage", "status": "failed",
+            "created_at": "2026-10-25T09:00:00Z", "model": {"label": MODEL, "name": "fake-1"},
+            "stages": [{"folder": "20-classify"}],
+            "stage_run": {
+                "stage": "20-classify", "position": 2, "total": 3, "source": None,
+                "copy_done": False,
+            },
+        }
+    )
+    await world.store.apply(
+        WriteRunState(project=P, agent=A, run_id=run_id, state=state), author
+    )
+    with pytest.raises(PathError) as refused:
+        await world.runs.resume(P, A, run_id, USER)
+    assert refused.value.code == "name_conflict"
+    assert refused.value.message == (
+        f"Run {run_id} is a stage run whose copy did not end, but its run.json names no "
+        "source run. Start a new stage run."
+    )
+    assert_nothing_held(world)
