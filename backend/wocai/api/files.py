@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from wocai.api.deps import current_author, get_config, get_runs, get_store
 from wocai.api.objects import MutationResponse, assert_no_live_run, respond, run
@@ -18,7 +18,13 @@ from wocai.store.commands import (
 )
 from wocai.store.commands.files import ImportCaps, check_stamp
 from wocai.store.config import ConfigStore
-from wocai.store.paths import ASSISTANT_MEMORY, PathError, assert_import_target, normalize_relpath
+from wocai.store.paths import (
+    ASSISTANT_MEMORY,
+    MAX_RELPATH_BYTES,
+    PathError,
+    assert_import_target,
+    normalize_relpath,
+)
 from wocai.store.store import (
     RANGE_MAX_BYTES,
     RANGE_MIN_BYTES,
@@ -276,7 +282,7 @@ async def move_file(
 
 
 class CopyBody(BaseModel):
-    path: str
+    path: str = Field(max_length=MAX_RELPATH_BYTES)
     """The file to copy: under files/, agents/ or environment/."""
     stamp: str
     """The browser's local date and time, `YYYY-MM-DD-HHMM` (C26, Q1)."""

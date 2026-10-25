@@ -90,6 +90,7 @@ from wocai.store.paths import (
     assert_import_source,
     assert_import_target,
     is_store_owned,
+    is_too_long,
     is_usable_relpath,
     normalize_relpath,
     resolve_in_project,
@@ -179,6 +180,16 @@ async def _run_to_end(future: asyncio.Future[_T]) -> tuple[asyncio.Future[_T], b
         except asyncio.CancelledError:
             cancelled = True
     return future, cancelled
+
+
+def _handle_in_thread(handler, tx: Tx, cmd: Command, mirror: Mirror) -> CommandResult:
+    """An `in_thread` handler, then the mirror's update for its writes, in
+    the same worker thread and under the same lock. The mirror reads and
+    hashes each surface file the handler wrote: for a Save a copy of
+    100 MiB that must not stop the event loop either (security Low-4)."""
+    result = handler(tx, cmd)
+    mirror.update_from_ops(tx.ops)
+    return result
 
 
 def _fresh_revert(index: HistoryIndex, cmd: Revert) -> Revert:
@@ -1562,12 +1573,15 @@ class ProjectStore:
         """The size of each path that is a regular file, else None: a
         missing path, a link at any component, a folder or a special file.
         Nothing is followed (`confined.lstat`). A path over the system's
-        length limit is None too: no file can be there. The stage-run
-        planner reads its sources with this before a start (Pass 8). A name
-        the app cannot use raises, as everywhere."""
+        length limit, or over `MAX_RELPATH_BYTES`, is None too: no file can
+        be there. The stage-run planner reads its sources with this before a
+        start (Pass 8). A name the app cannot use raises, as everywhere."""
         root = self.project_root(project_id)
         sizes: dict[str, int | None] = {}
         for relpath in relpaths:
+            if is_too_long(relpath):
+                sizes[relpath] = None
+                continue
             normalize_relpath(relpath)
             try:
                 found = confined.lstat(root, relpath)
@@ -2051,7 +2065,7 @@ class ProjectStore:
         yields inside `apply` would break that.
 
         The one exception is a command with `in_thread` (`CopyRunFiles`,
-        P3): `apply` awaits its handler's thread inside the lock, for
+        P3, and `SaveCopy`): `apply` awaits its handler's thread inside the lock, for
         seconds. Then a queue forms at the lock, and the commands queued in
         front of a revert run between its reads and its handler. So the
         reads before the lock are no longer enough: `apply` checks a Revert
@@ -2115,6 +2129,7 @@ class ProjectStore:
                         mirror=mirror,
                     )
                     canvas_ops = []
+                    mirrored = False
                     try:
                         if file_handler is not None and type(cmd).in_thread:
                             # P3: a copy of up to 1 GiB must not stop the event
@@ -2122,12 +2137,15 @@ class ProjectStore:
                             # lock; a cancel waits for the thread (the lock is
                             # never released while it writes), the entry is
                             # recorded as usual, then CancelledError is raised.
+                            # The mirror follows the writes in the same thread.
                             done, cancelled = await _run_to_end(
                                 asyncio.get_running_loop().run_in_executor(
-                                    None, functools.partial(file_handler, tx, cmd)
+                                    None,
+                                    functools.partial(_handle_in_thread, file_handler, tx, cmd, mirror),
                                 )
                             )
                             result = done.result()
+                            mirrored = True
                         elif file_handler is not None:
                             # Holds the project lock like any other command, but skips
                             # the read_canvas / write_canvas round trip: these commands
@@ -2163,7 +2181,7 @@ class ProjectStore:
                     # that landed in between.
                     if isinstance(cmd, ReconcileDiskChange):
                         canvas_ops = _canvas_ops_for_disk_edit(root, index.blobs, tx.ops)
-                    else:
+                    elif not mirrored:
                         mirror.update_from_ops(tx.ops)
                     if mirror.dirty:
                         mirror.save()

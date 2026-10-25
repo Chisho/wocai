@@ -487,6 +487,7 @@
       "CopyBody": {
         "properties": {
           "path": {
+            "maxLength": 4096,
             "title": "Path",
             "type": "string"
           },

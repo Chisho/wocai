@@ -7,7 +7,10 @@ checks only its form. One copy is one entry of the user that Undo removes.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,6 +23,7 @@ from tests.fake_llm import ScriptedModel, finish, tool
 from tests.phase_harness import make_world, settle, with_run_folder
 from tests.run_fixtures import make_run
 from wocai.main import create_app
+from wocai.store import confined
 from wocai.store.canvas import Position
 from wocai.store.commands import (
     Author,
@@ -29,6 +33,7 @@ from wocai.store.commands import (
     DeleteRun,
     SaveCopy,
     UpdateAgentSettings,
+    WriteFile,
 )
 from wocai.store.commands.files import check_stamp, copy_name
 from wocai.store.paths import PathError, assert_copy_source
@@ -241,24 +246,20 @@ async def test_over_100_mib_and_a_missing_files_folder_are_refused(store, monkey
     assert not (root / "files").exists(), "the copy reports a missing folder and does not repair it"
 
 
-async def test_a_file_that_grows_after_the_stat_is_still_refused(store, monkeypatch):
-    """The read is capped at the limit plus one byte, so the fstat cannot be
-    trusted past the limit."""
+async def test_a_255_character_name_with_a_long_suffix_fails_closed_before_any_write(store):
+    """The stamp and the suffix stay whole, so a suffix that leaves no room
+    makes a name over the limit: the name check refuses it, and nothing is
+    written, not even a temp file."""
     root = store.project_root("demo")
-    (root / "files" / "grows.bin").write_bytes(b"123456789")
-    monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 4)
-    real_fstat = os.fstat
-
-    class Small:
-        def __init__(self, info):
-            self.st_mode = info.st_mode
-            self.st_size = 1
-
-    monkeypatch.setattr(file_commands.os, "fstat", lambda *args, **kw: Small(real_fstat(*args, **kw)))
+    name = "a." + "x" * 253
+    assert len(name) == 255
+    (root / "files" / name).write_bytes(b"x")
+    before = len(store.history("demo").entries)
     with pytest.raises(PathError) as exc:
-        await store.apply(save("files/grows.bin"), USER)
-    assert exc.value.code == "file_too_large"
-    assert names(root / "files") == ["grows.bin"]
+        await store.apply(save(f"files/{name}"), USER)
+    assert exc.value.code == "invalid_name"
+    assert names(root / "files") == [name]
+    assert len(store.history("demo").entries) == before
 
 
 # -- the history -------------------------------------------------------
@@ -273,6 +274,9 @@ async def test_the_entry_is_the_users_and_undo_and_redo_work(store):
         "saved a copy of agents/a/runs/r/report.md as files/report-2026-10-25-1432.md"
     )
     assert entry.paths == [COPY]
+    assert [(op.op, op.path, op.before, op.captured) for op in entry.files] == [
+        ("write", COPY, None, True)
+    ]
     await store.undo("demo", USER)
     assert names(root / "files") == []
     await store.redo("demo", USER)
@@ -290,7 +294,10 @@ async def test_deleting_the_source_run_leaves_the_copy(store):
 
 
 async def test_the_copy_is_not_on_canvas(store):
+    canvas = store.project_root("demo") / "canvas.json"
+    before = canvas.read_bytes()
     await store.apply(save(), USER)
+    assert canvas.read_bytes() == before
     view = store.get_project("demo")
     assert view.not_on_canvas == [COPY]
     assert all(node.path != COPY for node in view.canvas.nodes)
@@ -448,3 +455,180 @@ async def test_save_a_copy_of_an_output_survives_a_new_run(run_world):
     assert output() == f"agents/a/runs/{second.run_id}/report.md"
     assert store.read_file("demo", copy).text == f"report of {first.run_id}\n"
     assert store.get_project("demo").not_on_canvas == [COPY]
+
+
+# -- fix round 1 (the security review of Task 9) ------------------------
+
+
+async def test_a_file_made_at_the_name_after_the_listing_is_not_overwritten(store, monkeypatch):
+    """Low-1: the copy ends with a step that cannot replace a file. A file
+    that a script makes at the chosen name after the listing stays; the
+    copy takes the next number, and Undo removes only the copy."""
+    root = store.project_root("demo")
+    real = confined.listdir
+
+    def listdir(where, relpath):
+        found = real(where, relpath)
+        if relpath == "files":
+            (root / COPY).write_text("made in the race", encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(file_commands.confined, "listdir", listdir)
+    result = await store.apply(save(), USER)
+    monkeypatch.undo()
+    assert result.changed_paths == [f"files/report-{STAMP}-2.md"]
+    assert (root / COPY).read_text(encoding="utf-8") == "made in the race"
+    assert (root / f"files/report-{STAMP}-2.md").read_bytes() == b"the report\n"
+    entry = store.history("demo").entries[-1]
+    assert entry.summary == f"saved a copy of {SOURCE} as files/report-{STAMP}-2.md"
+    assert [(op.path, op.before) for op in entry.files] == [(f"files/report-{STAMP}-2.md", None)]
+    await store.undo("demo", USER)
+    assert names(root / "files") == [f"report-{STAMP}.md"]
+    assert (root / COPY).read_text(encoding="utf-8") == "made in the race"
+
+
+def _names(*names: str):
+    yield from names
+
+
+@posix_only
+def test_the_no_replace_write_takes_the_next_name_and_leaves_no_temp_file(tmp_path):
+    root = tmp_path / "p"
+    (root / "files").mkdir(parents=True)
+    (root / "files" / "a.md").write_bytes(b"first")
+    os.symlink(tmp_path / "victim", root / "files" / "b.md")
+    with (root / "files" / "a.md").open("rb") as handle:
+        name, size, digest = confined.write_stream_new(
+            root,
+            "files",
+            _names("a.md", "b.md", "c.md"),
+            handle,
+            max_bytes=100,
+            too_large=lambda size: PathError("file_too_large", str(size)),
+        )
+    assert (name, size) == ("c.md", 5)
+    assert digest == hashlib.sha256(b"first").hexdigest()
+    assert (root / "files" / "a.md").read_bytes() == b"first"
+    assert (root / "files" / "c.md").read_bytes() == b"first"
+    assert not (tmp_path / "victim").exists()
+    assert sorted(os.listdir(root / "files")) == ["a.md", "b.md", "c.md"]
+
+
+class Growing:
+    """A source whose fstat says 1 byte and whose read gives more: a file
+    that grows after the stat."""
+
+    def __init__(self, small: Path, data: bytes) -> None:
+        self._small = small
+        self._data = io.BytesIO(data)
+
+    def fileno(self) -> int:
+        return self._small.fileno()
+
+    def read(self, size: int = -1) -> bytes:
+        return self._data.read(size)
+
+
+def test_a_file_that_grows_after_the_stat_is_refused_and_leaves_no_temp_file(tmp_path):
+    root = tmp_path / "p"
+    (root / "files").mkdir(parents=True)
+    (tmp_path / "small").write_bytes(b"1")
+    refusal = PathError("file_too_large", "too large")
+    with (tmp_path / "small").open("rb") as small:
+        with pytest.raises(PathError) as exc:
+            confined.write_stream_new(
+                root,
+                "files",
+                _names("a.md"),
+                Growing(small, b"123456789"),
+                max_bytes=4,
+                too_large=lambda size: refusal,
+                block=2,
+            )
+        assert exc.value is refusal
+        assert os.listdir(root / "files") == []
+        with pytest.raises(PathError) as exc:
+            confined.write_stream_new(
+                root,
+                "files",
+                _names("a.md"),
+                Growing(small, b""),
+                max_bytes=0,
+                too_large=lambda size: PathError("file_too_large", f"fstat {size}"),
+            )
+    assert exc.value.message == "fstat 1", "the fstat refuses before a temp file is made"
+    assert os.listdir(root / "files") == []
+
+
+async def test_a_copy_runs_in_a_thread_and_an_undo_queued_behind_it_is_out_of_date(store, monkeypatch):
+    """Low-4: the copy does not stop the event loop. A command of another
+    project ends while the copy is held; an Undo that waited at the lock
+    was picked before the copy, so it is refused (R8)."""
+    assert SaveCopy.in_thread
+    await store.apply(CreateProject(name="other"), USER)
+    await store.apply(WriteFile(project="demo", path="files/g.md", text="g"), USER)
+    original = confined.write_stream_new
+    entered, release = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(confined, "write_stream_new", held)
+    copying = asyncio.create_task(store.apply(save(), USER))
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+    await asyncio.wait_for(
+        store.apply(WriteFile(project="other", path="files/o.md", text="o"), USER), 5
+    )
+    undo = asyncio.ensure_future(store.undo("demo", USER))
+    await asyncio.sleep(0.05)
+    assert not undo.done() and not copying.done()
+    release.set()
+    await copying
+    with pytest.raises(PathError) as exc:
+        await undo
+    assert exc.value.code == "history_out_of_date"
+    assert names(store.project_root("demo") / "files") == ["g.md", f"report-{STAMP}.md"]
+
+
+@posix_only
+async def test_a_link_loop_at_the_source_is_400_over_http(app_client):
+    client, root = app_client
+    os.symlink("loop", root / "files" / "loop")
+    response = await client.post("/api/projects/demo/copy", json={"path": "files/loop", "stamp": STAMP})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "path_outside_project"
+    assert "link loop" in response.json()["error"]["message"]
+
+
+async def test_a_long_path_is_refused_over_http(app_client):
+    client, _ = app_client
+    copy = await client.post("/api/projects/demo/copy", json={"path": "f" * 4097, "stamp": STAMP})
+    assert copy.status_code == 422
+    assert copy.json()["detail"][0]["loc"] == ["body", "path"]
+    long = "files/" + "/".join(["d" * 250] * 20) + "/x.md"
+    read = await client.get("/api/projects/demo/file", params={"path": long})
+    assert read.status_code == 400 and read.json()["error"]["code"] == "invalid_name"
+
+
+async def test_the_mirror_reads_the_copy_in_the_thread_of_the_copy(store, monkeypatch):
+    """Low-4: the mirror reads and hashes the new file; for 100 MiB that
+    must not stop the event loop either. A plain write keeps the mirror on
+    the loop."""
+    from wocai.store.mirror import Mirror
+
+    original = Mirror.update_from_ops
+    threads: list[bool] = []
+
+    def spy(self, ops):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return original(self, ops)
+
+    monkeypatch.setattr(Mirror, "update_from_ops", spy)
+    await store.apply(save(), USER)
+    await store.apply(WriteFile(project="demo", path="files/w.md", text="w"), USER)
+    assert threads == [False, True]
+    mirror = store.mirror("demo")
+    assert mirror.state[COPY].sha == hashlib.sha256(b"the report\n").hexdigest()

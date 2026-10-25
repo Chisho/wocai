@@ -26,9 +26,9 @@ import shutil
 import stat as st
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterator, Literal
+from typing import BinaryIO, Callable, Iterable, Iterator, Literal
 
-from wocai.store.paths import PathError, normalize_relpath
+from wocai.store.paths import PathError, normalize_relpath, validate_segment
 from wocai.store.sizes import size_text
 
 Kind = Literal["file", "dir", "link", "other"]
@@ -440,6 +440,35 @@ def write_bytes(root: Path, relpath: str, data: bytes, *, tmp_name: str | None =
             raise
 
 
+def _stream_to_temp(
+    dir_fd: int,
+    tmp: str,
+    relpath: str,
+    source: BinaryIO,
+    *,
+    max_bytes: int,
+    too_large: Callable[[int], PathError],
+    block: int,
+) -> tuple[int, str]:
+    """`source` into the new temp file `tmp`, in blocks of `block` bytes,
+    with fsync. More than `max_bytes` raises `too_large(bytes read)`. The
+    caller removes the temp file when this raises. Gives the bytes written
+    and their sha256."""
+    fd = _create_exclusive(dir_fd, tmp, relpath)
+    digest = hashlib.sha256()
+    size = 0
+    with os.fdopen(fd, "wb") as handle:
+        while chunk := source.read(block):
+            size += len(chunk)
+            if size > max_bytes:
+                raise too_large(size)
+            digest.update(chunk)
+            handle.write(chunk)
+        handle.flush()
+        os.fsync(handle.fileno())
+    return size, digest.hexdigest()
+
+
 def write_stream(
     root: Path, relpath: str, source: BinaryIO, *, max_bytes: int, block: int = 1_048_576
 ) -> tuple[int, str]:
@@ -448,32 +477,84 @@ def write_stream(
     is refused), but in blocks of `block` bytes: a large file is never held
     in memory. More than `max_bytes` raises PathError("copy_too_large") and
     removes the temp file. Gives the bytes written and their sha256."""
+
+    def too_large(_size: int) -> PathError:
+        return PathError(
+            "copy_too_large",
+            f"{relpath} is more than {size_text(max_bytes)}, the limit for "
+            "this copy. Nothing was written at this name.",
+        )
+
     with _parent(root, relpath) as (dir_fd, name):
         _refuse_link(dir_fd, name, relpath)
         tmp = temp_name_for(name)
-        fd = _create_exclusive(dir_fd, tmp, relpath)
-        digest = hashlib.sha256()
-        size = 0
         try:
-            with os.fdopen(fd, "wb") as handle:
-                while chunk := source.read(block):
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise PathError(
-                            "copy_too_large",
-                            f"{relpath} is more than {size_text(max_bytes)}, the limit for "
-                            "this copy. Nothing was written at this name.",
-                        )
-                    digest.update(chunk)
-                    handle.write(chunk)
-                handle.flush()
-                os.fsync(handle.fileno())
+            written = _stream_to_temp(
+                dir_fd, tmp, relpath, source, max_bytes=max_bytes, too_large=too_large, block=block
+            )
             os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         except BaseException:
             with suppress(OSError):
                 os.unlink(tmp, dir_fd=dir_fd)
             raise
-    return size, digest.hexdigest()
+    return written
+
+
+def write_stream_new(
+    root: Path,
+    folder: str,
+    names: Iterable[str],
+    source: BinaryIO,
+    *,
+    max_bytes: int,
+    too_large: Callable[[int], PathError],
+    block: int = 1_048_576,
+) -> tuple[str, int, str]:
+    """A new file in `folder` from `source`, which never replaces anything
+    (Save a copy, security Low-1). The size from `fstat` of the source is
+    checked first: more than `max_bytes` raises `too_large(size)` before a
+    temp file is made. Then the bytes go into a temp file in blocks, as for
+    `write_stream`, also with `too_large` for a file that grows. The end is
+    a hard link from the temp file to the first of `names` that nothing
+    holds: `link` never replaces a file or a link, and a name that is taken
+    when the link is made (EEXIST) goes on to the next name. Then the temp
+    file is removed. Each name is checked as a path segment when its turn
+    comes; the first one before the temp file is made. Gives the name, the
+    bytes written and their sha256."""
+    on_disk = os.fstat(source.fileno()).st_size
+    if on_disk > max_bytes:
+        raise too_large(on_disk)
+    choices = iter(names)
+
+    def next_name() -> str:
+        name = next(choices, None)
+        if name is None:
+            raise PathError("name_conflict", f"No name is free in {folder}/")
+        validate_segment(name)  # one name: a link is made in `folder` only
+        _parts(root, f"{folder}/{name}")
+        return name
+
+    name = next_name()
+    fd = _open_folder(root, _parts(root, folder), folder)
+    try:
+        tmp = temp_name_for(name)
+        try:
+            size, digest = _stream_to_temp(
+                fd, tmp, f"{folder}/{name}", source,
+                max_bytes=max_bytes, too_large=too_large, block=block,
+            )
+            while True:
+                try:
+                    os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                except FileExistsError:
+                    name = next_name()
+                    continue
+                return name, size, digest
+        finally:
+            with suppress(OSError):
+                os.unlink(tmp, dir_fd=fd)
+    finally:
+        os.close(fd)
 
 
 def write_text(root: Path, relpath: str, text: str, *, tmp_name: str | None = None) -> None:

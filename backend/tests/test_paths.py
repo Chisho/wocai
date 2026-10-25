@@ -6,8 +6,10 @@ import pytest
 from wocai.store.paths import (
     CANVAS_FILE,
     CANVAS_TMP_FILE,
+    MAX_RELPATH_BYTES,
     PathError,
     assert_writable,
+    normalize_relpath,
     resolve_in_project,
     slugify,
     validate_project_id,
@@ -260,3 +262,39 @@ def test_a_project_id_never_starts_with_a_dot(bad):
 
 def test_slugify_never_makes_a_dot():
     assert slugify(".hidden project") == "hidden-project"
+
+
+# -- Pass 8 T9 fix round 1 (security Low-2, Low-3) -------------------------
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
+@pytest.mark.parametrize("target", ["loop", "other"])
+def test_a_link_loop_is_refused_as_a_link(project, target):
+    """Path.resolve() raises RuntimeError (Python 3.12) or OSError ELOOP on
+    a loop. It is a link refusal, not an error of the server."""
+    os.symlink(target, project / "files" / "loop")
+    if target == "other":
+        os.symlink("loop", project / "files" / "other")
+    with pytest.raises(PathError) as exc:
+        resolve_in_project(project, "files/loop")
+    assert exc.value.code == "path_outside_project"
+    assert exc.value.message == (
+        "'files/loop' goes through a symbolic link loop; the project store does not follow links"
+    )
+
+
+def test_a_relpath_over_4096_bytes_is_refused_before_it_is_parsed():
+    assert MAX_RELPATH_BYTES == 4096
+    exact = "files/" + "a/" * ((MAX_RELPATH_BYTES - 7) // 2) + "b"
+    exact += "c" * (MAX_RELPATH_BYTES - len(exact))
+    assert len(exact.encode("utf-8")) == MAX_RELPATH_BYTES
+    normalize_relpath(exact)
+    for long in (exact + "d", "files/" + "é" * 2046):
+        with pytest.raises(PathError) as exc:
+            normalize_relpath(long)
+        assert exc.value.code == "invalid_name"
+        assert exc.value.message.endswith("bytes in UTF-8; the limit for a path is 4096 bytes")
+        assert len(exc.value.message) < 300, "the message does not hold the whole path"
+    with pytest.raises(PathError) as exc:
+        normalize_relpath("files/" + "\udc80" * 2100)
+    assert exc.value.code == "invalid_name"

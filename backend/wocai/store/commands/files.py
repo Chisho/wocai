@@ -5,6 +5,7 @@ commands that write the Assistant's own trail (`assistant/`)."""
 from __future__ import annotations
 
 import errno
+import itertools
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import stat
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Iterator
+from typing import ClassVar, Iterator
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -37,9 +38,9 @@ from wocai.store.paths import (
     STAGING_DIR,
     PathError,
     assert_copy_source,
-    copy_source_refused,
     assert_import_target,
     assert_writable,
+    copy_source_refused,
     normalize_relpath,
     printable_cut,
     resolve_in_project,
@@ -415,7 +416,11 @@ def check_stamp(value: str) -> str:
 class SaveCopy(Command):
     """Save a copy (Pass 8, D8, C24): one file of the project, as it is on
     disk, copied into files/ as `<stem>-<stamp><suffix>`. A user edit: one
-    entry that Undo removes. The source does not change."""
+    entry that Undo removes. The source does not change. The copy runs in
+    a worker thread (`in_thread`, security Low-4): a file of 100 MiB does
+    not stop the event loop."""
+
+    in_thread: ClassVar[bool] = True
 
     project: str
     path: str
@@ -560,54 +565,50 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
     return CommandResult(changed_paths=changed, renamed=renamed)
 
 
-def _copy_too_large(relpath: str, size: int) -> PathError:
+def _file_too_large(relpath: str, size: int) -> PathError:
     return PathError(
         "file_too_large",
         f"{relpath} is {size_text(size)}. A copy can be at most 100 MiB. Copy it in VS Code.",
     )
 
 
-def _read_copy_source(root: Path, relpath: str) -> bytes:
-    """The bytes of a copy's source, at most `IMPORT_FILE_MAX_BYTES`.
-    `confined` follows no link at any component and opens only a regular
-    file. The fstat catches the ordinary case; the read is then capped at
-    the limit plus one byte, so a file that grows after the fstat is still
-    refused."""
-    if confined.kind(root, relpath) not in ("file", "link"):
-        raise PathError("not_found", f"{relpath!r} is not a file in this project")
-    limit = IMPORT_FILE_MAX_BYTES
-    with confined.open_file(root, relpath) as handle:
-        size = os.fstat(handle.fileno()).st_size
-        if size > limit:
-            raise _copy_too_large(relpath, size)
-        data = handle.read(limit + 1)
-    if len(data) > limit:
-        raise _copy_too_large(relpath, len(data))
-    return data
-
-
 def _save_copy(tx: Tx, cmd: SaveCopy) -> CommandResult:
-    """Under the project lock, so two copies in one minute cannot choose
-    one name. A name is taken when files/ holds it (case-folded, a link
-    counts). Each next try has a new number, so no try repeats an earlier
-    one."""
+    """Under the project lock, in a worker thread: it touches only `tx` and
+    `confined`. A name is taken when files/ holds it (case-folded, a link
+    counts); each next try has a new number, so no try repeats an earlier
+    one. A file that appears at a name after the listing is not replaced
+    either: `Tx.copy_new` ends with a step that cannot replace a file, and
+    goes on to the next name. The fstat and the streamed read both refuse a
+    file over `IMPORT_FILE_MAX_BYTES`, also one that grows during the copy."""
     assert_copy_source(cmd.path)
     source = normalize_relpath(cmd.path).as_posix()
     if is_temp_path(source):
         raise copy_source_refused(source)
     resolve_in_project(tx.root, source)
-    data = _read_copy_source(tx.root, source)
+    # A missing name, a folder or a FIFO: a plain not_found here. A link goes
+    # on to `confined.open_file`, which refuses it with its own message.
+    if confined.kind(tx.root, source) not in ("file", "link"):
+        raise PathError("not_found", f"{source!r} is not a file in this project")
     if not confined.is_dir(tx.root, "files"):
         # As for an import: a folder that is gone is reported, not repaired.
         raise PathError("not_found", "The folder files/ is missing.")
     taken = {name.casefold() for name, _ in confined.listdir(tx.root, "files")}
-    name = PurePosixPath(source).name
-    number = 1
-    while (chosen := copy_name(name, cmd.stamp, number)).casefold() in taken:
-        number += 1
-    target = f"files/{chosen}"
-    assert_writable(tx.root, target)
-    tx.write_bytes(target, data)
+    base = PurePosixPath(source).name
+
+    def names() -> Iterator[str]:
+        for number in itertools.count(1):
+            name = copy_name(base, cmd.stamp, number)
+            if name.casefold() not in taken:
+                assert_writable(tx.root, f"files/{name}")
+                yield name
+
+    target = tx.copy_new(
+        "files",
+        names(),
+        source,
+        max_bytes=IMPORT_FILE_MAX_BYTES,
+        too_large=lambda size: _file_too_large(source, size),
+    )
     return CommandResult(changed_paths=[target], canvas_changed=True)
 
 
