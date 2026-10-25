@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import errno
+import functools
 import hashlib
 import logging
 import os
@@ -15,17 +17,7 @@ from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import (
-    Any,
-    Awaitable,
-    BinaryIO,
-    Callable,
-    Coroutine,
-    Iterator,
-    Literal,
-    NamedTuple,
-    TypeVar,
-)
+from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -165,15 +157,16 @@ def _now() -> str:
 _T = TypeVar("_T")
 
 
-async def _run_to_end(work: Coroutine[Any, Any, _T]) -> tuple[asyncio.Future[_T], bool]:
-    """Run `work` (a handler in a worker thread) to its end, also when the
-    task that awaits it is cancelled (P3). A thread cannot be stopped, and
-    the project lock must stay held while it writes. So a cancel does not
-    go to `work`: `asyncio.wait` does not cancel what it waits for, and the
-    loop waits again after each cancel. Gives the done future (its result
-    or its error) and whether a cancel came; the caller then raises
-    CancelledError again."""
-    future = asyncio.ensure_future(work)
+async def _run_to_end(future: asyncio.Future[_T]) -> tuple[asyncio.Future[_T], bool]:
+    """Wait for `future` (a handler in a worker thread, from
+    `run_in_executor`) to its end, also when the task that awaits it is
+    cancelled (P3). A thread cannot be stopped, and the project lock must
+    stay held while it writes. So a cancel does not go to `future`:
+    `asyncio.wait` does not cancel what it waits for, and the loop waits
+    again after each cancel. `future` is a bare future, not a task, so a
+    cancel of every task (a shutdown) cannot reach it either. Gives the
+    done future (its result or its error) and whether a cancel came; the
+    caller then raises CancelledError again."""
     cancelled = False
     while not future.done():
         try:
@@ -181,6 +174,33 @@ async def _run_to_end(work: Coroutine[Any, Any, _T]) -> tuple[asyncio.Future[_T]
         except asyncio.CancelledError:
             cancelled = True
     return future, cancelled
+
+
+def _fresh_revert(index: HistoryIndex, cmd: Revert) -> Revert:
+    """The revert as the lock sees the log: refused with history_out_of_date
+    when the log moved after its entries were picked, else with `later`
+    built from the log now.
+
+    The log moved when an entry with `seq >= cmd.seen_seq` is undoable (its
+    author is in UNDOABLE_KINDS) or is a revert: then the pick, the `expect`
+    check and the route's guard looked at an older state (a copy held the
+    lock, and commands queued in front of the revert ran). A run's records
+    (a copy, a run folder, run files) do not move the undo cursor and do
+    not clear redo (`history.derive`), so they do not make a revert stale;
+    they go into `later`. A picked entry that the prune removed is stale
+    too."""
+    moved = any(
+        e.seq >= cmd.seen_seq and (e.author.kind in UNDOABLE_KINDS or e.undo_of)
+        for e in index.entries
+    )
+    if moved or any(e.id not in index.by_id for e in cmd.entries):
+        raise PathError(
+            "history_out_of_date", "History moved since this button was drawn — look again"
+        )
+    oldest = min(cmd.entries, key=lambda e: e.seq)
+    chosen = {e.id for e in cmd.entries}
+    later = [e for e in index.entries if e.seq > oldest.seq and e.id not in chosen]
+    return cmd.model_copy(update={"later": later})
 
 
 def _failure_text(exc: BaseException, root: Path) -> str:
@@ -1529,9 +1549,10 @@ class ProjectStore:
     def regular_file_sizes(self, project_id: str, relpaths: list[str]) -> dict[str, int | None]:
         """The size of each path that is a regular file, else None: a
         missing path, a link at any component, a folder or a special file.
-        Nothing is followed (`confined.lstat`). The stage-run planner reads
-        its sources with this before a start (Pass 8). A name the app cannot
-        use raises, as everywhere."""
+        Nothing is followed (`confined.lstat`). A path over the system's
+        length limit is None too: no file can be there. The stage-run
+        planner reads its sources with this before a start (Pass 8). A name
+        the app cannot use raises, as everywhere."""
         root = self.project_root(project_id)
         sizes: dict[str, int | None] = {}
         for relpath in relpaths:
@@ -1540,6 +1561,10 @@ class ProjectStore:
                 found = confined.lstat(root, relpath)
             except PathError:
                 found = None  # a link at a folder of the path
+            except OSError as exc:
+                if exc.errno != errno.ENAMETOOLONG:
+                    raise
+                found = None
             sizes[relpath] = (
                 found.st_size if found is not None and stat.S_ISREG(found.st_mode) else None
             )
@@ -1980,12 +2005,13 @@ class ProjectStore:
         redo: bool,
     ) -> tuple[HistoryEntry, ProjectView]:
         """One Revert over `entries`, newest first. Returns the entry `apply`
-        just appended — the Revert itself — and the fresh project view."""
+        just appended — the Revert itself — and the fresh project view.
+        `seen_seq` lets `apply` see, under the lock, whether the log moved
+        after `entries` were picked (`_fresh_revert`)."""
         index = self.history(project_id)
-        oldest = min(entries, key=lambda e: e.seq)
-        chosen = {e.id for e in entries}
-        later = [e for e in index.entries if e.seq > oldest.seq and e.id not in chosen]
-        cmd = Revert(project=project_id, entries=entries, later=later, force=force, redo=redo)
+        cmd = Revert(
+            project=project_id, entries=entries, seen_seq=index.next_seq, force=force, redo=redo
+        )
         await self.apply(cmd, author)
         return index.entries[-1], self.get_project(project_id)
 
@@ -2013,13 +2039,16 @@ class ProjectStore:
         yields inside `apply` would break that.
 
         The one exception is a command with `in_thread` (`CopyRunFiles`,
-        P3): `apply` awaits its handler's thread inside the lock. Every
-        other command of the project waits at the lock until the thread has
-        ended and the entry is appended, so none runs in between. The
-        entry is an agent_run record that is never undoable: it does not
-        move the undo cursor and does not clear redo, so a cursor read that
-        `undo`/`redo` made during the copy is still the cursor after it.
-        After the thread, nothing suspends up to the frame.
+        P3): `apply` awaits its handler's thread inside the lock, for
+        seconds. Then a queue forms at the lock, and the commands queued in
+        front of a revert run between its reads and its handler. So the
+        reads before the lock are no longer enough: `apply` checks a Revert
+        again under the lock (`_fresh_revert`). It refuses the revert with
+        history_out_of_date when an undoable entry or a revert came after
+        the pick, and builds `later` from the log as the lock sees it. A
+        run's records in between do not move the cursor and do not make a
+        revert stale. After the thread, nothing suspends up to the frame,
+        so the frames stay in the order of the entries.
         """
         async with AsyncExitStack() as stack:
             for project_id in sorted(set(project_ids)):
@@ -2061,6 +2090,9 @@ class ProjectStore:
                     project_id = cmd.project  # type: ignore[attr-defined]
                     root = self.project_root(project_id)
                     index = self.history(project_id)
+                    if isinstance(cmd, Revert):
+                        # Under the lock: the pick was made before it (I2).
+                        cmd = _fresh_revert(index, cmd)
                     capture = author.kind in UNDOABLE_KINDS and type(cmd) not in NEVER_UNDOABLE
                     mirror = self.mirror(project_id)
                     tx = Tx(
@@ -2079,7 +2111,9 @@ class ProjectStore:
                             # never released while it writes), the entry is
                             # recorded as usual, then CancelledError is raised.
                             done, cancelled = await _run_to_end(
-                                asyncio.to_thread(file_handler, tx, cmd)
+                                asyncio.get_running_loop().run_in_executor(
+                                    None, functools.partial(file_handler, tx, cmd)
+                                )
                             )
                             result = done.result()
                         elif file_handler is not None:

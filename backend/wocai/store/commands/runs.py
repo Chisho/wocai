@@ -11,6 +11,7 @@ from typing import ClassVar
 
 from wocai.store import confined, transfer_format
 from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult
+from wocai.store.mirror import is_temp_path
 from wocai.store.paths import PathError, normalize_relpath, resolve_in_project, validate_segment
 from wocai.store.runstate import (
     RUN_STATE_FILE,
@@ -123,8 +124,6 @@ def _delete_run(tx: Tx, cmd: DeleteRun) -> CommandResult:
     return CommandResult(changed_paths=[relpath], canvas_changed=True)
 
 
-FILE_HANDLERS[CreateRunFolder] = _create_run_folder
-FILE_HANDLERS[WriteRunState] = _write_run_state
 def _copy_run_files(tx: Tx, cmd: CopyRunFiles) -> CommandResult:
     """Check every path, then copy. The planner chose the paths, but the
     handler checks each one again (defense in depth): the target is a file
@@ -182,9 +181,20 @@ def _copy_run_files(tx: Tx, cmd: CopyRunFiles) -> CommandResult:
     return CommandResult(changed_paths=list(planned), canvas_changed=True)
 
 
+def _refuse_temp(path: str) -> None:
+    """A temp name of the app or of an editor (`mirror.is_temp_path`): an
+    in-flight write, never a result. The rule of Save a copy."""
+    if is_temp_path(path):
+        raise PathError(
+            "invalid_name", f"{path} is a temp name. A copy never reads or writes a temp name."
+        )
+
+
 def _copy_target(root: Path, target_dir: str, run_id: str, path: str) -> str:
     """The checked target, read by its parts: a path below the folder of
-    this run, not a record of the run at its root, and not a folder."""
+    this run, not a temp name, not a record of the run at its root (by name,
+    and, when the target exists, by its file: an alias such as an 8.3 name
+    on a Windows mount, or a hard link, is the record), and not a folder."""
     parts = normalize_relpath(path).parts
     prefix = PurePosixPath(target_dir).parts
     rest = parts[len(prefix):]
@@ -196,15 +206,26 @@ def _copy_target(root: Path, target_dir: str, run_id: str, path: str) -> str:
             f"{path} is a record of run {run_id}. A copy never writes over a record of the run.",
         )
     target = "/".join(parts)
+    _refuse_temp(target)
     resolve_in_project(root, target)
-    what = confined.kind(root, target)
-    if what == "link":
+    found = confined.lstat(root, target)
+    if found is None:
+        return target
+    if stat.S_ISLNK(found.st_mode):
         raise PathError(
             "path_outside_project",
             f"{target} is a symbolic link; the project store does not follow links",
         )
-    if what not in (None, "file"):
+    if not stat.S_ISREG(found.st_mode):
         raise PathError("name_conflict", f"{target} is a folder or a special file, not a file")
+    for name in sorted(RUNTIME_OWNED):
+        record = confined.lstat(root, f"{target_dir}/{name}")
+        if record is not None and (record.st_dev, record.st_ino) == (found.st_dev, found.st_ino):
+            raise PathError(
+                "out_of_scope",
+                f"{target} is the same file as {name}, a record of run {run_id}. A copy never "
+                "writes over a record of the run.",
+            )
     return target
 
 
@@ -212,6 +233,7 @@ def _copy_source_size(root: Path, source_root: Path, source_run: str, source: st
     """The size of a source: a regular file in the folder of the source run.
     A link that leaves that folder is refused by the resolve; any other link
     by `confined`, which follows no link at any component."""
+    _refuse_temp(source)
     resolved = resolve_in_project(root, source)
     if source_root not in resolved.parents:
         raise PathError("out_of_scope", f"{source} is not in the folder of run {source_run}")
@@ -228,5 +250,7 @@ def _copy_source_size(root: Path, source_root: Path, source_run: str, source: st
     return found.st_size
 
 
+FILE_HANDLERS[CreateRunFolder] = _create_run_folder
+FILE_HANDLERS[WriteRunState] = _write_run_state
 FILE_HANDLERS[DeleteRun] = _delete_run
 FILE_HANDLERS[CopyRunFiles] = _copy_run_files

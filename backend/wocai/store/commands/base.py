@@ -138,13 +138,19 @@ class Revert(Command):
 
     Built only by ProjectStore.undo/redo/undo_range, which pick the entries
     from the derived cursor and pass them in whole so the handler needs no
-    access to the log. `later` is every entry newer than the oldest one
-    reverted, so a conflict can name who changed the path since. `redo` is
-    only for the summary's wording — an undo of an undo entry IS a redo.
+    access to the log. `seen_seq` is the log's next seq when they were
+    picked: `apply` checks under the lock that no undoable entry and no
+    revert came since (a copy can hold the lock for seconds, and commands
+    queued in front of the revert run between its pick and its handler).
+    `later` is every entry newer than the oldest one reverted, so a
+    conflict can name who changed the path since; `apply` builds it under
+    the lock. `redo` is only for the summary's wording — an undo of an undo
+    entry IS a redo.
     """
 
     project: str
     entries: list[HistoryEntry]
+    seen_seq: int
     later: list[HistoryEntry] = Field(default_factory=list)
     force: bool = False
     redo: bool = False

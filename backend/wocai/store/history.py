@@ -472,6 +472,10 @@ def _settings_summary(cmd) -> str:
     return f"changed {cmd.agent}'s " + (" and ".join(words) if words else "settings")
 
 
+def _files(n: int) -> str:
+    return "1 file" if n == 1 else f"{n} files"
+
+
 def describe(command_name: str, cmd, result) -> str:
     """The one-line summary the history panel shows. Kept in one table so
     the wording lives beside the panel that reads it and handlers stay thin."""
@@ -496,7 +500,7 @@ def describe(command_name: str, cmd, result) -> str:
         "RemoveNode": lambda: "removed a node" + (" and deleted its files" if g("delete_backing") else ""),
         "DeleteRun": lambda: f"deleted run {g('run_id')} of {g('agent')}",
         "CopyRunFiles": lambda: (
-            f"copied {len(result.changed_paths)} files of run {g('source_run')} "
+            f"copied {_files(len(result.changed_paths))} of run {g('source_run')} "
             f"into run {g('run_id')} of {g('agent')}"
         ),
         "WriteEnvironmentLog": lambda: f"wrote environment log {g('name')}",

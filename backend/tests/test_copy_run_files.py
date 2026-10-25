@@ -22,10 +22,13 @@ from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
+    CANVAS_HANDLERS,
     CopyRunFiles,
     CreateAgent,
     CreateProject,
     CreateRunFolder,
+    Revert,
+    WriteFile,
     WriteRunState,
 )
 from wocai.store.commands import runs as run_commands
@@ -320,7 +323,7 @@ async def test_a_cancel_during_the_copy_waits_for_the_thread_and_logs_the_entry(
     assert copying.cancelled()
     entries = store.history(P).entries
     assert entries[before].command == "CopyRunFiles"
-    assert entries[before].summary == "copied 1 files of run S into run T of a"
+    assert entries[before].summary == "copied 1 file of run S into run T of a"
     assert any(e["command"] == "CopyRunFiles" for e in events)  # notified before the raise
     assert (store.project_root(P) / T_DIR / "pages.json").exists()
     await other
@@ -352,3 +355,148 @@ async def test_regular_file_sizes_is_none_for_a_link_a_folder_and_a_missing_path
         f"{S_DIR}/gone.json": None,
         f"{S_DIR}/gone/deeper.json": None,
     }
+
+
+# -- fix round 1 (security review of Task 5) -------------------------------
+
+
+def _held_copy(monkeypatch) -> tuple[threading.Event, threading.Event]:
+    """The copy's thread waits at `release` after it set `entered`."""
+    original = confined.write_stream
+    entered = threading.Event()
+    release = threading.Event()
+
+    def held_stream(root, relpath, source, *, max_bytes, block=1_048_576):
+        entered.set()
+        assert release.wait(timeout=10)
+        return original(root, relpath, source, max_bytes=max_bytes, block=block)
+
+    monkeypatch.setattr(confined, "write_stream", held_stream)
+    return entered, release
+
+
+async def _start_held_copy(store, monkeypatch):
+    entered, release = _held_copy(monkeypatch)
+    copying = asyncio.create_task(store.apply(_copy(f"{T_DIR}/pages.json"), TARGET))
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+    return copying, release
+
+
+async def _queued(coro):
+    """A task that has reached the project lock (it waits there)."""
+    task = asyncio.ensure_future(coro)
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    return task
+
+
+async def test_an_edit_and_a_redo_queued_behind_a_copy_refuse_the_redo(store, monkeypatch):
+    await store.apply(WriteFile(project=P, path="files/g.md", text="one"), USER)
+    undo_entry, _ = await store.undo(P, USER)
+    copying, release = await _start_held_copy(store, monkeypatch)
+    edit = await _queued(store.apply(WriteFile(project=P, path="files/g.md", text="two"), USER))
+    redo = await _queued(store.redo(P, USER, expect=undo_entry.id))
+    release.set()
+    await copying
+    await edit
+    with pytest.raises(PathError) as exc:
+        await redo
+    assert exc.value.code == "history_out_of_date"
+    commands = [e.command for e in store.history(P).entries]
+    assert commands[-3:] == ["Revert", "CopyRunFiles", "WriteFile"]  # no redo
+    assert (store.project_root(P) / "files/g.md").read_text() == "two"
+
+
+async def test_two_undos_queued_behind_a_copy_undo_one_entry(store, monkeypatch):
+    await store.apply(WriteFile(project=P, path="files/a.md", text="a"), USER)
+    await store.apply(WriteFile(project=P, path="files/b.md", text="b"), USER)
+    copying, release = await _start_held_copy(store, monkeypatch)
+    first = await _queued(store.undo(P, USER))
+    second = await _queued(store.undo(P, USER))
+    release.set()
+    await copying
+    await first
+    with pytest.raises(PathError) as exc:
+        await second
+    assert exc.value.code == "history_out_of_date"
+    project = store.project_root(P)
+    assert not (project / "files/b.md").exists()
+    assert (project / "files/a.md").read_text() == "a"
+
+
+async def test_an_undo_queued_behind_a_copy_with_only_run_records_between_works(store, monkeypatch):
+    await store.apply(WriteFile(project=P, path="files/a.md", text="a"), USER)
+    edit = store.history(P).entries[-1]
+    seen: list[list[str]] = []
+    original = CANVAS_HANDLERS[Revert]
+
+    def spy(tx, canvas, cmd):
+        seen.append([e.command for e in cmd.later])
+        return original(tx, canvas, cmd)
+
+    monkeypatch.setitem(CANVAS_HANDLERS, Revert, spy)
+    await store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
+    copying, release = await _start_held_copy(store, monkeypatch)
+    record = await _queued(
+        store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
+    )
+    undo = await _queued(store.undo(P, USER, expect=edit.id))
+    release.set()
+    await copying
+    await record
+    entry, _ = await undo
+    assert entry.undo_of == [edit.id]
+    assert not (store.project_root(P) / "files/a.md").exists()
+    assert seen == [["CopyRunFiles"]]  # `later` was built under the lock
+
+
+async def test_a_cancel_of_every_task_during_the_copy_keeps_the_lock_to_the_end(store, monkeypatch):
+    """A shutdown cancels every task (asyncio.run's cancel-all). The thread's
+    future is no task, so the lock stays held while the thread writes."""
+    copying, release = await _start_held_copy(store, monkeypatch)
+    lock = store._locks[P]
+    for task in asyncio.all_tasks():
+        if task is not asyncio.current_task():
+            task.cancel()
+    await asyncio.sleep(0.05)
+    assert not copying.done()
+    assert lock.locked()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await copying
+    assert store.history(P).entries[-1].command == "CopyRunFiles"
+    assert not lock.locked()
+
+
+async def test_a_target_that_is_a_hard_link_of_a_run_record_is_refused(store):
+    project = store.project_root(P)
+    await store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
+    record = (project / T_DIR / "run.json").read_bytes()
+    # An alias of the record (an 8.3 name on a Windows mount is one more).
+    os.link(project / T_DIR / "run.json", project / T_DIR / "alias.json")
+    (project / S_DIR / "alias.json").write_text("not a record")
+    with pytest.raises(PathError) as exc:
+        await store.apply(_copy(f"{T_DIR}/alias.json"), TARGET)
+    assert exc.value.code == "out_of_scope"
+    assert (project / T_DIR / "run.json").read_bytes() == record
+
+
+async def test_a_temp_name_is_refused_as_a_target_and_as_a_source(store):
+    project = store.project_root(P)
+    for name in ("pages.json.tmp", ".wocai-0123456789abcdef.tmp", "notes.md~"):
+        (project / S_DIR / name).write_text("an in-flight write")
+        with pytest.raises(PathError) as exc:
+            await store.apply(_copy(f"{T_DIR}/{name}"), TARGET)
+        assert exc.value.code == "invalid_name"
+        assert name in str(exc.value)
+    (project / S_DIR / ".reorder-x").mkdir()
+    (project / S_DIR / ".reorder-x" / "a.md").write_text("held")
+    with pytest.raises(PathError):
+        await store.apply(_copy(f"{T_DIR}/.reorder-x/a.md"), TARGET)
+    assert _target_files(store) == []
+
+
+async def test_regular_file_sizes_is_none_for_a_path_over_the_system_limit(store):
+    long = "/".join(["d" * 250] * 20)  # every segment is legal; the whole is too long
+    assert store.regular_file_sizes(P, [f"{S_DIR}/{long}"]) == {f"{S_DIR}/{long}": None}
