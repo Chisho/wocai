@@ -671,8 +671,12 @@ with the final report of the pass.
   also with no `expect`, and, when only a run's records came between, it
   gets the route's guard again under the lock (a turn, a sync or a run
   that started while it waited refuses it with the guard's code); a
-  refusal of the second check of a stage-run start is redacted; `get_canvas`'s `latest_run` is the newest workflow
-  run, with its kind; the `start_run` description names the stage run.
+  refusal of the second check of a stage-run start is redacted;
+  `get_canvas`'s `latest_run` is the newest workflow run, with its kind;
+  the `start_run` description names the stage run; the "(finished <when>)"
+  of the stage pane's plan line is the time when the last needed stage
+  finished in the run that made it (for a source that copied the stage,
+  the time of the run it copied from).
 - **Known limits (§11).** Both copies run in a worker thread under the
   project lock: the event loop and the other projects do not wait, the
   commands of the project do (also for the up to 1 GiB of a stage run); a
