@@ -55,6 +55,7 @@ from wocai.store.commands import (
     ReconcileDiskChange,
     RenameProject,
     Revert,
+    RevertGuard,
     WriteEnvironmentLog,
     WriteRunState,
     read_agent_settings,
@@ -1953,7 +1954,13 @@ class ProjectStore:
         return self.defaults.history_blob_cap_bytes
 
     async def undo(
-        self, project_id: str, author: Author, *, expect: str | None = None, force: bool = False
+        self,
+        project_id: str,
+        author: Author,
+        *,
+        expect: str | None = None,
+        force: bool = False,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         cursor = self.history_status(project_id)
         if cursor.undo is None:
@@ -1962,10 +1969,18 @@ class ProjectStore:
             raise PathError(
                 "history_out_of_date", "History moved since this button was drawn — look again"
             )
-        return await self._revert(project_id, author, [cursor.undo], force=force, redo=False)
+        return await self._revert(
+            project_id, author, [cursor.undo], force=force, redo=False, guard=guard
+        )
 
     async def redo(
-        self, project_id: str, author: Author, *, expect: str | None = None, force: bool = False
+        self,
+        project_id: str,
+        author: Author,
+        *,
+        expect: str | None = None,
+        force: bool = False,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         cursor = self.history_status(project_id)
         if cursor.redo is None:
@@ -1974,7 +1989,9 @@ class ProjectStore:
             raise PathError(
                 "history_out_of_date", "History moved since this button was drawn — look again"
             )
-        return await self._revert(project_id, author, [cursor.redo], force=force, redo=True)
+        return await self._revert(
+            project_id, author, [cursor.redo], force=force, redo=True, guard=guard
+        )
 
     async def undo_range(
         self, project_id: str, author: Author, *, from_entry_id: str, force: bool = False
@@ -2014,11 +2031,17 @@ class ProjectStore:
         return self._range_from(project_id, mine[0].id)
 
     async def undo_turn(
-        self, project_id: str, author: Author, *, turn_id: str, force: bool = False
+        self,
+        project_id: str,
+        author: Author,
+        *,
+        turn_id: str,
+        force: bool = False,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         """CR-004 delta 5: the turn and everything undoable after it, as one revert."""
         chosen = self.turn_range(project_id, turn_id)
-        return await self._revert(project_id, author, chosen, force=force, redo=False)
+        return await self._revert(project_id, author, chosen, force=force, redo=False, guard=guard)
 
     async def reconcile_folder(
         self, project_id: str, relpath: str, author: Author
@@ -2040,14 +2063,21 @@ class ProjectStore:
         *,
         force: bool,
         redo: bool,
+        guard: RevertGuard | None = None,
     ) -> tuple[HistoryEntry, ProjectView]:
         """One Revert over `entries`, newest first. Returns the entry `apply`
         just appended — the Revert itself — and the fresh project view.
         `seen_seq` lets `apply` see, under the lock, whether the log moved
-        after `entries` were picked (`_fresh_revert`)."""
+        after `entries` were picked (`_fresh_revert`); `apply` then does the
+        caller's `guard` again (`Revert.guard`)."""
         index = self.history(project_id)
         cmd = Revert(
-            project=project_id, entries=entries, seen_seq=index.next_seq, force=force, redo=redo
+            project=project_id,
+            entries=entries,
+            seen_seq=index.next_seq,
+            force=force,
+            redo=redo,
+            guard=guard,
         )
         await self.apply(cmd, author)
         return index.entries[-1], self.get_project(project_id)
@@ -2084,8 +2114,11 @@ class ProjectStore:
         history_out_of_date when an undoable entry or a revert came after
         the pick, and builds `later` from the log as the lock sees it. A
         run's records in between do not move the cursor and do not make a
-        revert stale. After the thread, nothing suspends up to the frame,
-        so the frames stay in the order of the entries.
+        revert stale, so `apply` then does the route's guard again
+        (`Revert.guard`): a turn, a sync or a run that started while the
+        revert waited refuses it with the code of that guard. After the
+        thread, nothing suspends up to the frame, so the frames stay in the
+        order of the entries.
         """
         async with AsyncExitStack() as stack:
             for project_id in sorted(set(project_ids)):
@@ -2128,8 +2161,12 @@ class ProjectStore:
                     root = self.project_root(project_id)
                     index = self.history(project_id)
                     if isinstance(cmd, Revert):
-                        # Under the lock: the pick was made before it (I2).
+                        # Under the lock: the pick was made before it (I2),
+                        # and the guard of the route too (a turn, a sync or
+                        # a run can start while the revert waits behind a copy).
                         cmd = _fresh_revert(index, cmd)
+                        if cmd.guard is not None:
+                            cmd.guard(cmd.entries)
                     capture = author.kind in UNDOABLE_KINDS and type(cmd) not in NEVER_UNDOABLE
                     mirror = self.mirror(project_id)
                     tx = Tx(

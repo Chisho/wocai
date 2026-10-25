@@ -317,22 +317,50 @@ async def store_with_watcher(store, tmp_path):
     )
     stop = asyncio.Event()
     task = asyncio.create_task(watcher.run(stop))
-    await asyncio.sleep(0.3)
     try:
+        await seen_by_the_watcher(store, "files/armed.txt")  # the watcher sees events now
         yield store
     finally:
         stop.set()
         await asyncio.wait([task], timeout=5)
 
 
+async def seen_by_the_watcher(store: ProjectStore, relpath: str, timeout: float = 10.0) -> None:
+    """Write `relpath` on disk, past the store, until the watcher records it
+    as a disk edit. A positive signal: the watcher handles the events in
+    their order, so it has also handled each event that came before."""
+    path = store.project_root("demo") / relpath
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    writes = 0
+    next_write = loop.time()
+
+    def recorded() -> bool:
+        return any(
+            entry.author.kind == "disk_edit" and relpath in entry.paths
+            for entry in store.history("demo").entries
+        )
+
+    while not recorded():
+        assert loop.time() < deadline, f"the watcher did not record {relpath}"
+        # Again every 0.5 s: an event before the watcher is ready is lost.
+        if loop.time() >= next_write:
+            writes += 1
+            path.write_bytes(f"write {writes}\n".encode())
+            next_write = loop.time() + 0.5
+        await asyncio.sleep(0.05)
+
+
 async def test_the_watcher_records_no_second_entry(store_with_watcher):
     store = store_with_watcher
     before = len(store.history("demo").entries)
     await store.apply(save(), USER)
-    await asyncio.sleep(0.8)
-    entries = store.history("demo").entries
-    assert len(entries) == before + 1
-    assert not any(entry.author.kind == "disk_edit" for entry in entries)
+    await seen_by_the_watcher(store, "files/after.txt")  # so it handled the copy's events
+    entries = store.history("demo").entries[before:]
+    assert entries[0].command == "SaveCopy"
+    later = entries[1:]
+    assert later and all(entry.paths == ["files/after.txt"] for entry in later)
+    assert not any(COPY in entry.paths for entry in later)
 
 
 # -- the route ---------------------------------------------------------

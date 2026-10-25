@@ -40,6 +40,7 @@ from wocai.store.commands import (
     CreateRunFolder,
     CreateStage,
     DeleteRun,
+    RenameAgent,
     UpdateAgentSettings,
     WriteFile,
     WriteRunState,
@@ -204,6 +205,21 @@ def copy_entries(w: World, run_id: str) -> list:
     ]
 
 
+async def until(predicate, timeout: float = 5.0) -> None:
+    """Poll for a positive signal; fail when it does not come."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        assert loop.time() < deadline, "the signal did not come"
+        await asyncio.sleep(0.005)
+
+
+def cancel_asked(w: World, run_id: str) -> bool:
+    """The task of the run has a cancel. The task gets it at its next step,
+    also when the copy ends first: the test can then let the copy go."""
+    return w.runs._inner[f"{P}/{A}/{run_id}"].cancelling() > 0
+
+
 def assert_nothing_held(w: World) -> None:
     assert w.runs.busy(P) is None
     assert w.runs.held_run_keys() == set()
@@ -253,10 +269,10 @@ async def test_a_stage_run_of_20_after_a_full_run(world):
     header = report(world, T)
     assert header.startswith(f"# Stage run {T}\n\nAgent: {A}. Model: {MODEL} (fake-1). Started: ")
     assert f"Source run: {R}, the newest run in which 10-extract finished.\n" in header
-    assert f"Copied into this folder (1 files, {size_text(size)}):\n" in header
+    assert f"Copied into this folder (1 file, {size_text(size)}):\n" in header
     assert f"  {run_dir(A, T)}/pages.json (from {run_dir(A, R)}/pages.json)\n" in header
     assert "## Stage 20 — " in header and "## Stage 10" not in header
-    assert f"[copy] 1 files, {size_text(size)} from run {R} (10-extract)\n" in run_log(world, T)
+    assert f"[copy] 1 file, {size_text(size)} from run {R} (10-extract)\n" in run_log(world, T)
 
     out = outputs(world)
     assert out["labels.csv"].resolved_path == f"{run_dir(A, T)}/labels.csv"
@@ -412,6 +428,32 @@ async def test_no_model_and_an_environment_that_is_not_ready_refuse(world):
     assert_nothing_held(world)
 
 
+async def test_a_refusal_of_the_check_with_the_claim_is_redacted(world, monkeypatch):
+    """The source file goes while the environment check waits: the plan
+    passed, the check with the claim refuses (R-gone). Its text goes to the
+    caller, so it gets the redactor of the plan (final wave, M3)."""
+    full = await full_run(world)
+    source = world.project / run_dir(A, full.run_id) / "pages.json"
+
+    async def the_file_goes(project):
+        source.unlink()
+
+    monkeypatch.setattr(world.runs._environments, "ensure_ready", the_file_goes)
+    monkeypatch.setattr(
+        world.runs._config, "redactor", lambda: lambda text: text.replace("pages.json", "[KEY]")
+    )
+    with pytest.raises(PathError) as refused:
+        await world.runs.start_stage(P, A, "20-classify", USER)
+    assert refused.value.code == "upstream_not_produced"
+    assert refused.value.message == (
+        f"Run {full.run_id} declared {run_dir(A, full.run_id)}/[KEY] for stage 10-extract, but "
+        f"the file is gone or is not a regular file. Run stage 10-extract again, or delete run "
+        f"{full.run_id}."
+    )
+    assert run_folders(world) == [full.run_id]
+    assert_nothing_held(world)
+
+
 # -- design 7 ----------------------------------------------------------
 
 
@@ -515,7 +557,7 @@ async def test_a_failed_copy_ends_the_run_failed_and_resume_copies_again(world, 
     final = world.store.read_run(P, A, t.run_id, live=set())
     assert final.status == "finished" and final.stages[0].attempts == 1
     assert final.stage_run.copy_done and final.stage_run.copied_files == 1
-    assert run_log(world, t.run_id).count("[copy] 1 files") == 1
+    assert run_log(world, t.run_id).count("[copy] 1 file,") == 1
     assert text(world, f"{run_dir(A, t.run_id)}/pages.json") == saved.decode()
 
 
@@ -533,6 +575,34 @@ async def test_resume_of_a_stage_run_whose_source_is_gone_is_refused(world, monk
         await world.runs.resume(P, A, t.run_id, USER)
     assert (refused.value.code, refused.value.message) == (
         "not_found", f"Run {full.run_id} is gone. Start a new stage run.",
+    )
+    assert_nothing_held(world)
+
+
+async def test_resume_of_a_stage_run_after_the_agent_got_a_new_name_names_the_recorded_path(
+    world, monkeypatch
+):
+    """The record keeps the copied paths with the old agent folder. A
+    resume under the new name must not cut them by length into a wrong
+    path (Task 7 M3): it names the recorded path and refuses."""
+    await full_run(world)
+
+    def full_disk(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(confined, "write_stream", full_disk)
+    t = await stage_run(world, "20-classify", ScriptedModel([]))
+    assert t.status == "failed" and not t.stage_run.copy_done
+    await world.store.apply(RenameAgent(project=P, agent=A, name="renamed"), USER)
+    recorded = f"{run_dir(A, t.run_id)}/pages.json"
+    assert t.stage_run.copied[0].outputs == [recorded]
+    with pytest.raises(PathError) as refused:
+        await world.runs.resume(P, "renamed", t.run_id, USER)
+    assert (refused.value.code, refused.value.message) == (
+        "name_conflict",
+        f"Run {t.run_id} records {recorded} as a copied file, but the path is not in the "
+        f"folder of the run, {run_dir('renamed', t.run_id)}/. This can occur when the agent "
+        "got a new name after the run. Start a new stage run.",
     )
     assert_nothing_held(world)
 
@@ -556,7 +626,7 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
     while not entered.is_set():
         await asyncio.sleep(0.01)
     stopping = asyncio.create_task(world.runs.stop(timeout_s=10))
-    await asyncio.sleep(0.05)
+    await until(lambda: cancel_asked(world, t.run_id))
     release.set()
     await stopping
 
@@ -584,7 +654,7 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
     assert final.stage_run.copy_done
     text_of = report(world, t.run_id)
     assert "(INTERRUPTED)" not in text_of and "The backend stopped during this attempt" not in text_of
-    assert run_log(world, t.run_id).count("[copy] 1 files") == 1
+    assert run_log(world, t.run_id).count("[copy] 1 file,") == 1
     assert text(world, f"{run_dir(A, t.run_id)}/pages.json") == f"10-extract of {full.run_id}\n"
 
 
@@ -841,7 +911,7 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
     while not entered.is_set():
         await asyncio.sleep(0.01)
     cancelling = asyncio.create_task(world.runs.cancel(P, A, t.run_id))
-    await asyncio.sleep(0.05)
+    await until(lambda: cancel_asked(world, t.run_id))
     release.set()
     cancelled = await cancelling
 
@@ -860,7 +930,7 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
     assert final.status == "finished" and final.stage_run.copy_done
     assert final.stages[0].attempts == 1
     assert len(copy_entries(world, t.run_id)) == 2
-    assert run_log(world, t.run_id).count("[copy] 1 files") == 1
+    assert run_log(world, t.run_id).count("[copy] 1 file,") == 1
     assert_nothing_held(world)
 
 
@@ -888,7 +958,10 @@ async def test_a_source_stage_that_declared_no_file_warns_and_copies_nothing(wor
     assert f"[copy] no file to copy from run {R} (10-extract)\n" in log
     assert copy_entries(world, t.run_id) == []
     header = report(world, t.run_id)
-    assert f"  10-extract: made in run {R}; 0 files copied.\n" in header
+    assert (
+        f"  10-extract: made in run {R}; no files copied.\n"
+        "Copied into this folder: no files.\n"
+    ) in header
     assert f"\nWarning: {warning}\n" in header
 
 

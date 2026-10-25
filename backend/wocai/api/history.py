@@ -8,6 +8,7 @@ from wocai.assistant.service import AssistantService
 from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
+from wocai.store.commands import RevertGuard
 from wocai.store.history import EntryView, HistoryEntry, entry_view, undone_ids
 from wocai.store.layout import ENV_DIR
 from wocai.store.paths import PathError
@@ -120,6 +121,23 @@ def _touches_environment(entries: list[HistoryEntry]) -> bool:
 
 def _guard(
     project_id: str,
+    runs: RunManager,
+    assistant: AssistantService,
+    environments: EnvironmentManager,
+) -> RevertGuard:
+    """The check of a revert of `project_id`, as a function of the entries
+    it takes. The route calls it before the lock; the store calls it again
+    under the lock (`Revert.guard`): a stage run's copy can hold the lock
+    for seconds, and a turn, a sync or a run can start in that time."""
+
+    def check(entries: list[HistoryEntry]) -> None:
+        _check(project_id, entries, runs, assistant, environments)
+
+    return check
+
+
+def _check(
+    project_id: str,
     entries: list[HistoryEntry],
     runs: RunManager,
     assistant: AssistantService,
@@ -160,9 +178,12 @@ async def undo(
     environments: EnvironmentManager = Depends(get_environments),
     author: Author = Depends(current_author),
 ) -> RevertResponse:
+    guard = _guard(project_id, runs, assistant, environments)
     cursor = store.history_status(project_id)
-    _guard(project_id, [cursor.undo] if cursor.undo else [], runs, assistant, environments)
-    entry, view = await store.undo(project_id, author, expect=body.expect, force=body.force)
+    guard([cursor.undo] if cursor.undo else [])
+    entry, view = await store.undo(
+        project_id, author, expect=body.expect, force=body.force, guard=guard
+    )
     return _revert_response(store, project_id, entry, view)
 
 
@@ -176,9 +197,12 @@ async def redo(
     environments: EnvironmentManager = Depends(get_environments),
     author: Author = Depends(current_author),
 ) -> RevertResponse:
+    guard = _guard(project_id, runs, assistant, environments)
     cursor = store.history_status(project_id)
-    _guard(project_id, [cursor.redo] if cursor.redo else [], runs, assistant, environments)
-    entry, view = await store.redo(project_id, author, expect=body.expect, force=body.force)
+    guard([cursor.redo] if cursor.redo else [])
+    entry, view = await store.redo(
+        project_id, author, expect=body.expect, force=body.force, guard=guard
+    )
     return _revert_response(store, project_id, entry, view)
 
 
@@ -199,6 +223,9 @@ async def undo_turn(
 ) -> RevertResponse:
     # The whole range the revert takes, not the turn's own entries alone: a
     # later entry on another agent is reverted too, and that agent may be running.
-    _guard(project_id, store.turn_range(project_id, body.turn_id), runs, assistant, environments)
-    entry, view = await store.undo_turn(project_id, author, turn_id=body.turn_id, force=body.force)
+    guard = _guard(project_id, runs, assistant, environments)
+    guard(store.turn_range(project_id, body.turn_id))
+    entry, view = await store.undo_turn(
+        project_id, author, turn_id=body.turn_id, force=body.force, guard=guard
+    )
     return _revert_response(store, project_id, entry, view)

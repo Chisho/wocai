@@ -21,7 +21,8 @@ from wocai.store.runstate import (
     stage_order,
     stage_position,
 )
-from wocai.store.sizes import size_text
+from wocai.store.paths import PathError
+from wocai.store.sizes import files_text, size_text
 
 NOW = "2026-10-25T10:00:00Z"
 
@@ -124,6 +125,14 @@ def test_made_files_of_a_failed_stage_run_is_empty_and_of_a_finished_one_is_its_
     assert made_files(agent) == {"p/1", "p/2"}
 
 
+def test_made_files_of_a_stage_run_with_no_record_fails_loudly() -> None:
+    """The validator makes this state impossible; a state made around it
+    (model_construct) gets a clear error, not an assert."""
+    broken = _stage_run([_stage("30-c")]).model_copy(update={"stage_run": None})
+    with pytest.raises(ValueError, match="Run r2 is a stage run with no stage_run record"):
+        made_files(broken)
+
+
 def test_maker_is_the_last_declaring_stage_else_the_last_finished_stage() -> None:
     state = _agent_run([
         _stage("10-a", outputs=["p/x"]), _stage("20-b", outputs=["p/x", "p/y"]),
@@ -171,12 +180,38 @@ def test_source_path_swaps_the_run_folder_only() -> None:
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        f"{run_dir('old', 'r2')}/pages.json",  # the agent got a new name after the run
+        f"{run_dir('a', 'r22')}/pages.json",  # the same start, another run
+        run_dir("a", "r2"),  # the folder itself
+    ],
+)
+def test_source_path_refuses_a_path_that_is_not_in_the_run_folder(path: str) -> None:
+    with pytest.raises(PathError) as refused:
+        source_path("a", "r0", "r2", path)
+    assert (refused.value.code, refused.value.message) == (
+        "name_conflict",
+        f"Run r2 records {path} as a copied file, but the path is not in the folder of the "
+        f"run, {run_dir('a', 'r2')}/. This can occur when the agent got a new name after the "
+        "run. Start a new stage run.",
+    )
+
+
+@pytest.mark.parametrize(
     ("n", "text"),
     [
         (0, "0 B"), (812, "812 B"), (1023, "1023 B"), (1024, "1.0 KB"), (1280, "1.3 KB"),
-        (2048, "2.0 KB"), (10 * 1024, "10 KB"), (13_002_342, "12 MB"), (9_437_184, "9.0 MB"),
-        (14 * 2**20, "14 MB"), (3 * 2**30, "3.0 GB"), (5000 * 2**30, "5000 GB"),
+        (2048, "2.0 KB"), (10 * 1024, "10 KB"), (10752, "11 KB"), (13_002_342, "12 MB"),
+        (9_437_184, "9.0 MB"), (14 * 2**20, "14 MB"), (3 * 2**30, "3.0 GB"), (5000 * 2**30, "5000 GB"),
     ],
 )
 def test_size_text_mirrors_the_frontend(n: int, text: str) -> None:
     assert size_text(n) == text
+
+
+@pytest.mark.parametrize(
+    ("n", "text"), [(0, "no files"), (1, "1 file"), (2, "2 files"), (52, "52 files")]
+)
+def test_files_text_gives_one_file_and_more_files(n: int, text: str) -> None:
+    assert files_text(n) == text

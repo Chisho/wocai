@@ -21,6 +21,10 @@ from wocai.store.revert import revert as _revert
 from wocai.store.tx import Tx
 
 
+RevertGuard = Callable[[list[HistoryEntry]], None]
+"""A check of the entries that a revert takes; it raises PathError to refuse."""
+
+
 class Command(BaseModel):
     """Base for every mutation. Subclasses are the only way to change disk state."""
 
@@ -146,6 +150,13 @@ class Revert(Command):
     conflict can name who changed the path since; `apply` builds it under
     the lock. `redo` is only for the summary's wording — an undo of an undo
     entry IS a redo.
+
+    `guard` is the caller's check of what else writes in the project (the
+    route's `_guard`: a turn, a sync, a run). The route does it before the
+    lock; `apply` does it again under the lock, after `_fresh_revert`, with
+    the entries to revert. A run's records do not make a revert out of
+    date, so a turn, a sync or a run that started while the revert waited
+    behind a copy is seen only by this second check. It raises to refuse.
     """
 
     project: str
@@ -154,6 +165,7 @@ class Revert(Command):
     later: list[HistoryEntry] = Field(default_factory=list)
     force: bool = False
     redo: bool = False
+    guard: RevertGuard | None = Field(default=None, exclude=True, repr=False)
 
     @property
     def undo_of(self) -> list[str]:

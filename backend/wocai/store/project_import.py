@@ -257,7 +257,8 @@ def _manifest(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo]) -> ExportManife
     if not isinstance(content, dict) or content.get("format") != transfer_format.EXPORT_FORMAT:
         raise _refused(_NOT_AN_EXPORT)
     version = content.get("version")
-    # True == 1 and 1.0 == 1 in Python, and pydantic takes them as 1.
+    # Only an int: 2.0 == 2 in Python (and True == 1), and pydantic takes a
+    # float with no fraction as an int.
     if type(version) is not int or version != transfer_format.EXPORT_VERSION:
         raise _refused(
             f"This export has format version {printable_cut(json.dumps(version))}. "

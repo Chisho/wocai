@@ -71,7 +71,7 @@ from wocai.store.runstate import (
     source_path,
     stage_position,
 )
-from wocai.store.sizes import size_text
+from wocai.store.sizes import files_text, size_text
 from wocai.store.store import FolderNames, FolderWalk, ProjectStore
 from wocai.worker.schema import ScriptLimits
 
@@ -437,7 +437,14 @@ class RunManager:
         if refusal is not None:
             raise PathError(refusal.code, refusal.message)
         await self._environments.ensure_ready(project)
-        checked = self._check_stage_run(project, agent, stage, claim=True)
+        try:
+            checked = self._check_stage_run(project, agent, stage, claim=True)
+        except PathError as exc:
+            # The state changed during the environment check. This refusal
+            # goes to the caller too, so it is redacted as the plan's is.
+            redact = self._config.redactor()
+            detail = redact(exc.detail) if exc.detail is not None else None
+            raise PathError(exc.code, redact(exc.message), detail) from None
         run_id = checked.run_id
         try:
             assert isinstance(checked.totals, tuple)  # with the claim, a refusal raises
@@ -1108,7 +1115,7 @@ class RunManager:
             record.copied_files = len(result.changed_paths)
             record.copied_bytes = sum(size or 0 for size in sizes.values())
             line = (
-                f"{record.copied_files} files, {size_text(record.copied_bytes)} from run "
+                f"{files_text(record.copied_files)}, {size_text(record.copied_bytes)} from run "
                 f"{record.source} ({folders})"
             )
         else:

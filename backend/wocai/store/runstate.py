@@ -280,8 +280,19 @@ def run_dir(agent: str, run_id: str) -> str:
 
 
 def source_path(agent: str, source: str, run_id: str, path: str) -> str:
-    """The path in the source run folder of a file of this run folder."""
-    return run_dir(agent, source) + path[len(run_dir(agent, run_id)):]
+    """The path in the source run folder of a file of this run folder.
+    Refuses a path that is not in the folder of `run_id`: a record that
+    keeps the paths of an agent folder with an old name, or a run.json
+    edited by hand."""
+    folder = run_dir(agent, run_id)
+    if not path.startswith(f"{folder}/"):
+        raise PathError(
+            "name_conflict",
+            f"Run {run_id} records {path} as a copied file, but the path is not in the folder "
+            f"of the run, {folder}/. This can occur when the agent got a new name after the "
+            "run. Start a new stage run.",
+        )
+    return run_dir(agent, source) + path[len(folder):]
 
 
 def plain_path(path: str) -> str:
@@ -359,7 +370,8 @@ def made_files(state: RunState) -> set[str]:
         return set()
     if state.kind == "agent":
         return {path for stage in state.stages for path in stage.outputs}
-    assert state.stage_run is not None  # the validator
+    if state.stage_run is None:
+        raise ValueError(f"Run {state.run_id} is a stage run with no stage_run record")
     own = _own_finished(state, state.stage_run.stage)
     return set(own.outputs) if own is not None else set()
 

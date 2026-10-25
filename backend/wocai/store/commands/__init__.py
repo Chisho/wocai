@@ -22,6 +22,7 @@ from wocai.store.commands.base import (
     Command,
     CommandResult,
     Revert,
+    RevertGuard,
 )
 from wocai.store.commands.agents import (
     AgentSettings,
@@ -78,6 +79,7 @@ __all__ = [
     "Command",
     "CommandResult",
     "Revert",
+    "RevertGuard",
     "AgentSettings",
     "Budgets",
     "CreateAgent",

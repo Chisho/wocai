@@ -365,7 +365,7 @@ def test_the_stage_run_header_is_exact():
         "Stage: 30-report (3 of 4). Only this stage runs. The later stages do not run.\n"
         "Source run: S, the newest run in which 20-classify finished.\n"
         "  10-extract: made in run R; 2 files copied.\n"
-        "  20-classify: made in run S; 1 files copied.\n"
+        "  20-classify: made in run S; 1 file copied.\n"
         "Copied into this folder (3 files, 12 MB):\n"
         f"  {T_DIR}/pages.json (from {S_DIR}/pages.json)\n"
         f"  {T_DIR}/notes/a.md (from {S_DIR}/notes/a.md)\n"

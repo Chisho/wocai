@@ -262,7 +262,8 @@ never modified).
 │   │   │   │                  #   of the plan is in the body, 200; only a missing project is a 404)
 │   │   │   ├── assistant.py   # list/start/cancel turns; GET/POST /projects/{id}/assistant/turns
 │   │   │   ├── history.py     # GET /history, GET /history/turns/{id}; POST /history/undo, /redo, /undo-turn; the guard
-│   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C)
+│   │   │   │                  #   (also environment_busy for environment/ or the syncing turn, Phase 8C);
+│   │   │   │                  #   the store does the guard again under the lock (Revert.guard, Pass 8)
 │   │   │   ├── guard.py       # OriginGuard: a cross-origin mutating request or /ws upgrade is refused (audit I-1);
 │   │   │   │                  #   RequestSizeGuard (CR-015): a body over the route's limit gets 413 before it is stored;
 │   │   │   │                  #   three limits since Pass 5: upload, project import, every other route
@@ -1376,15 +1377,20 @@ in the stage pane (`inspector/StageRun.tsx`); the Assistant with
   …/stage-runs/plan?stage=`: the source, the copied stages and files, the
   size, the warnings, or the refusal. A refusal of the plan is in the body
   (200); only a missing project is a 404. The plan is redacted.
-- **The start** (`_check_stage_run`) makes these checks, in this order:
-  the backend is not stopping (`backend_stopping`) and no sync runs
-  (`environment_not_ready`); the agent and the stage exist (`not_found`,
-  "Agent 'a' has no stage '25-x'"); the model (`model_not_configured`); the
-  wiring, as for Run; no workflow run of the agent is live
-  (`run_in_progress`, in the two directions; a live script run does not
-  refuse). Then the agent is claimed and the run id made, with no await
-  between, then the planner runs, then the environment check. A refused
-  start leaves no run folder. The folder, `run.json` with its
+- **The start** (`start_stage`) has three steps. First `plan_stage`: all
+  the checks of `_check_stage_run`, with no claim. Then `await
+  ensure_ready` (the environment check). Then `_check_stage_run` again,
+  with the claim: the agent is claimed and the run id made, then the
+  planner runs again, with no await between. `_check_stage_run` makes
+  these checks, in this order: the backend is not stopping
+  (`backend_stopping`) and no sync runs (`environment_not_ready`); the
+  agent and the stage exist (`not_found`, "Agent 'a' has no stage
+  '25-x'"); the model (`model_not_configured`); the wiring, as for Run; no
+  workflow run of the agent is live (`run_in_progress`, in the two
+  directions; a live script run does not refuse); then the source rule and
+  the source files with the limits. A refusal of the second check (the
+  state changed during the environment check) is redacted, as the plan's
+  refusal is. A refused start leaves no run folder. The folder, `run.json` with its
   `StageRunRecord` (the stage, its position and the stage count at the
   start, the source, each `CopiedStage` with the run in which it really
   ran and its finish time, `copy_done`, the counts and the warnings) and the
@@ -1397,10 +1403,17 @@ in the stage pane (`inspector/StageRun.tsx`); the Assistant with
   (`confined.write_stream`, the read stops at the limit plus one byte),
   follows no link and copies only regular files. It checks each path and
   the limits again. It is a record of the run: one logged entry, authored by
-  the run, in `NEVER_UNDOABLE`. Then `copy_done` and the counts are written,
-  and `run.log` gets `[copy] <n> files, <size> from run <S> (<stages>)` (or
-  `[copy] no file to copy from run <S> (…)`) and one `[warn]` line for each
-  warning (only at the first start). A failed copy ends the run `failed`
+  the run, in `NEVER_UNDOABLE`. `run.log` gets one `[warn]` line for each
+  warning of the record first (only at the first start: a resume has
+  `resumed_at`), before the copy. When the copy has ended, `copy_done` and
+  the counts are written, and `run.log` gets `[copy] <count>, <size> from
+  run <S> (<stages>)` (or `[copy] no file to copy from run <S> (…)`). Then
+  `_drive` writes one `[warn]` line for each stale upstream Output, at each
+  start and each resume. A count of files in a text of a stage run is
+  `sizes.files_text`: "1 file", "<n> files", "no files" (the report header,
+  the `[copy]` line, the history summary of the copy; the user's ruling of
+  2026-10-25). With no file to copy, the header says "Copied into this
+  folder: no files." and lists nothing. A failed copy ends the run `failed`
   with "The copy from run <S> failed: <detail>."; a stage run that ends with
   0 attempts gets the report line "Stage <stage> did not run. <reason>." and
   an `[end]` line.
@@ -1414,7 +1427,10 @@ in the stage pane (`inspector/StageRun.tsx`); the Assistant with
 - **Resume** of a failed, cancelled or interrupted stage run uses the same
   folder. It copies again only when `copy_done` is false, from the recorded
   source; a source that is gone gives `not_found` ("Run <S> is gone. Start a
-  new stage run."). A stage with 0 attempts gets no `(INTERRUPTED)` section
+  new stage run."). A copied path in the record that is not in the folder
+  of the run (the agent got a new name after the run, or `run.json` was
+  edited) gives `name_conflict` from `runstate.source_path`, which names
+  the recorded path and the folder. A stage with 0 attempts gets no `(INTERRUPTED)` section
   (this is also true for a full run that the backend stopped between two
   stages).
 - **The UI.** The stage row's Run icon is disabled with its reason when the
@@ -1461,7 +1477,11 @@ commands of the same project wait. An undo, a redo or an undo-turn that
 waited behind such a command is checked again under the lock
 (`_fresh_revert`): when an undoable entry or a revert landed in between, it
 is refused with `history_out_of_date`, also for an API call with no
-`expect`. The watcher's startup scan of the mirror (`store.scan_mirror`)
+`expect`. A run's records do not make it out of date, so `apply` then does
+the route's guard again (`Revert.guard`, the one function that
+`api/history.py` `_guard` gives): a turn, a sync or a run that started
+while the revert waited refuses it with `turn_in_progress`,
+`environment_busy` or `run_in_progress`, and nothing changes. The watcher's startup scan of the mirror (`store.scan_mirror`)
 runs under the project lock, so it cannot read the mirror while a thread
 writes it.
 

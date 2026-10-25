@@ -635,13 +635,24 @@ with the final report of the pass.
   `get_canvas`. The size examples "12.4 MB" cannot occur: from 10 the size
   is a whole number ("12 MB"). The stale lines of a report header start
   with "Warning: ". Two stages are "10-extract and 20-classify"; three or
-  more are "10-extract to 30-report". The count texts say "1 files" for one
-  file (a decision for the user: "1 file").
+  more are "10-extract to 30-report". The user ruled on 2026-10-25: a count
+  of one file is "1 file" (singular) in all count texts of the pass
+  (`sizes.files_text`: "1 file", "<n> files", "no files"), in the report
+  header ("<k>: made in run <S>; 1 file copied.", "Copied into this folder
+  (1 file, <size>):"), the `[copy] 1 file, <size> from run <S> (…)` line and
+  the history summary "copied 1 file of run <S> into run <T> of <agent>".
+  With no file to copy, the header says "Copied into this folder: no
+  files." and lists nothing, and a stage line says "<k>: made in run <S>;
+  no files copied." (new texts for the user's review).
 - **New texts.** The W-newer forms for more than one stage between and for
   the last needed stage; the warnings for a declared path that is not
   copied (a path the app cannot use, a path outside the source run folder,
   a record of the source run); the per-file limit message (256 MiB);
-  `[copy] no file to copy from run <S> (…)`; "The copy from run <S> failed:
+  `[copy] no file to copy from run <S> (…)`; a resume whose record names a
+  copied path that is not in the folder of the run (`name_conflict`): "Run
+  <T> records <path> as a copied file, but the path is not in the folder of
+  the run, <folder>/. This can occur when the agent got a new name after
+  the run. Start a new stage run."; "The copy from run <S> failed:
   …"; "Stage <stage> did not run. …" and an `[end]` line for a stage run
   with 0 attempts; `[stop] backend stopped during the copy; run
   interrupted`; the first stage's context line; the renamed-stage sentence
@@ -657,7 +668,10 @@ with the final report of the pass.
   each resume; the stage pane gets the plan again also when `agent.json`
   changes; an undo or a redo that waited behind a copy is refused with
   `history_out_of_date` when an undoable entry or a revert came between,
-  also with no `expect`; `get_canvas`'s `latest_run` is the newest workflow
+  also with no `expect`, and, when only a run's records came between, it
+  gets the route's guard again under the lock (a turn, a sync or a run
+  that started while it waited refuses it with the guard's code); a
+  refusal of the second check of a stage-run start is redacted; `get_canvas`'s `latest_run` is the newest workflow
   run, with its kind; the `start_run` description names the stage run.
 - **Known limits (§11).** Both copies run in a worker thread under the
   project lock: the event loop and the other projects do not wait, the

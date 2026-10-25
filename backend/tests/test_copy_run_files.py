@@ -307,6 +307,9 @@ async def test_a_cancel_during_the_copy_waits_for_the_thread_and_logs_the_entry(
     while not entered.is_set():
         await asyncio.sleep(0.01)
     lock = store._locks[P]
+    # A cancel gets to the task at the next step of the loop, with no I/O
+    # and no thread between: the loop does all those steps before the timer
+    # of a sleep ends. So "not done" after the sleep is a true result.
     copying.cancel()
     await asyncio.sleep(0.05)
     copying.cancel()  # a second cancel is waited out too
@@ -316,8 +319,8 @@ async def test_a_cancel_during_the_copy_waits_for_the_thread_and_logs_the_entry(
     other = asyncio.create_task(
         store.apply(CreateRunFolder(project=P, agent="a", run_id="U"), TARGET)
     )
-    await asyncio.sleep(0.05)
-    assert not other.done()  # another command of the project waits at the lock
+    await _until(lambda: _waiters(lock) == 1)  # another command waits at the lock
+    assert not other.done()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await copying
@@ -376,6 +379,20 @@ def _held_copy(monkeypatch) -> tuple[threading.Event, threading.Event]:
     return entered, release
 
 
+async def _until(predicate, timeout: float = 5.0) -> None:
+    """Poll for a positive signal; fail when it does not come."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        assert loop.time() < deadline, "the signal did not come"
+        await asyncio.sleep(0.005)
+
+
+def _waiters(lock: asyncio.Lock) -> int:
+    """The tasks that wait at the lock."""
+    return len(lock._waiters or ())
+
+
 async def _start_held_copy(store, monkeypatch):
     entered, release = _held_copy(monkeypatch)
     copying = asyncio.create_task(store.apply(_copy(f"{T_DIR}/pages.json"), TARGET))
@@ -384,10 +401,12 @@ async def _start_held_copy(store, monkeypatch):
     return copying, release
 
 
-async def _queued(coro):
+async def _queued(store, coro):
     """A task that has reached the project lock (it waits there)."""
+    lock = store._locks[P]
+    waiting = _waiters(lock)
     task = asyncio.ensure_future(coro)
-    await asyncio.sleep(0.02)
+    await _until(lambda: _waiters(lock) == waiting + 1)
     assert not task.done()
     return task
 
@@ -396,8 +415,10 @@ async def test_an_edit_and_a_redo_queued_behind_a_copy_refuse_the_redo(store, mo
     await store.apply(WriteFile(project=P, path="files/g.md", text="one"), USER)
     undo_entry, _ = await store.undo(P, USER)
     copying, release = await _start_held_copy(store, monkeypatch)
-    edit = await _queued(store.apply(WriteFile(project=P, path="files/g.md", text="two"), USER))
-    redo = await _queued(store.redo(P, USER, expect=undo_entry.id))
+    edit = await _queued(
+        store, store.apply(WriteFile(project=P, path="files/g.md", text="two"), USER)
+    )
+    redo = await _queued(store, store.redo(P, USER, expect=undo_entry.id))
     release.set()
     await copying
     await edit
@@ -413,8 +434,8 @@ async def test_two_undos_queued_behind_a_copy_undo_one_entry(store, monkeypatch)
     await store.apply(WriteFile(project=P, path="files/a.md", text="a"), USER)
     await store.apply(WriteFile(project=P, path="files/b.md", text="b"), USER)
     copying, release = await _start_held_copy(store, monkeypatch)
-    first = await _queued(store.undo(P, USER))
-    second = await _queued(store.undo(P, USER))
+    first = await _queued(store, store.undo(P, USER))
+    second = await _queued(store, store.undo(P, USER))
     release.set()
     await copying
     await first
@@ -440,9 +461,10 @@ async def test_an_undo_queued_behind_a_copy_with_only_run_records_between_works(
     await store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
     copying, release = await _start_held_copy(store, monkeypatch)
     record = await _queued(
+        store,
         store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
     )
-    undo = await _queued(store.undo(P, USER, expect=edit.id))
+    undo = await _queued(store, store.undo(P, USER, expect=edit.id))
     release.set()
     await copying
     await record

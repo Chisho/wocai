@@ -11,7 +11,7 @@ from wocai.store.runstate import (
     StageRunRecord,
     compaction_failure_words,
 )
-from wocai.store.sizes import size_text
+from wocai.store.sizes import files_text, size_text
 from wocai.store.store import hidden_note
 
 _SUFFIX = {
@@ -79,11 +79,17 @@ def stage_run_header(
         last = record.copied[-1].folder
         lines.append(f"Source run: {record.source}, the newest run in which {last} finished.")
         lines += [
-            f"  {stage.folder}: made in run {stage.made_in}; {len(stage.outputs)} files copied."
+            f"  {stage.folder}: made in run {stage.made_in}; {files_text(len(stage.outputs))} "
+            "copied."
             for stage in record.copied
         ]
-        lines.append(f"Copied into this folder ({len(sources)} files, {size_text(sizes_total)}):")
         listed = list(sources.items())
+        if listed:
+            lines.append(
+                f"Copied into this folder ({files_text(len(listed))}, {size_text(sizes_total)}):"
+            )
+        else:
+            lines.append("Copied into this folder: no files.")
         lines += [f"  {target} (from {source})" for target, source in listed[:COPIED_SHOWN]]
         if len(listed) > COPIED_SHOWN:
             lines.append(f"  … and {len(listed) - COPIED_SHOWN} more")
