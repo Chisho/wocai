@@ -14,6 +14,7 @@ from wocai.store.runstate import (
     made_at,
     made_files,
     maker_of,
+    plain_path,
     results_of,
     run_dir,
     source_path,
@@ -133,6 +134,18 @@ def test_maker_is_the_last_declaring_stage_else_the_last_finished_stage() -> Non
     assert maker_of(state, "p/none") == "30-c"
     assert maker_of(_agent_run([_stage("10-a", "failed")]), "p/none") is None
     assert maker_of(_stage_run([_stage("30-c")]), "anything") == "30-c"
+
+
+def test_a_declared_path_is_read_in_its_plain_form() -> None:
+    """finish_stage keeps a path as the model wrote it ("./", "//"). There is
+    one comparison rule: the plain form."""
+    assert plain_path("agents/a/runs/r1/./x") == "agents/a/runs/r1/x"
+    assert plain_path("agents/a/runs/r1//sub/x") == "agents/a/runs/r1/sub/x"
+    state = _agent_run(
+        [_stage("10-a", outputs=["p/./x"]), _stage("20-b", outputs=["p//y"]), _stage("30-c")]
+    )
+    assert maker_of(state, "p/x") == "10-a"
+    assert maker_of(state, "p/y") == "20-b"
 
 
 def test_declared_paths_include_the_copies() -> None:

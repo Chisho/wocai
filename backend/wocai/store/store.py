@@ -111,6 +111,7 @@ from wocai.store.runstate import (
     RunState,
     StageState,
     declared_paths,
+    plain_path,
     read_run_state,
     run_dir,
     runs_dir,
@@ -799,10 +800,9 @@ def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[s
 
     A folder whose run.json is not written yet (or does not parse) has no
     kind. When it is the newest folder of all, it is a run that is starting,
-    and it takes the place of the agent run: `not_declared` lists what it has
-    made so far; any other such
-    folder is not shown. Run ids are `YYYYMMDD-HHMMSS`, so lexical order is
-    chronological order.
+    and it takes the place of the agent run: `not_declared` lists what it
+    has made so far. Any other such folder is not shown. Run ids are
+    `YYYYMMDD-HHMMSS`, so lexical order is chronological order.
     """
     runs_root = runs_dir(agent)
     if not confined.is_dir(root, runs_root):
@@ -1044,9 +1044,10 @@ class ProjectStore:
         agent run, the newest stage run and the newest script run (Phase 8C,
         Pass 8), so one kind does not hide what the run of another kind
         before it left. The files that a stage run copied in are declared
-        paths of their stages (`declared_paths`), so a copy is never listed. Every run of every agent
-        would grow without bound and bury today's work under last week's,
-        and older runs are reachable from the Runs panel. A script run's
+        paths of their stages (`declared_paths`), so a copy is never listed.
+        A declared path is compared in its plain form (`plain_path`). Every
+        run of every agent would grow without bound and bury today's work
+        under last week's, and older runs are reachable from the Runs panel. A script run's
         stdout.txt and stderr.txt are the runtime's record of the script and
         stay out, as RUNTIME_OWNED does. A temp name is not listed. A name
         the app cannot use is not listed either, and is counted (SPEC §12).
@@ -1057,7 +1058,7 @@ class ProjectStore:
             names = {entry.name for entry in template}
             for latest in _latest_run_ids(root, slug, agent_runs):
                 state = agent_runs.get(latest)
-                declared = declared_paths(state) if state else set()
+                declared = {plain_path(p) for p in declared_paths(state)} if state else set()
                 hidden = RUNTIME_OWNED | (
                     SCRIPT_STREAM_FILES if state is not None and state.kind == "script" else set()
                 )

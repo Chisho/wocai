@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -284,6 +284,14 @@ def source_path(agent: str, source: str, run_id: str, path: str) -> str:
     return run_dir(agent, source) + path[len(run_dir(agent, run_id)):]
 
 
+def plain_path(path: str) -> str:
+    """The one form in which a declared path is compared. `finish_stage`
+    keeps a path as the model wrote it, so "<run>/./x" and "<run>//x" are
+    "<run>/x". A ".." is refused when the path is declared, so this form is
+    complete for every accepted path."""
+    return str(PurePosixPath(path))
+
+
 def _is_live(state: RunState) -> bool:
     return state.status in ("running", "pending")
 
@@ -361,8 +369,9 @@ def maker_of(state: RunState, path: str) -> str | None:
     last stage that declared it, else the last finished stage (C13)."""
     if state.stage_run is not None:
         return state.stage_run.stage
+    target = plain_path(path)
     for stage in reversed(state.stages):
-        if path in stage.outputs:
+        if any(plain_path(output) == target for output in stage.outputs):
             return stage.folder
     for stage in reversed(state.stages):
         if stage.status == "finished":

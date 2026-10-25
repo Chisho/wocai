@@ -9,11 +9,18 @@ never imports the runtime (P6), so they live in the store package.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import PurePosixPath
 
 from pydantic import BaseModel
 
-from wocai.store.runstate import RunState, made_at, made_files, maker_of, run_dir, stage_order
+from wocai.store.runstate import (
+    RunState,
+    made_at,
+    made_files,
+    maker_of,
+    plain_path,
+    run_dir,
+    stage_order,
+)
 
 
 class StaleNote(BaseModel):
@@ -38,11 +45,10 @@ def _newest(runs: Mapping[str, RunState], run_ids: list[str]) -> str | None:
 
 
 def _made(state: RunState, slug: str, run_id: str, name: str) -> bool:
-    """True when the run's own stages declared the file `name` (C19). A
-    declared path is kept as the model wrote it, so it is compared in its
-    plain form ("./a" is "a")."""
-    target = PurePosixPath(f"{run_dir(slug, run_id)}/{name}")
-    return any(PurePosixPath(path) == target for path in made_files(state))
+    """True when the run's own stages declared the file `name` (C19),
+    compared in the plain form (`plain_path`)."""
+    target = plain_path(f"{run_dir(slug, run_id)}/{name}")
+    return any(plain_path(path) == target for path in made_files(state))
 
 
 def output_run(runs: Mapping[str, RunState], slug: str, name: str) -> str | None:

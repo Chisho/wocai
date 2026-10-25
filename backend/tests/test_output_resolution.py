@@ -353,6 +353,30 @@ async def test_the_maker_falls_back_to_the_last_finished_stage(store):
     assert views["pages.json"].stale.stage == "20-classify"
 
 
+async def test_the_maker_reads_a_declared_path_in_its_plain_form(store):
+    """Stage 20 of the full run declared "<run>/./labels.csv": stage 20 made
+    labels.csv (not the last finished stage, C13). A newer stage run of 20
+    that does not declare it gives no stale note (N is M); a newer stage run
+    of 10 gives a note that names 20 as the maker."""
+    full = await full_run(store, "20261025-090000", 9)
+    stages = [
+        stage.model_copy(update={"outputs": [f"{run_dir(AGENT, full.run_id)}/./labels.csv"]})
+        if stage.folder == "20-classify" else stage
+        for stage in full.stages
+    ]
+    full = full.model_copy(update={"stages": stages})
+    await store.apply(
+        WriteRunState(project="demo", agent=AGENT, run_id=full.run_id, state=full),
+        Author(kind="agent_run", id=full.run_id),
+    )
+    await stage_run(store, "20261025-100000", 10, "20-classify", full, declares=())
+    labels = outputs(store)["labels.csv"]
+    assert labels.resolved_path == path(full.run_id, "labels.csv") and labels.stale is None
+    await stage_run(store, "20261025-110000", 11, "10-extract", None)
+    note = outputs(store)["labels.csv"].stale
+    assert note is not None and (note.made_by, note.stage) == ("20-classify", "10-extract")
+
+
 async def test_deleting_t_ends_it_and_a_renamed_stage_does_not_make_it(store):
     full = await full_run(store, "20261025-090000", 9)
     later = await stage_run(store, "20261025-100000", 10, "20-classify", full)
@@ -430,6 +454,24 @@ async def test_not_declared_covers_three_kinds_and_never_lists_the_copies(store)
         path(later.run_id, "stage-scratch.txt"),
         path(script.run_id, "made.txt"),
     ]
+
+
+async def test_not_declared_reads_a_declared_path_in_its_plain_form(store):
+    """A file declared as "<run>/./items.csv" is declared: it is shown on its
+    stage row, so it is not "Not declared"."""
+    run_id = "20261025-090000"
+    state = RunState(
+        run_id=run_id, project="demo", agent=AGENT, kind="agent", status="finished",
+        created_at=at(9), finished_at=at(9, 40),
+        stages=[
+            StageState(
+                folder="10-extract", status="finished", finished_at=at(9, 10),
+                outputs=[f"{run_dir(AGENT, run_id)}/./items.csv"],
+            )
+        ],
+    )
+    await write_run(store, state, ["items.csv", "scratch.txt"])
+    assert store.get_project("demo").not_declared == [path(run_id, "scratch.txt")]
 
 
 async def test_the_status_of_a_running_stage_run_gives_its_position(store):
