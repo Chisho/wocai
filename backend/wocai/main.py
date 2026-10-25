@@ -5,6 +5,7 @@ import errno
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -133,6 +134,15 @@ def _envelope(code: str, message: str, detail: str | None = None) -> JSONRespons
         status_code=_STATUS_FOR_CODE.get(code, 400),
         content={"error": {"code": code, "message": message, "detail": detail}},
     )
+
+
+def _plain_msg(error: Any) -> str:
+    """A validation error's message as a person reads it: a validator's own
+    `ValueError` text, with no "Value error, " in front."""
+    msg = error["msg"]
+    if error["type"] == "value_error":
+        return msg.removeprefix("Value error, ")
+    return msg
 
 
 STATUS_AUTHOR = {"kind": "agent_run", "id": "project-status"}
@@ -355,9 +365,11 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         and `type`, and never the `input` or the `ctx`. The input is what the
         client sent: a mis-shaped `api_key` would come back in the response
         (security L2), and `Infinity` or `NaN` is a number that no JSON
-        response can write. The error still names the field (`loc`)."""
+        response can write. The error still names the field (`loc`). A
+        validator's own message loses pydantic's "Value error, " prefix: the
+        UI shows `msg` as it is."""
         detail = [
-            {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+            {"loc": error["loc"], "msg": _plain_msg(error), "type": error["type"]}
             for error in exc.errors()
         ]
         return JSONResponse(status_code=422, content={"detail": detail})

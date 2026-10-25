@@ -404,7 +404,7 @@ async def test_the_route_returns_the_path_and_the_codes(app_client, monkeypatch)
     bad = await client.post("/api/projects/demo/copy", json={"path": SOURCE, "stamp": "2026-10-25 14:32"})
     assert bad.status_code == 422
     assert bad.json()["detail"][0]["loc"] == ["body", "stamp"]
-    assert "stamp must be the local date and time as YYYY-MM-DD-HHMM" in bad.json()["detail"][0]["msg"]
+    assert bad.json()["detail"][0]["msg"] == "stamp must be the local date and time as YYYY-MM-DD-HHMM"
     none = await client.post("/api/projects/demo/copy", json={"path": SOURCE})
     assert none.status_code == 422
     assert names(root / "files") == [f"report-{STAMP}.md"]
