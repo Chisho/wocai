@@ -1,5 +1,5 @@
 import { Play } from 'lucide-react'
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { Handle, Position, type NodeProps } from 'reactflow'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -42,21 +42,57 @@ export interface AgentNodeData extends ObjectNodeData {
  * inside (React Flow's own `onNodeClick` is bound to that outer card). A
  * double-click opens its resolved run file in a file window (D8); a
  * placeholder has none yet.
+ *
+ * The keyboard path is the same: the row is a Tab stop, Enter selects and
+ * opens (the double-click), Space selects only (the click). `nokey` tells
+ * React Flow to ignore every key on the row, and the handled keys stop
+ * here: Enter or Space must not also select the agent card, and Delete or
+ * Backspace must not delete the agent. An Output comes from the output
+ * template, so no key removes it from the canvas.
  */
 function OutputRow({ output }: { output: NodeView }) {
   const select = useCanvasStore((s) => s.select)
+  // A boolean: a selection change re-renders only the rows it touches.
+  const selected = useCanvasStore((s) => s.selectedNodeId === output.id)
   const openWindow = useOpenWindow()
   const placeholder = output.status === 'placeholder'
   // From `resolved_path` (`agents/<agent>/runs/<run-id>/<name>`, D2/D3) —
   // never from `path`, which for an Output names the `agent.json` that
   // declares it.
   const runId = output.resolved_path ? (parseRunPath(output.resolved_path)?.runId ?? null) : null
+  const name = [
+    `Output ${output.label}`,
+    placeholder ? 'not produced yet' : null,
+    runId ? `run ${runId}` : null,
+    output.stale ? 'stale' : null,
+  ]
+    .filter((part) => part !== null)
+    .join(', ')
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      select(output.id)
+      if (output.resolved_path) openWindow(output.resolved_path)
+    } else if (event.key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      select(output.id)
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.stopPropagation()
+    }
+  }
 
   return (
     <div
       data-testid={`node-${output.id}`}
       data-node-type="output"
-      className={`wf-stage-row nodrag${placeholder ? ' wocai-node-placeholder' : ''}`}
+      className={`wf-stage-row nodrag nokey${placeholder ? ' wocai-node-placeholder' : ''}`}
+      role="button"
+      tabIndex={0}
+      aria-label={name}
+      aria-current={selected ? 'true' : undefined}
       title={output.description || undefined}
       onClick={(event) => {
         event.stopPropagation()
@@ -66,6 +102,7 @@ function OutputRow({ output }: { output: NodeView }) {
         event.stopPropagation()
         if (output.resolved_path) openWindow(output.resolved_path)
       }}
+      onKeyDown={onKeyDown}
     >
       <Handle type="source" position={Position.Right} id={output.id} className="wf-stage-handle" />
       <span className="wf-stage-name">{output.label}</span>

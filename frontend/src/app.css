@@ -1795,6 +1795,13 @@ input[type='checkbox'] {
   background: var(--surface-3);
 }
 
+/* An Output row is a Tab stop: the 2 px accent ring inside its border, the
+   same as a Runs row, so the agent card does not cut it. */
+.wf-stage-row:focus-visible {
+  outline: var(--focus-width) solid var(--accent-ring);
+  outline-offset: -2px;
+}
+
 .wf-stage-name {
   flex: 1;
   overflow: hidden;

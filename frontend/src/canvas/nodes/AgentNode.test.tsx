@@ -8,6 +8,7 @@ import type { NodeView } from '../../api/types'
 import { useCanvasStore } from '../../store/canvasStore'
 import { useRunStore } from '../../store/runStore'
 import { useToastStore } from '../../store/toastStore'
+import { useWindowStore } from '../../store/windowStore'
 import { staleSentence } from '../stale'
 import { AgentNode, type AgentNodeData } from './AgentNode'
 
@@ -390,5 +391,91 @@ describe('AgentNode', () => {
     expect(within(row).getByText('run r1')).toBeTruthy()
     // An Output that is not stale has no badge.
     expect(within(screen.getByTestId(`node-${outputs[1].id}`)).queryByText('stale')).toBeNull()
+  })
+})
+
+describe('AgentNode Output rows from the keyboard', () => {
+  beforeEach(() => {
+    useWindowStore.getState().reset()
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+  })
+
+  const openPaths = () => Object.keys(useWindowStore.getState().windows)
+
+  it('puts each Output row in the Tab order with a name that says what it is', async () => {
+    renderNode({ node: agent, stages: [], outputs })
+
+    const made = await screen.findByRole('button', { name: 'Output report.md, run r1' })
+    const placeholder = screen.getByRole('button', { name: 'Output draft.md, not produced yet' })
+    expect(made.tabIndex).toBe(0)
+    expect(placeholder.tabIndex).toBe(0)
+    made.focus()
+    expect(document.activeElement).toBe(made)
+  })
+
+  it('Enter selects the Output and opens its file', async () => {
+    renderNode({ node: agent, stages: [], outputs })
+    const row = await screen.findByTestId(`node-${outputs[0].id}`)
+
+    fireEvent.keyDown(row, { key: 'Enter' })
+
+    expect(useCanvasStore.getState().selectedNodeId).toBe(outputs[0].id)
+    expect(openPaths()).toEqual(['agents/a/runs/r1/report.md'])
+    expect(row.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('Enter on a placeholder selects it and opens nothing', async () => {
+    renderNode({ node: agent, stages: [], outputs })
+    const row = await screen.findByTestId(`node-${outputs[1].id}`)
+
+    fireEvent.keyDown(row, { key: 'Enter' })
+
+    expect(useCanvasStore.getState().selectedNodeId).toBe(outputs[1].id)
+    expect(openPaths()).toEqual([])
+  })
+
+  it('Space selects the Output and opens nothing', async () => {
+    renderNode({ node: agent, stages: [], outputs })
+    const row = await screen.findByTestId(`node-${outputs[0].id}`)
+
+    fireEvent.keyDown(row, { key: ' ' })
+
+    expect(useCanvasStore.getState().selectedNodeId).toBe(outputs[0].id)
+    expect(openPaths()).toEqual([])
+  })
+
+  it('a key on an Output row reaches neither the agent card nor the document, where React Flow deletes the selected node', async () => {
+    const onCard = vi.fn()
+    const onDocument = vi.fn()
+    document.addEventListener('keydown', onDocument)
+    render(
+      <ReactFlowProvider>
+        {/* In the place of React Flow's node wrapper, which selects its node on Enter and Space. */}
+        <div onKeyDown={onCard}>
+          <AgentNode {...baseProps({ node: agent, stages: [], outputs })} />
+        </div>
+      </ReactFlowProvider>,
+    )
+    const row = await screen.findByTestId(`node-${outputs[0].id}`)
+
+    for (const key of ['Enter', ' ', 'Delete', 'Backspace']) fireEvent.keyDown(row, { key })
+    document.removeEventListener('keydown', onDocument)
+
+    expect(onCard).not.toHaveBeenCalled()
+    expect(onDocument).not.toHaveBeenCalled()
+    // React Flow's own guard for the keys that pass: it ignores a key whose
+    // target is inside `.nokey` (the arrow keys move no node).
+    expect(row.closest('.nokey')).toBe(row)
+  })
+
+  it('a click still selects only, and a double-click still opens', async () => {
+    renderNode({ node: agent, stages: [], outputs })
+    const row = await screen.findByTestId(`node-${outputs[0].id}`)
+
+    fireEvent.click(row)
+    expect(useCanvasStore.getState().selectedNodeId).toBe(outputs[0].id)
+    expect(openPaths()).toEqual([])
+    fireEvent.doubleClick(row)
+    expect(openPaths()).toEqual(['agents/a/runs/r1/report.md'])
   })
 })
