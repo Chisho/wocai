@@ -27,6 +27,12 @@ describe('statusLine (R14)', () => {
     expect(statusTextTone(running)).toBe('running')
   })
 
+  it('the status line of a running stage run gives its position', () => {
+    const running = status({ kind: 'running', run_kind: 'stage', stage: '20-classify', stage_index: 2, stage_count: 3 })
+    expect(statusLine(running, now)).toBe('Running · stage 20 (2 of 3)')
+    expect(statusLine({ ...running, started_at: minutesAgo(1) }, now)).toBe('Running · stage 20 (2 of 3) · 1 min')
+  })
+
   it('a running script run', () => {
     expect(statusLine(status({ kind: 'running', run_kind: 'script', started_at: minutesAgo(0.2) }), now)).toBe('Running a script · 12 s')
   })

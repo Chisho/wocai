@@ -1,15 +1,20 @@
+import { Play } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { Handle, Position, type NodeProps } from 'reactflow'
+import { useShallow } from 'zustand/react/shallow'
 
 import { api } from '../../api/client'
 import { errorMessage } from '../../api/errorMessage'
 import type { MutationResponse, NodeView } from '../../api/types'
 import { fileChangeSeq, useCanvasStore } from '../../store/canvasStore'
-import { latestRun, stageSummary, useRunStore } from '../../store/runStore'
+import { parseRunPath } from '../../runPath'
+import { isLiveRun, runCall } from '../../runs/runActions'
+import { latestRun, runsForAgent, stageSummary, useRunStore } from '../../store/runStore'
 import { useToastStore } from '../../store/toastStore'
 import { OpenInVsCode } from '../../vscode/OpenInVsCode'
 import { BROKEN_EDGE_HANDLE } from '../edgeAnchors'
 import { nameInRun } from '../outputs'
+import { staleSentence } from '../stale'
 import { stageFolder, stageNumber, stageOutputsOf } from '../stages'
 import { useOpenWindow } from '../../windows/useOpenWindow'
 import { MissingBadge } from './MissingBadge'
@@ -28,29 +33,24 @@ export interface AgentNodeData extends ObjectNodeData {
 }
 
 /**
- * The run id a resolved Output currently shows, parsed from `resolved_path`
- * (`agents/<agent>/runs/<run-id>/<file>`, D2/D3) — never from `path`, which
- * for an Output names the `agent.json` that declares it, not a run file.
- */
-function runOf(resolvedPath: string | null): string | null {
-  if (!resolvedPath) return null
-  const parts = resolvedPath.split('/')
-  return parts.length === 5 && parts[2] === 'runs' ? parts[3] : null
-}
-
-/**
- * One docked Output row (D2/D4): its status, and which run it currently
- * shows. A click selects it for the inspector — the same way clicking any
- * top-level node selects it — `stopPropagation` keeps
- * that click from also selecting the agent card the row lives inside (React
- * Flow's own `onNodeClick` is bound to that outer card). A double-click opens
- * its resolved run file in a file window (D8); a placeholder has none yet.
+ * One docked Output row (D2/D4): its status, which run it currently shows,
+ * and the word "stale" when a later stage run made new results of a stage
+ * before the one that made this file (Pass 8, SPEC §7). An Output is `ok`
+ * or `placeholder`, never missing. A click selects it for the inspector —
+ * the same way clicking any top-level node selects it — `stopPropagation`
+ * keeps that click from also selecting the agent card the row lives inside
+ * (React Flow's own `onNodeClick` is bound to that outer card). A
+ * double-click opens its resolved run file in a file window (D8); a
+ * placeholder has none yet.
  */
 function OutputRow({ output }: { output: NodeView }) {
   const select = useCanvasStore((s) => s.select)
   const openWindow = useOpenWindow()
   const placeholder = output.status === 'placeholder'
-  const runId = runOf(output.resolved_path)
+  // From `resolved_path` (`agents/<agent>/runs/<run-id>/<name>`, D2/D3) —
+  // never from `path`, which for an Output names the `agent.json` that
+  // declares it.
+  const runId = output.resolved_path ? (parseRunPath(output.resolved_path)?.runId ?? null) : null
 
   return (
     <div
@@ -74,6 +74,11 @@ function OutputRow({ output }: { output: NodeView }) {
         // SPEC §2: which run this Output currently shows.
         <span className="wocai-node-hint" title="The newest successful run that made this file">
           run {runId}
+        </span>
+      )}
+      {output.stale && (
+        <span className="wocai-node-stale" title={staleSentence(output.stale)}>
+          stale
         </span>
       )}
     </div>
@@ -138,27 +143,44 @@ function StageOutputRow({
 const SCRIPT_DRAG_MARKER = 'application/wocai-object-kind:script'
 
 /**
- * An agent's stage rows: reorder, insert, remove, the drop target for a
- * Script dragged onto one stage specifically (BUG-003), each stage's own
- * declared outputs from the latest run (D4), and click-to-select (SPEC §4) —
- * a stage row is never a top-level React Flow node, so this is what makes a
- * stage's `rules.md` reachable from the inspector at all.
+ * Why a stage run cannot start from a stage row now, or null when it can
+ * (the server checks again and says why it refuses). `model` is undefined
+ * while the agent's settings load: then the server decides.
+ */
+function stageRunBlocked(model: string | null | undefined, live: boolean): string | null {
+  if (model === null) return 'Choose a model for this agent first.'
+  if (live) return 'A run of this agent is in progress.'
+  return null
+}
+
+/**
+ * An agent's stage rows: run one stage alone (Pass 8), reorder, insert,
+ * remove, the drop target for a Script dragged onto one stage specifically
+ * (BUG-003), each stage's own declared outputs from the newest workflow run
+ * that ran it (D4), and click-to-select (SPEC §4) — a stage row is never a
+ * top-level React Flow node, so this is what makes a stage's `rules.md`
+ * reachable from the inspector at all.
  */
 function AgentStages({
   agent,
   stages,
   outputs,
+  model,
 }: {
   agent: NodeView
   stages: NodeView[]
   outputs: NodeView[]
+  /** The agent's model: null for none, undefined while it loads. */
+  model: string | null | undefined
 }) {
   const projectId = useCanvasStore((s) => s.projectId)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const select = useCanvasStore((s) => s.select)
   const openWindow = useOpenWindow()
   const pushToast = useToastStore((s) => s.push)
-  const run = useRunStore((s) => latestRun(s.runs, agent.path))
+  // The agent's workflow runs, newest first. Compared item by item: a
+  // run.changed frame of another agent re-renders nothing here.
+  const runs = useRunStore(useShallow((s) => runsForAgent(s.runs, agent.path)))
   const [dragOverStageId, setDragOverStageId] = useState<string | null>(null)
   // One promote at a time: a second click before the answer would add the
   // same name again, and the server refuses a name that is in the template.
@@ -168,7 +190,9 @@ function AgentStages({
 
   if (!projectId) return null
   const slug = agent.path.split('/')[1]
-  const runningFolder = run?.stages.find((s) => s.status === 'running')?.folder ?? null
+  const live = runs.find(isLiveRun)
+  const runningFolder = live?.stages.find((s) => s.status === 'running')?.folder ?? null
+  const runBlocked = stageRunBlocked(model, live !== undefined)
   const templateNames = new Set(outputs.map((output) => output.label.toLowerCase()))
 
   const submit = (promise: Promise<MutationResponse>) => {
@@ -253,8 +277,9 @@ function AgentStages({
       {stages.length === 0 && <li className="wf-empty">no stages yet</li>}
       {stages.map((stage, index) => {
         const missing = stage.status === 'missing'
-        const running = runningFolder !== null && stageFolder(stage) === runningFolder
-        const stageOutputs = stageOutputsOf(stage, run)
+        const folder = stageFolder(stage)
+        const running = runningFolder !== null && folder === runningFolder
+        const stageOutputs = stageOutputsOf(stage, runs)
         return (
           <li key={stage.id} className="wf-stage-row-wrapper">
             <div
@@ -283,6 +308,18 @@ function AgentStages({
                   on the selected node (D13/A7) — hidden by opacity only, so
                   every one of them stays in the Tab order. */}
               <span className="wf-row-actions">
+                <button
+                  type="button"
+                  aria-label={`Run stage ${folder} alone`}
+                  title={runBlocked ?? 'Run this stage alone, from the results of the newest run that has the earlier stages'}
+                  disabled={runBlocked !== null}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    runCall(api.startStageRun(projectId, slug, folder))
+                  }}
+                >
+                  <Play className="wc-icon sm" aria-hidden="true" strokeWidth={1.5} />
+                </button>
                 {/* D12: the stage's own folder — stopPropagation keeps a
                     click on the link from also selecting the stage row, the
                     way every other embedded control here already does. */}
@@ -439,7 +476,7 @@ export function AgentNode({ data }: NodeProps<AgentNodeData>) {
           run failed
         </div>
       )}
-      <AgentStages agent={node} stages={stages} outputs={outputs} />
+      <AgentStages agent={node} stages={stages} outputs={outputs} model={model} />
       {node.template_error ? (
         // The agent's `agent.json` does not parse or validate, so the server
         // derived no Outputs from it (SPEC §12: the canvas never lies). Said

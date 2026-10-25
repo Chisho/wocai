@@ -6,6 +6,7 @@ import type { RunView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
+import { useRunStore } from '../store/runStore'
 import { useShellStore } from '../store/shellStore'
 import { useWindowStore } from '../store/windowStore'
 import { AgentSettings } from './AgentSettings'
@@ -39,6 +40,7 @@ function select(node: NodeView) {
 beforeEach(() => {
   useCanvasStore.getState().reset()
   useWindowStore.getState().reset()
+  useRunStore.getState().resetRuns()
   vi.restoreAllMocks()
 })
 
@@ -78,6 +80,7 @@ describe('Inspector', () => {
   })
 
   it('an Output with no file shows the placeholder text, with no pin control', () => {
+    vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [] })
     select({
       ...agent,
       id: 'out:agents/a:report.md',
@@ -95,6 +98,46 @@ describe('Inspector', () => {
       ),
     ).toBeTruthy()
     expect(screen.queryByText(/pin/i)).toBeNull()
+  })
+
+  it('a stage shows its stage-run pane', async () => {
+    const getPlan = vi.spyOn(api, 'getStageRunPlan').mockResolvedValue({
+      stage: '10-x', position: 1, total: 1, source: null, stages: [], files: 0, bytes: 0, warnings: [], refusal: null,
+    })
+    select({ ...agent, id: 'agents/a/workflow/10-x', type: 'stage', path: 'agents/a/workflow/10-x', parent: 'agents/a', label: '10-x' })
+    render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
+
+    expect(await screen.findByText('First stage: uses only the wired inputs')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Run this stage' })).toBeTruthy()
+    expect(getPlan).toHaveBeenCalledWith('demo', 'a', '10-x')
+  })
+
+  it('a stage run in the run list has its stage badge, its source line and Resume, and a live one blocks Run', async () => {
+    useAppStore.setState({
+      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }],
+    })
+    const record = { stage: '20-y', position: 2, total: 2, source: 'r0', copied: [], copy_done: true, copied_files: 1, copied_bytes: 5, warnings: [] }
+    const failed: RunView = {
+      project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'stage', status: 'failed',
+      created_at: '2026-09-27T10:00:00Z', finished_at: '2026-09-27T10:00:05Z', resumed_at: null,
+      model: { label: 'm', name: 'm' }, inputs: [], upstream: [], stages: [],
+      usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_known: true, cache_reported: false, masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null, reason: null,
+      budget: null, script_limits: null, script: null, stage_run: record, run_id: 'stage-failed',
+    }
+    const live: RunView = { ...failed, status: 'running', finished_at: null, run_id: 'stage-live', created_at: '2026-09-27T11:00:00Z', stage_run: { ...record, source: null } }
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
+    vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [failed, live] })
+    select(agent)
+    render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
+
+    const runButton = (await screen.findByTestId('run-button')) as HTMLButtonElement
+    expect(runButton.disabled).toBe(true)
+    expect(screen.getByText('A run is in progress: 20-y · stage run')).toBeTruthy()
+    const [liveRow, failedRow] = screen.getAllByText(/^stage-(failed|live)$/).map((code) => code.closest('li')!)
+    expect(failedRow.querySelector('.run-kind-badge')?.textContent).toBe('stage 20-y')
+    expect(failedRow.textContent).toContain('Source: run r0')
+    expect(within(failedRow).getByRole('button', { name: 'Resume' })).toBeTruthy()
+    expect(liveRow.textContent).toContain('No earlier stage')
   })
 
   it('AgentSettings loads again when the template_error of its agent changes', async () => {

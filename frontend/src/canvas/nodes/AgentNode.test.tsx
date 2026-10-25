@@ -1,13 +1,14 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReactFlowProvider, type NodeProps } from 'reactflow'
 
-import { api } from '../../api/client'
-import type { RunView, StageState } from '../../api/runTypes'
+import { ApiError, api } from '../../api/client'
+import type { RunView, StageState, StaleNote } from '../../api/runTypes'
 import type { NodeView } from '../../api/types'
 import { useCanvasStore } from '../../store/canvasStore'
 import { useRunStore } from '../../store/runStore'
 import { useToastStore } from '../../store/toastStore'
+import { staleSentence } from '../stale'
 import { AgentNode, type AgentNodeData } from './AgentNode'
 
 const node = (overrides: Partial<NodeView>): NodeView => ({
@@ -240,5 +241,102 @@ describe('AgentNode', () => {
       answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 }, edge_id: null, node_id: null, renamed: {} }),
     )
     expect(promote.disabled).toBe(false)
+  })
+
+  it('shows a Run icon first on each stage row and starts a stage run', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
+    const started: RunView = {
+      ...run,
+      run_id: 't1',
+      kind: 'stage',
+      stages: [stageState('10-x', 'running')],
+      stage_run: { stage: '10-x', position: 1, total: 2, source: null, copied: [], copy_done: true, copied_files: 0, copied_bytes: 0, warnings: [] },
+    }
+    const start = vi.spyOn(api, 'startStageRun').mockResolvedValue(started)
+    renderNode({ node: agent, stages: [stages[0], { ...stages[1], status: 'ok' }], outputs: [] })
+    await screen.findByText('glm')
+
+    for (const stage of ['10-x', '20-y']) {
+      const row = screen.getByTestId(`node-agents/a/workflow/${stage}`)
+      const icon = screen.getByRole('button', { name: `Run stage ${stage} alone` })
+      expect(row.querySelector('.wf-row-actions')?.firstElementChild).toBe(icon)
+      expect(icon.getAttribute('title')).toBe(
+        'Run this stage alone, from the results of the newest run that has the earlier stages',
+      )
+      expect((icon as HTMLButtonElement).disabled).toBe(false)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Run stage 10-x alone' }))
+    expect(start).toHaveBeenCalledWith('demo', 'a', '10-x')
+    await act(async () => {})
+    expect(useRunStore.getState().runs.t1?.kind).toBe('stage')
+  })
+
+  it('disables the Run icon with the reason: no model, or a live workflow run', async () => {
+    const settings = vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    const start = vi.spyOn(api, 'startStageRun')
+    const { unmount } = renderNode({ node: agent, stages: [stages[0]], outputs: [] })
+    await screen.findByText('no model')
+    let icon = screen.getByRole('button', { name: 'Run stage 10-x alone' }) as HTMLButtonElement
+    expect(icon.disabled).toBe(true)
+    expect(icon.title).toBe('Choose a model for this agent first.')
+    fireEvent.click(icon)
+    expect(start).not.toHaveBeenCalled()
+    unmount()
+
+    // A live stage run of the agent blocks it; a live script run does not.
+    settings.mockResolvedValue({ ...noModel, model: 'glm' })
+    useRunStore.getState().upsertRun({ ...run, run_id: 's1', kind: 'script', stages: [] })
+    renderNode({ node: agent, stages: [stages[0]], outputs: [] })
+    await screen.findByText('glm')
+    icon = screen.getByRole('button', { name: 'Run stage 10-x alone' }) as HTMLButtonElement
+    expect(icon.disabled).toBe(false)
+    act(() =>
+      useRunStore.getState().upsertRun({
+        ...run,
+        run_id: 't1',
+        kind: 'stage',
+        stages: [stageState('10-x', 'running')],
+        stage_run: { stage: '10-x', position: 1, total: 1, source: null, copied: [], copy_done: true, copied_files: 0, copied_bytes: 0, warnings: [] },
+      }),
+    )
+    expect(icon.disabled).toBe(true)
+    expect(icon.title).toBe('A run of this agent is in progress.')
+    // The running stage of the stage run glows.
+    expect(screen.getByTestId('node-agents/a/workflow/10-x').className).toContain('wf-stage-row-running')
+  })
+
+  it('shows the server refusal as a toast', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
+    const message =
+      'Stage 20-y needs the results of 10-x. No run has finished 10-x. Run the agent, or run stage 10-x first.'
+    vi.spyOn(api, 'startStageRun').mockRejectedValue(new ApiError(409, 'upstream_not_produced', message))
+    renderNode({ node: agent, stages: [stages[0], { ...stages[1], status: 'ok' }], outputs: [] })
+    await screen.findByText('glm')
+    fireEvent.click(screen.getByRole('button', { name: 'Run stage 20-y alone' }))
+    await act(async () => {})
+    expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([message])
+  })
+
+  it('shows the stale badge with its sentence and no missing state on an Output row', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+    const note: StaleNote = {
+      run: 'r1',
+      made_by: '20-y',
+      stage: '10-x',
+      based_on: '2026-09-02T10:00:00Z',
+      stage_run: 't1',
+      since: '2026-09-03T10:00:00Z',
+    }
+    renderNode({ node: agent, stages: [], outputs: [{ ...outputs[0], stale: note }, outputs[1]] })
+
+    const row = await screen.findByTestId(`node-${outputs[0].id}`)
+    const badge = within(row).getByText('stale')
+    expect(badge.className).toContain('wocai-node-stale')
+    expect(badge.getAttribute('title')).toBe(staleSentence(note))
+    expect(row.className).not.toContain('wocai-node-missing')
+    expect(within(row).queryByText('file missing')).toBeNull()
+    expect(within(row).getByText('run r1')).toBeTruthy()
+    // An Output that is not stale has no badge.
+    expect(within(screen.getByTestId(`node-${outputs[1].id}`)).queryByText('stale')).toBeNull()
   })
 })

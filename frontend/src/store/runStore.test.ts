@@ -10,7 +10,7 @@ import {
   stageSummary,
   useRunStore,
 } from './runStore'
-import type { RunView, StageState, StageStatus } from '../api/runTypes'
+import type { RunView, StageRunRecord, StageState, StageStatus } from '../api/runTypes'
 import type { WsEvent } from '../api/types'
 
 const stage = (folder: string, status: StageStatus = 'pending'): StageState => ({
@@ -55,6 +55,18 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   script_limits: null,
   script: null, stage_run: null,
   ...overrides,
+})
+
+const stageRecord = (folder: string): StageRunRecord => ({
+  stage: folder,
+  position: 2,
+  total: 3,
+  source: 'r0',
+  copied: [],
+  copy_done: true,
+  copied_files: 0,
+  copied_bytes: 0,
+  warnings: [],
 })
 
 const frame = (payload: RunView, seq: number): WsEvent => ({
@@ -285,6 +297,19 @@ describe('stageSummary', () => {
     })
     expect(stageSummary(done)).toBe('finished · 2/2')
   })
+
+  it('stageSummary names a stage run as one stage', () => {
+    const one = run({
+      run_id: 't1',
+      kind: 'stage',
+      stages: [stage('20-classify', 'running')],
+      stage_run: stageRecord('20-classify'),
+    })
+    expect(stageSummary(one)).toBe('20-classify · stage run')
+    expect(stageSummary({ ...one, status: 'finished', stages: [stage('20-classify', 'finished')] })).toBe(
+      '20-classify · stage run',
+    )
+  })
 })
 
 describe('run kind filters', () => {
@@ -298,7 +323,27 @@ describe('run kind filters', () => {
   })
   const runs = { a1: agentRun, s1: scriptRun }
 
-  it('runsForAgent gives only agent runs unless asked', () => {
+  it('defaults the run filter to agent and stage runs', () => {
+    const stageRun = run({
+      run_id: 't1',
+      kind: 'stage',
+      status: 'running',
+      created_at: '2026-09-02T10:30:00Z',
+      stages: [stage('20-classify', 'running')],
+      stage_run: stageRecord('20-classify'),
+    })
+    const all = { ...runs, a1: { ...agentRun, status: 'finished' as const }, t1: stageRun }
+    expect(runsForAgent(all, 'agents/extractor').map((r) => r.run_id)).toEqual(['t1', 'a1'])
+    expect(runsForAgent(all, 'agents/extractor', { kind: 'workflow' }).map((r) => r.run_id)).toEqual(['t1', 'a1'])
+    expect(runsForAgent(all, 'agents/extractor', { kind: 'stage' }).map((r) => r.run_id)).toEqual(['t1'])
+    expect(runsForAgent(all, 'agents/extractor', { kind: 'agent' }).map((r) => r.run_id)).toEqual(['a1'])
+    expect(runsForAgent(all, 'agents/extractor', { kind: 'any' }).map((r) => r.run_id)).toEqual(['s1', 't1', 'a1'])
+    expect(latestRun(all, 'agents/extractor')?.run_id).toBe('t1')
+    expect(activeRun(all, 'agents/extractor')?.run_id).toBe('t1')
+    expect(liveAgentKey({ t1: stageRun })).toBe('agents/extractor')
+  })
+
+  it('runsForAgent gives only workflow runs unless asked', () => {
     expect(runsForAgent(runs, 'agents/extractor').map((r) => r.run_id)).toEqual(['a1'])
     expect(runsForAgent(runs, 'agents/extractor', { kind: 'script' }).map((r) => r.run_id)).toEqual(['s1'])
     expect(runsForAgent(runs, 'agents/extractor', { kind: 'any' }).map((r) => r.run_id)).toEqual(['s1', 'a1'])

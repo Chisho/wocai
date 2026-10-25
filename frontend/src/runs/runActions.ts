@@ -2,7 +2,7 @@ import { ApiError, api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { RunView } from '../api/runTypes'
 import { useCanvasStore } from '../store/canvasStore'
-import { useRunStore } from '../store/runStore'
+import { isWorkflowRun, useRunStore } from '../store/runStore'
 import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 
@@ -12,10 +12,11 @@ export function isLiveRun(run: RunView): boolean {
   return LIVE.has(run.status)
 }
 
-/** SPEC §5: a run of the workflow continues from the stage that stopped. A
- *  script run has no stage: the user runs it again. */
+/** SPEC §5: a run of the workflow — an agent run or a stage run —
+ *  continues from the stage that stopped. A script run has no stage: the
+ *  user runs it again. */
 export function canResume(run: RunView): boolean {
-  return run.kind === 'agent' && (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted')
+  return isWorkflowRun(run) && (run.status === 'failed' || run.status === 'cancelled' || run.status === 'interrupted')
 }
 
 /**

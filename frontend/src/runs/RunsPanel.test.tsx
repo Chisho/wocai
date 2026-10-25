@@ -139,6 +139,30 @@ describe('RunsPanel', () => {
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
   })
 
+  it('the Runs panel shows the stage badge, the source line and Resume for a failed stage run', () => {
+    const record = { stage: '20-classify', position: 2, total: 3, source: 'r0', copied: [], copy_done: true, copied_files: 2, copied_bytes: 10, warnings: [] }
+    const stageRun: RunView = { ...base, run_id: 't1', kind: 'stage', status: 'failed', stage_run: record }
+    const first: RunView = {
+      ...base,
+      run_id: 't0',
+      kind: 'stage',
+      created_at: '2026-09-27T09:00:00Z',
+      stage_run: { ...record, stage: '10-extract', position: 1, source: null },
+    }
+    useRunStore.getState().replaceRuns([stageRun, first])
+    render(<RunsPanel projectId="demo" />)
+
+    expect(within(rows()[0]).getByText('stage 20-classify').className).toContain('wc-badge')
+    expect(rows()[0].textContent).toContain('20-classify · stage run')
+    expect(screen.getByText('Source: run r0')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+
+    fireEvent.click(pick(rows()[1]))
+    expect(within(rows()[1]).getByText('stage 10-extract')).toBeTruthy()
+    expect(screen.getByText('No earlier stage')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+  })
+
   it('Delete asks, deletes the run and reads the runs again', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const answer: MutationResponse = {

@@ -25,6 +25,7 @@ const EVENT = /^(\S+) \[([a-z_]+)\] ?(.*)$/
 const STREAM = /^ {4}(stdout|stderr|summary) \|(?: (.*))?$/
 const STAGE = /^(\d+-[^\s#]+)(?: #\d+)?(?: (.*))?$/
 const NOTE = /^… \(.*\)$/
+const RUN_KINDS: ReadonlySet<string> = new Set(['script', 'copy', 'warn'])
 
 export function parseRunLog(text: string): ConsoleLine[] {
   const lines: ConsoleLine[] = []
@@ -42,6 +43,14 @@ export function parseRunLog(text: string): ConsoleLine[] {
       continue
     }
     const [, time, kind, detail] = event
+    // A line of the run, not of a stage: a script run's command, the copy of
+    // a stage run and a warning (Pass 8). Its text is never read as a stage
+    // folder, and the stage line after it gets its heading again.
+    if (RUN_KINDS.has(kind)) {
+      stage = null
+      lines.push({ kind: classify(kind, detail), time, stage, text: detail })
+      continue
+    }
     const located = STAGE.exec(detail)
     let body = detail
     if (located) {
@@ -50,8 +59,6 @@ export function parseRunLog(text: string): ConsoleLine[] {
         lines.push({ kind: 'stage', time: null, stage, text: stage })
       }
       body = located[2] ?? ''
-    } else if (kind === 'script') {
-      stage = null
     }
     lines.push({ kind: classify(kind, body), time, stage, text: body })
   }

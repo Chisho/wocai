@@ -1212,6 +1212,41 @@ input[type='checkbox'] {
   color: var(--text-tertiary);
 }
 
+/* The stage-run pane of a stage and the run line of an Output (Pass 8). */
+.stage-run,
+.output-info {
+  padding: 12px var(--space-6);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.stage-run p,
+.output-info p {
+  margin: 0;
+}
+
+.output-info .inspector-placeholder {
+  padding: 0;
+}
+
+.stage-run-warnings {
+  margin: 0;
+  padding-left: var(--space-6);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+/* A stale Output's sentence: it starts with the word "Stale."; the warning
+   rule beside it only helps. */
+.inspector-stale {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--status-warning);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
 .inspector-error {
   color: var(--status-danger);
 }
@@ -1637,6 +1672,15 @@ input[type='checkbox'] {
   font-size: var(--fs-caption);
   color: var(--text-tertiary);
   font-style: italic;
+  white-space: nowrap;
+}
+
+/* A stale Output (Pass 8, SPEC §7): the word "stale" in the warning tone —
+   the word says it, the colour only helps. The sentence is the title. */
+.wocai-node-stale {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--status-warning);
   white-space: nowrap;
 }
 
@@ -2985,6 +3029,8 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 .wc-run-detail { border-top: 1px solid var(--hairline); padding: var(--space-4) var(--space-5); overflow: auto; max-height: 55%; display: flex; flex-direction: column; gap: var(--space-3); }
 .wc-run-detail-head { display: flex; align-items: center; gap: var(--space-3); font-size: var(--fs-secondary); flex-wrap: wrap; }
 .wc-run-reason { margin: 0; color: var(--status-danger); font-size: var(--fs-secondary); }
+/* A stage run's source run (Pass 8). */
+.wc-run-source { margin: 0; color: var(--text-secondary); font-size: var(--fs-secondary); }
 
 /* -- Run list and stage timeline ------------------------------------------- */
 

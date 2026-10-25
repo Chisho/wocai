@@ -24,6 +24,7 @@ import type {
   RunListView,
   RunView,
   RuntimeView,
+  StageRunPlan,
   TestConnectionResult,
 } from './runTypes'
 import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
@@ -325,6 +326,16 @@ export const api = {
   // to the script as they are.
   startScriptRun: (p: string, agent: string, path: string, args: string[]) =>
     request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/script-runs`, json({ path, args })),
+  // One stage of the agent run alone (Pass 8): `stage` is its folder name.
+  // The earlier stages' results come from the newest run that has them all.
+  startStageRun: (p: string, agent: string, stage: string) =>
+    request<RunView>(`/api/projects/${seg(p)}/agents/${seg(agent)}/stage-runs`, json({ stage })),
+  // What that start would use, or why it cannot start: a refusal is in the
+  // body (200); only a missing project is an error.
+  getStageRunPlan: (p: string, agent: string, stage: string) =>
+    request<StageRunPlan>(
+      `/api/projects/${seg(p)}/agents/${seg(agent)}/stage-runs/plan?stage=${encodeURIComponent(stage)}`,
+    ),
   deleteRun: (p: string, agent: string, runId: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents/${seg(agent)}/runs/${seg(runId)}`, {
       method: 'DELETE',

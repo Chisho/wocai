@@ -6,6 +6,7 @@ import type { RunView } from '../api/runTypes'
 import { useCanvasStore } from '../store/canvasStore'
 import { useRunStore } from '../store/runStore'
 import { useWindowStore } from '../store/windowStore'
+import { formatWhen } from '../time'
 import { Console } from './Console'
 import { TAIL_MAX_LINES } from './useRunLogTail'
 
@@ -112,6 +113,15 @@ describe('Console', () => {
     fireEvent.change(select(), { target: { value: 'r1' } })
     act(() => useRunStore.getState().upsertRun(run({ run_id: 'r3', status: 'running', created_at: '2026-10-01T12:00:00Z' })))
     expect(select().value).toBe('r1')
+  })
+
+  it('the Console label names the stage run', () => {
+    logs['agents/a/runs/t1/run.log'] = ''
+    const record = { stage: '20-classify', position: 2, total: 3, source: 'r0', copied: [], copy_done: true, copied_files: 0, copied_bytes: 0, warnings: [] }
+    useRunStore.getState().replaceRuns([run({ run_id: 't1', kind: 'stage', status: 'failed', stage_run: record })])
+    render(<Console projectId="demo" />)
+    const label = `a · stage 20-classify · ${formatWhen('2026-10-01T10:00:00Z', new Date())} · Failed`
+    expect(screen.getByRole('option', { name: label })).toBeTruthy()
   })
 
   it('opens run.log in a file window', () => {

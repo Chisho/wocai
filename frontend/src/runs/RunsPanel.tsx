@@ -12,7 +12,7 @@ import { splitPath } from '../windows/paths'
 import { CacheRate } from './CacheRate'
 import { RunLinks } from './RunLinks'
 import { canResume, deleteRun, isLiveRun, runCall } from './runActions'
-import { runTone, runWord } from './runStatus'
+import { runTone, runWord, stageRunBadge, stageRunSource } from './runStatus'
 import { ScriptDetail } from './ScriptDetail'
 import { StageTimeline } from './StageTimelineView'
 
@@ -21,7 +21,8 @@ const newestFirst = (a: RunView, b: RunView) => (a.created_at < b.created_at ? 1
 /**
  * The runs of the project (SPEC §4): newest first, each with its state,
  * cost and time; under the list, the selected run (the newest one at first):
- * its stage timeline or its script, Cancel and Resume (agent runs). Delete
+ * its stage timeline or its script, Cancel and Resume (agent and stage
+ * runs); a stage run also names its source run. Delete
  * is on each run: in its row and in its detail.
  * It reads `run.changed` state from the store and never tails `run.log`;
  * the Console does that.
@@ -80,6 +81,7 @@ export function RunsPanel({ projectId }: { projectId: string }) {
               <span className={`wc-dot ${runTone(run.status)}`} aria-hidden="true" />
               <span className="wc-name">{run.agent}</span>
               {run.kind === 'script' && <span className="wc-badge">script</span>}
+              {run.stage_run && <span className="wc-badge">{stageRunBadge(run.stage_run)}</span>}
               <span className={`wc-run-word ${run.status}`}>{runWord(run.status)}</span>
               <span className="wc-meta wc-run-where">{run.script ? splitPath(run.script.path).name : stageSummary(run)}</span>
               <span className="wc-meta" title="The cost, from the prices of the model">
@@ -140,6 +142,7 @@ function RunDetail({ projectId, run, now }: { projectId: string; run: RunView; n
           Delete
         </button>
       </div>
+      {run.stage_run && <p className="wc-run-source">{stageRunSource(run.stage_run)}</p>}
       {run.reason && <p className="wc-run-reason">{run.reason}</p>}
       {run.script ? <ScriptDetail script={run.script} /> : <StageTimeline run={run} />}
       <RunLinks projectId={projectId} run={run} />

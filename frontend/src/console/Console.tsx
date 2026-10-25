@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RunView } from '../api/runTypes'
 import { SegmentedControl } from '../design/SegmentedControl'
 import { isLiveRun } from '../runs/runActions'
-import { runTone, runWord } from '../runs/runStatus'
+import { runTone, runWord, stageRunBadge } from '../runs/runStatus'
 import { useRunStore } from '../store/runStore'
 import { formatClock, formatWhen } from '../time'
 import { splitPath } from '../windows/paths'
@@ -46,7 +46,7 @@ const showRun = (run: RunView, chosen: boolean, now: Date): Shown => ({
 })
 
 function runLabel(run: RunView, now: Date): string {
-  const kind = run.kind === 'script' ? ' · script' : ''
+  const kind = run.kind === 'script' ? ' · script' : run.stage_run ? ` · ${stageRunBadge(run.stage_run)}` : ''
   return `${run.agent}${kind} · ${formatWhen(run.created_at, now)} · ${runWord(run.status)}`
 }
 
