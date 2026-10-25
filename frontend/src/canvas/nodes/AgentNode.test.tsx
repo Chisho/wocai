@@ -336,6 +336,27 @@ describe('AgentNode', () => {
     expect(start).toHaveBeenCalledTimes(2)
   })
 
+  it('sends a start again after a refusal: the busy guard resets', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
+    const start = vi
+      .spyOn(api, 'startStageRun')
+      .mockRejectedValueOnce(new ApiError(409, 'run_in_progress', 'Agent a already has a run in progress'))
+      .mockResolvedValueOnce({ ...run, run_id: 't1', kind: 'stage', stages: [stageState('10-x', 'running')] })
+    renderNode({ node: agent, stages: [stages[0]], outputs: [] })
+    await screen.findByText('glm')
+
+    const icon = screen.getByRole('button', { name: 'Run stage 10-x alone' })
+    fireEvent.click(icon)
+    await act(async () => {})
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+
+    fireEvent.click(icon)
+    await act(async () => {})
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(useRunStore.getState().runs.t1?.kind).toBe('stage')
+  })
+
   it('shows the server refusal as a toast', async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
     const message =

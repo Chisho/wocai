@@ -29,6 +29,7 @@ describe('time', () => {
     expect(formatDateTime(at(2026, 10, 1, 9, 5).toISOString(), now)).toBe('1 Oct 09:05')
     expect(formatDateTime(at(2026, 9, 30, 17, 48).toISOString(), now)).toBe('30 Sep 17:48')
     expect(formatDateTime(at(2025, 10, 24, 9, 15).toISOString(), now)).toBe('24 Oct 2025 09:15')
+    expect(formatDateTime(at(2026, 10, 1, 0, 0).toISOString(), now)).toBe('1 Oct 00:00')
     expect(formatDateTime('not a time', now)).toBe('')
   })
 

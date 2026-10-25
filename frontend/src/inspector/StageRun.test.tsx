@@ -188,6 +188,26 @@ describe('StageRun', () => {
     expect(start).toHaveBeenCalledTimes(2)
   })
 
+  it('sends a start again after a refusal: the busy guard resets', async () => {
+    vi.spyOn(api, 'getStageRunPlan').mockResolvedValue(plan({}))
+    const start = vi
+      .spyOn(api, 'startStageRun')
+      .mockRejectedValueOnce(new Error("Agent 'a' already has a run in progress"))
+      .mockResolvedValueOnce(run({ run_id: 't1', kind: 'stage' }))
+    render(<StageRun projectId="demo" stage={stage} />)
+
+    const button = await screen.findByRole('button', { name: 'Run this stage' })
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(useToastStore.getState().toasts).toHaveLength(1)
+
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(useRunStore.getState().runs.t1).toBeDefined()
+  })
+
   it('"Run this stage" starts a stage run, and a refusal shows as a toast', async () => {
     vi.spyOn(api, 'getStageRunPlan').mockResolvedValue(plan({}))
     const start = vi.spyOn(api, 'startStageRun').mockResolvedValueOnce(run({ run_id: 't1', kind: 'stage' }))

@@ -526,6 +526,41 @@ describe('FileWindow', () => {
       expect(button.disabled).toBe(false)
     })
 
+    it('feeds the answer project to the canvas store when the window is still open', async () => {
+      const replaceFromServer = vi.fn()
+      useCanvasStore.setState({ replaceFromServer })
+      vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: 'files/notes.txt', text: 'hello' }))
+      const res = savedCopy('files/notes-2026-10-25-1432.txt')
+      vi.spyOn(api, 'saveCopy').mockResolvedValue(res)
+      useWindowStore.getState().open('files/notes.txt', openArea())
+      render(<FileWindow projectId="demo" path="files/notes.txt" />)
+      await screen.findByDisplayValue('hello')
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }))
+      })
+      expect(replaceFromServer).toHaveBeenCalledTimes(1)
+      expect(replaceFromServer).toHaveBeenCalledWith(res.project)
+    })
+
+    it('skips the canvas store but still toasts when the window closes before the answer', async () => {
+      const replaceFromServer = vi.fn()
+      useCanvasStore.setState({ replaceFromServer })
+      useToastStore.setState({ toasts: [] })
+      vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: 'files/notes.txt', text: 'hello' }))
+      let finish: (value: SavedCopy) => void = () => {}
+      vi.spyOn(api, 'saveCopy').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+      useWindowStore.getState().open('files/notes.txt', openArea())
+      const { unmount } = render(<FileWindow projectId="demo" path="files/notes.txt" />)
+      await screen.findByDisplayValue('hello')
+      fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }))
+      unmount()
+      await act(async () => finish(savedCopy('files/notes-2026-10-25-1432.txt')))
+      expect(replaceFromServer).not.toHaveBeenCalled()
+      expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+        'Saved a copy as files/notes-2026-10-25-1432.txt.',
+      ])
+    })
+
     it('shows the server refusal as an error toast and is enabled again after it', async () => {
       vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: 'files/notes.txt', text: 'hello' }))
       vi.spyOn(api, 'saveCopy').mockRejectedValue(

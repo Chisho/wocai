@@ -36,10 +36,10 @@ export interface AgentNodeData extends ObjectNodeData {
  * One docked Output row (D2/D4): its status, which run it currently shows,
  * and the word "stale" when a later stage run made new results of a stage
  * before the one that made this file (Pass 8, SPEC §7). An Output is `ok`
- * or `placeholder`, never missing. A click selects it for the inspector —
- * the same way clicking any top-level node selects it — `stopPropagation`
- * keeps that click from also selecting the agent card the row lives inside
- * (React Flow's own `onNodeClick` is bound to that outer card). A
+ * or `placeholder`, never missing. A click selects it for the inspector,
+ * the same way clicking any top-level node selects it; `stopPropagation`
+ * keeps that click from also selecting the agent card the row lives
+ * inside (React Flow's own `onNodeClick` is bound to that outer card). A
  * double-click opens its resolved run file in a file window (D8); a
  * placeholder has none yet.
  */
@@ -87,9 +87,9 @@ function OutputRow({ output }: { output: NodeView }) {
 
 /**
  * What one stage declared through `finish_stage` in the newest workflow run
- * that ran it (D4): each is openable (the same read-only file pane every other run link
- * uses, SPEC §4) and promotable to the output template with one click, unless
- * it is there already.
+ * that ran it (D4): each is openable (the same read-only file pane every
+ * other run link uses, SPEC §4) and promotable to the output template with
+ * one click, unless it is there already.
  */
 function StageOutputRow({
   path,

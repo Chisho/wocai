@@ -133,8 +133,15 @@ describe('OutputsEditor', () => {
     expect(updateSpy).toHaveBeenCalledTimes(1)
     expect(save.disabled).toBe(true)
 
+    // The refused second press sent nothing and queued nothing: after the
+    // answer there is still one call, the button is free again, and a press
+    // now sends the next write.
     await act(async () => answer(emptyMutation))
     expect(updateSpy).toHaveBeenCalledTimes(1)
+    expect(save.disabled).toBe(false)
+    updateSpy.mockResolvedValue(emptyMutation)
+    fireEvent.click(save)
+    expect(updateSpy).toHaveBeenCalledTimes(2)
   })
 
   it('reseeds silently when the live template changes and the draft is clean', () => {
