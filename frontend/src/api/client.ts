@@ -13,6 +13,7 @@ import type {
   ProjectImportView,
   ProjectListView,
   ProjectView,
+  SavedCopy,
   XY,
 } from './types'
 import type {
@@ -282,6 +283,8 @@ export const api = {
     request<MutationResponse>(`/api/projects/${seg(p)}/import`, json(body)),
   moveFile: (p: string, path: string, to: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/move`, json({ path, to })),
+  saveCopy: (p: string, path: string, stamp: string) =>
+    request<SavedCopy>(`/api/projects/${seg(p)}/copy`, json({ path, stamp })),
   deleteFile: (p: string, path: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/file?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
 

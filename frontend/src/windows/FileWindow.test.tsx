@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
 import type { HistoryEntryView } from '../api/historyTypes'
-import type { FileContent, MutationResponse } from '../api/types'
+import type { FileContent, MutationResponse, SavedCopy } from '../api/types'
 import { useFilesStore } from '../files/filesStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
@@ -449,6 +449,102 @@ describe('FileWindow', () => {
     expect(run.title).toBe('Save the file first')
     fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(1)' } })
     expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  describe('Save a copy', () => {
+    const SAVE_TITLE = 'Save a copy of this file in files/, with the date and time in its name'
+    const savedCopy = (path: string): SavedCopy => ({ ...emptyMutation, path })
+
+    it('shows Save a copy in each file window, also for a run file and a binary file', async () => {
+      const paths = ['agents/a/soul.md', 'agents/a/runs/r1/report.md', 'files/data.bin', 'agents/a/runs/r1/pic.png']
+      vi.spyOn(api, 'readRaw').mockResolvedValue(new Blob(['x'], { type: 'image/png' }))
+      vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) =>
+        path === 'files/data.bin' ? fileContent({ path, text: null, binary: true }) : fileContent({ path }),
+      )
+      for (const path of paths) {
+        useWindowStore.getState().open(path, openArea())
+        render(<FileWindow projectId="demo" path={path} />)
+        const button = screen.getByRole('button', { name: 'Save a copy' }) as HTMLButtonElement
+        expect(button.title).toBe(SAVE_TITLE)
+        expect(button.disabled).toBe(false)
+        cleanup()
+      }
+    })
+
+    it('disables Save a copy while the window has unsaved text, with the reason', async () => {
+      vi.spyOn(api, 'readFile').mockResolvedValue(fileContent())
+      useWindowStore.getState().open('agents/a/soul.md', openArea())
+      render(<FileWindow projectId="demo" path="agents/a/soul.md" />)
+      await screen.findByDisplayValue('hello')
+      fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'changed' } })
+      const button = screen.getByRole('button', { name: 'Save a copy' }) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(button.title).toBe('Save your changes first. A copy takes the file as it is on disk.')
+      fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'hello' } })
+      expect((screen.getByRole('button', { name: 'Save a copy' }) as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('sends the path and the local stamp, and shows the success toast with the path', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(2026, 9, 25, 14, 32))
+      try {
+        vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: 'files/notes.txt', text: 'hello' }))
+        const saveCopy = vi
+          .spyOn(api, 'saveCopy')
+          .mockResolvedValue(savedCopy('files/notes-2026-10-25-1432.txt'))
+        useToastStore.setState({ toasts: [] })
+        useWindowStore.getState().open('files/notes.txt', openArea())
+        render(<FileWindow projectId="demo" path="files/notes.txt" />)
+        await screen.findByDisplayValue('hello')
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }))
+        })
+        expect(saveCopy).toHaveBeenCalledWith('demo', 'files/notes.txt', '2026-10-25-1432')
+        expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual([
+          'Saved a copy as files/notes-2026-10-25-1432.txt.',
+        ])
+        // The window stays on its file.
+        expect(useWindowStore.getState().windows['files/notes.txt']).toBeDefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('sends one request at a time, and disables the button while it runs', async () => {
+      vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: 'files/notes.txt', text: 'hello' }))
+      let finish: (value: SavedCopy) => void = () => {}
+      const saveCopy = vi.spyOn(api, 'saveCopy').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+      useWindowStore.getState().open('files/notes.txt', openArea())
+      render(<FileWindow projectId="demo" path="files/notes.txt" />)
+      await screen.findByDisplayValue('hello')
+      const button = screen.getByRole('button', { name: 'Save a copy' }) as HTMLButtonElement
+      fireEvent.click(button)
+      fireEvent.click(button)
+      expect(saveCopy).toHaveBeenCalledTimes(1)
+      expect(button.disabled).toBe(true)
+      await act(async () => finish(savedCopy('files/notes-2026-10-25-1432.txt')))
+      expect(button.disabled).toBe(false)
+    })
+
+    it('shows the server refusal as an error toast and is enabled again after it', async () => {
+      vi.spyOn(api, 'readFile').mockResolvedValue(fileContent({ path: 'files/notes.txt', text: 'hello' }))
+      vi.spyOn(api, 'saveCopy').mockRejectedValue(
+        new ApiError(413, 'file_too_large', 'files/notes.txt is 120 MB. A copy can be at most 100 MiB. Copy it in VS Code.'),
+      )
+      useToastStore.setState({ toasts: [] })
+      useWindowStore.getState().open('files/notes.txt', openArea())
+      render(<FileWindow projectId="demo" path="files/notes.txt" />)
+      await screen.findByDisplayValue('hello')
+      fireEvent.click(screen.getByRole('button', { name: 'Save a copy' }))
+      await vi.waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1))
+      expect(useToastStore.getState().toasts[0]).toMatchObject({
+        kind: 'error',
+        message: 'files/notes.txt is 120 MB. A copy can be at most 100 MiB. Copy it in VS Code.',
+      })
+      await vi.waitFor(() =>
+        expect((screen.getByRole('button', { name: 'Save a copy' }) as HTMLButtonElement).disabled).toBe(false),
+      )
+    })
   })
 
   it('a binary, non-image file says so instead of showing an editor', async () => {

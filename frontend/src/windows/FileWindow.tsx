@@ -1,4 +1,4 @@
-import { Code } from 'lucide-react'
+import { Code, CopyPlus } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
 import { Rnd } from 'react-rnd'
 
@@ -15,6 +15,7 @@ import { useToastStore } from '../store/toastStore'
 import { topWindowPath, useWindowStore, type MarkdownMode } from '../store/windowStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { ConflictBar } from './ConflictBar'
+import { localStamp } from './copyStamp'
 import { FileEditor } from './FileEditor'
 import { focusWindow, forgetWindowFocus, windowPaneReady } from './focusWindow'
 import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
@@ -336,6 +337,22 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const dirtyRef = useRef(false)
   const draftRef = useRef('')
   const [confirmClose, setConfirmClose] = useState(false)
+  const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
+  const pushToast = useToastStore((s) => s.push)
+  // True from the click on Save a copy until its answer: one request at a time.
+  // The ref stops a second click before the render that disables the button.
+  const [copying, setCopying] = useState(false)
+  const copyingRef = useRef(false)
+  // False once this window closed: the response then describes a canvas that
+  // may not be on screen (the project was left); the socket's own
+  // `canvas.changed` frame covers a window merely closed.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   // The Markdown toggle is for a text body: it is hidden, and its key does
   // nothing, until one has loaded (not while loading, not for a binary file).
   const [textLoaded, setTextLoaded] = useState(false)
@@ -424,6 +441,25 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
     focusBeforeConfirm.current = null
   }
 
+  // A copy takes the file as it is on disk, and the stamp is the local time
+  // of this browser (the server never makes one).
+  const saveCopy = () => {
+    if (copyingRef.current) return
+    copyingRef.current = true
+    setCopying(true)
+    api
+      .saveCopy(projectId, path, localStamp(new Date()))
+      .then((res) => {
+        if (mountedRef.current) replaceFromServer(res.project)
+        pushToast({ kind: 'info', message: `Saved a copy as ${res.path}.` })
+      })
+      .catch((failure) => pushToast({ kind: 'error', message: errorMessage(failure) }))
+      .finally(() => {
+        copyingRef.current = false
+        if (mountedRef.current) setCopying(false)
+      })
+  }
+
   const toggleTip = `${view === 'raw' ? 'Show rendered' : 'Show raw Markdown'} (${MARKDOWN_TOGGLE_KEY.label})`
 
   const maximized = win.restoreTo !== null
@@ -503,6 +539,21 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
               Run
             </button>
           )}
+          <button
+            type="button"
+            className="wc-icon-btn"
+            aria-label="Save a copy"
+            // A copy is made from the file on disk: unsaved text would not be in it.
+            disabled={win.dirty || copying}
+            title={
+              win.dirty
+                ? 'Save your changes first. A copy takes the file as it is on disk.'
+                : 'Save a copy of this file in files/, with the date and time in its name'
+            }
+            onClick={saveCopy}
+          >
+            <CopyPlus aria-hidden="true" strokeWidth={1.5} />
+          </button>
           <OpenInVsCode projectId={projectId} relpath={path} kind="file" label="VS Code" />
           {canToggle && (
             <button
