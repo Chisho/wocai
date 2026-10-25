@@ -74,8 +74,8 @@ export function AgentSettings({
   })
   const settings = state.status === 'ready' ? state.value : null
 
-  // Both kinds (Phase 8C): this list is where a run is deleted (SPEC §7),
-  // a script run too.
+  // Each kind: this list is where a run is deleted (SPEC §7), a script run
+  // and a stage run too.
   const mine = useMemo(() => runsForAgent(runs, agent.path, { kind: 'any' }), [runs, agent.path])
   // The current output template, read off the canvas view's own derived
   // Output rows (D2) rather than this pane's one-time settings fetch —

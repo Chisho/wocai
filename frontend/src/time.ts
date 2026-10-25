@@ -47,6 +47,15 @@ export function formatWhen(iso: string, now: Date): string {
   return formatDay(iso, now)
 }
 
+/** "24 Oct 09:15", or "24 Oct 2025 09:15" in another year: a moment that reads after "on" and "of". */
+export function formatDateTime(iso: string, now: Date): string {
+  const date = parse(iso)
+  if (!date) return ''
+  const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`
+  const year = date.getFullYear() === now.getFullYear() ? '' : ` ${date.getFullYear()}`
+  return `${day}${year} ${two(date.getHours())}:${two(date.getMinutes())}`
+}
+
 /** "12 s", "4 min", "1 h 5 min". */
 export function formatDuration(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000))

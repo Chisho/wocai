@@ -140,6 +140,54 @@ describe('StageRun', () => {
     expect(screen.queryByText(/^Uses the results/)).toBeNull()
   })
 
+  it('reads the plan again when agent.json changes (the plan checks the model)', async () => {
+    const getPlan = vi.spyOn(api, 'getStageRunPlan').mockResolvedValue(plan({}))
+    render(<StageRun projectId="demo" stage={stage} />)
+    await screen.findByText(/^Uses the results of 10-extract/)
+    expect(getPlan).toHaveBeenCalledTimes(1)
+
+    act(() =>
+      useCanvasStore.getState().applyEvent({
+        type: 'file.changed',
+        seq: 1,
+        payload: { path: 'agents/a/agent.json' },
+        author: { kind: 'user', id: 'local' },
+      }),
+    )
+    await act(async () => {})
+    expect(getPlan).toHaveBeenCalledTimes(2)
+    // A change of another file does not.
+    act(() =>
+      useCanvasStore.getState().applyEvent({
+        type: 'file.changed',
+        seq: 2,
+        payload: { path: 'agents/a/soul.md' },
+        author: { kind: 'user', id: 'local' },
+      }),
+    )
+    await act(async () => {})
+    expect(getPlan).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends one start at a time: a second press while the first is pending does nothing', async () => {
+    vi.spyOn(api, 'getStageRunPlan').mockResolvedValue(plan({}))
+    let answer!: (value: RunView) => void
+    const start = vi
+      .spyOn(api, 'startStageRun')
+      .mockReturnValue(new Promise<RunView>((resolve) => (answer = resolve)))
+    render(<StageRun projectId="demo" stage={stage} />)
+
+    const button = await screen.findByRole('button', { name: 'Run this stage' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(useToastStore.getState().toasts).toEqual([])
+
+    await act(async () => answer(run({ run_id: 't1', kind: 'stage', status: 'finished' })))
+    fireEvent.click(button)
+    expect(start).toHaveBeenCalledTimes(2)
+  })
+
   it('"Run this stage" starts a stage run, and a refusal shows as a toast', async () => {
     vi.spyOn(api, 'getStageRunPlan').mockResolvedValue(plan({}))
     const start = vi.spyOn(api, 'startStageRun').mockResolvedValueOnce(run({ run_id: 't1', kind: 'stage' }))

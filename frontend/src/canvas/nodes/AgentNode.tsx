@@ -86,8 +86,8 @@ function OutputRow({ output }: { output: NodeView }) {
 }
 
 /**
- * What one stage declared through `finish_stage` in the agent's latest run
- * (D4): each is openable (the same read-only file pane every other run link
+ * What one stage declared through `finish_stage` in the newest workflow run
+ * that ran it (D4): each is openable (the same read-only file pane every other run link
  * uses, SPEC §4) and promotable to the output template with one click, unless
  * it is there already.
  */
@@ -187,6 +187,10 @@ function AgentStages({
   // The ref refuses a double click before the disabled state has rendered.
   const [promoting, setPromoting] = useState(false)
   const promotingRef = useRef(false)
+  // One stage-run start at a time: a second press before the answer would
+  // send a second start, which the server refuses with "already has a run
+  // in progress" for the run that the first press started.
+  const startingRef = useRef(false)
 
   if (!projectId) return null
   const slug = agent.path.split('/')[1]
@@ -315,7 +319,11 @@ function AgentStages({
                   disabled={runBlocked !== null}
                   onClick={(event) => {
                     event.stopPropagation()
-                    runCall(api.startStageRun(projectId, slug, folder))
+                    if (startingRef.current) return
+                    startingRef.current = true
+                    void runCall(api.startStageRun(projectId, slug, folder)).finally(() => {
+                      startingRef.current = false
+                    })
                   }}
                 >
                   <Play className="wc-icon sm" aria-hidden="true" strokeWidth={1.5} />

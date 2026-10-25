@@ -23,10 +23,11 @@ export function canResume(run: RunView): boolean {
  * Start, resume or cancel. The run in the answer goes into the store at
  * once; the `run.changed` frames come after it. When the environment is
  * not ready for the run (Phase 8C), the Environment panel opens: its state
- * and its failed log are there.
+ * and its failed log are there. The promise it gives back settles when the
+ * call has ended, as a success or as a toast; it never rejects.
  */
-export function runCall(call: Promise<RunView>): void {
-  call
+export function runCall(call: Promise<RunView>): Promise<void> {
+  return call
     .then((run) => useRunStore.getState().upsertRun(run))
     .catch((failure) => {
       useToastStore.getState().push({ kind: 'error', message: errorMessage(failure) })

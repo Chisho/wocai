@@ -303,6 +303,37 @@ describe('AgentNode', () => {
     expect(icon.title).toBe('A run of this agent is in progress.')
     // The running stage of the stage run glows.
     expect(screen.getByTestId('node-agents/a/workflow/10-x').className).toContain('wf-stage-row-running')
+
+    // A live agent run blocks it too.
+    act(() => {
+      useRunStore.getState().replaceRuns([{ ...run, run_id: 'r2', kind: 'agent', status: 'pending' }])
+    })
+    expect(icon.disabled).toBe(true)
+    expect(icon.title).toBe('A run of this agent is in progress.')
+    act(() => {
+      useRunStore.getState().replaceRuns([{ ...run, run_id: 'r2', kind: 'agent', status: 'finished' }])
+    })
+    expect(icon.disabled).toBe(false)
+  })
+
+  it('sends one stage-run start at a time: a second press while the first is pending does nothing', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
+    let answer!: (value: RunView) => void
+    const start = vi
+      .spyOn(api, 'startStageRun')
+      .mockReturnValue(new Promise<RunView>((resolve) => (answer = resolve)))
+    renderNode({ node: agent, stages: [stages[0]], outputs: [] })
+    await screen.findByText('glm')
+
+    const icon = screen.getByRole('button', { name: 'Run stage 10-x alone' })
+    fireEvent.click(icon)
+    fireEvent.click(icon)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(useToastStore.getState().toasts).toEqual([])
+
+    await act(async () => answer({ ...run, run_id: 't1', kind: 'stage', status: 'finished', stages: [stageState('10-x', 'finished')] }))
+    fireEvent.click(icon)
+    expect(start).toHaveBeenCalledTimes(2)
   })
 
   it('shows the server refusal as a toast', async () => {
