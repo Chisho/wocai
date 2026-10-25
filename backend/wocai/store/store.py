@@ -84,6 +84,7 @@ from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.outputs import StaleNote, output_run, stale_note
 from wocai.store.paths import (
     CANVAS_FILE,
+    SCOPE_ROOTS,
     STAGING_DIR,
     PathError,
     assert_import_source,
@@ -386,10 +387,6 @@ thumbnail's head, each next read of a log."""
 RANGE_MIN_BYTES = 4
 """The fewest bytes one `read_range` asks for: four bytes hold one whole
 UTF-8 character, so each read moves on."""
-SCOPE_ROOTS = ("files", "agents", "environment")
-"""The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
-is files/; Workflow is agents/ and environment/. Nothing else is listed or
-indexed."""
 
 
 class ListingEntry(BaseModel):

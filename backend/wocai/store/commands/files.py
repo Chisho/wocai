@@ -7,13 +7,15 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import shutil
 import stat
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Iterator
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from wocai.store import confined
 from wocai.store.canvas import Canvas, Node, Position, new_id
@@ -27,12 +29,15 @@ from wocai.store.commands.base import (
 )
 from wocai.store.history import sha256
 from wocai.store.layout import WORKFLOW_DIR
+from wocai.store.mirror import is_temp_path
 from wocai.store.paths import (
     MAX_PROJECT_ID_LENGTH,
     MAX_SEGMENT_BYTES,
     MAX_SEGMENT_LENGTH,
     STAGING_DIR,
     PathError,
+    assert_copy_source,
+    copy_source_refused,
     assert_import_target,
     assert_writable,
     normalize_relpath,
@@ -43,6 +48,7 @@ from wocai.store.paths import (
     validate_project_id,
 )
 from wocai.store.scaffold import scaffold_project
+from wocai.store.sizes import size_text
 from wocai.store.transcript import (
     ASSISTANT_DIR,
     ASSISTANT_LOG,
@@ -387,17 +393,65 @@ class RecordAssistantTurn(Command):
     record: TurnRecord
 
 
-def _numbered(stem: str, suffix: str, number: int) -> str:
-    """`stem (number)suffix` within the name limit of SPEC §4, in characters
-    and in UTF-8 bytes: the stem is cut, the number and the extension stay.
-    A tail that leaves no room keeps one character of the stem, and the
-    name check then refuses the result."""
-    tail = f" ({number}){suffix}"
+_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}$", re.ASCII)
+_STAMP_FORMAT = "%Y-%m-%d-%H%M"
+
+
+def check_stamp(value: str) -> str:
+    """The stamp of a copy's name (C26, Q1): the browser's local date and
+    time as `YYYY-MM-DD-HHMM`. Only the form is checked: it must be a real
+    date and time. The server never makes a stamp and never compares it
+    with its own clock. ASCII digits only, and no line end after it."""
+    message = "stamp must be the local date and time as YYYY-MM-DD-HHMM"
+    if _STAMP.fullmatch(value) is None:
+        raise ValueError(message)
+    try:
+        datetime.strptime(value, _STAMP_FORMAT)
+    except ValueError:
+        raise ValueError(message) from None
+    return value
+
+
+class SaveCopy(Command):
+    """Save a copy (Pass 8, D8, C24): one file of the project, as it is on
+    disk, copied into files/ as `<stem>-<stamp><suffix>`. A user edit: one
+    entry that Undo removes. The source does not change."""
+
+    project: str
+    path: str
+    stamp: str
+
+    @field_validator("stamp")
+    @classmethod
+    def _stamp(cls, value: str) -> str:
+        return check_stamp(value)
+
+
+def fit_name(stem: str, tail: str) -> str:
+    """`stem + tail` within the name limit of SPEC §4, in characters and in
+    UTF-8 bytes: the stem is cut, the tail stays whole. A tail that leaves
+    no room keeps one character of the stem, and the name check then
+    refuses the result. The one cut of an import's number and of a copy's
+    stamp (C24)."""
     cut = stem[: max(1, MAX_SEGMENT_LENGTH - len(tail))]
     room = MAX_SEGMENT_BYTES - len(tail.encode("utf-8"))
     while len(cut) > 1 and len(cut.encode("utf-8")) > room:
         cut = cut[:-1]
     return f"{cut}{tail}"
+
+
+def _numbered(stem: str, suffix: str, number: int) -> str:
+    """`stem (number)suffix`, cut by `fit_name`."""
+    return fit_name(stem, f" ({number}){suffix}")
+
+
+def copy_name(name: str, stamp: str, number: int) -> str:
+    """The name of try `number` of a copy of `name` (C24): `report.md` gives
+    `report-<stamp>.md`, then `report-<stamp>-2.md` … The stem is cut by
+    `fit_name`; the stamp, the number and the suffix stay whole."""
+    candidate = PurePosixPath(name)
+    number_part = f"-{number}" if number > 1 else ""
+    return fit_name(candidate.stem, f"-{stamp}{number_part}{candidate.suffix}")
 
 
 def unique_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
@@ -506,6 +560,57 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
     return CommandResult(changed_paths=changed, renamed=renamed)
 
 
+def _copy_too_large(relpath: str, size: int) -> PathError:
+    return PathError(
+        "file_too_large",
+        f"{relpath} is {size_text(size)}. A copy can be at most 100 MiB. Copy it in VS Code.",
+    )
+
+
+def _read_copy_source(root: Path, relpath: str) -> bytes:
+    """The bytes of a copy's source, at most `IMPORT_FILE_MAX_BYTES`.
+    `confined` follows no link at any component and opens only a regular
+    file. The fstat catches the ordinary case; the read is then capped at
+    the limit plus one byte, so a file that grows after the fstat is still
+    refused."""
+    if confined.kind(root, relpath) not in ("file", "link"):
+        raise PathError("not_found", f"{relpath!r} is not a file in this project")
+    limit = IMPORT_FILE_MAX_BYTES
+    with confined.open_file(root, relpath) as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size > limit:
+            raise _copy_too_large(relpath, size)
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise _copy_too_large(relpath, len(data))
+    return data
+
+
+def _save_copy(tx: Tx, cmd: SaveCopy) -> CommandResult:
+    """Under the project lock, so two copies in one minute cannot choose
+    one name. A name is taken when files/ holds it (case-folded, a link
+    counts). Each next try has a new number, so no try repeats an earlier
+    one."""
+    assert_copy_source(cmd.path)
+    source = normalize_relpath(cmd.path).as_posix()
+    if is_temp_path(source):
+        raise copy_source_refused(source)
+    resolve_in_project(tx.root, source)
+    data = _read_copy_source(tx.root, source)
+    if not confined.is_dir(tx.root, "files"):
+        # As for an import: a folder that is gone is reported, not repaired.
+        raise PathError("not_found", "The folder files/ is missing.")
+    taken = {name.casefold() for name, _ in confined.listdir(tx.root, "files")}
+    name = PurePosixPath(source).name
+    number = 1
+    while (chosen := copy_name(name, cmd.stamp, number)).casefold() in taken:
+        number += 1
+    target = f"files/{chosen}"
+    assert_writable(tx.root, target)
+    tx.write_bytes(target, data)
+    return CommandResult(changed_paths=[target], canvas_changed=True)
+
+
 def _write_file(tx: Tx, cmd: WriteFile) -> CommandResult:
     assert_writable(tx.root, cmd.path)
     resolve_in_project(tx.root, cmd.path)
@@ -596,6 +701,7 @@ def _record_assistant_turn(tx: Tx, cmd: "RecordAssistantTurn") -> CommandResult:
 CANVAS_HANDLERS[ImportFiles] = _import_files
 
 FILE_HANDLERS[WriteFile] = _write_file
+FILE_HANDLERS[SaveCopy] = _save_copy
 FILE_HANDLERS[DeleteFile] = _delete_file
 FILE_HANDLERS[AppendFile] = _append_file
 FILE_HANDLERS[AppendAssistantLog] = _append_assistant_log

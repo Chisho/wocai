@@ -60,6 +60,7 @@ from wocai.store.commands.files import (
     ImportProject,
     RecordAssistantTurn,
     RenameProject,
+    SaveCopy,
     WriteFile,
 )
 from wocai.store.commands.runs import (
@@ -110,6 +111,7 @@ __all__ = [
     "ImportProject",
     "RecordAssistantTurn",
     "RenameProject",
+    "SaveCopy",
     "WriteFile",
     "CopyRunFiles",
     "CreateRunFolder",

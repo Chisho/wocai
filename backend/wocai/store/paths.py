@@ -278,6 +278,37 @@ def assert_import_source(relpath: str) -> None:
         )
 
 
+SCOPE_ROOTS = ("files", "agents", "environment")
+"""The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
+is files/; Workflow is agents/ and environment/. Nothing else is listed or
+indexed, and Save a copy copies nothing else."""
+
+
+def copy_source_refused(relpath: str) -> PathError:
+    """The refusal of a Save a copy source (`copy_source`, 400)."""
+    return PathError(
+        "copy_source",
+        f"{printable_cut(relpath)} cannot be copied. "
+        "Save a copy of a file under files/, agents/ or environment/.",
+    )
+
+
+def assert_copy_source(relpath: str) -> None:
+    """Refuse a file that Save a copy may not copy (Pass 8, C25): its first
+    folder must be exactly `files`, `agents` or `environment`, with at
+    least one name below it. That takes each file of an agent, the records
+    of its runs too. A store-owned path is refused again, fail closed. A
+    path that the app cannot use (`..`, a name that Windows does not allow)
+    is refused with the same code. A check by name: the read goes through
+    `confined`, which follows no link."""
+    try:
+        parts = normalize_relpath(relpath).parts
+    except PathError:
+        raise copy_source_refused(relpath) from None
+    if len(parts) < 2 or parts[0] not in SCOPE_ROOTS or is_store_owned(relpath):
+        raise copy_source_refused(relpath)
+
+
 def is_store_owned(relpath: str) -> bool:
     """True for a path the store owns: canvas.json and its temp file,
     history/**, assistant/** except the memory file. A check by name,

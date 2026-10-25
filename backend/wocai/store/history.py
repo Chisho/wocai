@@ -490,6 +490,9 @@ def describe(command_name: str, cmd, result) -> str:
         "DeleteStage": lambda: f"deleted stage {g('folder')} of {g('agent')}",
         "CreateScript": lambda: f"added script '{g('name')}' in {g('owner')}",
         "ImportFiles": lambda: _import_summary(cmd, result),
+        "SaveCopy": lambda: (
+            f"saved a copy of {normalize_relpath(g('path')).as_posix()} as {result.changed_paths[0]}"
+        ),
         "WriteFile": lambda: f"wrote {g('path')}",
         "DeleteFile": lambda: f"deleted {g('path')}",
         "AppendFile": lambda: f"appended to {g('path')}",

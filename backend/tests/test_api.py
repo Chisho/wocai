@@ -133,7 +133,7 @@ async def test_an_unknown_project_is_a_404_envelope(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 46
+MUTATING_ROUTE_COUNT = 47
 
 
 def test_every_mutating_route_carries_the_author_dependency():

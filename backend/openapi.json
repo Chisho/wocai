@@ -484,6 +484,24 @@
         "title": "CopiedStage",
         "type": "object"
       },
+      "CopyBody": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "stamp": {
+            "title": "Stamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "stamp"
+        ],
+        "title": "CopyBody",
+        "type": "object"
+      },
       "Defaults": {
         "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\nThe two loop rails are off by default: `None` is \"no limit\", so a stage\nends only through finish_stage, fail_stage, a model error or a cancel.\nA number is a real cap. Every set rail is bounded (security M-5): a\nzero or negative rail is a rail that lies \u2014 a timeout of 0 kills every\nscript \"after the time limit\", a negative budget ends every stage at\nits first check \u2014 so the API refuses it with the field named. The\nmemory cap alone accepts 0, which `_memory_cap_hook` documents as\n\"no cap\".",
         "properties": {
@@ -2678,6 +2696,52 @@
           "projects_root"
         ],
         "title": "RuntimeView",
+        "type": "object"
+      },
+      "SavedCopy": {
+        "properties": {
+          "edge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Id"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectView"
+          },
+          "renamed": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Renamed",
+            "type": "object"
+          }
+        },
+        "required": [
+          "project",
+          "path"
+        ],
+        "title": "SavedCopy",
         "type": "object"
       },
       "ScriptLimits": {
@@ -5712,6 +5776,56 @@
           }
         },
         "summary": "Cancel Turn"
+      }
+    },
+    "/api/projects/{project_id}/copy": {
+      "post": {
+        "description": "Save a copy (SPEC \u00a74, Pass 8 D8): the file as it is on disk, copied\ninto files/ with the stamp of the request in its name. The route reads\nno clock. One undoable entry of the user.",
+        "operationId": "save_copy_api_projects__project_id__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedCopy"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Copy"
       }
     },
     "/api/projects/{project_id}/edges": {

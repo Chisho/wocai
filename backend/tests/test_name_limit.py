@@ -16,6 +16,7 @@ from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import CreateAgent, CreateProject, MoveFile, WriteFile
+from wocai.store.commands.files import _numbered, copy_name, fit_name
 from wocai.store.mirror import is_temp_path, on_surface
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
@@ -514,3 +515,28 @@ async def test_the_redo_of_a_reorder_is_refused_when_a_moved_stage_holds_an_unus
     assert exc.value.code == "invalid_name"
     assert "a:b.txt" in exc.value.message and "VS Code" in exc.value.message
     assert (disk(root), len(store.history("demo").entries), canvas_bytes(store)) == before
+
+
+# -- Pass 8 (C24): one cut for the import's numbers and the copy's stamp ------
+
+
+STAMP = "2026-10-25-1432"
+
+
+def test_a_long_stem_is_cut_to_255_characters_and_to_255_bytes_with_multibyte_text():
+    tail = f"-{STAMP}.md"
+    long = copy_name("n" * 300 + ".md", STAMP, 1)
+    assert long == "n" * (255 - len(tail)) + tail and len(long) == 255
+    wide = copy_name("é" * 200 + ".md", STAMP, 2)
+    tail = f"-{STAMP}-2.md"
+    assert wide == "é" * ((255 - len(tail)) // 2) + tail
+    assert len(wide.encode("utf-8")) <= 255 and len(wide) <= 255
+    assert fit_name("abc", "x" * 300) == "a" + "x" * 300, "one character of the stem stays"
+
+
+def test_the_import_numbering_still_uses_the_shared_cut():
+    stem = "é" * 200
+    assert _numbered(stem, ".md", 2) == fit_name(stem, " (2).md")
+    assert _numbered(stem, ".md", 2).endswith("é (2).md")
+    assert len(_numbered(stem, ".md", 2).encode("utf-8")) <= 255
+    assert _numbered("n" * 300, ".txt", 12) == "n" * (255 - len(" (12).txt")) + " (12).txt"

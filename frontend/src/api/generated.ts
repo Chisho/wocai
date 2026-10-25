@@ -558,6 +558,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Copy
+         * @description Save a copy (SPEC §4, Pass 8 D8): the file as it is on disk, copied
+         *     into files/ with the stamp of the request in its name. The route reads
+         *     no clock. One undoable entry of the user.
+         */
+        post: operations["save_copy_api_projects__project_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/edges": {
         parameters: {
             query?: never;
@@ -1276,6 +1298,13 @@ export interface components {
             made_in: string;
             /** Outputs */
             outputs: string[];
+        };
+        /** CopyBody */
+        CopyBody: {
+            /** Path */
+            path: string;
+            /** Stamp */
+            stamp: string;
         };
         /**
          * Defaults
@@ -2115,6 +2144,20 @@ export interface components {
             container_name: string | null;
             /** Projects Root */
             projects_root: string;
+        };
+        /** SavedCopy */
+        SavedCopy: {
+            /** Edge Id */
+            edge_id?: string | null;
+            /** Node Id */
+            node_id?: string | null;
+            /** Path */
+            path: string;
+            project: components["schemas"]["ProjectView"];
+            /** Renamed */
+            renamed?: {
+                [key: string]: string;
+            };
         };
         /**
          * ScriptLimits
@@ -3994,6 +4037,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TurnView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_copy_api_projects__project_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedCopy"];
                 };
             };
             /** @description Validation Error */
