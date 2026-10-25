@@ -1047,10 +1047,11 @@ class ProjectStore:
         paths of their stages (`declared_paths`), so a copy is never listed.
         A declared path is compared in its plain form (`plain_path`). Every
         run of every agent would grow without bound and bury today's work
-        under last week's, and older runs are reachable from the Runs panel. A script run's
-        stdout.txt and stderr.txt are the runtime's record of the script and
-        stay out, as RUNTIME_OWNED does. A temp name is not listed. A name
-        the app cannot use is not listed either, and is counted (SPEC §12).
+        under last week's, and older runs are reachable from the Runs panel.
+        A script run's stdout.txt and stderr.txt are the runtime's record of
+        the script and stay out, as RUNTIME_OWNED does. A temp name is not
+        listed. A name the app cannot use is not listed either, and is
+        counted (SPEC §12).
         """
         found: list[str] = []
         for slug, template in templates.items():
