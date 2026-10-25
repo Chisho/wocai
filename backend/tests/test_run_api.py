@@ -252,6 +252,36 @@ async def test_the_plan_route_gives_the_source_and_a_refusal_in_the_body(running
     )
     assert missing.status_code == 404
 
+    ghost = await http.get(
+        "/api/projects/demo/agents/ghost/stage-runs/plan", params={"stage": "20-report"}
+    )
+    assert ghost.status_code == 200, ghost.text
+    assert ghost.json()["refusal"]["code"] == "not_found"
+    no_stage = await http.get(url, params={"stage": "25-x"})
+    assert no_stage.status_code == 200, no_stage.text
+    assert no_stage.json()["refusal"] == {
+        "code": "not_found",
+        "message": "Agent 'extractor' has no stage '25-x'",
+    }
+
+
+async def test_the_plan_route_redacts_a_key_in_its_text(running_app):
+    http, _ = running_app
+    key = "fake-api-key-1234567890"
+    response = await http.get(
+        "/api/projects/demo/agents/extractor/stage-runs/plan", params={"stage": key}
+    )
+    assert response.status_code == 200, response.text
+    assert key not in response.text
+    assert response.json()["refusal"]["code"] == "not_found"
+
+
+def test_the_stage_run_codes_are_mapped():
+    from wocai.main import _STATUS_FOR_CODE
+
+    assert _STATUS_FOR_CODE["copy_too_large"] == 413
+    assert _STATUS_FOR_CODE["copy_source"] == 400
+
 
 async def test_a_stage_name_over_255_characters_is_422(running_app):
     http, _ = running_app

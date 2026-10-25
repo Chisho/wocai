@@ -391,21 +391,35 @@ class RunManager:
         """What a stage run of `stage` would use, or why it cannot start: the
         checks of `start_stage` (design §8, steps 1–6) with no claim, no
         environment check and no write. A refusal of a check is in the plan
-        (P8); only a missing project raises."""
+        (P8); only a missing project raises. The plan goes to the frontend,
+        so its text is redacted, as `start_stage` redacts what it records."""
         self._store.project_root(project)
+        redact = self._config.redactor()
         try:
             checked = self._check_stage_run(project, agent, stage, claim=False)
         except PathError as exc:
             position, total = self._stage_place(project, agent, stage)
-            return plan_view(
+            plan = plan_view(
                 stage, position, total, Refusal(code=exc.code, message=exc.message), None
             )
-        return plan_view(
-            stage,
-            checked.workflow.index(stage) + 1,
-            len(checked.workflow),
-            checked.choice,
-            checked.totals,
+        else:
+            plan = plan_view(
+                stage,
+                checked.workflow.index(stage) + 1,
+                len(checked.workflow),
+                checked.choice,
+                checked.totals,
+            )
+        return plan.model_copy(
+            update={
+                "stage": redact(plan.stage),
+                "warnings": [redact(line) for line in plan.warnings],
+                "refusal": (
+                    Refusal(code=plan.refusal.code, message=redact(plan.refusal.message))
+                    if plan.refusal is not None
+                    else None
+                ),
+            }
         )
 
     async def start_stage(
