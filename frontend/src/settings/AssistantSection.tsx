@@ -1,6 +1,7 @@
 import { AppMemoryEditor } from '../assistant/MemoryDrawer'
 import { useAppStore } from '../store/appStore'
-import { useUserStore } from '../store/userStore'
+import { useUserSettingsReady, useUserStore } from '../store/userStore'
+import { SettingsLoadNote } from './SettingsLoadNote'
 
 /** Settings → Assistant: this user's Assistant model (R2) and their app-wide
  *  memory (R1). Both are the user's own settings, not shared. The sheet needs
@@ -15,6 +16,7 @@ export function AssistantSection({
   const models = useAppStore((s) => s.models)
   const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
   const patch = useUserStore((s) => s.patch)
+  const { ready } = useUserSettingsReady()
 
   return (
     <>
@@ -27,6 +29,7 @@ export function AssistantSection({
           </span>
           <select
             value={assistantModel ?? ''}
+            disabled={!ready}
             onChange={(event) => void patch({ assistant_model: event.target.value || null })}
           >
             <option value="">Not chosen</option>
@@ -38,7 +41,8 @@ export function AssistantSection({
           </select>
         </label>
       </div>
-      {assistantModel === null && (
+      <SettingsLoadNote />
+      {ready && assistantModel === null && (
         <p className="form-note">Choose a model. Until you do, the Assistant cannot start a turn.</p>
       )}
       <div className="form-actions">

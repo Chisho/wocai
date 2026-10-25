@@ -46,6 +46,24 @@ describe('ModelPicker', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('is disabled before the load, and says why', () => {
+    useUserStore.setState({ settings: null, loaded: false, loadError: null })
+    render(<ModelPicker onManageModels={() => {}} />)
+    const button = screen.getByRole('button', { name: 'Assistant model: none' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toBe('Loading your settings…')
+    fireEvent.click(button)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('stays disabled after a failed load, and the title names the error', () => {
+    useUserStore.setState({ settings: null, loaded: true, loadError: 'The server is busy' })
+    render(<ModelPicker onManageModels={() => {}} />)
+    const button = screen.getByRole('button', { name: 'Assistant model: none' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toBe('Your settings could not be loaded: The server is busy.')
+  })
+
   it('"Manage models…" opens Settings', () => {
     const onManageModels = vi.fn()
     render(<ModelPicker onManageModels={onManageModels} />)

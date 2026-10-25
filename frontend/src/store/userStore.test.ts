@@ -15,7 +15,7 @@ const USER: UserSettings = {
 const root = document.documentElement
 
 beforeEach(() => {
-  useUserStore.setState({ settings: null, confirmed: null, loaded: false })
+  useUserStore.setState({ settings: null, confirmed: null, loaded: false, loadError: null })
   useToastStore.getState().reset()
 })
 
@@ -44,6 +44,24 @@ describe('userStore', () => {
     expect(useUserStore.getState().settings).toBeNull()
     expect(useUserStore.getState().loaded).toBe(true)
     expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['The settings file is not valid.'])
+  })
+
+  it('a failed load sets loadError and a later good load clears it', async () => {
+    vi.spyOn(api, 'getMySettings').mockRejectedValueOnce(new ApiError(500, 'invalid_settings', 'The settings file is not valid.'))
+    await useUserStore.getState().load()
+    expect(useUserStore.getState().loadError).toBe('The settings file is not valid.')
+    vi.spyOn(api, 'getMySettings').mockResolvedValue(USER)
+    await useUserStore.getState().load()
+    expect(useUserStore.getState().loadError).toBeNull()
+    expect(useUserStore.getState().settings).toEqual(USER)
+  })
+
+  it('a patch before the load sends nothing and says why', async () => {
+    const patch = vi.spyOn(api, 'patchMySettings').mockResolvedValue(USER)
+    await useUserStore.getState().patch({ appearance: { theme: 'dark', accent: 'pink', text_size: 'large' } })
+    expect(patch).not.toHaveBeenCalled()
+    expect(useUserStore.getState().settings).toBeNull()
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['Your settings have not loaded yet.'])
   })
 
   it('applies a new appearance at once, before the server answers', async () => {

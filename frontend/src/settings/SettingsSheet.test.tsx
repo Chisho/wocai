@@ -126,6 +126,13 @@ describe('SettingsSheet', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it('Assistant: the model select is disabled before the user settings load, with the note', () => {
+    useUserStore.setState({ settings: null, loaded: false, loadError: null })
+    renderSheet('assistant')
+    expect((screen.getByLabelText(/^Assistant model/) as HTMLSelectElement).disabled).toBe(true)
+    expect(screen.getByText('Loading your settings…')).toBeTruthy()
+  })
+
   it('History: the caps are editable and saved with the shared settings (R18)', async () => {
     const { save } = renderSheet('history')
     const entries = (await screen.findByLabelText(/^Max entries/)) as HTMLInputElement

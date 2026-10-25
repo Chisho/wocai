@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 
 import { useAppStore } from '../store/appStore'
-import { useUserStore } from '../store/userStore'
+import { settingsWaitText } from '../settings/settingsWaitText'
+import { useUserSettingsReady, useUserStore } from '../store/userStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
 import { providerOf } from './provider'
 
@@ -16,6 +17,7 @@ export function ModelPicker({ onManageModels }: { onManageModels: () => void }) 
   const models = useAppStore((s) => s.models)
   const current = useUserStore((s) => s.settings?.assistant_model ?? null)
   const patch = useUserStore((s) => s.patch)
+  const { ready, error } = useUserSettingsReady()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -40,7 +42,8 @@ export function ModelPicker({ onManageModels }: { onManageModels: () => void }) 
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Assistant model: ${current ?? 'none'}`}
-        title="The model of the Assistant"
+        disabled={!ready}
+        title={ready ? 'The model of the Assistant' : settingsWaitText({ error })}
         onClick={() => setOpen((value) => !value)}
       >
         <span>{current ?? 'Choose a model'}</span>
