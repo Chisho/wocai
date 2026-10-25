@@ -13,6 +13,7 @@ const node = (id: string, x = 0, y = 0): NodeView => ({
   status: 'ok',
   description: null,
   resolved_path: null,
+  stale: null,
   template_error: null,
 })
 

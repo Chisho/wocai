@@ -95,6 +95,7 @@ describe('newlyImportedPaths', () => {
     parent: null,
     position: null,
     resolved_path: null,
+    stale: null,
     template_error: null,
     ...overrides,
   })

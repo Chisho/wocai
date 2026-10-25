@@ -24,6 +24,7 @@ const input: NodeView = {
   parent: null,
   position: { x: 0, y: 0 },
   resolved_path: null,
+  stale: null,
   template_error: null,
 }
 

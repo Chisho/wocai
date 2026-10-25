@@ -70,7 +70,7 @@ from wocai.store.commands import (
 from wocai.store.config import ConfigStore, memory_line, remove_fact
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
-from wocai.store.runstate import RUNTIME_OWNED, RunState
+from wocai.store.runstate import RUNTIME_OWNED, WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import Change
@@ -513,8 +513,9 @@ class AssistantToolset:
             except PathError:
                 stages = []
             runs = self._store.list_runs(self._project, name, live=live)
-            # The workflow's latest run; a script run is not one (Phase 8C).
-            latest = next((run for run in runs if run.kind == "agent"), None)
+            # The workflow's latest run, an agent run or a stage run (P17); a
+            # script run is not one (Phase 8C).
+            latest = next((run for run in runs if run.kind in WORKFLOW_KINDS), None)
             latest_script = next((run for run in runs if run.kind == "script"), None)
             agents[name] = {
                 "node_id": node.id,
@@ -525,6 +526,7 @@ class AssistantToolset:
                 if latest is None
                 else {
                     "run_id": latest.run_id,
+                    "kind": latest.kind,
                     "status": latest.status,
                     "reason": latest.reason,
                     # Cheap: the run index already holds the whole RunState
@@ -553,6 +555,7 @@ class AssistantToolset:
                     "parent": n.parent,
                     "description": n.description,
                     "resolved_path": n.resolved_path,
+                    "stale": n.stale.model_dump() if n.stale is not None else None,
                 }
                 for n in view.canvas.nodes
             ],

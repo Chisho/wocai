@@ -1,6 +1,7 @@
 import pytest
 
-from wocai.runtime.wiring import resolve_wiring
+from wocai.runtime.wiring import StaleUpstream, resolve_wiring
+from wocai.store.outputs import StaleNote
 from wocai.store.paths import PathError
 from wocai.store.store import CanvasView, EdgeView, NodeView, ProjectView
 
@@ -17,7 +18,9 @@ def node(node_id: str, node_type: str, path: str, status: str = "ok") -> NodeVie
     )
 
 
-def output(name: str, status: str, resolved: str | None) -> NodeView:
+def output(
+    name: str, status: str, resolved: str | None, stale: StaleNote | None = None
+) -> NodeView:
     """A derived Output of agent `scanner` (node id `a0`), as get_project
     builds it."""
     return NodeView(
@@ -28,6 +31,7 @@ def output(name: str, status: str, resolved: str | None) -> NodeView:
         label=name,
         status=status,
         resolved_path=resolved,
+        stale=stale,
     )
 
 
@@ -89,6 +93,40 @@ def test_a_resolved_upstream_output_hands_over_its_resolved_file():
         "agents/extractor",
     )
     assert resolved.upstream == ("agents/scanner/runs/20260902-090000/pages.csv",)
+
+
+def test_resolve_wiring_returns_the_stale_upstream_with_its_note():
+    """C12: a stale upstream does not refuse the run; the wiring names it,
+    with its note, so the run can say so in its log and its report."""
+    note = StaleNote(
+        stage_run="20260903-100000",
+        stage="10-scan",
+        made_by="20-pages",
+        run="20260902-090000",
+        since="2026-09-03T10:30:00Z",
+        based_on="2026-09-02T09:10:00Z",
+    )
+    stale = output("pages.csv", "ok", "agents/scanner/runs/20260902-090000/pages.csv", note)
+    fresh = output("words.csv", "ok", "agents/scanner/runs/20260902-090000/words.csv")
+    resolved = resolve_wiring(
+        view(
+            [AGENT, stale, fresh],
+            [edge("e1", stale.id, "a1", "chain"), edge("e2", fresh.id, "a1", "chain")],
+        ),
+        "agents/extractor",
+    )
+    assert resolved.upstream == (
+        "agents/scanner/runs/20260902-090000/pages.csv",
+        "agents/scanner/runs/20260902-090000/words.csv",
+    )
+    assert resolved.stale == (
+        StaleUpstream(
+            name="pages.csv",
+            agent="scanner",
+            path="agents/scanner/runs/20260902-090000/pages.csv",
+            note=note,
+        ),
+    )
 
 
 def test_a_broken_chain_edge_into_this_agent_refuses_the_run_and_names_it():

@@ -1772,7 +1772,7 @@
         "type": "object"
       },
       "NodeView": {
-        "description": "A node plus everything derived from disk. Never persisted.\n\n`output` is a view type only: one NodeView per entry of an agent's\noutput template, id `out:<agent node id>:<name>`, `parent` the agent\nnode, no position, `path` the `agent.json` that declares it. Its file\nis `resolved_path`, the file of that name in the newest succeeded run,\nand its status is `ok` (that run holds the file) or `placeholder` (no\nsuch run yet) (SPEC \u00a72, \u00a712).",
+        "description": "A node plus everything derived from disk. Never persisted.\n\n`output` is a view type only: one NodeView per entry of an agent's\noutput template, id `out:<agent node id>:<name>`, `parent` the agent\nnode, no position, `path` the `agent.json` that declares it. Its file\nis `resolved_path`, the file of that name in the newest successful run\nthat made it (`outputs.output_run`), and its status is `ok` (that run\nholds the file) or `placeholder` (no such run, or it has no file of\nthat name). An Output is never `missing` (SPEC \u00a72, \u00a712).",
         "properties": {
           "description": {
             "anyOf": [
@@ -1828,6 +1828,16 @@
               }
             ],
             "title": "Resolved Path"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaleNote"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "enum": [
@@ -3044,6 +3054,45 @@
           "folder"
         ],
         "title": "StageState",
+        "type": "object"
+      },
+      "StaleNote": {
+        "description": "Why an Output is stale: stage run `stage_run` (T) made new results of\n`stage` (N) at `since`, after run `run` (R) made the Output's file in\nstage `made_by` (M) from the results of N of `based_on`.",
+        "properties": {
+          "based_on": {
+            "title": "Based On",
+            "type": "string"
+          },
+          "made_by": {
+            "title": "Made By",
+            "type": "string"
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "stage_run": {
+            "title": "Stage Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_run",
+          "stage",
+          "made_by",
+          "run",
+          "since",
+          "based_on"
+        ],
+        "title": "StaleNote",
         "type": "object"
       },
       "Step": {

@@ -81,6 +81,7 @@ from wocai.store.history import (
 from wocai.store.keyscan import KeyScanner
 from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
 from wocai.store.mirror import Mirror, is_temp_path
+from wocai.store.outputs import StaleNote, output_run, stale_note
 from wocai.store.paths import (
     CANVAS_FILE,
     STAGING_DIR,
@@ -109,9 +110,11 @@ from wocai.store.runstate import (
     SCRIPT_STREAM_FILES,
     RunState,
     StageState,
+    declared_paths,
     read_run_state,
     run_dir,
     runs_dir,
+    stage_position,
 )
 from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord, parse_turn_line
 from wocai.store.tx import Tx
@@ -249,7 +252,8 @@ class ProjectStatus(BaseModel):
     """The stage folder the line names, e.g. "20-extract": the running
     stage, or the one the run failed, was cancelled or was interrupted at."""
     stage_index: int | None = None
-    """1-based position of `stage` among the run's stages."""
+    """1-based position of `stage` in the workflow: among the run's stages,
+    or, for a stage run, as its record gives it (P10)."""
     stage_count: int | None = None
     started_at: str | None = None
     ended_at: str | None = None
@@ -286,13 +290,15 @@ def _project_status(runs: list[RunState], assistant_working: bool) -> ProjectSta
     run = max(live or runs, key=lambda item: (item.created_at, item.run_id))
     kind = "running" if run.status == "pending" else run.status
     current = None if kind == "finished" else _current_stage(run)
+    # P10: a stage run gives the position of its one stage in the workflow.
+    position, count = stage_position(run, current[0] if current else 0)
     return ProjectStatus(
         kind=kind,
         run_kind=run.kind,
         agent=run.agent,
         stage=current[1].folder if current else None,
-        stage_index=current[0] + 1 if current else None,
-        stage_count=len(run.stages) or None,
+        stage_index=position if current else None,
+        stage_count=count or None,
         started_at=(run.resumed_at or run.created_at) if kind == "running" else run.created_at,
         ended_at=run.finished_at,
         assistant_working=assistant_working,
@@ -305,9 +311,10 @@ class NodeView(Node):
     `output` is a view type only: one NodeView per entry of an agent's
     output template, id `out:<agent node id>:<name>`, `parent` the agent
     node, no position, `path` the `agent.json` that declares it. Its file
-    is `resolved_path`, the file of that name in the newest succeeded run,
-    and its status is `ok` (that run holds the file) or `placeholder` (no
-    such run yet) (SPEC §2, §12)."""
+    is `resolved_path`, the file of that name in the newest successful run
+    that made it (`outputs.output_run`), and its status is `ok` (that run
+    holds the file) or `placeholder` (no such run, or it has no file of
+    that name). An Output is never `missing` (SPEC §2, §12)."""
 
     type: EndpointType
     label: str
@@ -317,6 +324,9 @@ class NodeView(Node):
     resolved_path: str | None = None
     """Outputs only: the run file the Output shows. None while it is a
     placeholder."""
+    stale: StaleNote | None = None
+    """Outputs with status `ok` only: why the file is stale (design §7), or
+    None. Derived on each read, never stored."""
     template_error: str | None = None
     """Agents only: why the output template could not be read — agent.json
     is gone or does not parse or validate. The agent then shows no Outputs,
@@ -783,12 +793,14 @@ def _folders(root: Path, relpath: str) -> list[str]:
 
 
 def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[str]:
-    """The newest run folder of each kind, oldest first; `runs` is the
-    agent's run index, which gives each run's kind.
+    """The newest run folder of each of the three kinds (agent, stage,
+    script), oldest first; `runs` is the agent's run index, which gives each
+    run's kind.
 
     A folder whose run.json is not written yet (or does not parse) has no
-    kind. When it is the newest folder of all, it is the agent run that is
-    starting, and `not_declared` lists what it has made so far; any other such
+    kind. When it is the newest folder of all, it is a run that is starting,
+    and it takes the place of the agent run: `not_declared` lists what it has
+    made so far; any other such
     folder is not shown. Run ids are `YYYYMMDD-HHMMSS`, so lexical order is
     chronological order.
     """
@@ -963,20 +975,18 @@ class ProjectStore:
     def _output_view(
         self, root: Path, agent: Node, slug: str, entry: OutputEntry, runs: dict[str, RunState]
     ) -> NodeView:
-        """SPEC §2, D3: an entry shows the file of the newest succeeded agent
-        run — a script run is never an answer of the workflow (Phase 8C).
-        One existence check per Output — `runs`, the agent's run index,
-        answers which run that is."""
-        status, resolved = "placeholder", None
-        succeeded = [
-            (state.created_at, run_id)
-            for run_id, state in runs.items()
-            if state.kind == "agent" and state.status == "finished"
-        ]
-        if succeeded:
-            candidate = f"{run_dir(slug, max(succeeded)[1])}/{entry.name}"
+        """SPEC §2, design §5: an entry shows the file of the newest
+        successful agent run, or of a newer successful stage run whose stage
+        made it — a script run is never an answer of the workflow (Phase
+        8C). One existence check per Output — `runs`, the agent's run index,
+        answers which run that is, and whether the file is stale (§7)."""
+        status, resolved, stale = "placeholder", None, None
+        run_id = output_run(runs, slug, entry.name)
+        if run_id is not None:
+            candidate = f"{run_dir(slug, run_id)}/{entry.name}"
             if self._is_file(root, candidate):
                 status, resolved = "ok", candidate
+                stale = stale_note(runs, slug, run_id, entry.name)
         return NodeView(
             id=output_id(agent.id, entry.name),
             type="output",
@@ -986,6 +996,7 @@ class ProjectStore:
             status=status,
             description=entry.description,
             resolved_path=resolved,
+            stale=stale,
         )
 
     @staticmethod
@@ -1030,8 +1041,10 @@ class ProjectStore:
         canvas never lies" failing in the quiet direction.
 
         Only the LATEST run of each kind per agent, deliberately: the newest
-        agent run and the newest script run (Phase 8C), so a script run does
-        not hide what the agent run before it left. Every run of every agent
+        agent run, the newest stage run and the newest script run (Phase 8C,
+        Pass 8), so one kind does not hide what the run of another kind
+        before it left. The files that a stage run copied in are declared
+        paths of their stages (`declared_paths`), so a copy is never listed. Every run of every agent
         would grow without bound and bury today's work under last week's,
         and older runs are reachable from the Runs panel. A script run's
         stdout.txt and stderr.txt are the runtime's record of the script and
@@ -1044,7 +1057,7 @@ class ProjectStore:
             names = {entry.name for entry in template}
             for latest in _latest_run_ids(root, slug, agent_runs):
                 state = agent_runs.get(latest)
-                declared = {path for stage in state.stages for path in stage.outputs} if state else set()
+                declared = declared_paths(state) if state else set()
                 hidden = RUNTIME_OWNED | (
                     SCRIPT_STREAM_FILES if state is not None and state.kind == "script" else set()
                 )

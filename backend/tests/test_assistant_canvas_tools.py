@@ -13,11 +13,14 @@ from wocai.store.commands import (
     Author,
     CreateAgent,
     CreateProject,
+    CreateRunFolder,
     ImportedFile,
     ImportFiles,
     UpdateAgentSettings,
+    WriteRunState,
 )
 from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.runstate import RunState, StageRunRecord, StageState
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 
@@ -331,6 +334,56 @@ async def test_get_canvas_names_the_latest_agent_run_and_the_latest_script_run_a
     agent = snap["agents"]["extractor"]
     assert agent["latest_run"]["run_id"] == "r1"
     assert agent["latest_script_run"] == {"run_id": "r2", "status": "failed"}
+
+
+async def test_get_canvas_has_stale_and_the_latest_workflow_run_with_its_kind(world):
+    """P17: the latest run is the newest workflow run (an agent run or a stage
+    run, never a script run), with its kind; each node carries `stale`."""
+    store, _, _, toolset = world
+    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
+    payload(
+        await call(toolset, "update_node", node_id=agent["node_id"], outputs=[{"name": "report.md"}])
+    )
+    await make_run(store, "r1", {"report.md": "one"}, agent="extractor", declared=("report.md",))
+    full = store.list_runs("demo", "extractor")[0]
+    stage = full.stages[0]
+    later = RunState(
+        run_id="r2", project="demo", agent="extractor", kind="stage", status="finished",
+        created_at="2026-09-02T00:00:00Z", finished_at="2026-09-02T00:01:00Z",
+        stages=[StageState(folder="05-prepare", status="finished", finished_at="2026-09-02T00:00:30Z")],
+        stage_run=StageRunRecord(stage="05-prepare", position=1, total=2, source=None, copy_done=True),
+    )
+    # The full run knew 05-prepare before 10-work: the stage run of it is newer.
+    await store.apply(
+        WriteRunState(
+            project="demo", agent="extractor", run_id="r1",
+            state=full.model_copy(
+                update={
+                    "stages": [
+                        StageState(folder="05-prepare", status="finished", finished_at="2026-09-01T00:00:10Z"),
+                        stage,
+                    ]
+                }
+            ),
+        ),
+        Author(kind="agent_run", id="r1"),
+    )
+    await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r2"), Author(kind="agent_run", id="r2"))
+    await store.apply(
+        WriteRunState(project="demo", agent="extractor", run_id="r2", state=later),
+        Author(kind="agent_run", id="r2"),
+    )
+    await make_run(store, "r3", {"out.txt": "x"}, agent="extractor", kind="script")
+    snap = json.loads((await call(toolset, "get_canvas")).content)
+    latest = snap["agents"]["extractor"]["latest_run"]
+    assert (latest["run_id"], latest["kind"]) == ("r2", "stage")
+    nodes = {n["id"]: n for n in snap["nodes"]}
+    assert nodes[agent["node_id"]]["stale"] is None
+    note = nodes[f"out:{agent['node_id']}:report.md"]["stale"]
+    assert note == {
+        "stage_run": "r2", "stage": "05-prepare", "made_by": "10-work", "run": "r1",
+        "since": "2026-09-02T00:00:30Z", "based_on": "2026-09-01T00:00:10Z",
+    }
 
 
 async def test_every_mutation_is_authored_by_the_turn(world, monkeypatch):

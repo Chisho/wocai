@@ -1747,9 +1747,10 @@ export interface components {
          *     `output` is a view type only: one NodeView per entry of an agent's
          *     output template, id `out:<agent node id>:<name>`, `parent` the agent
          *     node, no position, `path` the `agent.json` that declares it. Its file
-         *     is `resolved_path`, the file of that name in the newest succeeded run,
-         *     and its status is `ok` (that run holds the file) or `placeholder` (no
-         *     such run yet) (SPEC §2, §12).
+         *     is `resolved_path`, the file of that name in the newest successful run
+         *     that made it (`outputs.output_run`), and its status is `ok` (that run
+         *     holds the file) or `placeholder` (no such run, or it has no file of
+         *     that name). An Output is never `missing` (SPEC §2, §12).
          */
         NodeView: {
             /** Description */
@@ -1765,6 +1766,7 @@ export interface components {
             position?: components["schemas"]["Position"] | null;
             /** Resolved Path */
             resolved_path?: string | null;
+            stale?: components["schemas"]["StaleNote"] | null;
             /**
              * Status
              * @enum {string}
@@ -2237,6 +2239,26 @@ export interface components {
              * @default true
              */
             usage_known: boolean;
+        };
+        /**
+         * StaleNote
+         * @description Why an Output is stale: stage run `stage_run` (T) made new results of
+         *     `stage` (N) at `since`, after run `run` (R) made the Output's file in
+         *     stage `made_by` (M) from the results of N of `based_on`.
+         */
+        StaleNote: {
+            /** Based On */
+            based_on: string;
+            /** Made By */
+            made_by: string;
+            /** Run */
+            run: string;
+            /** Since */
+            since: string;
+            /** Stage */
+            stage: string;
+            /** Stage Run */
+            stage_run: string;
         };
         /**
          * Step
