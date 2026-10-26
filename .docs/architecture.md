@@ -2544,7 +2544,7 @@ reasoning), Pass 3 (keyboard, focus and look), Pass 4 (backend hardening),
 Pass 5 (export and import of a project), Pass 7 (context compaction) and
 Pass 8 (stage runs, Output pins removed, Save a copy, BUG-045; built
 2026-10-25 to `.docs/plans/pass-8-stage-run.md`, 13 tasks, spec deltas
-CR-019, open until the user reviews the rulings).
+CR-019, closed 2026-10-26 when the user approved its 28 SPEC alignments).
 
 10. **Users** — *deferred 2026-10-18 by the user* (CR-017). Each person runs
    their own set of containers; the design is in SPEC.md §16, and its plan,

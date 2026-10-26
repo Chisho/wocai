@@ -133,8 +133,8 @@ or an Assistant turn sends a summary that the same model writes, in place of
 its older steps (a view, never an edit; on by default; at most 3 summaries for
 each attempt or turn; a provider refusal for a request that is too large gives
 one forced summary; each one is recorded in `run.log` or `assistant.log`,
-`run.json`, the report and the UI); Pass 8 done 2026-10-25, with CR-019 (open
-until the user reviews the rulings): stage runs — one stage runs alone in a
+`run.json`, the report and the UI); Pass 8 done 2026-10-25, with CR-019 (the
+user approved its 28 SPEC alignments on 2026-10-26): stage runs — one stage runs alone in a
 new run folder (`kind: "stage"`), from the declared results of the earlier
 stages, copied from one source run that the app chooses; with no such run
 the start is refused and names the stage that must run first; the Outputs
