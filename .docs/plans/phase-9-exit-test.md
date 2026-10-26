@@ -5,13 +5,15 @@ after each task (a fix round where the review found a defect), one security
 review of the whole branch, and its fixes. Plan:
 [`phase-9-interface-redesign.md`](phase-9-interface-redesign.md) (rulings
 R1–R25, merge decisions D1–D11; its 14 task files are in
-[`phase-9-tasks/`](phase-9-tasks/)). Spec deltas: CR-011 in `.docs/todo.md`
-(open until the user reviews them; applied to `Wocai/SPEC.md` on 2026-10-01).
-Visual reference: [`.docs/design-system/`](../design-system/README.md).
+[`phase-9-tasks/`](phase-9-tasks/)). Spec deltas: CR-011 in
+`.docs/todo_done.md` (applied to `Wocai/SPEC.md` on 2026-10-01; the user
+accepted them on 2026-10-26). Visual reference:
+[`.docs/design-system/`](../design-system/README.md).
 
-**Status: the automated half passes. The checks on the user's machine are
-pending** (the last section). Phase 9 is built, and not yet fully
-exit-tested.
+**Status: the automated half passes, and the checks on the user's machine
+ran on 2026-10-02** (the last sections). Two checks stay open: the look and
+Ctrl+E in Firefox, and a live look at "reduce motion" (TASK-081). Phase 9
+is complete when they are recorded here.
 
 ## Automated suites
 
@@ -114,7 +116,7 @@ Console stuck on a deleted run, and a budget stop that was shown as success
 
 ## Rulings made while the phase was built
 
-They are CR-011 X1–X13 in `.docs/todo.md`, in SPEC where they change
+They are CR-011 X1–X13 in `.docs/todo_done.md`, in SPEC where they change
 behavior: `MoveFile` refuses a path another node owns; Delete is off for
 `agent.json`, `soul.md`, a stage's `rules.md` and every `environment/` file;
 Delete on each run row; every end that is not "finished" is an error line in
@@ -285,3 +287,21 @@ asks the user to drop the file). With the unplaced-files tray gone, the
 user must drag the tile from the Files panel. If the Assistant should place
 such a file itself (a `PlaceFile` through `add_node`), that is a SPEC §6
 change for the user to decide.
+
+The answer: the user approved it on 2026-10-15 (CR-012, Pass 2); the
+Assistant now puts a project file on the canvas itself.
+
+### The user's review, 2026-10-26
+
+The user reviewed CR-011 (R6–R25 and X1–X13) in five groups and accepted
+each as written; nothing changed. CR-010 and CR-011 are closed (in
+`.docs/todo_done.md`). Items 4 and 8 of the list above are settled: X13
+replaced the Alt forms of item 4, and M1 is fixed (CR-015, Pass 4).
+
+Still open (TASK-081), for the user's machine:
+
+- **Firefox:** the look in light and dark, and Ctrl+E while a Markdown
+  window is active.
+- **Reduce motion, live:** with Windows Accessibility → Visual effects →
+  Animation effects off, the running stage and the working spark do not
+  move.

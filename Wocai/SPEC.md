@@ -144,7 +144,9 @@ user's projects until the per-user containers. The same day, a check
 against the code corrected 27 statements that no longer matched the build
 (the header's dates and CR locations; §1, §2, §3, §4, §5, §6, §8, §10, §11,
 §12, §13, §14, §16). The reasoning for each point is recorded as CR-010 in
-`.docs/todo.md`.
+`.docs/todo_done.md`. On 2026-10-26 the user closed it: the layout kept per
+user and project is the user's ruling R1 (CR-011), and the other flagged
+points stay with the users design in §16.
 
 Amended 2026-10-01, under the user's direction to build Phase 9 and flagged
 for their review (the rulings R6–R25 and the rulings made while the phase
@@ -157,7 +159,9 @@ status wording, the Console's end lines, the Markdown view, the accent list
 and the shortcuts (§4); the context meter, the working indicator, the model
 picker and the cost (§6); `prices` on a model entry (§8); the known limits
 of the upload size and of the file move (§11); and Phase 9 as built (§15).
-The reasoning for each point is recorded as CR-011 in `.docs/todo.md`.
+The reasoning for each point is recorded as CR-011 in `.docs/todo_done.md`.
+On 2026-10-26 the user reviewed the rulings R6–R25 and X1–X13 and accepted
+each as written.
 
 Amended 2026-10-15, with the user's approval: the Assistant puts a file that
 is already in the project on the canvas, as the user does with a drag from

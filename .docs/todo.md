@@ -155,18 +155,16 @@ exit-tested — see `.docs/todo_done.md`,
 [`.docs/plans/phase-8c-exit-test.md`](plans/phase-8c-exit-test.md) and
 [`.docs/plans/phase-8d-exit-test.md`](plans/phase-8d-exit-test.md).
 
-### Phase 9 — Interface redesign — **built 2026-10-01, manual checks pending**
+### Phase 9 — Interface redesign — **built 2026-10-01, reviewed 2026-10-26, two manual checks open**
 
 TASK-074 is done (see `.docs/todo_done.md`): plan
 [`.docs/plans/phase-9-interface-redesign.md`](plans/phase-9-interface-redesign.md),
 exit record [`.docs/plans/phase-9-exit-test.md`](plans/phase-9-exit-test.md).
 The visual reference is [`.docs/design-system/`](design-system/README.md).
-The automated checks pass. Open: the checks on the user's machine, listed
-in the exit record under "Pending — the user's checks" (the upgrade with the
-move of `config/assistant-memory.md`, the shortcut probe in Chromium and
-Firefox, the look in light and dark, the Files panel and a real folder drop,
-keyboard-only use, and one live agent run). CR-011 (spec deltas) stays open
-until the user reviews it.
+The automated checks pass, and the checks on the user's machine ran on
+2026-10-02. The user reviewed CR-011 on 2026-10-26 and accepted it; CR-010
+and CR-011 are closed (in `.docs/todo_done.md`). Open: the two manual checks
+of TASK-081.
 
 ### After Phase 9 — the follow-up passes
 
@@ -181,20 +179,21 @@ were already fixed are gone from the list.
 
 Work for the user, no code. Then Phase 9 closes.
 
-- Review CR-011 (R6–R25 and X1–X13): accept, or change a ruling
-  (a change becomes a task in the pass it touches).
+- Done 2026-10-26: the review of CR-011 (R6–R25 and X1–X13), accepted as
+  written; CR-010 and CR-011 closed.
 - The last manual checks: Firefox (the look and Ctrl+E), and a live look at
   "reduce motion" (Windows: Accessibility → Visual effects → Animation
   effects off; the running stage and the spark do not move).
-- Then: CR-010 E1–E10 and CR-011 closed, the exit record final, Phase 9
-  marked complete in `.claude/CLAUDE.md`.
+- Then: the results in the exit record, and Phase 9 marked complete in
+  `.claude/CLAUDE.md`.
 
 ### Phase 10 — Users — **deferred 2026-10-18 by the user**
 
 The user, 2026-10-18: "we skip the users for now; each can run its own
 docker container and can access data through VS Code." v1 has one user
 (author id `local`) and no sign-in; each person runs their own set of
-Wocai containers. The users design (CR-010 U1–U10) moved from the
+Wocai containers. The users design (CR-010 U1–U10, in
+`.docs/todo_done.md`) moved from the
 current-behavior sections of SPEC into SPEC §16, "Users and sign-in"
 (CR-017). Its planning task, TASK-075, is in the post-v1 backlog below.
 
@@ -249,7 +248,7 @@ runs their own set of containers. The text below is kept as the record.
 The users section it names is now SPEC §16, "Users and sign-in", not §9.
 The work starts again only when the user asks for it.
 
-Turn SPEC §9's users section (CR-010 U1–U9) into an implementation plan
+Turn SPEC §9's users section (CR-010 U1–U9, in `.docs/todo_done.md`) into an implementation plan
 before any code: the allow list and its reader, the code and session rules,
 the auth middleware on every route and the WebSocket, the user folder under
 `/data/projects/`, the per-user settings in `config/users/<email>/` (Phase 9 builds
@@ -296,225 +295,6 @@ docker compose up -d
 Standing entry: when implementation shows `Wocai/SPEC.md` is wrong or
 under-specified, log the delta here and get the user's approval before code
 diverges from the spec.
-
-### CR-010 — Interface redesign and users (Phases 9 and 10) — **High**
-
-Designed with the user on 2026-10-01 as the Design System artifact
-<https://claude.ai/artifact/G8C5xBeZgWTonLesAZJw8o>, copied to
-`.docs/design-system/`. The user asked for every change to go into the spec,
-and ruled the open points: models and keys are shared and the rest belongs
-to each user; the sign-in screen says "No access" for an email that is not
-on the list; two phases; the design system is linked and copied. Applied to
-`Wocai/SPEC.md` on 2026-10-01 (the amendment paragraph names the sections).
-**Open until the user reviews the points marked (flagged)**, which are
-details added to make the spec complete, not choices the user made. Phase 9
-(E1–E10) is built (2026-10-01); what the build changed is in CR-011. U1–U10
-are deferred with Phase 10 (the user, 2026-10-18, CR-017): they are kept in
-SPEC §16, not in the sections that describe v1.
-
-Phase 9 — interface redesign (SPEC §4, §6, §15):
-
-- **E1 Look.** Light, Dark and Automatic; six accents (Blue, Purple, Pink,
-  Orange, Green, Graphite); four text sizes that change all text, canvas
-  nodes and editors too. Every color is a token; text meets WCAG AA in every
-  theme with every accent. System fonts only; Lucide icons. Settings gets an
-  Appearance section. Replaces Phase 6's one dark design system and
-  TASK-063.
-- **E2 Default layout.** Toolbar; Inspector left; canvas center; Assistant
-  right at full height; under the Inspector and the canvas, Files (left)
-  and a group of Console, Runs, Environment and History (right). "Reset
-  layout" in View returns to it. The layout is kept per user and project
-  (flagged: it was per browser).
-- **E3 Palette.** Collapsed by default: an icon capsule in the canvas's
-  top-left corner, one icon per object type and "Expand palette"; expanded,
-  the left panel as before.
-- **E4 Files panel.** The project's file manager: a folder tree in two
-  scopes, Inputs (`files/`) and Workflow (`agents/`, `environment/`), and
-  large tiles with thumbnails. "Not on canvas" (an Input with no node) and
-  "Not declared" (a latest-run file nothing declared, with "Promote to
-  output template") replace the unplaced-files tray. Drag a tile onto the
-  canvas to make an Input.
-- **E5 Import.** From this computer (file picker or drop) into the current
-  folder, and from another of the user's own projects (`files/`,
-  `workspace/` and run folders only). An import copies, renames on a name
-  clash, and is one history entry.
-- **E6 Console.** The live log of a run — stage headings, tool calls,
-  script output, tracebacks — read from `run.log`, `stdout.txt` and
-  `stderr.txt`. It adds no state.
-- **E7 Markdown viewer.** A `.md` file window opens rendered, with one
-  raw/rendered toggle (Cmd/Ctrl+E). HTML in Markdown is shown as text.
-- **E8 Composer.** Attachment capsules; a + menu (attach a project file,
-  upload, open memory); a model picker that sets the user's Assistant
-  model; `@` to attach a project file; a context meter (share of the
-  context window, with tokens, cache hit rate and turn cost in its tooltip);
-  Send that becomes Stop.
-- **E9 Working indicator.** A wiggling spark and one line that names the
-  current step while a turn runs; the turn ends with a footer (time,
-  tokens, cache hit rate, cost, Copy, "Undo this turn"). With the
-  running-stage pulse, the only motion that no user action starts; none
-  with reduce motion.
-- **E10 Projects.** Pinned projects on the project picker with a live
-  status; the project name in the toolbar opens a switcher of the pinned
-  projects with their status (Shift+Cmd/Ctrl+O for all projects). Pins are
-  user settings, never in a project.
-
-Phase 10 — users (deferred 2026-10-18, CR-017; now SPEC §16 only):
-
-- **U1 Sign-in.** Email first; an email on the allow list gets a one-time
-  code by email; one not on the list sees "No access for this email".
-  Sign out on the project picker's account menu and in the Settings
-  sidebar.
-- **U2 Placeholder code.** Until an email sender is configured, the code is
-  `DEMO` and the code step says so.
-- **U3 Separate folders.** Each user has a projects folder,
-  `/data/projects/<email>/`; the API confines every path to it. No access
-  between users; no sharing.
-- **U4 Config scope.** Shared: models and keys, run defaults, script
-  limits, masking. Per user, under `config/users/<email>/`: the
-  Assistant's model, the app-wide Assistant memory, appearance, pins,
-  layout. There is no admin role: every signed-in user can edit the shared
-  models (flagged).
-- **U5 The allow list** is `config/allowed-emails.txt`, one address per
-  line, edited by the person who runs Wocai (flagged: file name and form).
-- **U6 Sessions** (flagged): a code works once, for 10 minutes; five wrong
-  codes end it; Send again waits 60 s; the session is an HttpOnly,
-  SameSite=Strict cookie that Sign out ends.
-- **U7 The author** of every history entry and run is the signed-in
-  user's email (the seam of §9 is activated).
-- **U8 Known limits.** The "No access" answer shows which emails are on
-  the list; `DEMO` lets anyone in who knows a listed email; scripts can
-  still read every user's projects in the volume, because the worker is
-  shared (flagged); no HTTPS.
-- **U9 Future.** A manager container that starts one set of containers for
-  each user, a slice of the app per user (§16).
-- **U10 No migration** (ruled 2026-10-01): Phase 10 starts with no
-  projects; the projects made before it are deleted, not moved. The first
-  allow list holds the user's own address (TASK-075).
-
-Staleness check (the user asked that the spec not be stale): on 2026-10-01
-the architect agent compared the rest of the spec with the code and the
-docs and found 27 statements that no longer matched the build. Each was
-checked against the code and corrected: the missing 2026-09-24 (CR-007) and
-2026-09-28 amendments and the closed CRs' location (header); Req_Extractor
-in `archive/`, the worker container (§1); one Input per file, where a
-Script lives (§2); the store-owned files, `ended_by` values, the second log
-of a second (§3); the agent scaffold (§4); every reason a run refuses to
-start, the ` — attempt <n>` heading, cancel and resume, the full stage
-manifest, the read scope, `finish_stage`'s check, `model_error` (§5, §12);
-the Assistant without a model, its store-owned write limit (§6); the key
-sources and the fixed label (§8, §14); the dev compose file, the container
-hardening (§10); the proxy's ports and blocked ranges (§11); the browser
-suite and the real worker in tests (§13); TASK-062, TASK-069, TASK-070 and
-TASK-072 in §16. Outside the spec, `docker-compose.yml` and
-`.claude/agents/security-expert.md` still say "no authentication yet
-(TASK-072)", which stays true: Phase 10 is deferred (CR-017).
-
-### CR-011 — Phase 9 spec deltas — **High**
-
-Found while the plan and the build of Phase 9 showed that CR-010 left a
-point open or described one wrongly. R1–R5 are the user's rulings of
-2026-10-01. R6–R25 are the architect's recommendations; the user approved
-the plan on 2026-10-01 and said they apply as written, and that D1–D11 of
-the plan apply too. X1–X13 are rulings made while the phase was built.
-Applied to `Wocai/SPEC.md` on 2026-10-01 (the amendment paragraph names the
-sections; the design-system text changed the same day). **Open until the
-user reviews R6–R25 and X1–X13.** The plan, `.docs/plans/phase-9-interface-redesign.md`,
-has the full text of R1–R25.
-
-- **R1 Per-user config.** A user's settings are in `config/users/<author id>/`
-  (`settings.json`, `layouts/<project>.json`, `assistant-memory.md`); the id
-  is `local` (one user in v1; Phase 10 is deferred, CR-017). No history
-  entry (SPEC §3, §6).
-- **R2 The Assistant's model** is a user setting; `AppSettings.assistant_model`
-  is gone; the user chooses it again after the upgrade (SPEC §6, §8).
-- **R3 Prices.** `ModelEntry.prices` (optional); the cost is calculated when
-  shown, never stored; "—" with no prices; a budget stays in tokens (SPEC §8).
-- **R4 A fuller `run.log`.** A script's stdout and stderr as continuation
-  lines, the last 4,000 characters of each (SPEC §3).
-- **R5 Text scale.** 11 px caption by default, 10 px at Small; replaces
-  Phase 7's 12 px floor (SPEC §4 via the design tokens).
-- **R6 Context meter.** The `prompt_tokens` of the last request of the last
-  turn; the window of that turn's model; no ring without `context_window`;
-  nothing before the first turn. "The next request" became "the last
-  request" (SPEC §6).
-- **R7 No "Writing" state.** The working indicator has Waiting, Working and
-  Done; the spark is the second motion (SPEC §6).
-- **R8 The Console follows `file.changed`.** A debounced (250 ms) range read
-  from the last offset; the first read takes the last 256 KiB (SPEC §4).
-- **R9 Import rules.** Targets, sources, caps, folder structure, flat files
-  from another project, `(n)` naming, a canvas drop makes Input nodes and a
-  Files-panel import makes none (SPEC §4).
-- **R10 Thumbnails.** Images through `/raw` (up to 5 MiB), the first 2 KiB
-  of text files, a glyph for the rest (SPEC §4).
-- **R11 Promote** sends `append_output`; one `UpdateAgentSettings` entry.
-- **R12 Rename and Delete.** A new `MoveFile`; a delete removes the node of
-  the file in the same entry; folders cannot be renamed or deleted (SPEC §4).
-- **R13 Files outside the two scopes** do not show in the Files panel
-  (SPEC §4, USER-GUIDE).
-- **R14 Project status.** `GET /projects` carries `status` and `changed_at`;
-  `project.status` on the user topic; the wording of the status line
-  (SPEC §4).
-- **R15 The accent list.** Focus, selection, the running stage, the primary
-  action, links and the active label; folder icons, Console tool lines and
-  task-list check boxes use `text-secondary` (SPEC §4).
-- **R16 Hover tokens.** `accent-<name>-fill-hover` for the six accents in
-  both themes; text on a fill uses `text-on-accent`.
-- **R17 Generated tokens.** `npm run gen:tokens`; the file is committed;
-  `tokens.test.ts` fails when it is stale.
-- **R18 Settings → History** stays editable (shared settings).
-- **R19 Shortcuts.** Esc stops a turn only when focus is in the Assistant
-  panel; in a maximized window, Escape restores first, then closes (SPEC §4).
-  The keys themselves changed after the probe: see X13.
-- **R20 The model picker** shows the host of the base URL (SPEC §6).
-- **R21 Palette.** Where it docks; Enter on Stage or Script; a click on Input
-  (SPEC §4).
-- **R22 Markdown viewer.** The meta line; the view is kept for the browser
-  session only (SPEC §4).
-- **R23 No drag of a script onto a stage** in Phase 9.
-- **R24 The account slot** is empty in Phase 9; sign-in, the account menu and
-  Sign out are in the deferred users design (SPEC §16, CR-017).
-- **R25 Design-system text** corrected (`size-row`, `bundle.js`,
-  Workspace per user and project, the motions).
-- **X1 MoveFile** refuses (`name_conflict`) a path that another node already
-  shows, followers excepted (code review of Task 4).
-- **X2 Delete is off** for `agent.json`, `soul.md`, a stage's `rules.md` and
-  every file of `environment/`; Rename is off outside the import targets and
-  for a stage's `rules.md`; the tooltip says why (SPEC §4).
-- **X3 Delete on each run row** in the Runs panel; a stored terminal run is
-  never replaced by an older live snapshot; a new live run replaces a deleted
-  run in the Console (SPEC §4).
-- **X4 Every end that is not "finished"** shows as an error line in the
-  Console; the stream buttons appear only for runs that ended by exit,
-  timeout or kill (SPEC §4).
-- **X5 The folder listing** stops at 5,000 entries with a `truncated` flag
-  and a note in the panel (SPEC §4).
-- **X6 An imported file name** has at most 255 characters and 255 bytes (the
-  ` (n)` stem is shortened; CR-015 replaced the 250 of Phase 9); every name and path is checked before the first write; `rules.md`
-  is compared case-folded (SPEC §4, §11).
-- **X7 A 422 body** carries only `loc`, `msg` and `type`; a position must be
-  finite (SPEC §11).
-- **X8 A Files-panel delete** of a file that a node shows removes the node in
-  the same entry, after a confirmation (plan D5; SPEC §4).
-- **X9 Known limits** recorded by the security review (SPEC §11): M1, no limit
-  on the upload body before the caps (fixed in Pass 4, CR-015); L5, a
-  move checks and then renames, so a script can take the path between the two
-  steps; L6, import I/O on the event loop; L7, two places read the author id
-  and must change if the deferred users design is built (now a note in SPEC
-  §16, CR-017); L8, the browser walks a dropped folder fully before
-  it checks the caps.
-- **X10 The Palette capsule cannot be hidden**; the View menu switches it
-  between collapsed and expanded (plan D6; SPEC §4).
-- **X11 Two classes** with no user (`.wc-field-error`, `.wc-toast .wc-detail`)
-  were deleted from `app.css` at the exit (plan D8).
-- **X12 The Files filter** goes back to "All" when the scope changes between
-  Inputs and Workflow, because "Not on canvas" and "Not declared" are two
-  different filters (final review; SPEC §4).
-- **X13 Shortcuts after the probe** (the user, 2026-10-02): the Markdown
-  toggle stays Cmd/Ctrl+E and is caught at the document while a Markdown
-  window is the active file window (in Chrome on Windows, Ctrl+E with the
-  focus outside the window opened the address bar); "All projects…" has no
-  shortcut (Shift+Ctrl+O started the user's AMD software). The R19 Alt
-  forms are not used (SPEC §4).
 
 ### CR-018 — Context compaction — **Medium** — *built 2026-10-18; open until the user reviews the seven SPEC alignments (R8)*
 
@@ -592,7 +372,7 @@ reviews them:
   no model call).
 - **S10 §13** — the compaction tests with the fake LLM and the mock server.
 
-*Tally: 19 total (4 open, 15 done)*
+*Tally: 19 total (2 open, 17 done)*
 
 ---
 

@@ -115,7 +115,7 @@ of a running agent under a live run.
 [`.docs/plans/phase-9-interface-redesign.md`](plans/phase-9-interface-redesign.md)
 (14 tasks, rulings R1–R25, merge decisions D1–D11), exit record
 [`.docs/plans/phase-9-exit-test.md`](plans/phase-9-exit-test.md), spec
-deltas CR-011 (open until the user reviews them), visual reference
+deltas CR-011 (closed 2026-10-26 when the user accepted them), visual reference
 [`.docs/design-system/`](design-system/README.md). The look is generated
 from `.docs/design-system/tokens.json` into `frontend/src/design/tokens.css`
 (`npm run gen:tokens`); `<html>` carries `data-theme`, `data-accent` and
@@ -2521,11 +2521,11 @@ code is written.
    to [`.docs/plans/phase-8d-token-economy.md`](plans/phase-8d-token-economy.md)
    (9 tasks, rulings R1–R16, spec deltas CR-009 D1–D23); exit-tested
    2026-09-28.
-9. **Interface redesign** — *built 2026-10-01; its eight manual checks are
-   open*, to
+9. **Interface redesign** — *built 2026-10-01; the checks on the user's
+   machine ran on 2026-10-02, and two (Firefox, reduce motion) are open*, to
    [`.docs/plans/phase-9-interface-redesign.md`](plans/phase-9-interface-redesign.md)
    (14 tasks, rulings R1–R25, merge decisions D1–D11; the spec deltas are
-   CR-011, open until the user reviews them). Generated design tokens with
+   CR-011, closed 2026-10-26 when the user accepted them). Generated design tokens with
    light, dark and automatic themes, six accents and four text sizes; the
    per-user config store and the `/me` routes; the read routes (listing,
    index, range read) and the write commands (a wider `ImportFiles`, import
