@@ -128,7 +128,8 @@ project rename or delete waits for the Assistant turn; Pass 5 done
 2026-10-18, with CR-016: export and import of a project in the app — a `.zip`
 of the app's parts only, an import that makes a new project in one step and
 starts no Sync, the project import rails of SPEC §11; Pass 7 done 2026-10-18,
-with CR-018: context compaction — when masking is not enough, a stage attempt
+with CR-018 (the user approved its seven SPEC alignments on 2026-10-26):
+context compaction — when masking is not enough, a stage attempt
 or an Assistant turn sends a summary that the same model writes, in place of
 its older steps (a view, never an edit; on by default; at most 3 summaries for
 each attempt or turn; a provider refusal for a request that is too large gives

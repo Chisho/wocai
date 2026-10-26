@@ -225,7 +225,9 @@ and the context meter (§6); the model entry and the usage (§8); the
 compaction rails and the budget (§11); the tests (§13); and §16, which no
 longer lists compaction as future work. The design is
 `.docs/plans/pass-7-context-compaction-design.md`; the reasoning is
-recorded as CR-018 in `.docs/todo.md`.
+recorded as CR-018 in `.docs/todo_done.md`. On 2026-10-26 the user
+approved the seven alignments of the build (A1–A7), and they are in the
+sections above.
 
 Amended 2026-10-25, with the user's approval (the decisions D1–D9 and Q1
 of 2026-10-25): stage runs, Output pins removed, and Save a copy. A stage
