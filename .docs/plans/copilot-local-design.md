@@ -1,7 +1,7 @@
 # Copilot Local — design
 
 The branch `copilot-local` (from `main` at `7fcee50`). Brainstormed with the
-user on 2026-10-27. Status: **draft, for the user's approval.** The user answered the builder
+user on 2026-10-27. Status: **approved by the user on 2026-10-27.** The user answered the builder
 check on 2026-10-27 (§6, §8.1, §13, §14).
 
 ## 1. Intent
