@@ -399,6 +399,22 @@ setup and the simplified safety are written. `.claude/rules/rules.md` gets
 the changed invariants: path confinement applies to Wocai's API, not to
 Copilot's work (U7); no worker; one AI provider.
 
+**Documentation and Copilot instructions** (the user, 2026-10-27: "document
+everything and include instructions for Copilot when needed"). At work, the
+user continues the work with Copilot CLI, not Claude Code. So the branch
+also gets:
+
+- `AGENTS.md` in the repo root (Copilot CLI reads it): what the project is,
+  how to run it and test it on Windows, the rules of `.claude/rules/rules.md`
+  that apply on the branch, and where the docs are. It names `.claude/` as
+  the source, so the two do not drift;
+- `.docs/copilot-connection.md`: how to read the report of
+  `probe-copilot.ps1`, and step by step how to change the event module, the
+  flags and the fake Copilot to agree with it, written so that a Copilot
+  CLI session can follow it;
+- each new module gets a module docstring that says what it does and which
+  section of the SPEC it implements, as the code does now.
+
 The user approved on 2026-10-27 that the approval of this design is also
 the approval of these SPEC changes on the branch; there is no separate
 change-request review. The docs are updated in the second part of the
