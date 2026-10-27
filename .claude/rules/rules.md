@@ -43,7 +43,7 @@ When the user makes a request, check whether `.docs/` files or `.claude/CLAUDE.m
 
 ## No Hardcoded User Paths
 
-Use `~`, `$HOME`, `$env:USERPROFILE` or `<repo>`, never absolute paths with a user name. The projects root is `<repo>/projects` (`WOCAI_PROJECTS_ROOT`), the config root `<repo>/config-copilot` (`WOCAI_CONFIG_ROOT`), the export area `<repo>/.tmp/exports` (`WOCAI_EXPORTS_ROOT`). Code finds the repo from its own location (`wocai.settings.REPO`), never from a fixed path.
+Use `~`, `$HOME`, `$env:USERPROFILE` or `<repo>`, never absolute paths with a user name. The projects root is `~/Wocai/projects` (`WOCAI_PROJECTS_ROOT`; outside the repo, so Copilot never reads this repo's `AGENTS.md`; resolved one time at start, so every path has one spelling), the config root `<repo>/config-copilot` (`WOCAI_CONFIG_ROOT`), the export area `<repo>/.tmp/exports` (`WOCAI_EXPORTS_ROOT`). Code finds the repo from its own location (`wocai.settings.REPO`), never from a fixed path.
 
 ## Agents
 
@@ -99,7 +99,7 @@ It is the migration seam for the future database backend. Its interface is defin
 ## Path confinement is non-negotiable
 
 - **Wocai's API:** every path in every API call and every `wocai` call is resolved and validated to sit inside the owning project. No `..` traversal, no absolute path, no drive letter, no name that Windows cannot use, no symbolic link or junction (a name-surrogate reparse point) at any component. Validate at the boundary (`store/paths.py`, `store/confined.py`), fail closed.
-- **Copilot's folders:** a stage's add-dirs are the workspace, the run folder, the stage's `workflow/<stage>/scripts` folder (when it exists) and the folders of the inputs and upstream outputs; its deny rules (absolute paths) are `canvas.json`, the agent's `agent.json`, `history` and the scripts folder (`_add_dirs`, `_deny_writes` in `wocai/copilot/stage.py`). A turn's add-dir is the project folder; its deny rules are `canvas.json`, `history`, `assistant\transcript.jsonl`, `assistant\transcript.md`, `assistant\assistant.log`, `agents\*\agent.json` and `agents\*\runs` (`_deny_writes` in `wocai/assistant/service.py`). Every add-dir and deny path resolves inside the project; a path that leaves it fails closed.
+- **Copilot's folders:** a stage's add-dirs are the workspace, the run folder, the stage's `workflow/<stage>/scripts` folder (when it exists) and the folders of the inputs and upstream outputs; its deny rules (absolute paths) are `canvas.json`, the agent's `agent.json`, `history`, the scripts folder, the run's `run.json`, `run-report.md` and `run.log`, and the folder of each input and upstream output (`_add_dirs`, `_reach_folders`, `_deny_writes` in `wocai/copilot/stage.py`). A turn's add-dir is the project folder; its deny rules are `canvas.json`, `history`, `assistant\transcript.jsonl`, `assistant\transcript.md`, `assistant\assistant.log`, `agents\*\agent.json` and `agents\*\runs` (`_deny_writes` in `wocai/assistant/service.py`). Every add-dir and deny path resolves inside the project; a path that leaves it fails closed.
 - Wocai does not enforce Copilot's own limits: `--allow-all-tools` lets Copilot do what the user can (design U7). Do not claim more protection than this.
 
 ## The canvas never lies

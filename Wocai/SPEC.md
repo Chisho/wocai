@@ -215,8 +215,8 @@ and promotable to the output template — and is never a node of its own.
 ## 3. A project on disk (the file-first contract)
 
 A project is one folder of the projects root: `<projects root>/<project>/`.
-The projects root is `<repo>/projects/` by default (`WOCAI_PROJECTS_ROOT`
-changes it, §10). The app owns `canvas.json`, `history/`, the `assistant/`
+The projects root is `<user home>/Wocai/projects/` by default
+(`WOCAI_PROJECTS_ROOT` changes it, §10). The app owns `canvas.json`, `history/`, the `assistant/`
 folder and each run's `run.json` (see the contract below). Everything else
 is plain, human-editable content.
 
@@ -816,12 +816,20 @@ Each attempt of a stage is one `copilot -p` process (copilot-local design
    (below). The working folder is the agent's workspace. The allowed
    folders (`--add-dir`) are the workspace, the run folder, the stage's
    `workflow/<stage>/scripts` folder when it exists, and the folder of each
-   wired input and upstream output. Each folder resolves inside the
-   project, or the attempt fails closed. Copilot cannot tell read from
-   write per folder; that is accepted (§11). The deny rules (`--deny-tool
-   write(<path>)`) name, as absolute paths: `canvas.json`, `history`, the
-   agent's `agent.json`, and the stage's scripts folder (the attached
-   scripts are read-only to the agent).
+   wired input and upstream output (a folder that is in the workspace,
+   the run folder or the scripts folder is not given again). Each folder
+   resolves inside the project, or the attempt fails closed. Copilot
+   cannot tell read from write per folder (§11). The deny rules
+   (`--deny-tool write(<path>)`) name, as absolute paths: `canvas.json`,
+   `history`, the agent's `agent.json`, the stage's scripts folder (the
+   attached scripts are read-only to the agent), the run's `run.json`,
+   `run-report.md` and `run.log` (the runtime writes them), and the folder
+   of each wired input and upstream output (the agent only reads them).
+   Before Copilot starts, the stage checks that the workspace exists: when
+   it does not, the attempt fails (`copilot_error`) with "The workspace
+   folder of agent <agent> is missing: <path>. Copilot cannot start
+   without its working folder. Make the folder again (an empty folder is
+   enough), then resume the run."
 4. It reads Copilot's events while they arrive (below) and writes one
    `run.log` line for each event.
 5. It ends the attempt (below), writes the attempt's report section, and
@@ -835,7 +843,9 @@ folder, and never `canvas.json`, `agent.json` or `history/`; write each
 file with the file tool of Copilot, in UTF-8, never with PowerShell `>` or
 `Out-File` (Windows PowerShell 5.1 writes UTF-16 with them); run Python as
 `python`, the Python of Wocai, and fix a script that crashes and run it
-again; copy an attached script into the workspace to change it; keep the
+again; never run pip or install, upgrade or remove a package (Wocai itself
+runs in that Python), but end the stage with `wocai fail-stage` and name a
+missing package; copy an attached script into the workspace to change it; keep the
 files of failed attempts; never make up a missing file, but name the
 missing file and the stage or agent that makes it, with `wocai
 fail-stage`; give a JSON value or a long text to `wocai` through a file
@@ -850,8 +860,10 @@ commands, in its shell:
 - `wocai finish-stage --outputs "<path>" --outputs "<path>" --report
   "@<run folder>\<stage>\report.md"`: one `--outputs` for each file that
   the stage made (none when it made no file); each file must be in the
-  run folder. The agent writes its report to that file first. The report
-  becomes the stage's section of the run report.
+  run folder. The agent writes its report to that file first; attempt 2
+  and later use `report-<attempt>.md`, as the prompt and the session file
+  do, so the draft of an earlier attempt stays. The report becomes the
+  stage's section of the run report.
 - `wocai fail-stage --tried "<what you tried>" --needed "<what would let
   the stage succeed>"`.
 
@@ -944,8 +956,11 @@ line:
 - **The environment.** The environment of the app, with `WOCAI_URL` (the
   base address of the app, without `/api`), `WOCAI_TOKEN` (the call token)
   and `WOCAI_PROJECT`, the venv's `Scripts` folder first on `PATH` (so
-  `python` and `wocai` are the venv's), and `PYTHONUTF8=1`. The GitHub
-  sign-in tokens of the app's environment stay: Copilot needs them (§11).
+  `python` and `wocai` are the venv's), `VIRTUAL_ENV`, `PYTHONUTF8=1`,
+  `PYTHONDONTWRITEBYTECODE=1` and `PIP_NO_INDEX=1` (pip cannot download a
+  package into the venv that Wocai runs in), as a script gets them (§11).
+  The GitHub sign-in tokens of the app's environment stay: Copilot needs
+  them (§11).
   Standard input is closed, so Copilot cannot wait for a person.
 - **The events.** Copilot prints one JSON object on each line of its
   standard output. One module (`events.py`) turns each line into one of
@@ -1291,13 +1306,19 @@ net rather than an approval gate.
    `.docs/conventions.md`: numbered stages with gaps, one `rules.md` per
    stage, run-report discipline, "stop and name what must run first", and
    the others), and the working agreement (below).
-2. `## The project now`: what `wocai get-canvas` gives now, as JSON.
-3. `## The conversation before this message`: the last 10 turns of the
+2. `## Your time limit`: the time limit of the turn (Settings, §8), and
+   what to do with it: end each wait before the limit (a `--timeout-s` of
+   `wait-for-run` that ends well before it), start no new wait near it,
+   and when a run is still running near the limit, stop waiting and tell
+   the user that the run goes on and that a new message can ask for its
+   result. The run does not stop when the turn ends.
+3. `## The project now`: what `wocai get-canvas` gives now, as JSON.
+4. `## The conversation before this message`: the last 10 turns of the
    project, as plain text (each user message with its attachments, and
    the reply; a turn with no reply says how it ended), or "(This is the
    first turn of this project.)".
-4. `## The user's message`.
-5. `## Attached files`: the paths of the attachments, or "(none)".
+5. `## The user's message`.
+6. `## Attached files`: the paths of the attachments, or "(none)".
 
 **The working agreement** tells the Assistant: the working folder is the
 project folder; read and change text files with Copilot's own file tools,
@@ -1306,8 +1327,10 @@ start runs only with `wocai` (a dash for each underscore; `wocai tools`
 lists the commands and `wocai help <command>` shows the options of one);
 give a JSON value or a long text through a UTF-8 file in `$env:TEMP`, as
 `--option "@<file>"`; never edit `canvas.json`, an `agent.json`,
-`history/`, `assistant/` or a run folder with the file tools; never edit
-the workspace of an agent while that agent runs; how to build an agent
+`history/`, `assistant/` or a run folder with the file tools; never run
+pip or install, upgrade or remove a package, and tell the user which
+package a script needs; never edit the workspace of an agent while that
+agent runs; how to build an agent
 (add the agent, write its soul, add and write the stages, set its model,
 wire the inputs, declare its outputs, then run and wait); when to use a
 stage run; how to test a script with `run-script`, then one full agent run;
@@ -1343,7 +1366,10 @@ author, except a write in the workspace of an agent whose run is live,
 which belongs to that run. The project is reconciled before the turn is
 live (an older edit stays the watcher's), before each `wocai` call of the
 turn (so the history is in the order in which Copilot worked), and before
-the turn ends (so every edit of the turn is in its history entries).
+the turn ends (so every edit of the turn is in its history entries). The
+end of a turn first waits, at most 10 s, for the `wocai` calls of the turn
+that are still in flight when Copilot ends, so what such a call records is
+in the turn's history and changes.
 
 **Transactions.** All mutations of one Assistant turn share the turn's
 author, and the history groups them by that author (§7). The chat shows a
@@ -1367,8 +1393,12 @@ message has no reply and the reason "Copilot ended and gave no message."
 `failed` when Copilot did not start, exited with an error or passed the
 time limit, with the same texts as a stage ("The turn passed its time
 limit of 15 min."); `cancelled` when the user pressed Stop ("Cancelled by
-<who>"): Wocai ends Copilot's process tree. The token dies when the turn
-ends.
+<who>"): Wocai ends Copilot's process tree. When the app stops during a
+turn, Wocai ends Copilot's process tree, reconciles the project and writes
+`[end] <turn id> interrupted: the backend stopped` to `assistant.log`; it
+writes no terminal record, so the turn reads as `interrupted`, not as
+cancelled. No turn starts while the app stops (`backend_stopping`). The
+token dies when the turn ends.
 
 **The record.** A turn writes two lines to `transcript.jsonl`: a `running`
 line when it starts (so a reload or a restart during the turn sees it) and
@@ -1625,7 +1655,9 @@ in Settings → Copilot:
 
 A model is free text, sent to Copilot as `--model <model>` (for example
 `claude-sonnet-4.5`, `gpt-5` or `auto`); Wocai does not check it against a
-list. A blank text field saves no value. An agent can name its own model
+list. A model text that starts with "-" or holds a space (or another
+whitespace character) is refused (422, with the field named), in Settings
+and in `agent.json`: Copilot would read it as a flag of its own. A blank text field saves no value. An agent can name its own model
 and time limit in `agent.json` (§2). The same file holds the script limits
 (Settings → Scripts, §11) and the history caps (Settings → History, §7).
 
@@ -1634,9 +1666,10 @@ and time limit in `agent.json` (§2). The same file holds the script limits
 `copilot_path` applies at the next start of Copilot, with no restart.
 
 **Check Copilot.** Settings → Copilot has a "Check Copilot" button, and
-the first-run check page (§14) runs the same check. `GET
+the first-run check page (§14) runs the same check. `POST
 /api/copilot/check` runs `<copilot> --version` and nothing else, so it
-never spends a Copilot request. It runs one check at a time: a call that
+never spends a Copilot request. It is a POST because it starts a process:
+the Origin guard (§11) refuses it from another site. It runs one check at a time: a call that
 comes while a check runs waits for that check and gets its result. The
 process is contained in a job, and its tree ends after the answer or after
 20 s. The answer has `found` (true when Copilot answered `--version` with
@@ -1748,16 +1781,23 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
   those choose the selector event loop, which cannot start subprocesses.
   The app refuses to start on another event loop, with a message that
   names the right command.
-- **The folders** (under the repo root, git-ignored): `projects/` (the
-  projects root), `config-copilot/` (the config root: `app.json` and
+- **The folders:** the projects root is `<user home>/Wocai/projects/`,
+  outside the repo, and the app makes it when it starts. It is not in a
+  git work tree on purpose: Copilot CLI reads `AGENTS.md` at the root of
+  the git work tree of its working folder, and the `AGENTS.md` of the repo
+  is for the developers of Wocai. The other folders are under the repo
+  root, git-ignored: `config-copilot/` (the config root: `app.json` and
   `users/`), `.tmp/exports/` (the export area) and `.venv/`. The config
-  root is not `config/`, the folder of the main line.
+  root is not `config/`, the folder of the main line. The app resolves the
+  projects root one time when it starts (a junction, a `subst` drive or a
+  mapped drive gives the real path), so the working folders, the prompt
+  paths and the deny rules of Copilot have one spelling.
 - **The environment variables:**
 
   | Variable | Default | What it changes |
   |---|---|---|
   | `WOCAI_PORT` | 8700 | the port on 127.0.0.1 (1 to 65535); the `wocai` command calls the app there |
-  | `WOCAI_PROJECTS_ROOT` | `<repo>/projects` | the projects root |
+  | `WOCAI_PROJECTS_ROOT` | `<user home>/Wocai/projects` | the projects root (keep it out of a git work tree) |
   | `WOCAI_CONFIG_ROOT` | `<repo>/config-copilot` | the config root |
   | `WOCAI_EXPORTS_ROOT` | `<repo>/.tmp/exports` | the export area |
   | `WOCAI_STATIC_ROOT` | `<repo>/frontend/dist`, when it exists | the built UI; empty: no UI (Vite serves it) |
@@ -1775,7 +1815,7 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
 - **First run:** the app checks Copilot CLI (§14).
 - **The probe.** `probe-copilot.ps1` runs one time on a work machine after
   `setup.ps1`. It asks first ("This uses a few Copilot requests. Continue?
-  (y/n)"), starts Copilot about 19 times with the flags of Wocai, at most
+  (y/n)"), starts Copilot about 23 times with the flags of Wocai, at most
   5 minutes each, in a temporary folder, and writes one report,
   `copilot-probe-report.md`, in the repo root (git-ignored). The report
   has numbered sections and a checklist that maps each result to the file
@@ -1801,7 +1841,8 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
 
 The projects are plain folders on this computer, in the projects root. The
 "Open in VS Code" buttons open them (§4). A backup is a copy of the
-`projects` folder; Export and Import move one project (§4).
+projects folder (`<user home>/Wocai/projects`); Export and Import move one
+project (§4).
 
 ---
 
@@ -1815,9 +1856,25 @@ Safety is simplified, because the branch is a demo with one local user
   write files as the user who started Wocai. The only limits are
   Copilot's own: the allowed folders (`--add-dir`) and the deny rules
   (`--deny-tool write(<path>)`) of §5 and §6. Copilot cannot tell read from
-  write per folder. Whether Copilot keeps to a deny rule, with an absolute
-  Windows path, a folder or a `*` pattern, is known only after the probe.
-  The user accepts this for a demo.
+  write per folder, so a stage gets a deny rule for each folder that it
+  only reads (its inputs, the upstream runs) and for the records of its
+  run. Whether Copilot keeps to a deny rule, with an absolute Windows
+  path, a folder, a `*` pattern or a path with a space and parentheses, is
+  known only after the probe. A deny rule applies only to Copilot's file
+  tool: a shell command of Copilot can write any file, also `canvas.json`
+  and `history/`. The user accepts this for a demo.
+- **Prompt injection.** Copilot reads the files that the user wires in or
+  attaches. Text in such a file can make Copilot run commands as the user
+  (read files, use the GitHub sign-in, reach the network), and a reply of
+  the Assistant goes into the prompts of later turns. The user documents
+  say: use only documents that you trust.
+- **The Python of Wocai.** The scripts and Copilot's shell use the venv
+  that Wocai itself runs in. The stage and turn prompts say never to run
+  pip or to install, upgrade or remove a package, and `PIP_NO_INDEX=1` in
+  Copilot's environment and in a script's stops a download; nothing stops
+  a command that changes the venv. The repair: delete `.venv` and run
+  `setup.ps1` again (a second `setup.ps1` alone does not remove a package
+  that was added).
 - **Path confinement applies to Wocai's API.** Every path in every API
   call and every `wocai` call is validated to resolve inside the owning
   project. No `..` traversal, no absolute path, no drive letter, no name
@@ -1850,12 +1907,17 @@ Safety is simplified, because the branch is a demo with one local user
   the browser can start an Assistant turn or set the path to Copilot CLI
   on `127.0.0.1`, and Copilot runs shell commands.
 - **Network:** the app listens on `127.0.0.1` only. There is no
-  authentication and no HTTPS.
+  authentication and no HTTPS. Any program on this computer, also Copilot's
+  shell and every script, can call every route of the app as the user,
+  with no token.
 - **The call tokens** (§6a): one random token for each stage attempt and
   each turn, in the memory of the app only, valid while its attempt or
   turn is live. A stage token reaches only `finish-stage` and
   `fail-stage`. The `wocai` command and the token routes are open to every
-  program on this computer that has a live token.
+  program on this computer that has a live token. A token only says who
+  made a change; it is not an access control: a call to the other routes
+  of the app needs no token, and such a call is not part of "Undo this
+  turn".
 - **Script rails** (a script run, and the `run-script` of the Assistant):
   a time limit (`script_timeout_s`, default 120 s) and an output cap
   (`script_output_cap_bytes`, default 65,536 bytes for each stream, with a
@@ -1867,10 +1929,14 @@ Safety is simplified, because the branch is a demo with one local user
   grandchild whose parent has ended: at the time limit, at a cancel and
   after the script ends, Wocai ends the whole job; a process that is left
   after the script ended is killed, and the run fails (`killed`). The
-  script's environment is the app's, with the venv first on `PATH` and
-  without `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` and
-  `WOCAI_TOKEN`. A script is not sandboxed: it runs as the user, it can
-  read and change every file the user can, and it can reach the network.
+  script's environment is the app's, with the venv first on `PATH`,
+  `VIRTUAL_ENV`, `PYTHONUNBUFFERED=1`, `PYTHONUTF8=1`,
+  `PYTHONDONTWRITEBYTECODE=1` and `PIP_NO_INDEX=1`, and without
+  `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `WOCAI_TOKEN`. A
+  script is not sandboxed: it runs as the user, it can read and change
+  every file the user can (also the stored GitHub sign-in, for example
+  with `gh auth token`), and it can reach the network.
 - **Script arguments:** at most 256, each at most 4,096 characters, and
   32,000 characters in total (`arguments_too_large`; the script-run route
   answers 422). The cap is below the Windows command-line limit of 32,767
@@ -1887,8 +1953,11 @@ Safety is simplified, because the branch is a demo with one local user
   the time limit, at a cancel and when the app stops (§5).
 - **Secrets:** Wocai holds no API key and has no redaction. Copilot's
   environment holds the user's GitHub sign-in tokens
-  (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, when they are set):
-  Copilot needs them. Scripts that Wocai starts do not get them (above).
+  (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, when they are set) and
+  the call token (`WOCAI_TOKEN`): Copilot needs them. Scripts that Wocai
+  starts do not get them (above). A script that Copilot starts from its
+  shell gets them all.
 - **Import, move and request rails:** an import writes only into the
   targets of §4, reads another project only through the sources of §4, and
   refuses a link in a source. The caps (§4) are checked while the upload is
@@ -2120,7 +2189,11 @@ Copilot**, `backend/tests/fake_copilot.py`: a small Python program that the
 runner starts in place of `copilot` (through `WOCAI_COPILOT_COMMAND`). It
 prints events in the format of the event module (§9), answers `--version`
 with `1.2.3`, writes the `--share` file when it stops, and checks that `-p`
-names a prompt file that exists. It has two modes:
+names a prompt file that exists. The backend suite sets
+`WOCAI_COPILOT_COMMAND` to a program that does not exist before it imports
+Wocai (`backend/tests/conftest.py`), so a test that does not give the fake
+gets "Copilot CLI was not found" and never starts a real, signed-in
+Copilot. The fake has two modes:
 
 - **The script mode** (`FAKE_COPILOT_SCRIPT`, the backend tests): a test
   gives it a list of actions — print an event, write a file, run a shell
@@ -2189,7 +2262,7 @@ The suites:
 ## 14. First-run experience
 
 1. Run `setup.ps1`, then `start.ps1`, then open `localhost:8700`.
-2. The app checks Copilot CLI (`GET /api/copilot/check`). When the first
+2. The app checks Copilot CLI (`POST /api/copilot/check`). When the first
    check finds Copilot, the project picker shows at once. When it does
    not, the **Copilot check page** shows: step 1, "Install Copilot CLI",
    with the message of the check, the two install commands (`winget

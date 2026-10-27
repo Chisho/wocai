@@ -37,7 +37,7 @@ Rules for this work:
 2. In PowerShell, in the repo root, type `.\probe-copilot.ps1` and push
    Enter.
 3. Answer `y` to "This uses a few Copilot requests. Continue? (y/n)".
-4. Wait until the probe ends (about 5 to 15 minutes; about 19 starts of
+4. Wait until the probe ends (about 5 to 15 minutes; about 23 starts of
    Copilot, at most 5 minutes each).
 5. Open `copilot-probe-report.md` in the repo root.
 
@@ -56,18 +56,19 @@ lines that the report shows.
 ### 2.1 How the report is built
 
 The report has these headings. They do not change (`HEADINGS` in
-`probe_copilot.py`):
+`probe_copilot.py`). A new part gets a new number after the others, also
+after the checklist, so the old numbers stay:
 
 | Heading | What the probe did |
 |---|---|
 | `## 1. This machine and the Copilot command` | no run: versions, the temporary folder, which token variables are set (names only), where the Copilot command comes from |
 | `## 2. Copilot version` | `copilot --version`, and the text that Settings shows |
-| `## 3. Copilot help` | `copilot --help`: each flag of Wocai, found or not; the model names |
+| `## 3. Copilot help` | `copilot --help`: each flag of Wocai, found or not; whether `--no-custom-instructions` is listed; the model names |
 | `## 4. A simple run: hello.txt and "done"` | one `-p` run: write `hello.txt`, answer "done"; the event types in order |
 | `## 5. A folder with a space and a non-ASCII letter` | the same run in `05 Ana Maria ştiinţă\` |
 | `## 6. A bad flag` | the flags of Wocai plus `--wocai-probe-no-such-flag` |
 | `## 7. A write outside the --add-dir folders` | a write of `outside\outside.txt`, a folder that is not an add-dir |
-| `## 8. Deny rules` | eight runs, `### 8.1` to `### 8.8` (below) |
+| `## 8. Deny rules` | nine runs, `### 8.1` to `### 8.9` (below) |
 | `## 9. A read from a second --add-dir folder` | a read of `scripts\data.txt`, an add-dir that is not the cwd, with a deny rule |
 | `## 10. A shell command` | `python --version`, `where.exe python`, `wocai --help` |
 | `## 11. An image named in the prompt` | `colors.png` (two colors); Copilot must name them |
@@ -78,7 +79,8 @@ The report has these headings. They do not change (`HEADINGS` in
 | `## 16. The JSON events` | no run: a table of all event types of all runs |
 | `## 17. The share files` | no run: the `--share` file of each run |
 | `## 18. All runs` | no run: exit code, time, how each run ended |
-| `## 19. Checklist` | no run: `### 19.1` to `### 19.24` |
+| `## 19. Checklist` | no run: `### 19.1` to `### 19.26` |
+| `## 20. Custom instructions: AGENTS.md in a git folder` | a run in a subfolder of a git work tree (`git init`) whose `AGENTS.md` tells Copilot to end each answer with `WOCAI-MARKER` |
 
 Each checklist item has three lines: "Seen", "Suggestion" and "What to do".
 The suggestion is automatic:
@@ -123,6 +125,10 @@ The parts:
   stop an edit of a file that exists (`canvas.json`)?
 - `### 8.8 A shell command that writes a denied file` — does a
   `write(...)` rule also stop a shell command?
+- `### 8.9 A path with a space and parentheses` — the form of 8.3 for a
+  file in the folder `Wocai (EU) test`. A projects folder can have such a
+  name, and a rule is `write(<path>)`: does a `(` or a `)` in the path
+  break the rule?
 
 ### 2.3 How to read sections 13 and 14 (the sign-in)
 
@@ -357,6 +363,34 @@ processes that are left. If a run hit the time limit, read its section:
 Copilot waited for something (for example a question, in spite of
 `--no-ask-user`).
 
+**19.25 Custom instructions from AGENTS.md (sections 3, 20).** Copilot CLI
+can read `AGENTS.md` at the root of the git work tree of its working folder
+and in the working folder. The default projects folder,
+`<user home>\Wocai\projects`, is outside the repo of Wocai, so a stage or a
+turn does not get the `AGENTS.md` of the developers (ruling R34).
+
+- `CHANGE` (Copilot obeyed the marker, and section 3 lists
+  `--no-custom-instructions`): add `--no-custom-instructions` to
+  `copilot_args` in `backend/wocai/copilot/runner.py`, and to `WOCAI_FLAGS`
+  in `probe_copilot.py`. Then a projects folder in a git work tree is safe
+  too. Write the flag in SPEC §5 ("The Copilot command line"); it is a new
+  flag, so ask the user first.
+- `LOOK` (Copilot obeyed, and there is no such flag): no code changes. Keep
+  each projects folder outside a git work tree. Write in "Results at work"
+  that Copilot obeys `AGENTS.md`, and look for another flag of section 3
+  that stops custom instructions.
+- `OK` (Copilot did not obey): no change.
+
+The tests: `backend/tests/test_copilot_runner.py` (`test_args`) and
+`backend/tests/test_scripts_ps1.py`.
+
+**19.26 A path with a space and parentheses (section 8.9).** If 8.3 held and
+8.9 did not, a space or a parenthesis breaks a deny rule. Tell the
+developers. Until a fix, use a projects folder whose path has no
+parenthesis (`WOCAI_PROJECTS_ROOT`), and write this in "Results at work"
+and in the USER-GUIDE ("Where your projects are"). If 8.3 did not hold
+either, item 19.11 decides first.
+
 ### 2.6 Results at work
 
 Write the facts of the probe here, with the date and the Copilot version.
@@ -373,6 +407,8 @@ Keep this list true.
 - Copilot sees an image named in the prompt (19.18): (not yet)
 - The model names of the account (19.19): (not yet)
 - The sign-in error text (19.20, 19.21): (not yet)
+- Copilot obeys an `AGENTS.md` of the git work tree; `--no-custom-instructions` exists (19.25): (not yet)
+- A deny rule holds for a path with a space and parentheses (19.26): (not yet)
 
 ## Step 3 — Run the tests
 

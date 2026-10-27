@@ -129,18 +129,37 @@ this branch does not accept.
 
 | Folder | What it holds |
 |---|---|
-| `<repo>\projects` | Your projects. Each project is one folder. |
+| `<user home>\Wocai\projects` | Your projects. Each project is one folder. Wocai makes this folder when it starts. |
 | `<repo>\config-copilot` | The settings: `app.json` (the shared settings) and `users\local\` (your appearance, pins, panel layouts). |
 | `<repo>\.tmp\exports` | The temporary files of an export. |
 | `<repo>\.venv` | The Python of Wocai and of the scripts. |
 
-Git ignores these folders. A project folder holds no secret that Wocai
-wrote. A file that Copilot or a script wrote can hold a secret all the
-same (see "Known limits").
+`<user home>` is your Windows user folder, for example
+`C:\Users\<your name>`. The projects folder is not in `<repo>`: Copilot
+CLI reads the `AGENTS.md` file of a git folder, and the `AGENTS.md` of
+`<repo>` is for the developers of Wocai, not for your agents. Git ignores
+the other folders. A project folder holds no secret that Wocai wrote. A
+file that Copilot or a script wrote can hold a secret all the same (see
+"Known limits").
 
 You can change the folders with environment variables before you start
 Wocai: `WOCAI_PROJECTS_ROOT`, `WOCAI_CONFIG_ROOT` and
 `WOCAI_EXPORTS_ROOT`. `Wocai/SPEC.md` §10 lists all the variables.
+
+- **Keep the projects folder out of a git folder.** If you set
+  `WOCAI_PROJECTS_ROOT`, do not use a folder in a git repository: Copilot
+  can then follow the `AGENTS.md` of that repository in each stage and
+  each turn.
+- **Use a folder on a local drive.** A junction, a `subst` drive or a
+  network drive gives a second name for the same folder. Wocai uses the
+  real path of the projects folder everywhere. The probe (section 8 of its
+  report) shows if the deny rules of Copilot work on your computer. If
+  they do not work through a junction or a network drive, use a folder on
+  a local drive.
+- **Projects of an earlier version.** An earlier version of this branch
+  kept the projects in `<repo>\projects`. Wocai does not move or copy
+  them. Stop Wocai, move the project folders to
+  `<user home>\Wocai\projects`, and start Wocai again.
 
 ## Open in VS Code
 
@@ -344,14 +363,14 @@ in the title bar of each file window, also for a file of a run.
 A backup is a copy of the `projects` folder.
 
 1. Stop Wocai (Ctrl+C in the window of `start.ps1`).
-2. Copy the folder `<repo>\projects` to the backup location.
+2. Copy the folder `<user home>\Wocai\projects` to the backup location.
 3. To keep your settings too, copy the folder `<repo>\config-copilot`.
 4. Start Wocai again.
 
 To restore a backup:
 
 1. Stop Wocai.
-2. Copy the project folders from the backup into `<repo>\projects`.
+2. Copy the project folders from the backup into `<user home>\Wocai\projects`.
 3. Start Wocai again.
 
 The copy holds the history of each project, the Assistant chat and the
@@ -455,7 +474,7 @@ to make Wocai read Copilot correctly.
 4. The script asks "This uses a few Copilot requests. Continue? (y/n)".
    Type `y` and push Enter. Any other answer stops the script, and nothing
    is done.
-5. Wait. The probe starts Copilot about 19 times. Each start has a limit
+5. Wait. The probe starts Copilot about 23 times. Each start has a limit
    of 5 minutes. All the starts take about 5 to 15 minutes.
 6. Open the report, `<repo>\copilot-probe-report.md`.
 7. Read the report before you send it. It holds paths of your computer.
@@ -483,13 +502,40 @@ to make Wocai read Copilot correctly.
   as your Windows user. Its only limits are the allowed folders and the
   deny rules that Wocai gives it. Wocai is not a sandbox. Use it for demo
   work.
+- **Text in a document can control Copilot (prompt injection).** Copilot
+  reads the files that you wire into an agent or attach to a message. Text
+  in such a file can tell Copilot to run commands as you: read your files,
+  use your GitHub sign-in, or send data over the network. A reply of the
+  Assistant also goes into the prompts of the later turns. Use only
+  documents that you trust.
 - **Your GitHub sign-in tokens are in the environment of Copilot.** This
-  is true for `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` when
-  they are set. A shell command of Copilot (for example `set`) can write a
-  token into `run.log`, `assistant.log`, a session file or a workspace
-  file. Wocai does not remove tokens from these files. Do not export or
-  share a project whose files hold such output. The scripts that Wocai
-  starts do not get these tokens.
+  is true for `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` when they are set,
+  and also for `WOCAI_TOKEN`, the call token of the stage or the turn. A
+  shell command of Copilot (for example `set`) can write a token into
+  `run.log`, `assistant.log`, a session file or a workspace file. Wocai
+  does not remove tokens from these files. Do not export or share a
+  project whose files hold such output.
+- **Scripts and tokens.** A script that Wocai starts (a script run, or
+  Run script of the Assistant) does not get these variables. A script that
+  Copilot starts from its shell gets them all. Every script runs as you,
+  so every script can also read the stored GitHub sign-in (for example
+  with `gh auth token`).
+- **The deny rules apply only to the file tool of Copilot.** A shell
+  command of Copilot can write any file, also `canvas.json` and the
+  `history` folder.
+- **Wocai has no sign-in.** Any program on this computer can call each
+  route of Wocai as you, with no token: also the shell of Copilot and each
+  script. The call token of a stage or a turn only says who made a change.
+  A change that a program makes through such a call without the token is
+  not part of **Undo this turn**.
+- **Do not let Copilot change the Python of Wocai.** The scripts and
+  Copilot's shell use `<repo>\.venv`, which is also the Python that Wocai
+  runs in. Wocai tells Copilot not to install packages, and pip has no
+  package index in Copilot's shell and in scripts, but a command can still
+  change the folder. If Wocai does not start after a run, delete the
+  folder `<repo>\.venv` and run `.\setup.ps1` again. A second
+  `setup.ps1` alone does not remove a package that was added.
 - **An edit in VS Code during an Assistant turn belongs to the turn.** If
   you edit a project file in VS Code while a turn runs, the history records
   the edit as part of the turn. **Undo this turn** then also removes your

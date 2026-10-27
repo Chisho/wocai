@@ -126,16 +126,18 @@ GitHub.Copilot` or `npm install -g @github/copilot`), signed in one time
 PowerShell refuses a script: `powershell -ExecutionPolicy Bypass -File
 .\setup.ps1`.
 
-**Folders** (git-ignored): `projects/` (the projects root,
-`WOCAI_PROJECTS_ROOT`), `config-copilot/` (the config root: `app.json` and
-`users/local/`, `WOCAI_CONFIG_ROOT`), `.tmp/exports/` (the export area),
-`.venv/`. `config/` is the main line's folder: this branch never reads it, and
+**Folders:** the projects root is `<user home>\Wocai\projects`
+(`WOCAI_PROJECTS_ROOT`), outside the repo, so Copilot does not read the
+repo's `AGENTS.md`; the app makes it at start. Git-ignored, in the repo:
+`config-copilot/` (the config root: `app.json` and `users/local/`,
+`WOCAI_CONFIG_ROOT`), `.tmp/exports/` (the export area), `.venv/`.
+`config/` is the main line's folder: this branch never reads it, and
 `setup.ps1` never copies it. On an `invalid_config` error at start, fix or
 delete `config-copilot/app.json`. `WOCAI_PORT` changes the port;
 `WOCAI_COPILOT_COMMAND` (a JSON array) names the program that starts Copilot,
 before Settings' path and `copilot` on `PATH` (SPEC §10 lists every variable).
 
-**First run:** the app checks Copilot CLI (`GET /api/copilot/check`). When it
+**First run:** the app checks Copilot CLI (`POST /api/copilot/check`). When it
 finds Copilot, the project picker opens at once; when not, the Copilot check
 page shows the install commands and "Check again". Settings → Copilot runs the
 same check.
@@ -149,7 +151,8 @@ Restart `dev.ps1` after a backend change.
 **`npm run e2e`** (`frontend/e2e/run.mjs`) starts
 `..\.venv\Scripts\python tests\e2e_backend.py` from `backend\` on
 127.0.0.1:8701 with temporary roots in `%TEMP%\wocai-e2e-<random>` (it refuses
-the repo's `config\`, `config-copilot\` and `projects\`) and the fake Copilot
+the repo's `config\`, `config-copilot\` and `projects\`, and
+`<user home>\Wocai\projects`) and the fake Copilot
 in policy mode (`backend/tests/fake_copilot.py`, `FAKE_COPILOT_POLICY=prompt`),
 waits for `/api/health`, runs Playwright (Vite on 5174), then stops the
 backend. `npx playwright test` alone finds no backend. One time before:
@@ -191,7 +194,7 @@ Available in `.claude/agents/`:
 - [Wocai/USER-GUIDE.md](../Wocai/USER-GUIDE.md) — the user documentation: prerequisites, setup, start, the projects, backup, export and import, the probe, the known limits
 - [AGENTS.md](../AGENTS.md) — the instructions for a GitHub Copilot CLI session: run and test commands, a copy of the rules, the map of the docs
 - [README.md](../README.md) — what this branch is, the three commands, the tested Copilot CLI version
-- [.docs/copilot-connection.md](../.docs/copilot-connection.md) — from the probe report (`copilot-probe-report.md`) to working code: the file and function to change for each checklist item 19.1–19.24, the tests, the demo workflow
+- [.docs/copilot-connection.md](../.docs/copilot-connection.md) — from the probe report (`copilot-probe-report.md`) to working code: the file and function to change for each checklist item 19.1–19.26, the tests, the demo workflow
 - `.docs/architecture.md` — component map, on-disk contracts, invariants, trust boundaries and known limits, testing strategy
 - `.docs/todo.md` — open tasks, bugs, change requests, docs work
 - `.docs/todo_done.md` — completed archive

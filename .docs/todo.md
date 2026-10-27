@@ -48,12 +48,13 @@ Work for the user, on a work computer with Copilot CLI. Follow
 `.docs/copilot-connection.md`.
 
 1. Run `.\setup.ps1`, sign in to Copilot CLI, run `.\probe-copilot.ps1`.
-2. For each checklist item (19.1–19.24) of `copilot-probe-report.md`, make
+2. For each checklist item (19.1–19.26) of `copilot-probe-report.md`, make
    the change that the item asks for (the event module, the flags, the deny
    rules, the fake Copilot), and fill "Results at work" in
    `.docs/copilot-connection.md`. Changes of SPEC text (the image note of
    19.18, a sign-in text or check of 19.20/19.21) need the user's approval
-   first.
+   first. Item 19.25 can add `--no-custom-instructions` to `copilot_args`
+   (a new flag of SPEC §5: ask the user first).
 3. Run the tests (`.docs/copilot-connection.md`, Step 3).
 4. Run one demo workflow with the real Copilot (Step 4).
 5. Record the Copilot CLI version in `README.md` (Step 5).
@@ -67,7 +68,31 @@ Work for the user, on a work computer with Copilot CLI. Follow
 #### TASK-086 — The deferred minors of the branch build — **Low**
 
 From the reviews of Tasks 1–10 (each one checked against the code on
-2026-10-27; still true). None blocks the demo.
+2026-10-27; still true) and from the final review and the security audit
+(ruling R34, 2026-10-28). None blocks the demo, but the first item is
+**high priority on work machines with OneDrive or an antivirus program**.
+
+- **High priority.** A store write that Windows still refuses after the
+  10 tries of `replace_with_retry` / `rename_with_retry` (a file that
+  OneDrive, an antivirus program or the indexer holds) gives an unmapped
+  500 (finding F4 of Task 1). Map it to an error envelope that names the
+  file and says "try again", and look at a longer retry for these
+  machines.
+- The Origin guard (`api/guard.py`) accepts a loopback Origin on any port,
+  so a page of another local server (another port of 127.0.0.1) can
+  change state (audit L3). `WOCAI_ALLOWED_HOSTS` has no use while the app
+  binds 127.0.0.1 only: decide to remove it or to keep it for a later
+  bind.
+- A read gate of the store checks names only: a Windows 8.3 short name
+  (for example `CANVAS~1.JSO`) passes a check by name for a read (audit
+  L8). Writes are not affected.
+- Hashes (`--require-hashes`) for `backend/requirements.txt` and
+  `requirements-docs.txt`; the versions are pinned with `==` now.
+- An export has no scan for token forms: a workspace output, or a Copilot
+  session file that Save a copy put into `files/`, can hold a GitHub token
+  that a shell command printed, and the export takes both. Add a scan of
+  the exported files for the token forms that the probe knows (`gh*_`,
+  `github_pat_`, `NAME=value`), and refuse or warn.
 
 - Tests: `tests/test_object_commands.py` (about line 198) patches the global
   `time.sleep`; patch `confined._MOVE_DELAY_SECONDS` instead. The
@@ -81,8 +106,8 @@ From the reviews of Tasks 1–10 (each one checked against the code on
   users) takes a junction as a user; `store/commands/runs.py` (about lines
   218 and 245) checks `S_ISLNK`, which misses a junction (safe: `confined`
   refuses it later).
-- `wocai/copilot/stage.py` `_scripts_folder` catches every `PathError` and
-  returns None (safe; catch only `not_found`, or say why); `list_dir`
+- `wocai/copilot/stage.py` `_folder_exists` catches every `PathError` and
+  returns False (safe; catch only `not_found`, or say why); `list_dir`
   reads the whole folder only to test that it exists.
 - `wocai/runtime/scripts.py`: the `project_root` parameter of
   `LocalScriptExecutor.run` is not used; the return value of

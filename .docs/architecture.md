@@ -75,11 +75,12 @@ never modified, and git-ignored on this branch).
 │                            #   .venv\Scripts\wocai.exe exists), npm ci + npm run build, shows copilot --version
 ├── start.ps1                # start the app: .venv\Scripts\python -m wocai, on 127.0.0.1:8700 (WOCAI_PORT)
 ├── dev.ps1                  # start the backend only (WOCAI_STATIC_ROOT empty), for `npm run dev` on 5173
-├── probe-copilot.ps1        # asks first, then runs probe_copilot.py: about 19 Copilot runs on a work machine
+├── probe-copilot.ps1        # asks first, then runs probe_copilot.py: about 23 Copilot runs on a work machine
 ├── probe_copilot.py         # the probe: uses Wocai's own copilot_args, runner, Job Object and parse_line;
 │                            #   writes copilot-probe-report.md (git-ignored) with numbered sections and a checklist
-├── requirements-docs.txt    # the document packages of the scripts: pypdf, python-docx, openpyxl, pandas
-├── projects/                # the default projects root (git-ignored)
+├── requirements-docs.txt    # the document packages of the scripts (pypdf, python-docx, openpyxl, pandas), pinned
+├── projects/                # git-ignored; not the default projects root (that is <user home>/Wocai/projects,
+│                            #   outside the repo, so Copilot does not read this repo's AGENTS.md)
 ├── config-copilot/          # the default config root (git-ignored): app.json, users/<author id>/
 ├── config/                  # the config folder of the main line (git-ignored); this branch never reads it
 ├── .tmp/exports/            # the default export area (git-ignored)
@@ -116,7 +117,7 @@ never modified, and git-ignored on this branch).
 │   │   ├── cli.py           # the `wocai` command (standard library only): tools, help, <tool>; one HTTP request
 │   │   │                    #   per call with X-Wocai-Token, never through a proxy; options from the tool's JSON
 │   │   │                    #   schema; @file values (utf-8-sig); --args-file; exit codes 0/1/2/3
-│   │   ├── tooltypes.py     # ToolSpec, ToolCall (raw JSON arguments), ToolResult — shared by both toolsets
+│   │   ├── tooltypes.py     # ToolSpec, ToolCall (name, arguments: dict), ToolResult — shared by both toolsets
 │   │   │                    #   and the call route
 │   │   ├── copilot/
 │   │   │   ├── runner.py      # CopilotRunner (configured_command: env → Settings → PATH; run → CopilotRun),
@@ -129,8 +130,8 @@ never modified, and git-ignored on this branch).
 │   │   │   ├── tokens.py      # Grant (project, author, kind stage|turn, toolset), TokenRegistry (issue, resolve,
 │   │   │   │                  #   revoke, live_count) — in memory only
 │   │   │   ├── stage.py       # one stage attempt: Manifest, PreviousAttempt, stage_prompt, StageToolset
-│   │   │   │                  #   (finish_stage, fail_stage), run_copilot_stage (prompt file, add-dirs, deny rules,
-│   │   │   │                  #   session file), StageOutcome, ended_words
+│   │   │   │                  #   (finish_stage, fail_stage), attempt_suffix, run_copilot_stage (the workspace check,
+│   │   │   │                  #   prompt file, add-dirs, deny rules, session file), StageOutcome, ended_words
 │   │   │   └── check.py       # check_copilot (`--version` only, 20 s, contained), CopilotChecker (one at a time),
 │   │   │                      #   CopilotCheck, INSTALL_STEPS
 │   │   ├── api/
@@ -139,7 +140,7 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   copilot_checker/runs/assistant/exports/tokens/hub
 │   │   │   ├── copilot.py     # the two routes of the `wocai` command (include_in_schema=False): GET /copilot/tools,
 │   │   │   │                  #   POST /copilot/call; grant_for_request (X-Wocai-Token → token_missing, token_expired)
-│   │   │   ├── config.py      # GET/PUT /config/app (AppSettings), GET /copilot/check, GET/PATCH agent settings
+│   │   │   ├── config.py      # GET/PUT /config/app (AppSettings), POST /copilot/check, GET/PATCH agent settings
 │   │   │   │                  #   (model, time_limit_minutes, outputs, append_output)
 │   │   │   ├── projects.py    # project lifecycle; rename and delete refuse during a live run or turn
 │   │   │   ├── objects.py     # agent / stage / script routes
@@ -183,10 +184,12 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   add_node, update_node, remove_node, connect, disconnect, move_node; runs: start_run,
 │   │   │   │                  #   resume_run, wait_for_run, get_run_status, run_script); marked_changes, snapshot
 │   │   │   ├── prompt.py      # INSTRUCTIONS (IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT), turn_prompt
-│   │   │   │                  #   (the project snapshot, the last PRIOR_TURNS = 10 turns, the message, the attachments)
+│   │   │   │                  #   (the time limit, the project snapshot, the last PRIOR_TURNS = 10 turns, the
+│   │   │   │                  #   message, the attachments)
 │   │   │   ├── service.py     # AssistantService: one turn = one Copilot process; the prompt file, the grant with
-│   │   │   │                  #   _RecordFirst (reconcile before each call), _deny_writes, live_turn_for, the live
-│   │   │   │                  #   view (LIVE_STEPS = 50), the terminal record, _direct_changes
+│   │   │   │                  #   _RecordFirst (reconcile before each call, the calls in flight), _deny_writes,
+│   │   │   │                  #   live_turn_for, the live view (LIVE_STEPS = 50), the terminal record,
+│   │   │   │                  #   _direct_changes, stop() at shutdown (backend_stopping)
 │   │   │   ├── changelog.py   # summarize(): a turn's Change list -> one compact line
 │   │   │   └── placement.py   # next_position: where a node the Assistant adds without one goes
 │   │   └── store/
@@ -242,7 +245,8 @@ never modified, and git-ignored on this branch).
 │       ├── phase_harness.py, run_fixtures.py      # the world of the phase exit tests; run folders through the store
 │       ├── junctions.py                           # make_junction (`mklink /J`): a link that needs no privilege
 │       ├── conftest.py                            # WOCAI_ALLOWED_HOSTS for the test clients; WOCAI_CONFIG_ROOT and
-│       │                                          #   WOCAI_PROJECTS_ROOT in a temp folder before wocai is imported
+│       │                                          #   WOCAI_PROJECTS_ROOT in a temp folder before wocai is imported;
+│       │                                          #   WOCAI_COPILOT_COMMAND names a program that does not exist
 │       ├── e2e_backend.py                         # the browser tests' backend: 127.0.0.1:8701, temp roots, the fake
 │       │                                          #   Copilot in policy mode; refuses the repo's real roots
 │       ├── zip_helpers.py, transfer_fixtures.py   # hostile zips; a project and an export to start from
@@ -335,7 +339,8 @@ This layout **is** settled; it is the app's core data contract.
                            #   [script]; a script run's streams as `    stdout | …` continuation lines
       <stage>/prompt.md    # the prompt file of the attempt (prompt-<n>.md from attempt 2); a record
       <stage>/copilot-session.md  # Copilot's --share file of the attempt (copilot-session-<n>.md)
-      <stage>/report.md    # the report file the prompt suggests for --report "@…" (Copilot writes it)
+      <stage>/report.md    # the report file the prompt suggests for --report "@…" (Copilot writes it;
+                           #   report-<n>.md from attempt 2)
       stdout.txt, stderr.txt  # a script run only: the script's streams, capped
       <agent files>        # everything Copilot (or a script) wrote — including failed attempts, kept on purpose
   assistant/                # store-owned
@@ -518,14 +523,22 @@ stage; the route's project, agent and run id are the run's identity, and a
    upstream outputs, the earlier stages' results, the run folder breadth
    first and at most `RUN_FILES_CAP` = 50, the workspace, the stage scripts,
    the hidden counts, the stage-run fields) and `stage_prompt`.
-3. `run_copilot_stage` writes `<stage>/prompt.md` (`prompt-<n>.md`) through
-   the store as the run, builds `StageToolset`, computes the add-dirs
-   (`_add_dirs`: the workspace, the run folder, `workflow/<stage>/scripts`
-   when `list_dir` finds it, then the parent folder of each input and
-   upstream output; each through `resolve_in_project`) and the deny rules
+3. `run_copilot_stage` writes `<stage>/prompt.md` (`prompt-<n>.md`,
+   `attempt_suffix`) through the store as the run, then checks that the
+   workspace exists (else the attempt fails as `copilot_error` with a
+   reason that names the folder, before Copilot starts), builds
+   `StageToolset`, computes the reach folders (`_reach_folders`: the
+   parent folder of each input and upstream output that is not the
+   workspace, the run folder or the scripts folder, nor in one), the
+   add-dirs (`_add_dirs`: the workspace, the run folder,
+   `workflow/<stage>/scripts` when `list_dir` finds it, then the reach
+   folders; each through `resolve_in_project`) and the deny rules
    (`_deny_writes`: `canvas.json`, `history`, `agents/<a>/agent.json`, the
-   scripts folder — absolute, as they resolve), and calls `run_with_grant`
-   with cwd = the workspace and `--share <run>/<stage>/copilot-session.md`.
+   scripts folder, the run's `run-report.md`, `run.json` and `run.log`,
+   and each reach folder — absolute, as they resolve), and calls
+   `run_with_grant` with cwd = the workspace and
+   `--share <run>/<stage>/copilot-session.md`. The report draft of the
+   prompt is `<run>/<stage>/report.md` (`report-<n>.md`).
 4. Each `CopilotEvent` goes to `observe`, which appends
    `log_line(now, *event_log(stage.folder, event))` to `run.log`.
 5. `_outcome`: the toolset's `result` first (`finish_stage`/`fail_stage`);
@@ -597,9 +610,11 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   write(<path>)` per path, `--share <file>`, `--model <m>` when set.
 - **The process** (`CopilotRunner.run`): `start_contained` (a new job,
   `CREATE_NEW_PROCESS_GROUP`, stdin `DEVNULL`, a 16 MiB line limit), the
-  environment of `_env` (the app's, with the `WOCAI_*` variables, the venv's
-  Scripts folder first on PATH, `PYTHONUTF8=1`; the GitHub tokens stay,
-  Copilot signs in with them), `_read_events` (every line through
+  environment of `_env` (the app's, with the `WOCAI_*` variables, and
+  `venv_env` of `runtime/scripts.py`: the venv's Scripts folder first on
+  PATH, `VIRTUAL_ENV`, `PYTHONUTF8=1`, `PYTHONDONTWRITEBYTECODE=1`,
+  `PIP_NO_INDEX=1`; the GitHub tokens stay, Copilot signs in with them),
+  `_read_events` (every line through
   `parse_line`; it always reads to the end, so Copilot never blocks on a full
   pipe; the first exception of `on_event` is raised after the run), stderr
   into a 64 KiB `Capture`, `ended_in_time` for the time limit, then
@@ -626,7 +641,9 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   kills the tree, and answers `CopilotCheck{found, path, version,
   message}`; it never raises for a missing, broken or slow Copilot.
   `CopilotChecker` keeps one task: callers that come while it runs share its
-  result (`asyncio.shield`), ruling R24. `GET /api/copilot/check` uses it.
+  result (`asyncio.shield`), ruling R24. `POST /api/copilot/check` uses it
+  (a POST since ruling R34, F16: the route starts a process, and the
+  Origin guard covers only the methods that write).
 - **Changes after the probe** go into `events.py` (`parse_line` and its
   tests), `copilot_args` (a blocked flag), `tests/fake_copilot.py` (so the
   tests use the real format) and `check.py` (a login check), as
@@ -657,7 +674,9 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   (`finish_stage`, `fail_stage`), author `agent_run/<run id>`. A turn grant
   has `_RecordFirst(AssistantToolset)`, author `assistant/<turn id>`;
   `_RecordFirst.dispatch` reconciles the project first, so the history is
-  in the order in which Copilot worked.
+  in the order in which Copilot worked, and counts the calls in flight
+  (`settled`). The route gives the toolset `ToolCall(name, arguments)`
+  with the arguments as the dict that `CallBody` checked.
 
 ### Script runs and the Job Objects (SPEC.md §5, §11)
 
@@ -673,9 +692,10 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
 - **`LocalScriptExecutor.run`** starts `<venv>\Scripts\python.exe <script>
   <args>` with cwd = the run folder (ruling R12), stdin `DEVNULL`, the
   environment of `_child_env` (the app's, without `COPILOT_GITHUB_TOKEN`,
-  `GH_TOKEN`, `GITHUB_TOKEN`, `WOCAI_TOKEN`; the venv first on PATH;
-  `VIRTUAL_ENV`, `PYTHONUNBUFFERED`, `PYTHONUTF8`,
-  `PYTHONDONTWRITEBYTECODE`), captures each stream up to the output cap
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+  `GITHUB_ENTERPRISE_TOKEN`, `WOCAI_TOKEN`; `venv_env`: the venv first on
+  PATH, `VIRTUAL_ENV`, `PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`,
+  `PIP_NO_INDEX`; and `PYTHONUNBUFFERED`), captures each stream up to the output cap
   (with a note), waits for the time limit, then gives the job 0.5 s
   (`_SETTLE_S`) to end by itself: a process that is left is killed, and the
   result is `killed` with a note in stderr. A Python that does not start is
@@ -781,8 +801,15 @@ appends one `assistant.log` line per event, appends a `Step` (`_step_for`)
 to the live view and keeps the newest `LIVE_STEPS` = 50, appends each
 message's full text to `view.messages`, and notifies. `_outcome` gives
 (status, reason, reply): the reply is the final message, else the last
-message. The supervisor reconciles the project once more, while the turn is
-still live, then `_finish` writes the terminal record and the `[end]` line.
+message. The supervisor waits at most `CALLS_SETTLE_S` = 10 s for the
+`wocai` calls that are still in flight (`_RecordFirst.settled`), reconciles
+the project once more, while the turn is still live, then `_finish` writes
+the terminal record and the `[end]` line. **Stopping:** the lifespan calls
+`AssistantService.stop` beside `RunManager.stop`; it cancels each live
+turn's inner task (which ends Copilot's job), and the supervisor reconciles
+the project and writes `[end] <id> interrupted: the backend stopped` but no
+terminal record, so the turn reads back `interrupted`. From then on `start`
+refuses with `backend_stopping`.
 
 **Direct edits.** The watcher's `live_turn_for(project)` gives the turn id
 while the turn is live; every disk edit in the project then gets the turn
@@ -800,9 +827,10 @@ tool reads or writes a file: Copilot does that with its own tools.
 
 **The prompt** (`assistant/prompt.py`): `INSTRUCTIONS` (identity, object
 model, house style — the twelve rules of `.docs/conventions.md`, kept in
-sync by hand — and the working agreement) and `turn_prompt` (the snapshot of
-`get_canvas` as JSON, the last `PRIOR_TURNS` = 10 turns as text, the user's
-message, the attachments). Pure: no I/O.
+sync by hand — and the working agreement) and `turn_prompt` (the turn's
+time limit and what to do with it, the snapshot of `get_canvas` as JSON,
+the last `PRIOR_TURNS` = 10 turns as text, the user's message, the
+attachments). Pure: no I/O.
 
 **The record.** `store/transcript.py` holds `TurnRecord` (status, the
 Copilot `model`, `user_text`, `attachments`, `reply_text`, `messages`,
@@ -915,8 +943,10 @@ that does not parse, a key or a value that the app refuses gives
 `invalid_config` (409) with the file and the field. `create_app` reads it,
 so a bad file stops the start. `ConfigStore` is deliberately not routed
 through `ProjectStore.apply`: config is not project state. `Defaults`:
-`copilot_path`, `agent_model` and `assistant_model` (at most
-`COPILOT_MODEL_MAX_CHARS` = 100), `stage_time_limit_minutes` (20, 1..600),
+`copilot_path`, `agent_model` and `assistant_model` (`CopilotModel`: at most
+`COPILOT_MODEL_MAX_CHARS` = 100, no leading "-" and no whitespace, because
+the text is the value of `--model`; `AgentSettings.model` and the agent
+settings route use the same type), `stage_time_limit_minutes` (20, 1..600),
 `turn_time_limit_minutes` (15, 1..120), `script_timeout_s` (120),
 `script_output_cap_bytes` (65,536), and the four history caps. The
 frontend edits them in one draft (`settings/sharedSettings.ts`) across the
@@ -1044,15 +1074,37 @@ These are the load-bearing rules. Full statements live in
   could start an Assistant turn or set `copilot_path`, and Copilot runs
   shell commands. The built UI is served by the same process, so the
   browser's origin is the app's own.
-- **Copilot ↔ API** — the `wocai` command reaches only `GET
+- **Copilot ↔ API** — the `wocai` command uses only `GET
   /api/copilot/tools` and `POST /api/copilot/call` with its token; a stage
   token reaches two tools, a turn token twelve. The token lives in memory,
   dies with its attempt or turn, and is never written to a file by Wocai.
-  The command never uses a proxy.
+  The command never uses a proxy. The token is not an access control:
+  there is no authentication, so any program on this computer, also
+  Copilot's shell and every script, can call every route of the UI as the
+  user, with no token. The token only says who made a change; a change
+  made through a UI route is not in "Undo this turn".
+- **Documents ↔ Copilot (prompt injection)** — Copilot reads the files
+  that the user wires in or attaches. Text in such a file can make Copilot
+  run commands as the user (read files, use the GitHub sign-in, reach the
+  network); a reply goes into the prompts of later turns. The user guide
+  says to use only trusted documents.
+- **Copilot ↔ the venv** — Copilot's shell and every script use the venv
+  that the app runs in. The prompts say never to run pip or change a
+  package; `PIP_NO_INDEX=1` stops a download, nothing more. The repair is a
+  new `.venv` and `setup.ps1`.
 - **Copilot ↔ filesystem** — `--allow-all-tools`: Copilot can do what the
   user can. Its limits are `--add-dir` and the `--deny-tool write(...)`
-  rules; Wocai does not enforce them. The watcher records Copilot's edits
-  on its surface, with the run or the turn as author.
+  rules; Wocai does not enforce them, and a deny rule applies only to
+  Copilot's file tool: a shell command can write any file, also
+  `canvas.json` and `history/`. The watcher records Copilot's edits on its
+  surface, with the run or the turn as author. Scripts that Copilot starts
+  from its shell get Copilot's environment (the GitHub tokens and
+  `WOCAI_TOKEN`); every script can read the stored sign-in (`gh auth
+  token`). The projects root is resolved one time (`load_settings`), so
+  the cwd, the prompt paths, `--share`, the add-dirs and the deny rules
+  have one spelling, also through a junction or a mapped drive; it is
+  outside the repo by default (`<user home>/Wocai/projects`), so Copilot
+  does not load the repo's `AGENTS.md` or `.mcp.json`.
 - **API ↔ filesystem** — `store/paths.py` is the enforcement point for all
   user- and Copilot-supplied paths of the API, and `store/confined.py` does
   every store read and write: path-based on Windows, a link or a
@@ -1089,7 +1141,9 @@ These are the load-bearing rules. Full statements live in
 **Known limits** (SPEC §11):
 
 - Copilot's environment holds the user's GitHub sign-in tokens
-  (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` when they are set). A
+  (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` when they are set) and
+  `WOCAI_TOKEN`. A
   shell command of Copilot (`set`) can print one into `run.log`,
   `assistant.log`, a session file or a workspace file. There is no
   redaction. Do not export or share a project whose workspace holds such
@@ -1108,8 +1162,9 @@ These are the load-bearing rules. Full statements live in
 - A live turn sends at most the last 50 steps to the panel; an interrupted
   turn's messages are only in `assistant.log`.
 - Whether Copilot keeps to the deny rules (absolute Windows paths, a
-  folder rule for the files inside, a `*` pattern) is known only after the
-  probe. If it does not, an edit of `canvas.json` or an `agent.json` during
+  folder rule for the files inside, a `*` pattern, a path with a space and
+  parentheses, a path through a junction or a mapped drive) is known only
+  after the probe. If it does not, an edit of `canvas.json` or an `agent.json` during
   a turn is still recorded and undone with the turn; an edit under
   `history/`, `assistant/` or `runs/` is not.
 - With an agent run and a script run of one agent live at once, a
@@ -1186,7 +1241,9 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
   integrations (`test_phase3_integration.py`,
   `test_phase4_integration.py`). `tests/conftest.py` points
   `WOCAI_CONFIG_ROOT` and `WOCAI_PROJECTS_ROOT` at a temporary folder before
-  `wocai` is imported, so no test reads the repo's real folders.
+  `wocai` is imported, so no test reads the repo's real folders, and sets
+  `WOCAI_COPILOT_COMMAND` to a program that does not exist, so a test that
+  does not give the fake Copilot never starts the real one.
 - **Frontend** (`cd frontend; npm test`, `npx tsc -b`, `npm run lint`,
   `npm run build`): Vitest store, pure-logic and component tests (1244 on
   2026-10-27), the contrast test and the color-literal test.

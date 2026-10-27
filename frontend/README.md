@@ -118,7 +118,8 @@ Ports 8701 and 5174 must be free.
 2. It starts a separate backend, `..\.venv\Scripts\python tests\e2e_backend.py`
    (cwd `backend\`), on 127.0.0.1:8701. That backend uses a new temporary
    folder `%TEMP%\wocai-e2e-<random>` (projects, config, exports) and
-   refuses the repo's real `config\`, `config-copilot\` and `projects\`.
+   refuses the repo's real `config\`, `config-copilot\` and `projects\`,
+   and the default projects folder `<user home>\Wocai\projects`.
    Its Copilot is the fake Copilot (`backend/tests/fake_copilot.py`,
    `FAKE_COPILOT_POLICY=prompt`): no Copilot request is spent, and Copilot
    CLI need not be installed.

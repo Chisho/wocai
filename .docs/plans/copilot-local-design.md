@@ -116,7 +116,9 @@ loop.
 **Default folders** (relative to the repo root, can be changed with the
 existing `WOCAI_*` variables): `projects/`, `config/`, and a temporary folder
 for exports under the repo (git-ignored). (Amended 2026-10-27, ruling R23:
-the config folder is `config-copilot/`, not `config/`; see §17.)
+the config folder is `config-copilot/`, not `config/`; amended 2026-10-28,
+ruling R34: the projects folder is `<user home>/Wocai/projects/`, outside
+the repo; see §17.)
 
 **Development:** a second script, or documented commands, for the backend
 plus `npm run dev` on 5173, as now.
@@ -495,3 +497,19 @@ the result.
 - **R29: a clean stop.** `python -m wocai` stops within 3 s
   (`timeout_graceful_shutdown=3` in `make_server`, `wocai/__main__.py`),
   also with an open browser tab, as on the main line (BUG-007).
+- **R34: the final fix round** (2026-10-28). The default projects root is
+  `<user home>/Wocai/projects/`, outside the git work tree of the repo, so
+  Copilot CLI does not load the developers' `AGENTS.md` (or `.mcp.json`) in
+  a stage or a turn; the app makes it at start and resolves it one time,
+  so every path has one spelling. A stage also denies writes to its run's
+  `run.json`, `run-report.md` and `run.log` and to each folder that it
+  only reads (the inputs, the upstream runs), and fails with a message that
+  names a missing workspace before Copilot starts; each attempt has its own
+  report draft (`report-<n>.md`). Copilot's environment and a script's get
+  `VIRTUAL_ENV`, `PYTHONDONTWRITEBYTECODE=1` and `PIP_NO_INDEX=1`, and the
+  prompts say never to run pip. A model text that starts with "-" or holds
+  whitespace is refused. A turn is told its time limit, waits at most 10 s
+  for its `wocai` calls in flight, and reads back `interrupted` when the
+  app stops. `GET /api/copilot/check` became a POST. The probe has section
+  8.9 (a path with a space and parentheses), section 20 (an `AGENTS.md` in
+  a git folder) and items 19.25 and 19.26.
