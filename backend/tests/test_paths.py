@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.junctions import make_junction
 from wocai.store.paths import (
     CANVAS_FILE,
     CANVAS_TMP_FILE,
@@ -85,6 +86,16 @@ def test_rejects_a_name_that_is_a_path_or_too_long(bad):
 
 def test_accepts_a_name_at_the_length_limit():
     assert validate_segment("x" * 255) is None
+
+
+def test_rejects_a_junction_that_escapes_the_project(project, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("s", encoding="utf-8")
+    make_junction(project / "files" / "link", outside)
+    with pytest.raises(PathError) as exc:
+        resolve_in_project(project, "files/link/secret.txt")
+    assert exc.value.code == "path_outside_project"
 
 
 @pytest.mark.parametrize(

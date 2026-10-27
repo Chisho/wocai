@@ -8,6 +8,7 @@ import httpx
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from tests.junctions import make_junction
 from wocai.api import files as files_module
 from wocai.api.deps import current_author
 from wocai.main import _STATUS_FOR_CODE, create_app
@@ -710,6 +711,20 @@ async def test_the_raw_route_refuses_a_path_escape_attempt(client, bad, expected
         raw = await http.get("/api/projects/demo/raw", params={"path": bad})
     assert raw.status_code == 400
     assert raw.json()["error"]["code"] == expected_code
+
+
+async def test_the_raw_route_refuses_a_junction_that_escapes_the_project(client, tmp_path):
+    http, app = client
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.png").write_bytes(PNG_BYTES)
+        root = app.state.store.project_root("demo")
+        make_junction(root / "files" / "link", outside)
+        raw = await http.get("/api/projects/demo/raw", params={"path": "files/link/secret.png"})
+    assert raw.status_code == 400
+    assert raw.json()["error"]["code"] == "path_outside_project"
 
 
 async def test_the_raw_route_refuses_a_file_over_the_size_cap(client, monkeypatch):

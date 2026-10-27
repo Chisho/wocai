@@ -105,8 +105,9 @@ def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
     if os.path.lexists(new) and new != old:
         raise _project_exists(slug, cmd.name)
     # Names in the projects root the app owns: a rename moves the name and
-    # never follows a link.
-    os.replace(old, new)
+    # never follows a link. Tried again while a file in the project is held
+    # open (Windows refuses the move then).
+    confined.replace_with_retry(old, new)
     return CommandResult(project_id=slug)
 
 
@@ -209,11 +210,12 @@ def _free_id(projects_root: Path, base: str) -> str:
 
 
 def _move(staging: Path, target: Path, project_id: str) -> None:
-    """The rename onto the new id. On Windows `os.rename` never replaces
-    anything: a folder or a file at the id now (another program made it
-    after `_free_id`) stays, and the import is refused."""
+    """The rename onto the new id, tried again while a file in the staging
+    folder is held open. On Windows `os.rename` never replaces anything: a
+    folder or a file at the id now (another program made it after
+    `_free_id`) stays, and the import is refused."""
     try:
-        os.rename(staging, target)
+        confined.rename_with_retry(staging, target)
     except OSError as exc:
         if exc.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
             raise PathError(

@@ -122,7 +122,6 @@ _STATUS_FOR_ERRNO = {
     errno.ENOENT: "not_found",
     errno.ENOTDIR: "not_found",
     errno.EISDIR: "name_conflict",
-    errno.ENAMETOOLONG: "invalid_name",
     errno.EEXIST: "name_conflict",
 }
 

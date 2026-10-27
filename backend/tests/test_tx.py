@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.junctions import make_junction
 from wocai.store.history import BlobStore
 from wocai.store.paths import PathError
 from wocai.store.tx import Tx
@@ -144,3 +145,27 @@ def test_blobs_are_content_addressed_and_deduplicated(root):
     assert a == b == sha(b"same")
     assert blobs.get(a) == b"same" and blobs.has(a)
     assert len(list((root / "history" / "blobs").iterdir())) == 1
+
+
+def test_rmtree_records_a_junction_under_its_own_path_and_leaves_the_target_alone(root, tmp_path):
+    """The data-loss guard: rmtree removes a junction itself and never goes
+    through it, inside the project or out of it."""
+    (root / "files" / "target.txt").write_bytes(b"keep")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "other.txt").write_bytes(b"also keep")
+    (root / "agents" / "x").mkdir(parents=True)
+    make_junction(root / "agents" / "x" / "dirlink", root / "files")
+    make_junction(root / "agents" / "x" / "outlink", outside)
+    t = tx(root)
+    t.rmtree("agents/x")
+    assert [(op.op, op.path) for op in t.ops] == [
+        ("write", "agents/x/dirlink"),
+        ("write", "agents/x/outlink"),
+        ("dir", "agents/x"),
+    ]
+    assert all(op.before is None and op.captured for op in t.ops if op.op == "write")
+    assert (root / "files" / "target.txt").read_bytes() == b"keep"
+    assert (outside / "other.txt").read_bytes() == b"also keep"
+    assert not (root / "agents" / "x").exists()
+    assert not any((root / "history" / "blobs").glob("*"))

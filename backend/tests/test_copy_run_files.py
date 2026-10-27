@@ -464,6 +464,19 @@ async def test_a_cancel_of_every_task_during_the_copy_keeps_the_lock_to_the_end(
     assert not lock.locked()
 
 
+async def test_a_target_that_is_a_hard_link_of_a_run_record_is_refused(store):
+    project = store.project_root(P)
+    await store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
+    record = (project / T_DIR / "run.json").read_bytes()
+    # An alias of the record (an 8.3 name on a Windows mount is one more).
+    os.link(project / T_DIR / "run.json", project / T_DIR / "alias.json")
+    (project / S_DIR / "alias.json").write_text("not a record")
+    with pytest.raises(PathError) as exc:
+        await store.apply(_copy(f"{T_DIR}/alias.json"), TARGET)
+    assert exc.value.code == "out_of_scope"
+    assert (project / T_DIR / "run.json").read_bytes() == record
+
+
 async def test_a_temp_name_is_refused_as_a_target_and_as_a_source(store):
     project = store.project_root(P)
     for name in ("pages.json.tmp", ".wocai-0123456789abcdef.tmp", "notes.md~"):

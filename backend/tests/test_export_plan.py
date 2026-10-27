@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.junctions import make_junction
 from tests.transfer_fixtures import demo  # noqa: F401  (a pytest fixture)
 from wocai.store import transfer_format
 from wocai.store.commands import files as file_commands
@@ -91,6 +92,30 @@ async def test_dot_names_pycache_and_temp_names_are_left_out_and_counted(demo):
     plan = plan_export(root, "demo")
     assert plan.left_out == 6  # .git counts once (I4)
     assert not any(".git" in e.relpath or "pycache" in e.relpath for e in plan.entries)
+
+
+@pytest.mark.parametrize("make", ["link_to_config", "link_to_other_project", "folder_link"])
+async def test_a_junction_is_left_out_and_never_entered(demo, tmp_path, make):
+    root = demo.project_root("demo")
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "models.json").write_text('{"key": "secret"}')
+    other = tmp_path / "projects" / "other" / "files"
+    other.mkdir(parents=True)
+    (other / "o.txt").write_text("o")
+    if make == "link_to_config":
+        make_junction(root / "agents/x/workspace/keys", config)
+    elif make == "link_to_other_project":
+        make_junction(root / "files/other", other)
+    else:
+        (root / "agents/x/workspace").rmdir()
+        make_junction(root / "agents/x/workspace", config)
+    plan = plan_export(root, "demo")
+    assert plan.left_out == 1
+    assert all("keys" not in e.relpath and "other" not in e.relpath for e in plan.entries)
+    assert not any("models.json" in e.relpath for e in plan.entries)
+    if make == "folder_link":
+        assert not any(e.relpath.startswith("agents/x/workspace") for e in plan.entries)
 
 
 async def test_a_name_the_app_cannot_use_is_left_out_and_counted(demo):

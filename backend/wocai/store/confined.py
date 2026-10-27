@@ -4,17 +4,21 @@ Windows, path-based (copilot-local design §11). Each function first checks
 the project-relative path with `store/paths.py`: no `..`, not absolute, no
 drive letter, and only names that Windows can use. Then it joins the path
 to the project folder and refuses it when the project folder, or a
-component of the path that exists, is a link: a symbolic link or any other
-reparse point, such as a junction. Such a path fails closed with
-`PathError("path_outside_project")`. Where a function says so, a link at
+component of the path that exists, is a link: a symbolic link, or a reparse
+point whose tag is a name surrogate (a junction, a mount point). Such a
+path fails closed with `PathError("path_outside_project")`. Other reparse
+points (a OneDrive placeholder, a deduplicated file, an app execution
+alias) do not lead to another name, so they are ordinary files and
+folders here: work machines often keep folders under OneDrive. Where a function says so, a link at
 the last component is reported or removed, not refused: it is never
 followed.
 
 A write goes into a temp file beside the target (`temp_name_for`), then
 `replace_with_retry` moves it onto the name, so a reader never sees half a
-file. Windows refuses `os.replace` while another program (an editor, a
-virus scanner, the search indexer) holds the target open, so the move is
-tried again for a short time.
+file. Windows refuses `os.replace` and `os.rename` while another program
+(an editor, a virus scanner, the search indexer) holds the file, or a file
+in the folder, open, so `replace_with_retry` and `rename_with_retry` try
+the move again for a short time.
 
 The link check is made by name, and the open by name comes after it.
 Another program can put a link at the path between the two. The Linux
@@ -40,8 +44,12 @@ from wocai.store.sizes import size_text
 
 Kind = Literal["file", "dir", "link", "other"]
 
-_REPLACE_TRIES = 10
-_REPLACE_DELAY_SECONDS = 0.05
+_MOVE_TRIES = 10
+_MOVE_DELAY_SECONDS = 0.05
+_NAME_SURROGATE = 0x20000000
+"""The bit of a reparse tag that says the reparse point leads to another
+name (IO_REPARSE_TAG_SYMLINK and IO_REPARSE_TAG_MOUNT_POINT, the tag of a
+junction, have it)."""
 
 
 def _link_refused(relpath: str) -> PathError:
@@ -52,10 +60,14 @@ def _link_refused(relpath: str) -> PathError:
 
 
 def _is_link(info: os.stat_result) -> bool:
-    """A symbolic link or any other reparse point (a junction, a mount
-    point). Python gives a junction the mode of a folder, so the mode alone
-    is not enough."""
-    return st.S_ISLNK(info.st_mode) or bool(info.st_file_attributes & st.FILE_ATTRIBUTE_REPARSE_POINT)
+    """A symbolic link, or a reparse point whose tag is a name surrogate (a
+    junction, a mount point). Python gives a junction the mode of a folder,
+    so the mode alone is not enough."""
+    if st.S_ISLNK(info.st_mode):
+        return True
+    return bool(info.st_file_attributes & st.FILE_ATTRIBUTE_REPARSE_POINT) and bool(
+        info.st_reparse_tag & _NAME_SURROGATE
+    )
 
 
 def _kind(info: os.stat_result) -> Kind:
@@ -349,19 +361,32 @@ def read_text(root: Path, relpath: str) -> str:
 # -- writes ------------------------------------------------------------
 
 
-def replace_with_retry(src: Path, dst: Path) -> None:
-    """`os.replace(src, dst)`. Windows refuses it with PermissionError while
-    another program holds `dst` (or `src`) open, so it is tried up to 10
-    times, 50 ms apart. The last PermissionError raises. Any other error
-    raises at once."""
-    for attempt in range(1, _REPLACE_TRIES + 1):
+def _move_while_held(move: Callable[[Path, Path], None], src: Path, dst: Path) -> None:
+    """`move(src, dst)`. Windows refuses a move with PermissionError while
+    another program holds `src`, `dst` or a file in a moved folder open, so
+    it is tried up to 10 times, 50 ms apart. The last PermissionError
+    raises. Any other error raises at once."""
+    for attempt in range(1, _MOVE_TRIES + 1):
         try:
-            os.replace(src, dst)
+            move(src, dst)
             return
         except PermissionError:
-            if attempt == _REPLACE_TRIES:
+            if attempt == _MOVE_TRIES:
                 raise
-            time.sleep(_REPLACE_DELAY_SECONDS)
+            time.sleep(_MOVE_DELAY_SECONDS)
+
+
+def replace_with_retry(src: Path, dst: Path) -> None:
+    """`os.replace(src, dst)`, tried again while the file is held open
+    (`_move_while_held`). It replaces a file at `dst`."""
+    _move_while_held(os.replace, src, dst)
+
+
+def rename_with_retry(src: Path, dst: Path) -> None:
+    """`os.rename(src, dst)`, tried again while the file is held open
+    (`_move_while_held`). On Windows it never replaces anything: a name at
+    `dst` raises FileExistsError at once."""
+    _move_while_held(os.rename, src, dst)
 
 
 def _writable_target(root: Path, relpath: str) -> Path:
@@ -485,10 +510,10 @@ def write_stream_new(
     checked first: more than `max_bytes` raises `too_large(size)` before a
     temp file is made. Then the bytes go into a temp file in blocks, as for
     `write_stream`, also with `too_large` for a file that grows. The end is
-    `os.rename` of the temp file onto the first of `names` that nothing
-    holds: on Windows `os.rename` never replaces a file, a folder or a
-    link, and a name that is taken (FileExistsError) goes on to the next
-    name. The temp file is always removed. Each name is checked as a path
+    `rename_with_retry` of the temp file onto the first of `names` that
+    nothing holds: on Windows `os.rename` never replaces a file, a folder
+    or a link, and a name that is taken (FileExistsError) goes on to the
+    next name. The temp file is always removed. Each name is checked as a path
     segment when its turn comes; the first one before the temp file is
     made. Gives the name, the bytes written and their sha256."""
     on_disk = os.fstat(source.fileno()).st_size
@@ -511,7 +536,7 @@ def write_stream_new(
         size, digest = _stream_to_temp(tmp, source, max_bytes=max_bytes, too_large=too_large, block=block)
         while True:
             try:
-                os.rename(tmp, place / name)
+                rename_with_retry(tmp, place / name)
             except FileExistsError:
                 name = next_name()
                 continue

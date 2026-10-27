@@ -5,6 +5,7 @@ while another program holds the target open."""
 from __future__ import annotations
 
 import os
+import stat
 import threading
 import time
 from pathlib import Path
@@ -88,6 +89,53 @@ def test_a_junction_at_the_root_is_refused(tmp_path: Path, root: Path) -> None:
     assert list((root / "files").iterdir()) == []
 
 
+def _with_reparse_tag(monkeypatch: pytest.MonkeyPatch, marked: set[Path], tag: int) -> None:
+    """`os.lstat` of each path in `marked` reports a reparse point with
+    `tag`, as Windows does for a OneDrive placeholder, a deduplicated file
+    or an app execution alias. Such a file cannot be made in a test."""
+    real_lstat = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        found = real_lstat(path, *args, **kwargs)
+        if Path(path) not in marked:
+            return found
+        extra = {name: getattr(found, name) for name in dir(found) if name.startswith("st_")}
+        extra["st_file_attributes"] = found.st_file_attributes | stat.FILE_ATTRIBUTE_REPARSE_POINT
+        extra["st_reparse_tag"] = tag
+        return os.stat_result(tuple(found)[:10], extra)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [0x9000001A, 0x80000013, 0x8000001B],
+    ids=["onedrive placeholder", "deduplicated file", "app execution alias"],
+)
+def test_a_reparse_point_that_is_no_name_surrogate_is_not_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch, tag: int
+) -> None:
+    (root / "files" / "cloud").mkdir()
+    (root / "files" / "cloud" / "a.md").write_text("in the cloud", encoding="utf-8")
+    _with_reparse_tag(monkeypatch, {root / "files" / "cloud", root / "files" / "cloud" / "a.md"}, tag)
+    assert confined.kind(root, "files/cloud") == "dir"
+    assert confined.kind(root, "files/cloud/a.md") == "file"
+    assert confined.read_text(root, "files/cloud/a.md") == "in the cloud"
+    confined.write_text(root, "files/cloud/b.md", "new")
+    assert (root / "files" / "cloud" / "b.md").read_text(encoding="utf-8") == "new"
+
+
+def test_a_name_surrogate_tag_is_refused(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """IO_REPARSE_TAG_SYMLINK (0xA000000C) on a folder: refused like a
+    junction (0xA0000003, the junction tests above)."""
+    (root / "files" / "linked").mkdir()
+    _with_reparse_tag(monkeypatch, {root / "files" / "linked"}, 0xA000000C)
+    assert confined.kind(root, "files/linked") == "link"
+    with pytest.raises(PathError) as exc:
+        confined.write_text(root, "files/linked/x.md", "x")
+    assert exc.value.code == "path_outside_project"
+
+
 def test_replace_retries_while_held(tmp_path: Path) -> None:
     src = tmp_path / "src.txt"
     dst = tmp_path / "dst.txt"
@@ -109,6 +157,44 @@ def test_replace_retries_while_held(tmp_path: Path) -> None:
         holder.join()
     assert dst.read_bytes() == b"new"
     assert not src.exists()
+
+
+def test_rename_retries_while_a_file_in_the_folder_is_held(tmp_path: Path) -> None:
+    src = tmp_path / "staging"
+    dst = tmp_path / "project"
+    src.mkdir()
+    (src / "a.txt").write_bytes(b"held")
+    opened = threading.Event()
+
+    def hold() -> None:
+        with open(src / "a.txt", "rb"):
+            opened.set()
+            time.sleep(0.2)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    opened.wait()
+    try:
+        with pytest.raises(PermissionError):
+            os.rename(src, dst)  # Windows refuses the move while the file is open
+        confined.rename_with_retry(src, dst)
+    finally:
+        holder.join()
+    assert (dst / "a.txt").read_bytes() == b"held"
+    assert not src.exists()
+
+
+def test_rename_never_replaces_and_does_not_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "a.txt"
+    dst = tmp_path / "b.txt"
+    src.write_bytes(b"a")
+    dst.write_bytes(b"b")
+    waits: list[float] = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    with pytest.raises(FileExistsError):
+        confined.rename_with_retry(src, dst)
+    assert waits == []
+    assert dst.read_bytes() == b"b" and src.read_bytes() == b"a"
 
 
 def test_replace_gives_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

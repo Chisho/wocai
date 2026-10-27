@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 import wocai.store.commands.files as file_commands
+from tests.junctions import make_junction
 from tests.run_fixtures import make_run
 from wocai.main import create_app
 from wocai.store.canvas import Position, read_canvas
@@ -306,6 +307,35 @@ async def test_files_from_another_project_land_flat_and_the_source_does_not_chan
     assert entry.summary == "imported x.md, x (2).md, report.md into files from project other"
     assert [node.type for node in read_canvas(demo).nodes] == ["agent"]
     assert (source / "files" / "a" / "x.md").read_text(encoding="utf-8") == "one"
+
+
+@pytest.mark.parametrize("points_at", ["outside", "the target folder", "its own project folder"])
+async def test_a_junction_in_the_source_project_is_refused_and_nothing_is_written(store, tmp_path, points_at):
+    """RF2: a junction in the source project — out of it, at the target
+    project, or even at the source project's own folder — is refused, and
+    the import writes nothing, not even the files before the junction."""
+    source = store.project_root("other")
+    demo = store.project_root("demo")
+    (source / "files" / "real.txt").write_text("real", encoding="utf-8")
+    (demo / "files" / "mine.txt").write_text("mine", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+    if points_at == "outside":
+        make_junction(source / "files" / "through", outside)
+        path = "files/through/secret.txt"
+    elif points_at == "the target folder":
+        make_junction(source / "files" / "through", demo / "files")
+        path = "files/through/mine.txt"
+    else:
+        make_junction(source / "files" / "through", source)
+        path = "files/through/canvas.json"
+    before = len(store.history("demo").entries)
+    with pytest.raises(PathError) as exc:
+        await store.import_from_project("demo", "other", ["files/real.txt", path], "files", USER)
+    assert exc.value.code == "path_outside_project"
+    assert names(demo / "files") == ["mine.txt"]
+    assert len(store.history("demo").entries) == before
 
 
 @pytest.mark.parametrize(

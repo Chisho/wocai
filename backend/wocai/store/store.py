@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import codecs
-import errno
 import functools
 import hashlib
 import logging
@@ -1572,9 +1571,8 @@ class ProjectStore:
     def regular_file_sizes(self, project_id: str, relpaths: list[str]) -> dict[str, int | None]:
         """The size of each path that is a regular file, else None: a
         missing path, a link at any component, a folder or a special file.
-        Nothing is followed (`confined.lstat`). A path over the system's
-        length limit, or over `MAX_RELPATH_BYTES`, is None too: no file can
-        be there. The stage-run planner reads its sources with this before a
+        Nothing is followed (`confined.lstat`). A path over
+        `MAX_RELPATH_BYTES` is None too: no file can be there. The stage-run planner reads its sources with this before a
         start (Pass 8). A name the app cannot use raises, as everywhere."""
         root = self.project_root(project_id)
         sizes: dict[str, int | None] = {}
@@ -1587,10 +1585,6 @@ class ProjectStore:
                 found = confined.lstat(root, relpath)
             except PathError:
                 found = None  # a link at a folder of the path
-            except OSError as exc:
-                if exc.errno != errno.ENAMETOOLONG:
-                    raise
-                found = None
             sizes[relpath] = (
                 found.st_size if found is not None and stat.S_ISREG(found.st_mode) else None
             )

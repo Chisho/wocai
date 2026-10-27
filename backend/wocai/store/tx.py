@@ -180,9 +180,9 @@ class Tx:
         """Files first (each captured), then folders deepest first, so the
         reversed op list recreates folders before the files inside them."""
         self._check(relpath)
-        # `confined.walk` lists a symlink under its own path and never
-        # enters it or reads through it; the folder removal unlinks the
-        # link itself and the target survives.
+        # `confined.walk` lists a link or a junction under its own path and
+        # never enters it or reads through it; the folder removal removes
+        # the link itself and the target survives.
         entries = confined.walk(self.root, relpath)
         # Before the first op: a name the store cannot read would fail the
         # walk below halfway, with ops recorded and nothing removed (SPEC §12).

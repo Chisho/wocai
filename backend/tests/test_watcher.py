@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from watchfiles import Change
 
+from tests.junctions import make_junction
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import CreateAgent, CreateProject, CreateStage, ReconcileDiskChange, WriteFile
@@ -300,6 +301,68 @@ async def test_one_unnameable_path_does_not_silence_the_batch(tmp_path: Path):
         ReconcileDiskChange(project="demo", paths=["files/batch"]), Author(kind="disk_edit", id="watcher")
     )
     assert result.changed_paths == ["files/batch/good.md"]
+
+
+async def test_a_junction_out_of_the_project_does_not_silence_the_batch_or_the_scan(tmp_path: Path):
+    """Security M-4: the junction is refused (no blob of what is behind it,
+    no entry) and the file beside it is still recorded; the startup scan
+    does not report the junction again on every poll."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    store = ProjectStore(projects_root=projects)
+    await store.apply(CreateProject(name="demo"), USER)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_bytes(b"not for the record")
+    (projects / "demo" / "files" / "good.txt").write_bytes(b"fine")
+    make_junction(projects / "demo" / "files" / "escape", outside)
+    result = await store.apply(
+        ReconcileDiskChange(project="demo", paths=["files"]), Author(kind="disk_edit", id="watcher")
+    )
+    assert result.changed_paths == ["files/good.txt"]
+    assert [e.paths for e in store.history("demo").entries] == [["files/good.txt"]]
+    assert not store.history("demo").blobs.has(sha(b"not for the record"))
+    mirror = store.mirror("demo")
+    assert not any(path.startswith("files/escape") for path in mirror.state)
+    assert mirror.scan() == []
+    # A second batch naming a file behind the junction: refused quietly, nothing recorded.
+    again = await store.apply(
+        ReconcileDiskChange(project="demo", paths=["files/escape/secret.txt"]),
+        Author(kind="disk_edit", id="watcher"),
+    )
+    assert again.changed_paths == [] and len(store.history("demo").entries) == 1
+
+
+async def test_a_mirrored_folder_replaced_by_an_escaping_junction_is_forgotten_not_re_reported(tmp_path: Path):
+    """Final review, Minor 3, with a junction (it can stand only for a
+    folder, so a mirrored folder is replaced): the scan sees the mirrored
+    path gone, the reconcile refuses the junction and drops the mirror
+    entry — so the next scan is quiet, instead of naming the path on every
+    poll. No entry: the store never read what is behind the junction, so
+    it has nothing honest to record."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    store = ProjectStore(projects_root=projects)
+    await store.apply(CreateProject(name="demo"), USER)
+    await store.apply(WriteFile(project="demo", path="files/d/a.md", text="mine"), USER)
+    entries_before = len(store.history("demo").entries)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.md").write_bytes(b"not for the record")
+    folder = projects / "demo" / "files" / "d"
+    (folder / "a.md").unlink()
+    folder.rmdir()
+    make_junction(folder, outside)
+    mirror = store.mirror("demo")
+    assert mirror.scan() == ["files/d/a.md"]
+    result = await store.apply(
+        ReconcileDiskChange(project="demo", paths=["files/d/a.md"]), Author(kind="disk_edit", id="watcher")
+    )
+    assert result.noop
+    assert "files/d/a.md" not in mirror.state
+    assert mirror.scan() == []
+    assert len(store.history("demo").entries) == entries_before
+    assert not store.history("demo").blobs.has(sha(b"not for the record"))
 
 
 async def test_an_external_edit_of_a_file_over_the_mirror_cap_is_not_reversible(tmp_path: Path):
