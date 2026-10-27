@@ -121,11 +121,11 @@ it('PATCHes the user settings with only the fields given', async () => {
   )
 })
 
-it('checks Copilot with GET /api/copilot/check', async () => {
+it('checks Copilot with POST /api/copilot/check', async () => {
   const fetchMock = recordFetch({ found: true, path: 'C:\\npm\\copilot.cmd', version: '1.2.3', message: 'ok' })
   expect((await api.checkCopilot()).version).toBe('1.2.3')
   expect(fetchMock.mock.calls[0][0]).toBe('/api/copilot/check')
-  expect(fetchMock.mock.calls[0][1]?.method).toBeUndefined()
+  expect(fetchMock.mock.calls[0][1]?.method).toBe('POST')
 })
 
 it('pins and unpins under /api/me/pins, with the project id encoded', async () => {

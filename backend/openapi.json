@@ -2960,9 +2960,9 @@
       }
     },
     "/api/copilot/check": {
-      "get": {
-        "description": "Settings' \"Check Copilot\" (copilot-local design \u00a79.1): the Copilot\nthat the next stage or turn starts, asked for its version only. A call\nthat comes while a check runs gets the result of that check.",
-        "operationId": "check_the_copilot_api_copilot_check_get",
+      "post": {
+        "description": "Settings' \"Check Copilot\" (copilot-local design \u00a79.1): the Copilot\nthat the next stage or turn starts, asked for its version only. A call\nthat comes while a check runs gets the result of that check. A POST\n(ruling R34, F16): the route starts a process, and the Origin guard\ncovers only the methods that write, so a page of another site cannot\nstart it.",
+        "operationId": "check_the_copilot_api_copilot_check_post",
         "responses": {
           "200": {
             "content": {

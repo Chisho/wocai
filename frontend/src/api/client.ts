@@ -198,8 +198,9 @@ export const api = {
   saveAppSettings: (settings: AppSettings) =>
     request<AppSettings>('/api/config/app', { method: 'PUT', body: JSON.stringify(settings) }),
   // Runs `copilot --version` on the server and nothing else: no prompt, so
-  // no Copilot request is spent. It can take up to 20 s.
-  checkCopilot: () => request<CopilotCheckResult>('/api/copilot/check'),
+  // no Copilot request is spent. It can take up to 20 s. A POST: it starts a
+  // process, so the Origin guard of the server covers it.
+  checkCopilot: () => request<CopilotCheckResult>('/api/copilot/check', { method: 'POST' }),
 
   createAgent: (p: string, name: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents`, json({ name, position })),

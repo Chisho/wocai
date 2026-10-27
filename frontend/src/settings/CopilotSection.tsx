@@ -34,7 +34,7 @@ type Check = { kind: 'idle' } | { kind: 'checking' } | { kind: 'done'; result: C
  * Settings → Copilot (copilot-local design §9.1): the program that starts
  * Copilot CLI, the Copilot model of the agents and of the Assistant, the two
  * time limits, and "Check Copilot". The check runs `copilot --version` on
- * the server (`GET /copilot/check`) only when the user asks: it sends no
+ * the server (`POST /copilot/check`) only when the user asks: it sends no
  * prompt, so it spends no Copilot request, and it can take up to 20 s.
  * It checks the saved settings, not the draft.
  */

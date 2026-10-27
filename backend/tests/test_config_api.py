@@ -92,6 +92,22 @@ async def test_a_copilot_model_over_100_characters_is_refused(app_http, field):
     assert accepted.status_code == 200
 
 
+@pytest.mark.parametrize("field", ["agent_model", "assistant_model"])
+@pytest.mark.parametrize("value", ["-p", "--add-dir=C:\\", "gpt 5", "gpt-5\n"])
+async def test_a_copilot_model_that_is_a_flag_or_holds_a_space_is_refused(app_http, field, value):
+    """The model is the value of --model (ruling R34, F9): the refusal names
+    the field, so the Settings toast names it too."""
+    http, _ = app_http
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"][field] = value
+        refused = await http.put("/api/config/app", json=current)
+    assert refused.status_code == 422
+    detail = refused.json()["detail"][0]
+    assert detail["loc"][-1] == field
+    assert "--model" in detail["msg"]
+
+
 @pytest.mark.parametrize(
     "where, key, value",
     [
@@ -278,9 +294,13 @@ async def test_an_agents_model_is_a_copilot_model_name_with_no_registry_check(ap
         too_long = await http.patch(
             "/api/projects/demo/agents/extractor/settings", json={"model": "m" * 101}
         )
+        a_flag = await http.patch(
+            "/api/projects/demo/agents/extractor/settings", json={"model": "--yolo"}
+        )
         settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
     assert response.status_code == 200, response.text
     assert too_long.status_code == 422
+    assert a_flag.status_code == 422 and a_flag.json()["detail"][0]["loc"][-1] == "model"
     assert settings["model"] == "gpt-5"
 
 

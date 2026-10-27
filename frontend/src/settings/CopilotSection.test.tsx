@@ -66,13 +66,13 @@ describe('CopilotSection', () => {
     expect(checkCalls()).toHaveLength(0)
   })
 
-  it('"Check Copilot" calls GET /copilot/check and shows the version that it found', async () => {
+  it('"Check Copilot" calls POST /copilot/check and shows the version that it found', async () => {
     render(<Harness />)
     fireEvent.click(await screen.findByRole('button', { name: 'Check Copilot' }))
     expect(await screen.findByText('Found Copilot CLI 0.0.354')).toBeTruthy()
     expect(screen.getByText(FOUND.message)).toBeTruthy()
     expect(checkCalls()).toHaveLength(1)
-    expect(checkCalls()[0][1]?.method ?? 'GET').toBe('GET')
+    expect(checkCalls()[0][1]?.method).toBe('POST')
   })
 
   it('says what is wrong when the check finds no Copilot', async () => {

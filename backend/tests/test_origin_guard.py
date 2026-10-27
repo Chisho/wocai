@@ -58,6 +58,16 @@ async def test_a_foreign_origin_may_read_but_not_change_state(http, tmp_path):
     assert not (tmp_path / "projects" / "csrf").exists()
 
 
+async def test_another_site_cannot_start_the_copilot_check(http):
+    """The check starts a process, so it is a POST (ruling R34, F16): the
+    Origin guard refuses it from another site, and a GET starts nothing."""
+    async with http:
+        refused = await http.post("/api/copilot/check", headers=EVIL_ORIGIN)
+        assert refused.status_code == 403
+        assert refused.json()["error"]["code"] == "forbidden_origin"
+        assert (await http.get("/api/copilot/check")).status_code == 405
+
+
 async def test_a_null_origin_is_refused(http):
     async with http:
         response = await http.post("/api/projects", json={"name": "x"}, headers={"Origin": "null"})

@@ -12,7 +12,7 @@ from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.copilot.check import CopilotCheck, CopilotChecker
 from wocai.copilot.runner import CopilotRunner
 from wocai.store.commands import AgentSettings, Author, OutputEntry, UpdateAgentSettings
-from wocai.store.config import COPILOT_MODEL_MAX_CHARS, AppSettings, ConfigStore
+from wocai.store.config import AppSettings, ConfigStore, CopilotModel
 from wocai.store.store import ProjectStore
 
 router = APIRouter()
@@ -27,7 +27,7 @@ class AgentSettingsBody(BaseModel):
     `time_limit_minutes` the time limit of one stage attempt; null is the
     app default for both."""
 
-    model: str | None = Field(None, max_length=COPILOT_MODEL_MAX_CHARS)
+    model: CopilotModel | None = None
     time_limit_minutes: int | None = Field(None, gt=0, le=600)
     outputs: list[OutputEntry] = []
     append_output: OutputEntry | None = None
@@ -48,14 +48,18 @@ async def write_app_settings(
     return config.app_settings()
 
 
-@router.get("/copilot/check")
+@router.post("/copilot/check")
 async def check_the_copilot(
     runner: CopilotRunner = Depends(get_runner),
     checker: CopilotChecker = Depends(get_copilot_checker),
+    author: Author = Depends(current_author),
 ) -> CopilotCheck:
     """Settings' "Check Copilot" (copilot-local design §9.1): the Copilot
     that the next stage or turn starts, asked for its version only. A call
-    that comes while a check runs gets the result of that check."""
+    that comes while a check runs gets the result of that check. A POST
+    (ruling R34, F16): the route starts a process, and the Origin guard
+    covers only the methods that write, so a page of another site cannot
+    start it."""
     return await checker.check(runner.configured_command())
 
 

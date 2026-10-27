@@ -14,7 +14,7 @@ export type AppSettings = Wire<components['schemas']['AppSettings']>
  *  computer, for the `vscode://file/` links. */
 export type RuntimeView = Wire<components['schemas']['RuntimeView']>
 
-/** `GET /api/copilot/check`: what `copilot --version` showed. The check
+/** `POST /api/copilot/check`: what `copilot --version` showed. The check
  *  sends no prompt, so it spends no Copilot request. */
 export type CopilotCheckResult = components['schemas']['CopilotCheck']
 

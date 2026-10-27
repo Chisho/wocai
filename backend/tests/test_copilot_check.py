@@ -112,11 +112,11 @@ async def test_two_checks_at_the_same_time_start_one_process(tmp_path: Path, mon
     app = create_app()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
-        first, second = await asyncio.gather(http.get("/api/copilot/check"), http.get("/api/copilot/check"))
+        first, second = await asyncio.gather(http.post("/api/copilot/check"), http.post("/api/copilot/check"))
         assert starts.read_text(encoding="utf-8").splitlines() == ["start"]
         assert first.json() == second.json()
         assert first.json()["version"] == "4.5.6"
-        await http.get("/api/copilot/check")
+        await http.post("/api/copilot/check")
     assert starts.read_text(encoding="utf-8").splitlines() == ["start", "start"]
 
 
@@ -133,7 +133,7 @@ async def test_the_route_uses_the_path_of_the_settings(tmp_path: Path, monkeypat
         current = (await http.get("/api/config/app")).json()
         current["defaults"]["copilot_path"] = missing
         assert (await http.put("/api/config/app", json=current)).status_code == 200
-        body = (await http.get("/api/copilot/check")).json()
+        body = (await http.post("/api/copilot/check")).json()
     assert body["found"] is False
     assert "missing-copilot.exe" in body["message"]
     runner: CopilotRunner = app.state.runner
@@ -150,5 +150,5 @@ async def test_the_command_of_the_environment_comes_before_the_settings(tmp_path
         current = (await http.get("/api/config/app")).json()
         current["defaults"]["copilot_path"] = str(tmp_path / "missing-copilot.exe")
         assert (await http.put("/api/config/app", json=current)).status_code == 200
-        body = (await http.get("/api/copilot/check")).json()
+        body = (await http.post("/api/copilot/check")).json()
     assert body["found"] is True and body["version"] == "1.2.3"

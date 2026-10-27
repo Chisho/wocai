@@ -29,15 +29,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * Check The Copilot
          * @description Settings' "Check Copilot" (copilot-local design §9.1): the Copilot
          *     that the next stage or turn starts, asked for its version only. A call
-         *     that comes while a check runs gets the result of that check.
+         *     that comes while a check runs gets the result of that check. A POST
+         *     (ruling R34, F16): the route starts a process, and the Origin guard
+         *     covers only the methods that write, so a page of another site cannot
+         *     start it.
          */
-        get: operations["check_the_copilot_api_copilot_check_get"];
-        put?: never;
-        post?: never;
+        post: operations["check_the_copilot_api_copilot_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2136,7 +2139,7 @@ export interface operations {
             };
         };
     };
-    check_the_copilot_api_copilot_check_get: {
+    check_the_copilot_api_copilot_check_post: {
         parameters: {
             query?: never;
             header?: never;
