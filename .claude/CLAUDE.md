@@ -98,7 +98,10 @@ the document packages for scripts are in `requirements-docs.txt`.
 
 ## How to Run
 
-In PowerShell, in the repo root (Windows only):
+In PowerShell (Windows only). Every command starts in the repo root and
+ends there: a step in `backend` or `frontend` uses `Push-Location <folder>;
+...; Pop-Location` or `npm --prefix frontend run <script>`. After a Ctrl+C
+between the two, type `Pop-Location`.
 
 ```
 Use:
@@ -108,12 +111,12 @@ Use:
 
 Development:
   .\dev.ps1                        # the backend only, at 127.0.0.1:8700 (no UI, no auto-reload)
-  cd frontend; npm run dev         # UI at http://localhost:5173, proxied to the backend
+  npm --prefix frontend run dev    # UI at http://localhost:5173, proxied to the backend
 
 Tests (no test spends a Copilot request; the fake Copilot plays it):
-  cd backend; ..\.venv\Scripts\python -m pytest -q     # about 10 minutes
-  cd frontend; npm test; npx tsc -b; npm run lint; npm run build
-  cd frontend; npm run e2e         # Playwright: backend on 8701 with temp roots, Vite on 5174
+  Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location   # about 10 minutes
+  npm --prefix frontend test; npm --prefix frontend run lint; npm --prefix frontend run build
+  npm --prefix frontend run e2e    # Playwright: backend on 8701 with temp roots, Vite on 5174
 ```
 
 **Prerequisites:** Windows; Python 3.12 (`py -3.12`, or an existing 3.12
@@ -150,11 +153,13 @@ the repo's `config\`, `config-copilot\` and `projects\`) and the fake Copilot
 in policy mode (`backend/tests/fake_copilot.py`, `FAKE_COPILOT_POLICY=prompt`),
 waits for `/api/health`, runs Playwright (Vite on 5174), then stops the
 backend. `npx playwright test` alone finds no backend. One time before:
-`npx playwright install chromium`.
+`Push-Location frontend; npx playwright install chromium; Pop-Location`.
 
-**After an API change:** `cd backend; cmd /c "..\.venv\Scripts\python -m
-wocai.api.schema > openapi.json"` (not PowerShell's `>`, which writes UTF-16),
-then `cd frontend; npm run gen:api`.
+**After an API change:** `Push-Location backend; cmd /c
+"..\.venv\Scripts\python -m wocai.api.schema > openapi.json"; Pop-Location`
+(`api/schema.py` prints the schema; the redirect of `cmd`, not PowerShell's
+`>`, which writes UTF-16, writes `backend/openapi.json`), then
+`npm --prefix frontend run gen:api`.
 
 **Live checks** against the real Copilot are manual: `probe-copilot.ps1` and
 one demo workflow (`.docs/copilot-connection.md`). Two more manual checks are

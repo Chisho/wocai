@@ -1521,7 +1521,8 @@ class ProjectStore:
                 raise PathError(
                     "export_no_space",
                     "There is not enough free space for the export file. "
-                    "Free space in the app container, then export.",
+                    "Free space on the disk of the export folder (.tmp/exports in the Wocai "
+                    "folder, or WOCAI_EXPORTS_ROOT), then export.",
                 )
             name, out = self.exports.create()
             try:

@@ -62,7 +62,14 @@ matters from them.
 
 ## How to run the app
 
-Run the commands in PowerShell, in the repo root.
+Run the commands in PowerShell.
+
+Every command in this file starts in the repo root (the folder with
+`setup.ps1`) and ends there. A step that must run in `backend` or
+`frontend` uses `Push-Location <folder>; ...; Pop-Location`, or
+`npm --prefix frontend run <script>`. If Ctrl+C stops a step between
+`Push-Location` and `Pop-Location`, type `Pop-Location` to go back to the
+repo root.
 
 1. One time, and after each change of `frontend/` or of the dependencies:
    `.\setup.ps1`. It needs Python 3.12 (`py -3.12`, or an existing 3.12
@@ -71,8 +78,8 @@ Run the commands in PowerShell, in the repo root.
    (within about 3 s). `$env:WOCAI_PORT = "8710"` before the start changes
    the port.
 3. Development: `.\dev.ps1` (the backend only, no UI, on 127.0.0.1:8700),
-   then in a second window `cd frontend; npm run dev` (the UI on
-   http://localhost:5173). Restart `dev.ps1` after each backend change:
+   then in a second PowerShell window, in the repo root,
+   `npm --prefix frontend run dev` (the UI on http://localhost:5173). Restart `dev.ps1` after each backend change:
    there is no auto-reload.
 4. If the start stops with `invalid_config`, correct or delete
    `config-copilot\app.json` (the message names the field). Never copy
@@ -91,17 +98,19 @@ No automated test spends a Copilot request. The tests use the fake Copilot
 (`backend/tests/fake_copilot.py`).
 
 1. Backend, all (about 10 minutes):
-   `cd backend; ..\.venv\Scripts\python -m pytest -q`
+   `Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location`
 2. Backend, some files:
-   `cd backend; ..\.venv\Scripts\python -m pytest -q tests/test_copilot_events.py tests/test_copilot_runner.py`
-3. Frontend: `cd frontend; npm test`, then `npx tsc -b`, then
-   `npm run lint`, then `npm run build`.
-4. Browser suite: `cd frontend; npm run e2e` (one time before:
-   `npx playwright install chromium`; ports 8701 and 5174 must be free).
-   `npx playwright test` alone finds no backend.
+   `Push-Location backend; ..\.venv\Scripts\python -m pytest -q tests/test_copilot_events.py tests/test_copilot_runner.py; Pop-Location`
+3. Frontend: `npm --prefix frontend test`, then
+   `npm --prefix frontend run lint`, then `npm --prefix frontend run build`
+   (the build runs the type check `tsc -b` first).
+4. Browser suite: `npm --prefix frontend run e2e`. One time before:
+   `Push-Location frontend; npx playwright install chromium; Pop-Location`.
+   Ports 8701 and 5174 must be free. `npx playwright test` alone finds no
+   backend.
 5. After a change of an API route, regenerate the schema and the types:
-   `cd backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"`,
-   then `cd frontend; npm run gen:api`.
+   `Push-Location backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"; Pop-Location`,
+   then `npm --prefix frontend run gen:api`.
 6. Live checks against the real Copilot are manual: `.\probe-copilot.ps1`
    and one demo workflow (`.docs/copilot-connection.md`, Steps 1 and 4).
    Do them only when the user asks: they use Copilot requests.
@@ -165,11 +174,11 @@ Present a clear implementation plan for user review before writing any code.
 **3. Implement**
 Start work only after the plan is approved.
 
-**4. Test** (on Windows, in PowerShell, from the repo root)
+**4. Test** (on Windows, in PowerShell; each command starts and ends in the repo root)
 
-- Backend: `cd backend; ..\.venv\Scripts\python -m pytest -q` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the call tokens and the `wocai` command, and the script executor (time limit, output cap, cwd, the Job Object).
+- Backend: `Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the call tokens and the `wocai` command, and the script executor (time limit, output cap, cwd, the Job Object).
 - Runtime: drive a real stage and a real Assistant turn with the **fake Copilot** (`backend/tests/fake_copilot.py`, started through `WOCAI_COPILOT_COMMAND`) — including a deliberately crashing script that the "agent" then fixes, to prove self-recovery. A test that lets the fake call `wocai` starts the app on a free 127.0.0.1 port (`tests/copilot_helpers.live_app`). **No automated test spends a Copilot request.**
-- Frontend: `cd frontend; npm test`, `npx tsc -b`, `npm run lint`. The browser suite: `cd frontend; npm run e2e` (the fake Copilot in its policy mode; `npx playwright test` alone finds no backend).
+- Frontend: `npm --prefix frontend test`, `npm --prefix frontend run lint`, `npm --prefix frontend run build` (it runs `tsc -b`). The browser suite: `npm --prefix frontend run e2e` (the fake Copilot in its policy mode; `npx playwright test` alone finds no backend).
 - Live checks against the real Copilot CLI are **manual and explicit** (`probe-copilot.ps1`, one demo workflow; `.docs/copilot-connection.md`) — never part of an automated run.
 - Until a test exists for a change, say so plainly instead of claiming the change is verified.
 

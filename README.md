@@ -22,7 +22,8 @@ Run them in PowerShell, in the repo root.
 .\probe-copilot.ps1    # one time on a work computer: writes copilot-probe-report.md
 ```
 
-Before you start: install Python 3.12, Node.js 22, and Copilot CLI
+Before you start: install Python 3.12, Node.js 20.19+ or 22.12+, and
+Copilot CLI
 (`winget install GitHub.Copilot`), then sign in to Copilot (`copilot`, then
 `/login`).
 

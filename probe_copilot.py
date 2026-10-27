@@ -1321,9 +1321,11 @@ def checklist(p: Probe) -> list[str]:
         lambda: "no JSON line was seen" if f["events"] is None
         else f"types with 'delta': {', '.join(f['events'].deltas) or 'none'}",
         lambda: "LOOK" if f["events"] is None or f["events"].deltas else "OK",
-        "If there are delta types, Copilot streams a message in parts. Wocai shows them as raw lines. Change "
-        "`parse_line` in `backend/wocai/copilot/events.py` to drop them, or to join them; the full message "
-        "comes in `assistant.message` when that type is there too.",
+        "If there are delta types, Copilot streams a message in parts. Wocai shows each part as a raw line in "
+        "run.log and assistant.log only. If the full message also comes as `assistant.message`, no change is "
+        "necessary. If it does not, join the parts in `_read_events` in `backend/wocai/copilot/runner.py`, "
+        "because joining needs state; `parse_line` in `backend/wocai/copilot/events.py` stays a function of "
+        "one line.",
     )
     add(
         CHECKLIST_TITLES[6], ("hello_done",),
@@ -1447,9 +1449,11 @@ def checklist(p: Probe) -> list[str]:
             lambda key=key: f"exit code {_code(f[key]['exit'])}; answered done: {_yes(f[key]['done'])}; "
             f"Wocai shows: {f[key]['says']}",
             lambda: "LOOK",
-            "Copy the error text of this section into the login check of `backend/wocai/copilot/check.py` (its "
-            "module text says that a login check comes after this probe). If the useful line is not the last line "
-            "of standard error, change `_error_line` in `backend/wocai/copilot/runner.py`.",
+            "If the useful line is not the last line of standard error, change `_error_line` in "
+            "`backend/wocai/copilot/runner.py`. A clear sign-in text that matches this error in `copilot_end` "
+            "changes a user text (SPEC section 12), and a login check in `backend/wocai/copilot/check.py` "
+            "changes SPEC sections 8 and 16: each one needs the approval of the user first "
+            "(.docs/copilot-connection.md, items 19.20 and 19.21).",
         )
     add(
         CHECKLIST_TITLES[21], ("stop",),

@@ -70,7 +70,7 @@ From the reviews of Tasks 1–10 (each one checked against the code on
 2026-10-27; still true). None blocks the demo.
 
 - Tests: `tests/test_object_commands.py` (about line 198) patches the global
-  `time.sleep`; patch `confined._REPLACE_DELAY_SECONDS` instead. The
+  `time.sleep`; patch `confined._MOVE_DELAY_SECONDS` instead. The
   held-file test of `tests/test_confined_windows.py` holds the file 0.2 s
   against a retry of about 0.45 s: a slow machine can make it flaky. The
   timeout test of `tests/test_local_scripts.py` can flake on a slow machine
@@ -381,14 +381,6 @@ a test each. SPEC §11 ("Known limits of the branch") says only that such a
 write "gives an error"; `.docs/architecture.md` ("Known limits") names the
 500.
 
-### BUG-047 — The export's "no space" message names the app container — **Low**
-
-`copilot-local`, found in Task 11b. `backend/wocai/store/store.py` (about
-line 1524) answers `export_no_space` with "Free space in the app container,
-then export." There is no container on this branch: the export area is
-`<repo>/.tmp/exports` (`WOCAI_EXPORTS_ROOT`). Name the disk of the export
-area instead, and change the test that checks the text, if one does.
-
 ### BUG-048 — A script run's command line uses POSIX quoting — **Low**
 
 `copilot-local`, from the review of Task 2 (M7). `backend/wocai/runtime/runs.py`
@@ -398,7 +390,7 @@ the process gets its arguments as `subprocess.list2cmdline` quotes them.
 The record does not say what Windows ran when an argument holds a space or
 a quote. Use `list2cmdline`, with a test.
 
-*Tally: 48 total (3 open, 45 done)*
+*Tally: 48 total (2 open, 46 done)*
 
 ---
 

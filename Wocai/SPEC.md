@@ -1873,8 +1873,12 @@ Safety is simplified, because the branch is a demo with one local user
   read and change every file the user can, and it can reach the network.
 - **Script arguments:** at most 256, each at most 4,096 characters, and
   32,000 characters in total (`arguments_too_large`; the script-run route
-  answers 422). The total stays below the Windows command-line limit of
-  32,767 characters (the user's decision of 2026-10-27). An argument that
+  answers 422). The cap is below the Windows command-line limit of 32,767
+  characters (the user's decision of 2026-10-27). It counts the characters
+  of the arguments only: the command line also holds the paths of Python
+  and of the script, the spaces and the quotes. So a run near the cap can
+  still pass 32,767; then Windows does not start the process, and the run
+  fails as `infrastructure` with the error of Windows. An argument that
   holds a NUL character is refused (`invalid_name`): Windows cannot put
   one on a command line. Large data goes into a file, and the argument
   gives its path.

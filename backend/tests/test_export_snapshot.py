@@ -158,7 +158,8 @@ async def test_too_little_free_space_refuses_with_export_no_space(demo, monkeypa
     assert exc.value.code == "export_no_space"
     assert exc.value.message == (
         "There is not enough free space for the export file. "
-        "Free space in the app container, then export."
+        "Free space on the disk of the export folder (.tmp/exports in the Wocai "
+        "folder, or WOCAI_EXPORTS_ROOT), then export."
     )
     assert exports_of(demo) == []
 

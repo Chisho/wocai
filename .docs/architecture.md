@@ -684,7 +684,10 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   most `SCRIPT_ARGS_MAX` = 256 arguments, each at most
   `SCRIPT_ARG_MAX_CHARS` = 4,096 characters, `SCRIPT_ARGS_MAX_TOTAL_CHARS` =
   32,000 in total (below the Windows command line of 32,767, the user's
-  decision of 2026-10-27); a NUL is `invalid_name`. `ScriptRunBody` in
+  decision of 2026-10-27; the count is of the arguments only, so with the
+  paths of Python and the script, the spaces and the quotes, a run near the
+  cap can still pass 32,767 and then fails at the start with
+  `ScriptStartError`, `infrastructure`); a NUL is `invalid_name`. `ScriptRunBody` in
   `api/runs.py` declares the same caps, so the route answers 422. The run
   manager checks them again for every caller (the Assistant's `run_script`
   too), before a run folder is made.
@@ -1138,7 +1141,7 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
    user guide, CLAUDE.md, the rules, the agent files, `AGENTS.md`,
    `.docs/copilot-connection.md`, the README files, the design-system
    component docs, `todo.md` and `todo_done.md`; the open work is TASK-085,
-   TASK-086 and BUG-046 to BUG-048).
+   TASK-086, BUG-046 and BUG-048).
 3. **The connection at work** — the user's: the probe, the changes it
    shows, one demo workflow. Open.
 

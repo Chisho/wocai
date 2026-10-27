@@ -495,8 +495,12 @@ def ignore_result(future: asyncio.Future) -> None:
 SCRIPT_ARGS_MAX = 256
 SCRIPT_ARG_MAX_CHARS = 4_096
 SCRIPT_ARGS_MAX_TOTAL_CHARS = 32_000
-"""The caps on a script's command-line arguments (SPEC §11). The total
-stays below the Windows command-line limit of 32,767 characters."""
+"""The caps on a script's command-line arguments (SPEC §11). The total cap
+is below the Windows command-line limit of 32,767 characters. It counts the
+argument characters only: the command line also holds the paths of Python
+and of the script, the spaces and the quotes, so a run near the cap can
+still pass 32,767. Then the start fails, and `ScriptStartError` names the
+error of Windows."""
 
 
 def refuse_oversized_arguments(args: list[str]) -> None:

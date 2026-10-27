@@ -6,17 +6,19 @@ contracts and the invariants this UI has to respect are in
 [`.docs/architecture.md`](../.docs/architecture.md) and
 [`Wocai/SPEC.md`](../Wocai/SPEC.md). This file covers how to run and find
 your way in the frontend on the `copilot-local` branch (Windows,
-PowerShell).
+PowerShell). Every command below starts in the repo root and ends there,
+unless a step says something different.
 
 ## Running it
 
-`..\setup.ps1` installs the packages (`npm ci`) and builds `dist/`, which
-`..\start.ps1` serves. For development:
+`.\setup.ps1` installs the packages (`npm ci`) and builds `dist/`, which
+`.\start.ps1` serves. For development:
 
-1. In one PowerShell window, start the backend: `..\dev.ps1` (from the repo
-   root: `.\dev.ps1`). It listens on 127.0.0.1:8700 and serves no UI.
-2. In a second window: `cd frontend`, then `npm run dev`. Vite serves the UI
-   on http://localhost:5173 and sends `/api` and `/ws` to the backend.
+1. In one PowerShell window, in the repo root, start the backend:
+   `.\dev.ps1`. It listens on 127.0.0.1:8700 and serves no UI.
+2. In a second window, in the repo root: `npm --prefix frontend run dev`.
+   Vite serves the UI on http://localhost:5173 and sends `/api` and `/ws` to
+   the backend.
 3. Restart `dev.ps1` after each backend change. There is no auto-reload.
 
 `WOCAI_BACKEND` points the Vite proxy at a different backend (for a backend
@@ -75,21 +77,23 @@ is the file-by-file map.
 ## Scripts
 
 ```
-npm run dev          # Vite dev server on 5173, HMR
-npm run build        # tsc -b && vite build (setup.ps1 runs it)
-npm run lint         # oxlint
-npm test             # vitest run: store, pure-logic and component tests
-npx tsc -b           # the type check alone
-npm run gen:api      # regenerate src/api/generated.ts from ../backend/openapi.json
-npm run gen:tokens   # regenerate src/design/tokens.css from .docs/design-system/tokens.json
-npm run e2e          # the Playwright suite (below)
+npm --prefix frontend run dev          # Vite dev server on 5173, HMR
+npm --prefix frontend run build        # tsc -b && vite build (setup.ps1 runs it)
+npm --prefix frontend run lint         # oxlint
+npm --prefix frontend test             # vitest run: store, pure-logic and component tests
+npm --prefix frontend run gen:api      # regenerate src/api/generated.ts from backend/openapi.json
+npm --prefix frontend run gen:tokens   # regenerate src/design/tokens.css from .docs/design-system/tokens.json
+npm --prefix frontend run e2e          # the Playwright suite (below)
 ```
 
-Before `npm run gen:api` gives anything new, `backend/openapi.json` must be
-current. From the repo root:
+The type check alone: `Push-Location frontend; npx tsc -b; Pop-Location`.
+
+Before `gen:api` gives anything new, `backend/openapi.json` must be
+current. `wocai.api.schema` prints the schema, and the redirect writes the
+file:
 
 ```
-cd backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"
+Push-Location backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"; Pop-Location
 ```
 
 Use `cmd /c`: the `>` of PowerShell 5.1 writes UTF-16, and the file must be
@@ -99,9 +103,9 @@ UTF-8.
 
 Prerequisites: `setup.ps1` was run (the `.venv` with the backend, and
 `npm ci`), and Playwright's Chromium is installed (one time:
-`npx playwright install chromium`). Ports 8701 and 5174 must be free.
+`Push-Location frontend; npx playwright install chromium; Pop-Location`). Ports 8701 and 5174 must be free.
 
-`npm run e2e` runs `e2e/run.mjs`:
+`npm --prefix frontend run e2e` runs `e2e/run.mjs`:
 
 1. It refuses to start when `..\.venv\Scripts\python.exe` is missing ("Run
    setup.ps1 first.") or when a server already answers on 127.0.0.1:8701.
@@ -114,7 +118,7 @@ Prerequisites: `setup.ps1` was run (the `.venv` with the backend, and
    CLI need not be installed.
 3. It waits for `/api/health` (at most 60 s).
 4. It runs `npx playwright test` with your extra arguments
-   (`npm run e2e -- --grep happy`). `playwright.config.ts` starts Vite on
+   (`npm --prefix frontend run e2e -- --grep happy`). `playwright.config.ts` starts Vite on
    5174 with `WOCAI_BACKEND=http://127.0.0.1:8701`.
 5. At the end (also after a failure or Ctrl+C), it stops the backend, which
    removes the temporary folder. A killed run can leave the folder; it is

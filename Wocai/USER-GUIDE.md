@@ -6,7 +6,8 @@ of the agents and of the Assistant. Wocai uses no Docker and no API key.
 The design spec is `Wocai/SPEC.md`.
 
 In this guide, `<repo>` is the folder that holds Wocai (the folder with
-`setup.ps1`).
+`setup.ps1`). Type each command in PowerShell, in `<repo>`, unless the step
+says something different.
 
 ## What you need
 
@@ -57,8 +58,8 @@ The script does these steps:
 2. It makes `<repo>\.venv` with `py -3.12 -m venv`, if the folder does not
    exist.
 3. It installs the packages of `backend\requirements.txt` and
-   `requirements-docs.txt` (`pypdf`, `python-docx`, `openpyxl`, `pandas`
-   and more). Then it installs the backend itself. This also installs the
+   `requirements-docs.txt` (`pypdf`, `python-docx`, `openpyxl` and
+   `pandas`). Then it installs the backend itself. This also installs the
    `wocai` command into `.venv\Scripts`.
 4. It runs `npm ci` and `npm run build` in `frontend`.
 5. It shows `copilot --version`. If Copilot CLI is not there, it shows the
@@ -458,7 +459,10 @@ to make Wocai read Copilot correctly.
    of 5 minutes. All the starts take about 5 to 15 minutes.
 6. Open the report, `<repo>\copilot-probe-report.md`.
 7. Read the report before you send it. It holds paths of your computer.
-   The probe removes each line that holds a GitHub token.
+   The probe removes the token forms that it knows (`gh*_` and
+   `github_pat_` values, and `NAME=value` and `NAME: value` lines of the
+   token variables). It does not catch every form. Look for a token in
+   the report, and remove each one that you find.
 8. Follow `.docs/copilot-connection.md`, or send the report to the
    developers.
 

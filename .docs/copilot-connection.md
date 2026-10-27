@@ -11,6 +11,10 @@ assumption (`backend/wocai/copilot/events.py`, SPEC §9 "The event format").
 The probe, `probe-copilot.ps1`, runs the real Copilot CLI with the flags of
 Wocai and records what it does.
 
+Every command in this file starts in the repo root (the folder with
+`setup.ps1`) and ends there. If Ctrl+C stops a step between
+`Push-Location` and `Pop-Location`, type `Pop-Location`.
+
 Rules for this work:
 
 - Change only what the report shows. The code wins over a guess.
@@ -37,8 +41,11 @@ Rules for this work:
    Copilot, at most 5 minutes each).
 5. Open `copilot-probe-report.md` in the repo root.
 
-The report is git-ignored. It has no token, but it has paths of the
-computer. The temporary folder that section 1 names
+The report is git-ignored. The probe removes the token forms that it
+knows (`gh*_` and `github_pat_` values, and `NAME=value` and `NAME: value`
+lines of the token variables), but not every form (TASK-086 lists the
+forms that it does not catch). The report also has paths of the computer.
+Read the report before you send it. The temporary folder that section 1 names
 (`%TEMP%\wocai-probe-<time>`) holds raw files with no redaction. Do not
 send it and do not commit it. Each run in it has its stdout lines in
 `<case>\<key>-stdout.jsonl` (redacted), if you need more than the 600
@@ -375,36 +382,38 @@ request.
 1. The Copilot tests first (about 1 minute):
 
    ```
-   cd backend
+   Push-Location backend
    ..\.venv\Scripts\python -m pytest -q tests/test_copilot_events.py tests/test_copilot_runner.py tests/test_copilot_check.py tests/test_copilot_stage.py tests/test_copilot_stage_runs.py tests/test_copilot_turns.py tests/test_cli.py tests/test_scripts_ps1.py tests/test_e2e_backend.py
+   Pop-Location
    ```
 
 2. The full backend suite (about 10 minutes):
 
    ```
-   cd backend
+   Push-Location backend
    ..\.venv\Scripts\python -m pytest -q
+   Pop-Location
    ```
 
 3. If you changed the frontend:
 
    ```
-   cd frontend
-   npm test
-   npx tsc -b
-   npm run lint
+   npm --prefix frontend test
+   npm --prefix frontend run lint
+   npm --prefix frontend run build
    ```
+
+   The build runs the type check (`tsc -b`) first.
 
 4. The browser suite (it uses the fake Copilot; one time before:
-   `npx playwright install chromium`):
+   `Push-Location frontend; npx playwright install chromium; Pop-Location`):
 
    ```
-   cd frontend
-   npm run e2e
+   npm --prefix frontend run e2e
    ```
 
-5. If you changed the frontend, build the interface again for
-   `start.ps1`: `.\setup.ps1` (or `cd frontend; npm run build`).
+5. If you changed the frontend, the build of item 3 is the interface that
+   `start.ps1` serves. `.\setup.ps1` also builds it.
 
 All tests must pass. If a test fails, find the cause. Do not change a test
 only to make it pass.

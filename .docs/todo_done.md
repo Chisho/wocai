@@ -1522,7 +1522,8 @@ not in git). Commits `088696f` (the plan) to the Task 11 docs commit:
 Tests on Windows at the end of Task 11a: backend 1825 passed; frontend
 1244 tests; the browser suite 18 tests in five specs. No test spends a
 Copilot request. Open: TASK-085 (the connection at work), TASK-086 (the
-deferred minors), BUG-046 to BUG-048.
+deferred minors), BUG-046 and BUG-048 (BUG-047 was fixed in the
+Task 11 fix round).
 
 ## BUG — Defects
 
@@ -2162,6 +2163,19 @@ of Setup are disabled until the settings load, with a live note ("Loading
 your settings…", or "Your settings could not be loaded: <error>." and Try
 again); the model button of the message box says "Loading…" or "Not
 loaded". No SPEC change.
+
+### BUG-047 — The export's "no space" message names the app container — *fixed 2026-10-27*
+
+`copilot-local`, found in Task 11b. `backend/wocai/store/store.py` (about
+line 1524) answers `export_no_space` with "Free space in the app container,
+then export." There is no container on this branch: the export area is
+`<repo>/.tmp/exports` (`WOCAI_EXPORTS_ROOT`). Name the disk of the export
+area instead, and change the test that checks the text, if one does.
+
+Fixed in the Task 11 fix round (ruling R33): the message is now "There is
+not enough free space for the export file. Free space on the disk of the
+export folder (.tmp/exports in the Wocai folder, or WOCAI_EXPORTS_ROOT),
+then export." `tests/test_export_snapshot.py` pins the new text.
 
 ## CR — Change Requests
 

@@ -26,11 +26,11 @@ Present a clear implementation plan for user review before writing any code.
 **3. Implement**
 Start work only after the plan is approved.
 
-**4. Test** (on Windows, in PowerShell, from the repo root)
+**4. Test** (on Windows, in PowerShell; each command starts and ends in the repo root)
 
-- Backend: `cd backend; ..\.venv\Scripts\python -m pytest -q` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the call tokens and the `wocai` command, and the script executor (time limit, output cap, cwd, the Job Object).
+- Backend: `Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the call tokens and the `wocai` command, and the script executor (time limit, output cap, cwd, the Job Object).
 - Runtime: drive a real stage and a real Assistant turn with the **fake Copilot** (`backend/tests/fake_copilot.py`, started through `WOCAI_COPILOT_COMMAND`) — including a deliberately crashing script that the "agent" then fixes, to prove self-recovery. A test that lets the fake call `wocai` starts the app on a free 127.0.0.1 port (`tests/copilot_helpers.live_app`). **No automated test spends a Copilot request.**
-- Frontend: `cd frontend; npm test`, `npx tsc -b`, `npm run lint`. The browser suite: `cd frontend; npm run e2e` (the fake Copilot in its policy mode; `npx playwright test` alone finds no backend).
+- Frontend: `npm --prefix frontend test`, `npm --prefix frontend run lint`, `npm --prefix frontend run build` (it runs `tsc -b`). The browser suite: `npm --prefix frontend run e2e` (the fake Copilot in its policy mode; `npx playwright test` alone finds no backend).
 - Live checks against the real Copilot CLI are **manual and explicit** (`probe-copilot.ps1`, one demo workflow; `.docs/copilot-connection.md`) — never part of an automated run.
 - Until a test exists for a change, say so plainly instead of claiming the change is verified.
 
