@@ -1,15 +1,25 @@
-"""The backend the browser test runs against (TASK-046, CR-005 delta 10).
+"""The backend that the browser tests run against (TASK-046; copilot-local
+design §12).
 
-Never in the image (it lives in tests/). It serves two ASGI apps in one
-process: the mock OpenAI-compatible endpoint on 127.0.0.1:8702, playing the
-agent with a stateless policy, and `create_app()` on 0.0.0.0:8701 with a
-temporary projects root and a temporary config root. It refuses to start
-on the real /data roots. No token is spent.
+It is a test helper: no part of the app imports it. It starts the app
+(`wocai.main`) on 127.0.0.1:8701 in this one process, on a new temporary
+folder under %TEMP% that holds the projects root, the config root and the
+export area. Copilot is the fake Copilot (tests/fake_copilot.py) in its
+policy mode, started with the Python of the repo's .venv: it reads each
+prompt file and plays the stage or the Assistant turn. No Copilot request
+is spent.
 
-Run inside the dev container (frontend/e2e/run.mjs does this):
-  docker compose -f docker-compose.dev.yml run --rm --no-deps --name wocai-e2e \
-    -p 127.0.0.1:8701:8701 -e WOCAI_PROJECTS_ROOT=/tmp/e2e/projects \
-    -e WOCAI_CONFIG_ROOT=/tmp/e2e/config backend python -m tests.e2e_backend
+It refuses to start when a root is relative, or is (or is in) the repo's
+own config/, config-copilot/ or projects/ folder.
+
+frontend/e2e/run.mjs starts it, from backend/:
+
+    ..\\.venv\\Scripts\\python tests\\e2e_backend.py
+
+It stops on Ctrl+C, and also when its standard input closes: run.mjs
+closes it at the end, so the app stops its runs and turns and the
+temporary folder is removed. If the process is killed, the folder stays
+under %TEMP% (its name starts with `wocai-e2e-`).
 """
 
 from __future__ import annotations
@@ -17,72 +27,90 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import shutil
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import uvicorn
 
-from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call
+from wocai.settings import REPO
 
-MOCK_PORT = 8702
 APP_PORT = 8701
-_RUN_FOLDER = re.compile(r"run folder for this run is (\S+)")
+VENV_PYTHON = REPO / ".venv" / "Scripts" / "python.exe"
+FAKE_COPILOT = Path(__file__).with_name("fake_copilot.py")
+REAL_ROOTS = tuple(REPO / name for name in ("config", "config-copilot", "projects"))
+"""The repo's own folders of real state. The e2e backend never writes in them."""
+ROOT_VARIABLES = ("WOCAI_PROJECTS_ROOT", "WOCAI_CONFIG_ROOT", "WOCAI_EXPORTS_ROOT")
 
 
-def check_roots(projects: str, config: str) -> None:
-    for root in (projects, config):
-        posix = Path(root).as_posix()
-        if posix.startswith("/data/") or posix == "/data":
-            sys.exit(f"refusing to run the e2e backend on a real data root: {root}")
-        if not posix.startswith("/"):
-            # A relative root would land under the container's cwd — the
-            # repository's backend/ bind mount. Git Bash on Windows produces
-            # one by rewriting `/tmp/e2e/...` on the command line; run.mjs
-            # spawns through cmd, which does not.
+def check_roots(*roots: Path) -> None:
+    """Stop (SystemExit) when a root is relative or is in a real root."""
+    for root in roots:
+        if not root.is_absolute():
             sys.exit(f"refusing a relative root for the e2e backend: {root}")
+        resolved = root.resolve()
+        for real in REAL_ROOTS:
+            if resolved.is_relative_to(real.resolve()):
+                sys.exit(f"refusing to run the e2e backend in a real folder of the repo: {root}")
 
 
-def agent_policy(body: dict) -> tuple[int, dict]:
-    """First call of a stage: write the report. Any later call: finish with
-    it. Anything that is not a stage: a plain reply."""
-    messages = body.get("messages", [])
-    # A stage names its run folder in the first user message (Phase 8D R1).
-    opening = next((m.get("content") for m in messages if m.get("role") == "user"), "")
-    found = _RUN_FOLDER.search(opening or "")
-    if not found:
-        return ok_text("Hello from the e2e mock.")
-    run = found.group(1).rstrip(".")
-    if not any(m.get("role") == "tool" for m in messages):
-        return ok_tool_call("write_file", json.dumps({"path": f"{run}/report.md", "text": "# Report\n\nDone.\n"}))
-    return ok_tool_call(
-        "finish_stage", json.dumps({"outputs": [f"{run}/report.md"], "report": "Wrote the report."})
-    )
+def e2e_environment(base: Path) -> dict[str, str]:
+    """The variables that point the app at the folders in `base` and at the
+    fake Copilot."""
+    return {
+        "WOCAI_PROJECTS_ROOT": str(base / "projects"),
+        "WOCAI_CONFIG_ROOT": str(base / "config"),
+        "WOCAI_EXPORTS_ROOT": str(base / "exports"),
+        "WOCAI_PORT": str(APP_PORT),
+        # Vite serves the UI under test, not the built frontend/dist.
+        "WOCAI_STATIC_ROOT": "",
+        "WOCAI_COPILOT_COMMAND": json.dumps([str(VENV_PYTHON), str(FAKE_COPILOT)]),
+        "FAKE_COPILOT_POLICY": "prompt",
+    }
 
 
-def prepare(projects: Path, config: Path) -> None:
-    for root in (projects, config):
-        shutil.rmtree(root, ignore_errors=True)
-        root.mkdir(parents=True)
+def _stop_when_stdin_closes(server: uvicorn.Server) -> None:
+    """Stop `server` when the standard input of this process closes."""
+
+    def wait() -> None:
+        sys.stdin.buffer.read()
+        server.should_exit = True
+
+    threading.Thread(target=wait, daemon=True).start()
 
 
-async def serve() -> None:
-    projects = os.environ.get("WOCAI_PROJECTS_ROOT", "")
-    config = os.environ.get("WOCAI_CONFIG_ROOT", "")
-    if not projects or not config:
-        sys.exit("WOCAI_PROJECTS_ROOT and WOCAI_CONFIG_ROOT must name temporary folders")
-    check_roots(projects, config)
-    os.environ.pop("WOCAI_STATIC_ROOT", None)
-    prepare(Path(projects), Path(config))
+def main() -> None:
+    # Before the temporary folder is made: it is not made in a real folder.
+    check_roots(Path(tempfile.gettempdir()))
+    base = Path(tempfile.mkdtemp(prefix="wocai-e2e-"))
+    try:
+        environment = e2e_environment(base)
+        roots = [Path(environment[name]) for name in ROOT_VARIABLES]
+        check_roots(*roots)
+        for root in roots:
+            root.mkdir()
+        os.environ.update(environment)
+        # The fake takes its actions from a script file when one is named.
+        os.environ.pop("FAKE_COPILOT_SCRIPT", None)
+        print(f"e2e backend: temporary folder {base}", flush=True)
 
-    from wocai.main import create_app  # after the roots are set
+        # The app needs the Proactor loop to start Copilot (wocai/__main__.py).
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+        from wocai.main import app  # after the variables are set: the module builds the app
 
-    mock = MockOpenAI(policy=agent_policy)
-    mock_server = uvicorn.Server(uvicorn.Config(mock.app, host="127.0.0.1", port=MOCK_PORT, log_level="warning"))
-    app_server = uvicorn.Server(uvicorn.Config(create_app(), host="0.0.0.0", port=APP_PORT, log_level="info"))
-    await asyncio.gather(mock_server.serve(), app_server.serve())
+        # A socket of the event hub ends only when the lifespan stops, and
+        # uvicorn waits for the open connections before it stops the
+        # lifespan: the limit ends that wait (BUG-007).
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=APP_PORT, loop="asyncio", timeout_graceful_shutdown=3)
+        )
+        _stop_when_stdin_closes(server)
+        server.run()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(serve())
+    main()

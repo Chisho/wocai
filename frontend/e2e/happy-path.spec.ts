@@ -1,18 +1,21 @@
 /**
- * SPEC §13's browser test, Phase 6 shape (D1/D2/D3/D8): drop input → drag an
- * agent out of the Palette capsule on the canvas → wire agent → declare an output in its template through the
- * inspector's OutputsEditor (never created from the canvas — D2) → run with
- * the fake LLM → the docked Output turns from a placeholder into a resolved
- * file → opening it shows the produced content in a floating file window
- * (D8) → Pass 8: a stage run from the stage row's Run icon → Save a copy of
- * the Output's file, which shows in the Files panel as "Not on canvas".
- * Runs against backend/tests/e2e_backend.py (a temporary root; the
- * scripted mock plays the agent). It never spends a token: the only model
- * entry in this world is `e2e-fake`, whose key is `e2e-not-a-real-key` and whose
- * base URL is the mock on localhost; the test asserts the run was made with
- * that entry. That the adapter sends the configured key to the configured
- * URL, and nothing else, is what backend/tests/test_model_adapter.py proves.
- * The repository's config/ and projects/ are never touched.
+ * SPEC §13's browser test: drop input → drag an agent out of the Palette
+ * capsule on the canvas → wire agent → declare an output in its template
+ * through the inspector's OutputsEditor (never created from the canvas —
+ * D2) → run with the fake Copilot → the docked Output turns from a
+ * placeholder into a resolved file → opening it shows the produced content
+ * in a floating file window (D8) → Pass 8: a stage run from the stage row's
+ * Run icon → Save a copy of the Output's file, which shows in the Files
+ * panel as "Not on canvas".
+ *
+ * Runs against backend/tests/e2e_backend.py: a temporary root, and the
+ * fake Copilot (backend/tests/fake_copilot.py) in its policy mode, which
+ * reads each prompt file. A stage prompt makes it write `out.md` in the run
+ * folder and run `wocai finish-stage`; an Assistant turn that asks "Add a
+ * stage <name> to <agent>" makes it run `wocai add-node`; another turn gets
+ * the reply "Hello from the fake Copilot.". No Copilot request is spent,
+ * and the repository's config/, config-copilot/ and projects/ are never
+ * touched.
  *
  * The Palette is collapsed by default (Phase 9, Palette.md): its capsule sits
  * in the canvas card's top-left corner. `dragCapsuleItemToCanvas` (in `helpers.ts`) fires
@@ -21,13 +24,6 @@
  * `dragenter`/`dragover`/`drop` on the React Flow pane, sharing one
  * `DataTransfer`. It stops short of an OS-level native drag (Chromium
  * headless cannot deliver one through Playwright's mouse API).
- *
- * A second test below (SPEC §15 item 6's "the Assistant's replies survive a
- * reload") covers D10 against the same mock: a plain, tool-less reply
- * (`agent_policy`'s fallback, since the Assistant's own system prompt never
- * carries the "run folder for this run is" text the stage policy keys on)
- * ends an Assistant turn immediately (`text_ends_loop=True`) and is
- * persisted as it happens, so it is still there after a full page reload.
  */
 import { expect, test } from '@playwright/test'
 
@@ -36,11 +32,21 @@ import { BACKEND, center, dragCapsuleItemToCanvas, dropFileOnCanvas, settledBox 
 // The default 1280 px viewport leaves the canvas narrow between the Inspector and the Assistant: too narrow for three nodes side by side.
 test.use({ viewport: { width: 1920, height: 1080 } })
 
-test('the e2e backend names its own container for Open in VS Code', async ({ page }) => {
-  // Phase 8A: the runtime the UI builds its links from is the e2e
-  // container's, not the dev service's it was started from.
-  const runtime = await page.request.get(`${BACKEND}/api/runtime`).then((r) => r.json())
-  expect(runtime.container_name).toBe('wocai-e2e')
+test('the first-run check finds the fake Copilot, and the picker shows', async ({ page }) => {
+  // The first-run page is the Copilot check (SPEC §14): it shows only when
+  // `copilot --version` fails. The fake answers it, so the picker shows.
+  const checked = page.waitForResponse((r) => r.url().endsWith('/api/copilot/check'))
+  await page.goto('/')
+  const result = await (await checked).json()
+  expect(result).toMatchObject({ found: true, version: '1.2.3' })
+  await expect(page.getByPlaceholder('New project name')).toBeVisible()
+
+  // Settings → Copilot → "Check Copilot" runs the same check again.
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Copilot' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Copilot' })).toBeVisible()
+  await page.getByRole('button', { name: 'Check Copilot', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Found Copilot CLI 1.2.3' })).toBeVisible()
 })
 
 test('drop input → wire agent → run → output node appears', async ({ page }) => {
@@ -49,26 +55,14 @@ test('drop input → wire agent → run → output node appears', async ({ page 
     void dialog.accept(dialog.message().startsWith('Agent') ? 'extractor' : 'extract')
   })
   await page.goto('/')
-  // The temp config holds a model and the Assistant's model, so the setup
-  // screen must not show; the picker does.
+  // The fake Copilot answers the first-run check, so the check page does
+  // not show; the picker does.
   await expect(page.getByPlaceholder('New project name')).toBeVisible()
   await page.getByPlaceholder('New project name').fill('e2e')
   await page.getByTestId('project-create').click()
   await expect(page.getByTestId('canvas')).toBeVisible()
   // Phase 9: the Palette starts collapsed, as a capsule on the canvas.
   await expect(page.getByRole('toolbar', { name: 'Palette' })).toBeVisible()
-
-  // 0. Phase 8C: a new project starts its first sync. The Environment panel
-  // (a tab of the bottom group) shows it end at Ready, with the one log it
-  // wrote, before the run below needs the environment. The e2e backend's
-  // worker installs offline from local test wheels.
-  await page.locator('.dv-tab', { hasText: 'Environment' }).click()
-  await expect(page.getByTestId('environment-badge')).toHaveText('Ready', { timeout: 60_000 })
-  const envLogs = page.getByTestId('environment-log')
-  await expect(envLogs).toHaveCount(1)
-  await expect(envLogs).toContainText('sync ok')
-  // Back to Runs: only the active tab of a group is rendered.
-  await page.locator('.dv-tab', { hasText: 'Runs' }).click()
 
   // 1. Drop an input (an OS file drop — the one drag with no in-page source,
   // so it stays a synthetic DataTransfer rather than a real drag).
@@ -104,17 +98,17 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   await dragCapsuleItemToCanvas(page, 'palette-stage', await center(page, '[data-node-type=agent]'))
   await expect(agent).toContainText('10-extract')
 
-  // 5. Choose the model and declare the output template (D2 — an Output is
-  // never created from the canvas; it comes from the agent's output
-  // template, edited here through the inspector's minimal list editor).
+  // 5. Declare the output template (D2 — an Output is never created from
+  // the canvas; it comes from the agent's output template, edited here
+  // through the inspector's minimal list editor). No Copilot model is set:
+  // a run needs none (the app default, or Copilot's own).
   // Clicks the agent's own header (D1), not the card's bounding-box center:
   // that center can now land on the stage row below it, which is separately
   // clickable (it selects the stage instead, for its own rules.md — SPEC
   // §4's "click to select" applies per-row).
   await agent.locator('.wf-agent-header').click()
-  await page.getByTestId('agent-model-select').selectOption('e2e-fake')
   await page.getByTestId('output-add').click()
-  await page.getByTestId('output-name-0').fill('report.md')
+  await page.getByTestId('output-name-0').fill('out.md')
   await page.getByTestId('output-save').click()
 
   // 6. Exactly one agent node — the workflow node from SPEC §2 is gone
@@ -123,7 +117,7 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   // (D2/D3 — "placeholder Outputs are legitimate").
   await expect(page.locator('[data-node-type=agent]')).toHaveCount(1)
   const output = page.locator('[data-node-type=output]')
-  await expect(output).toContainText('report.md', { timeout: 10_000 })
+  await expect(output).toContainText('out.md', { timeout: 10_000 })
   await expect(output).toHaveClass(/wocai-node-placeholder/)
   await expect(output).toContainText('not produced yet')
 
@@ -137,16 +131,18 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   // run.changed frame already wrote).
   await page.locator('.dv-tab', { hasText: /^Runs$/ }).click()
   await expect(page.getByTestId('runs-panel')).toContainText('Finished', { timeout: 30_000 })
-  // The Console shows the log of the same run.
+  // The Console shows the log of the same run: the stage, and the message
+  // of the fake Copilot.
   await page.locator('.dv-tab', { hasText: /^Console$/ }).click()
-  await expect(page.getByTestId('console')).toContainText('10-extract', { timeout: 30_000 })
+  const runConsole = page.getByTestId('console')
+  await expect(runConsole).toContainText('10-extract', { timeout: 30_000 })
+  await expect(runConsole).toContainText('I write out.md.')
 
-  // The run's record names the model entry it ran with: `e2e-fake`, the
-  // mock-backed entry with the fake key. Where a call went and what key it
-  // carried is the adapter's contract, pinned in test_model_adapter.py.
+  // The stage ended through `wocai finish-stage`, not by a Copilot that
+  // only stopped.
   const runs = await page.request.get(`${BACKEND}/api/projects/e2e/runs`).then((r) => r.json())
   expect(runs.runs[0].status).toBe('finished')
-  expect(runs.runs[0].model.label).toBe('e2e-fake')
+  expect(runs.runs[0].stages[0].ended_by).toBe('finish_stage')
 
   // 9. Open the resolved Output in a floating file window (D8): the docked
   // row's own double-click action, over `AgentNode.tsx`'s `OutputRow`. The
@@ -155,7 +151,7 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   await output.dblclick()
   const win = page.locator('[data-testid^="file-window-"]')
   await expect(win).toHaveCount(1)
-  await expect(win).toContainText('report.md')
+  await expect(win).toContainText('out.md')
   await expect(win).toContainText('Done.')
 
   // 10. Close it.
@@ -184,9 +180,9 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   await output.dblclick()
   await expect(win).toHaveCount(1)
   await win.getByRole('button', { name: 'Save a copy' }).click()
-  const saved = page.getByText(/Saved a copy as files\/report-\d{4}-\d{2}-\d{2}-\d{4}\.md\./)
+  const saved = page.getByText(/Saved a copy as files\/out-\d{4}-\d{2}-\d{2}-\d{4}\.md\./)
   await expect(saved).toBeVisible()
-  const copyPath = (await saved.textContent())?.match(/files\/report-\d{4}-\d{2}-\d{2}-\d{4}\.md/)?.[0]
+  const copyPath = (await saved.textContent())?.match(/files\/out-\d{4}-\d{2}-\d{2}-\d{4}\.md/)?.[0]
   expect(copyPath).toBeTruthy()
 
   // 13. The copy is in the Files panel under files/ (where the panel opens),
@@ -197,10 +193,9 @@ test('drop input → wire agent → run → output node appears', async ({ page 
 })
 
 test("the Assistant's replies survive a reload", async ({ page }) => {
-  // D10: a reply between tool calls (here, the whole of it — a plain,
-  // tool-less reply ends the turn immediately) used to live only in a
-  // live `Step` and vanish on reload; `TurnRecord.messages` now persists
-  // every reply as it happens, so it is still there after a full reload —
+  // D10: the reply of a turn (here, the fake Copilot's final message to a
+  // turn that asks for nothing that it knows) is saved with the turn, so it
+  // is still there after a full reload —
   // which, since there is no client-side "current project" persistence
   // (`App.tsx` keeps `projectId` in React state only), means re-opening the
   // project from the picker again.
@@ -216,7 +211,7 @@ test("the Assistant's replies survive a reload", async ({ page }) => {
   await expect(page.locator('.turn-user')).toContainText('Say hi')
   const reply = page.locator('.turn-reply')
   await expect(reply).toHaveCount(1, { timeout: 30_000 })
-  await expect(reply).toContainText('Hello from the e2e mock.')
+  await expect(reply).toContainText('Hello from the fake Copilot.')
 
   await page.reload()
   const reopen = page.getByRole('button', { name: 'e2e-assistant', exact: true })
@@ -230,5 +225,42 @@ test("the Assistant's replies survive a reload", async ({ page }) => {
   // not duplicated by the resync merging into an empty store.
   const replyAfterReload = page.locator('.turn-reply')
   await expect(replyAfterReload).toHaveCount(1, { timeout: 15_000 })
-  await expect(replyAfterReload).toContainText('Hello from the e2e mock.')
+  await expect(replyAfterReload).toContainText('Hello from the fake Copilot.')
+})
+
+test('an Assistant turn adds a stage, and "Undo this turn" removes it', async ({ page }) => {
+  // The agent is made through the API; the turn and its undo through the UI.
+  const made = await page.request.post(`${BACKEND}/api/projects`, { data: { name: 'e2e-undo' } })
+  expect(made.ok()).toBeTruthy()
+  const agentMade = await page.request.post(`${BACKEND}/api/projects/e2e-undo/agents`, {
+    data: { name: 'extractor', position: { x: 0, y: 0 } },
+  })
+  expect(agentMade.ok()).toBeTruthy()
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'e2e-undo', exact: true }).click()
+  await expect(page.getByTestId('canvas')).toBeVisible()
+  const agent = page.locator('[data-node-type=agent]')
+  await expect(agent).toContainText('extractor')
+  await expect(agent).not.toContainText('10-review')
+
+  // The fake Copilot runs `wocai add-node --type stage --agent extractor
+  // --name review`: the stage row appears on the canvas while the turn runs.
+  await page.getByPlaceholder('Ask the Assistant').fill('Add a stage review to extractor')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.turn-reply')).toContainText('Added the stage review to the agent extractor.', {
+    timeout: 30_000,
+  })
+  await expect(agent).toContainText('10-review')
+
+  // The whole turn is one step of the history: its undo removes the stage.
+  const footer = page.getByTestId('turn-footer')
+  await footer.getByRole('button', { name: 'Undo this turn' }).click()
+  await expect(agent).not.toContainText('10-review', { timeout: 15_000 })
+  await expect(footer.getByText('Undone')).toBeVisible()
+  // The folder of the stage is gone from the disk too.
+  const listing = await page.request
+    .get(`${BACKEND}/api/projects/e2e-undo/listing?path=${encodeURIComponent('agents/extractor/workflow')}`)
+    .then((r) => r.json())
+  expect(listing.entries.map((entry: { name: string }) => entry.name)).not.toContain('10-review')
 })

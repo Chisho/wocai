@@ -1,8 +1,13 @@
 """The fake Copilot (copilot-local design §12): a program that stands in for
 `copilot -p`, so that no test calls the real one.
 
-It reads a JSON list of actions from the file in FAKE_COPILOT_SCRIPT and
-does each one in order. The file can also hold `{"runs": [[...], [...]]}`:
+It has two modes. With FAKE_COPILOT_SCRIPT set (the backend tests), it
+reads a JSON list of actions from that file and does each one in order.
+With FAKE_COPILOT_POLICY=prompt (the browser tests, tests/e2e_backend.py),
+it reads the prompt file and decides the actions itself (`policy_actions`,
+below). With neither, it writes a message on stderr and exits 2.
+
+The file of FAKE_COPILOT_SCRIPT can also hold `{"runs": [[...], [...]]}`:
 then each start of the fake takes the first list and writes the rest back,
 so a run of two stages (or a resume) gets a different list each time. With
 no list left, the fake does nothing and exits 0.
@@ -28,6 +33,20 @@ The actions:
 - {"stderr": "text"}
 - {"exit": code}: stop with this exit code
 
+The policy of FAKE_COPILOT_POLICY=prompt has no state. It reads only the
+prompt file:
+
+- A stage prompt (`# Stage ...`, wocai/copilot/stage.py `stage_prompt`):
+  write `out.md` in the run folder that the prompt names, write the report
+  to the file that its `wocai finish-stage` line names, run that command
+  with `--outputs <run folder>\\out.md`, and give a final message.
+- An Assistant turn prompt (`# A turn of the Wocai Assistant`,
+  wocai/assistant/prompt.py `turn_prompt`): when the user's message is
+  "Add a stage <name> to <agent>", run `wocai add-node --type stage --agent
+  <agent> --name <name>` and give a final message that says so. For each
+  other message, give the final message `Hello from the fake Copilot.`
+- Another prompt: write a message on stderr and exit 2.
+
 `--version` alone prints `1.2.3` and exits 0 (the check of Settings).
 
 It checks that `-p` is there and that the file that the `-p` text names
@@ -50,6 +69,14 @@ from pathlib import Path
 
 VERSION = "1.2.3"
 POINTER = re.compile(r"^Read the file (?P<path>.+) and do the job it describes\. Follow it exactly\.$")
+
+POLICY_REPLY = "Hello from the fake Copilot."
+"""The reply of the policy to a turn that asks for nothing that it knows."""
+_RUN_FOLDER = re.compile(r"^- Run folder: (?P<path>.+)$", re.MULTILINE)
+_REPORT_FILE = re.compile(r'wocai finish-stage .*--report "@(?P<path>[^"]+)"')
+_ADD_STAGE = re.compile(r"^Add a stage (?P<name>[\w-]+) to (?:agent )?(?P<agent>[\w-]+)\.?$", re.IGNORECASE)
+_USER_HEADING = "\n\n## The user's message\n\n"
+_ATTACHED_HEADING = "\n\n## Attached files\n\n"
 
 
 def _emit(obj: dict) -> None:
@@ -87,6 +114,70 @@ def _next_actions(script: Path) -> list:
     return runs[0] if runs else []
 
 
+def _final(text: str) -> dict:
+    return {"emit": {"type": "result", "data": {"content": text}}}
+
+
+def _stage_actions(prompt: str) -> list | None:
+    """The actions of a stage, or None when the prompt does not name its
+    run folder and its report file."""
+    run_folder = _RUN_FOLDER.search(prompt)
+    report = _REPORT_FILE.search(prompt)
+    if run_folder is None or report is None:
+        return None
+    out = os.path.join(run_folder["path"].strip(), "out.md")
+    return [
+        {"emit": {"type": "assistant.message", "data": {"content": "I write out.md."}}},
+        {"write": out, "text": "# Out\n\nDone.\n"},
+        {"write": report["path"], "text": "Wrote out.md.\n"},
+        {"shell": ["wocai", "finish-stage", "--outputs", out, "--report", "@" + report["path"]]},
+        _final("The stage is done."),
+    ]
+
+
+def _turn_actions(prompt: str) -> list:
+    """The actions of an Assistant turn: from the user's message only."""
+    message = prompt.rpartition(_USER_HEADING)[2].rpartition(_ATTACHED_HEADING)[0].strip()
+    add = _ADD_STAGE.match(message)
+    if add is None:
+        return [_final(POLICY_REPLY)]
+    return [
+        {"shell": ["wocai", "add-node", "--type", "stage", "--agent", add["agent"], "--name", add["name"]]},
+        _final(f"Added the stage {add['name']} to the agent {add['agent']}."),
+    ]
+
+
+def policy_actions(prompt: str) -> list | None:
+    """The actions that the policy decides for `prompt`, or None when the
+    prompt is neither a stage nor an Assistant turn."""
+    if prompt.startswith("# Stage "):
+        return _stage_actions(prompt)
+    if prompt.startswith("# A turn of the Wocai Assistant"):
+        return _turn_actions(prompt)
+    return None
+
+
+def _actions(prompt_file: Path) -> list | None:
+    """The actions of this start, from the mode (see the module text), or
+    None when the fake cannot decide them. Only a script's actions get the
+    placeholders filled: the policy writes its paths in full."""
+    script = os.environ.get("FAKE_COPILOT_SCRIPT")
+    if script:
+        prompt_dir = prompt_file.parent
+        return _fill(
+            _next_actions(Path(script)),
+            {
+                "prompt_dir": str(prompt_dir),
+                "run_dir": str(prompt_dir.parent),
+                "stage": prompt_dir.name,
+                "run_id": prompt_dir.parent.name,
+            },
+        )
+    if os.environ.get("FAKE_COPILOT_POLICY") == "prompt":
+        return policy_actions(prompt_file.read_text(encoding="utf-8"))
+    return None
+
+
 def _fill(value, names: dict[str, str]):
     """`value` with each `{name}` of `names` replaced, in every text."""
     if isinstance(value, str):
@@ -116,17 +207,15 @@ def main() -> None:
         Path("argv.json").write_text(json.dumps(argv), encoding="utf-8")
         print("fake copilot: the -p text does not name an existing file", file=sys.stderr)
         _finish(argv, 2)
-    prompt_dir = Path(match["path"]).parent
-    (prompt_dir / "argv.json").write_text(json.dumps(argv), encoding="utf-8")
-    actions = _fill(
-        _next_actions(Path(os.environ["FAKE_COPILOT_SCRIPT"])),
-        {
-            "prompt_dir": str(prompt_dir),
-            "run_dir": str(prompt_dir.parent),
-            "stage": prompt_dir.name,
-            "run_id": prompt_dir.parent.name,
-        },
-    )
+    prompt_file = Path(match["path"])
+    (prompt_file.parent / "argv.json").write_text(json.dumps(argv), encoding="utf-8")
+    actions = _actions(prompt_file)
+    if actions is None:
+        print(
+            "fake copilot: set FAKE_COPILOT_SCRIPT, or FAKE_COPILOT_POLICY=prompt for a prompt that the policy knows",
+            file=sys.stderr,
+        )
+        _finish(argv, 2)
     for action in actions:
         if "emit" in action:
             _emit(action["emit"])

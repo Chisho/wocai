@@ -1,7 +1,7 @@
 /**
  * Helpers shared by the browser specs. They drive the real UI of the e2e
- * backend (`backend/tests/e2e_backend.py`: a temporary root, a scripted mock
- * model); no token is spent.
+ * backend (`backend/tests/e2e_backend.py`: a temporary root, the fake
+ * Copilot); no Copilot request is spent.
  */
 import { expect, type Page } from '@playwright/test'
 
@@ -76,11 +76,12 @@ export async function leaveProject(page: Page) {
 
 /**
  * Give the canvas one agent ("extractor") with one stage ("10-extract") and
- * the output `report.md`, fed by the Input node `input`, on the mock model
- * `e2e-fake`. The mock plays the stage: it writes the report and finishes.
+ * the output `out.md`, fed by the Input node `input`. The agent has no
+ * Copilot model: a run needs none. The fake Copilot plays the stage: it
+ * writes `out.md` in the run folder and runs `wocai finish-stage`.
  * Leaves the agent selected, so the Inspector's Run button is on screen.
  */
-export async function scriptMockAgent(page: Page, input: string) {
+export async function setUpFakeAgent(page: Page, input: string) {
   page.once('dialog', (dialog) => void dialog.accept('extractor'))
   // The canvas opens on the first node at 100 %: zoom out, so that the agent's card fits beside it.
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'zoom out' }).click()
@@ -102,9 +103,8 @@ export async function scriptMockAgent(page: Page, input: string) {
   await expect(agent).toContainText('10-extract')
 
   await agent.locator('.wf-agent-header').click()
-  await page.getByTestId('agent-model-select').selectOption('e2e-fake')
   await page.getByTestId('output-add').click()
-  await page.getByTestId('output-name-0').fill('report.md')
+  await page.getByTestId('output-name-0').fill('out.md')
   await page.getByTestId('output-save').click()
-  await expect(page.locator('[data-node-type=output]')).toContainText('report.md', { timeout: 10_000 })
+  await expect(page.locator('[data-node-type=output]')).toContainText('out.md', { timeout: 10_000 })
 }

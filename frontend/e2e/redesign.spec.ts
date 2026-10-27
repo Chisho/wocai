@@ -2,10 +2,10 @@
  * Phase 9's browser exit test (the interface redesign): the appearance
  * settings apply at once and survive a reload; a file imported into one
  * project is imported into another, put on the canvas from the Files panel,
- * run by the mock agent, followed in the Console and read in the run report;
+ * run by the fake Copilot, followed in the Console and read in the run report;
  * a pinned project shows its status on the picker. It runs against
- * backend/tests/e2e_backend.py (a temporary root; the scripted mock plays the
- * agent) and spends no token.
+ * backend/tests/e2e_backend.py (a temporary root; the fake Copilot plays the
+ * stage) and spends no Copilot request.
  *
  * The selectors use the names the interface gives: the Settings controls,
  * the Files panel's "Not on canvas" filter, the region "Pinned" of the
@@ -14,7 +14,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 
-import { BACKEND, center, createProject, leaveProject, scriptMockAgent } from './helpers'
+import { BACKEND, center, createProject, leaveProject, setUpFakeAgent } from './helpers'
 
 // The default 1280 px viewport leaves the canvas narrow between the Inspector and the Assistant: too narrow for three nodes side by side.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -100,14 +100,14 @@ test.describe('Phase 9 redesign', () => {
     // Placed: it leaves the "Not on canvas" list.
     await expect(tile).toHaveCount(0)
 
-    await scriptMockAgent(page, '[data-node-type=input]')
+    await setUpFakeAgent(page, '[data-node-type=input]')
     await page.getByTestId('run-button').click()
 
     // The Console follows the run: the stage starts, and its end is a line.
     await dockTab(page, 'Console').click()
     const runConsole = page.getByTestId('console')
     await expect(runConsole).toContainText('10-extract', { timeout: 30_000 })
-    await expect(runConsole).toContainText('stage finished', { timeout: 30_000 })
+    await expect(runConsole).toContainText('attempt 1 ended: finish_stage', { timeout: 30_000 })
     await dockTab(page, 'Runs').click()
     await expect(page.getByTestId('runs-panel')).toContainText('Finished', { timeout: 30_000 })
 

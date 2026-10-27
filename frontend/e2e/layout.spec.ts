@@ -2,7 +2,7 @@
  * Layout checks at every text size (BUG-043, BUG-044): the current folder in
  * the bar of the Files panel is not cut off, and the time of a Console line
  * stays on one line. Layout needs a real browser: jsdom has none. It runs
- * against backend/tests/e2e_backend.py and spends no token.
+ * against backend/tests/e2e_backend.py and spends no Copilot request.
  */
 import { expect, test } from '@playwright/test'
 

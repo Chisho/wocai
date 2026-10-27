@@ -2,7 +2,7 @@
  * Keyboard focus rings (BUG-042): the title of a panel group with one panel
  * and the message box of the Assistant show the same accent ring as every
  * other control. A ring is a matter of layout and cascade, so it needs a real
- * browser. It runs against backend/tests/e2e_backend.py and spends no token.
+ * browser. It runs against backend/tests/e2e_backend.py and spends no Copilot request.
  */
 import { expect, test, type Page } from '@playwright/test'
 
