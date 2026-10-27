@@ -46,3 +46,13 @@ async def test_the_app_starts_on_the_proactor_loop(tmp_path, monkeypatch):
     app = create_app()
     async with app.router.lifespan_context(app):
         pass
+
+
+async def test_the_start_makes_a_projects_root_that_is_not_there(tmp_path, monkeypatch):
+    """The default root (`<user home>/Wocai/projects`) is new on a machine:
+    the app makes it, so the file watcher starts on the first run too."""
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "Wocai" / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        assert (tmp_path / "Wocai" / "projects").is_dir()

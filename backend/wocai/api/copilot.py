@@ -9,7 +9,6 @@ the OpenAPI document.
 
 from __future__ import annotations
 
-import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header
@@ -64,7 +63,5 @@ async def list_tools(grant: Grant = Depends(grant_for_request)) -> list[ToolView
 
 @router.post("/call")
 async def call_tool(body: CallBody, grant: Grant = Depends(grant_for_request)) -> CallView:
-    result = await grant.toolset.dispatch(
-        ToolCall(id="cli", name=body.name, arguments=json.dumps(body.arguments))
-    )
+    result = await grant.toolset.dispatch(ToolCall(name=body.name, arguments=body.arguments))
     return CallView(ok=not result.is_error, content=result.content)

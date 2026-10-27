@@ -15,7 +15,6 @@ nothing. Copilot that ends with neither command fails the stage
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePosixPath
@@ -29,7 +28,7 @@ from wocai.copilot.tokens import Grant, TokenRegistry
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
 from wocai.store.paths import CANVAS_FILE, PathError, resolve_in_project
-from wocai.store.runstate import EndedBy, plain_path, run_dir
+from wocai.store.runstate import RUNTIME_OWNED, EndedBy, plain_path, run_dir
 from wocai.store.store import ProjectStore, hidden_note
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
@@ -185,16 +184,10 @@ class StageToolset:
         handler = {"finish_stage": self._finish, "fail_stage": self._fail}.get(call.name)
         if handler is None:
             return _error(f"There is no tool called {call.name!r}. The tools are: fail_stage, finish_stage.")
-        try:
-            arguments = json.loads(call.arguments or "{}")
-        except json.JSONDecodeError as exc:
-            return _error(f"The arguments for {call.name} are not valid JSON ({exc.msg}).")
-        if not isinstance(arguments, dict):
-            return _error(f"The arguments for {call.name} must be a JSON object.")
         if self.result is not None:
             return _error("The stage already has a result.")
         try:
-            return handler(arguments)
+            return handler(call.arguments)
         except PathError as exc:
             return _error(exc.message)
 
@@ -276,6 +269,9 @@ WORKING_AGREEMENT = """\
 - Run Python as `python`: it is the Python of Wocai. If a script crashes, read
   the traceback, fix the script and run it again. That is expected, not a
   failure.
+- Do not run pip, and do not install, upgrade or remove a Python package:
+  Wocai itself runs in this Python. If a package that you need is missing,
+  end the stage with wocai fail-stage and name the package.
 - The scripts attached to this stage are read-only. To change one, copy it
   into your workspace and change the copy.
 - The files of failed attempts stay on disk on purpose. Do not delete them.
@@ -385,6 +381,13 @@ def _resume(previous: PreviousAttempt) -> str:
     )
 
 
+def attempt_suffix(attempt: int) -> str:
+    """What the files of one attempt add to their names: nothing for the
+    first attempt, `-<attempt>` for a later one, so the files of each
+    attempt stay."""
+    return "" if attempt <= 1 else f"-{attempt}"
+
+
 def stage_prompt(
     *,
     soul: str,
@@ -395,6 +398,7 @@ def stage_prompt(
     run_folder: str,
     manifest: Manifest,
     previous: PreviousAttempt | None,
+    attempt: int,
 ) -> str:
     """The prompt file of one stage attempt, as Markdown.
 
@@ -402,7 +406,9 @@ def stage_prompt(
     instructions, not data. All else is a path that Copilot reads when it
     needs it, so a large input cannot fill the context before the work
     starts. `run_folder` and the manifest's paths are absolute. The resume
-    facts and the way to finish come last: they are what to act on.
+    facts and the way to finish come last: they are what to act on. The
+    report draft has the suffix of the attempt (`attempt_suffix`), so a
+    later attempt does not write over the draft of an earlier one.
     """
     index, total = position
     parts = [
@@ -426,7 +432,9 @@ def stage_prompt(
         WORKING_AGREEMENT,
         *(["## The attempt before this one", _resume(previous)] if previous is not None else []),
         "## How to finish",
-        HOW_TO_FINISH.format(report_file=os.path.join(run_folder, stage_folder, "report.md")),
+        HOW_TO_FINISH.format(
+            report_file=os.path.join(run_folder, stage_folder, f"report{attempt_suffix(attempt)}.md")
+        ),
     ]
     return "\n\n".join(parts) + "\n"
 
@@ -481,35 +489,57 @@ def _outcome(
     return _failed("no_result", f"Copilot ended without `wocai finish-stage`. {said}", session_file)
 
 
-def _scripts_folder(store: ProjectStore, project: str, agent: str, stage: str) -> str | None:
-    """`agents/<agent>/workflow/<stage>/scripts` when that folder exists."""
-    folder = f"agents/{agent}/workflow/{stage}/scripts"
+def _folder_exists(store: ProjectStore, project: str, folder: str) -> bool:
     try:
         store.list_dir(project, folder)
     except PathError:
-        return None
-    return folder
+        return False
+    return True
 
 
-def _add_dirs(root: Path, folders: list[str], reach: list[str]) -> list[Path]:
-    """The folders Copilot may use: `folders` (the workspace, the run folder
-    and, when it exists, the stage's scripts folder), then the folder of
-    each input and upstream output, each one time, as each one resolves:
-    a path that leaves the project fails closed. Copilot cannot tell read
-    from write per folder (U7)."""
-    folders = list(folders)
+def _reach_folders(root: Path, own: list[str], reach: list[str]) -> list[str]:
+    """The folder of each input and upstream output that is not one of the
+    stage's `own` folders and not in one, each one time, in order. Each
+    folder is compared as it resolves; a folder that leaves the project
+    fails closed (PathError)."""
+    own_resolved = [resolve_in_project(root, folder) for folder in own]
+    folders: list[str] = []
     for path in reach:
         parent = PurePosixPath(path).parent.as_posix()
+        resolved = resolve_in_project(root, parent)
+        if any(resolved == folder or folder in resolved.parents for folder in own_resolved):
+            continue
         if parent not in folders:
             folders.append(parent)
-    return [resolve_in_project(root, folder) for folder in folders]
+    return folders
 
 
-def _deny_writes(root: Path, agent: str, scripts: str | None) -> list[str]:
+def _add_dirs(root: Path, own: list[str], reach_folders: list[str]) -> list[Path]:
+    """The folders Copilot may use: `own` (the workspace, the run folder
+    and, when it exists, the stage's scripts folder), then the reach
+    folders, as each one resolves: a path that leaves the project fails
+    closed. Copilot cannot tell read from write per --add-dir folder (U7):
+    the deny rules make a reach folder read-only (`_deny_writes`)."""
+    return [resolve_in_project(root, folder) for folder in [*own, *reach_folders]]
+
+
+def _deny_writes(
+    root: Path, agent: str, run_rel: str, scripts: str | None, reach_folders: list[str]
+) -> list[str]:
     """The paths that Copilot may not write, absolute as they resolve: the
     files of the project store (canvas.json, history), the agent's settings,
-    and the stage's attached scripts, which are read-only to the agent."""
-    names = [CANVAS_FILE, "history", f"agents/{agent}/agent.json", *([scripts] if scripts else [])]
+    the stage's attached scripts, the records of the run (run.json,
+    run-report.md, run.log: the runtime writes them), and each reach folder
+    (the folders of the inputs and of the upstream outputs, which the agent
+    only reads: copilot-local design §8.3)."""
+    names = [
+        CANVAS_FILE,
+        "history",
+        f"agents/{agent}/agent.json",
+        *([scripts] if scripts else []),
+        *(f"{run_rel}/{name}" for name in sorted(RUNTIME_OWNED)),
+        *reach_folders,
+    ]
     return [str(resolve_in_project(root, name)) for name in names]
 
 
@@ -543,19 +573,31 @@ async def run_copilot_stage(
     """
     root = store.project_root(project)
     run_rel = run_dir(agent, run_id)
-    suffix = "" if attempt <= 1 else f"-{attempt}"
+    workspace = f"agents/{agent}/workspace"
+    suffix = attempt_suffix(attempt)
     prompt_rel = f"{run_rel}/{stage}/prompt{suffix}.md"
     session_rel = f"{stage}/copilot-session{suffix}.md"
     await store.apply(WriteFile(project=project, path=prompt_rel, text=prompt), author)
-    scripts = _scripts_folder(store, project, agent, stage)
+    if not _folder_exists(store, project, workspace):
+        # Copilot's working folder. Without it Copilot cannot start, and
+        # Windows says only "[WinError 267]": the missing folder is named.
+        return _failed(
+            "copilot_error",
+            f"The workspace folder of agent {agent} is missing: {root / workspace}. Copilot "
+            "cannot start without its working folder. Make the folder again (an empty folder "
+            "is enough), then resume the run.",
+            None,
+        )
+    scripts_rel = f"agents/{agent}/workflow/{stage}/scripts"
+    scripts = scripts_rel if _folder_exists(store, project, scripts_rel) else None
+    own = [workspace, run_rel, *([scripts] if scripts else [])]
+    reach_folders = _reach_folders(root, own, reach)
     toolset = StageToolset(store=store, project=project, agent=agent, run_id=run_id)
     args = copilot_args(
         prompt_file=root / prompt_rel,
         model=model,
-        add_dirs=_add_dirs(
-            root, [f"agents/{agent}/workspace", run_rel, *([scripts] if scripts else [])], reach
-        ),
-        deny_writes=_deny_writes(root, agent, scripts),
+        add_dirs=_add_dirs(root, own, reach_folders),
+        deny_writes=_deny_writes(root, agent, run_rel, scripts, reach_folders),
         share_file=root / run_rel / session_rel,
     )
     ran, unavailable = await run_with_grant(
@@ -563,7 +605,7 @@ async def run_copilot_stage(
         tokens,
         Grant(project=project, author=author, kind="stage", toolset=toolset),
         base_url=base_url,
-        cwd=root / f"agents/{agent}/workspace",
+        cwd=root / workspace,
         args=args,
         time_limit_s=time_limit_s,
         on_event=on_event,

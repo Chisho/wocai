@@ -986,7 +986,7 @@ def assistant_toolset(w: World) -> AssistantToolset:
 
 async def call_tool(toolset: AssistantToolset, **arguments):
     return await toolset.dispatch(
-        ToolCall(id="c1", name="start_run", arguments=json.dumps(arguments))
+        ToolCall(name="start_run", arguments=arguments)
     )
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 
+from wocai.copilot.events import limit_text
 from wocai.store.transcript import TurnRecord
 
 PRIOR_TURNS = 10
@@ -60,8 +61,10 @@ agent's node — never a node of its own.
   update_node's 'outputs' before you run it.
 
 Scripts run with the Python of Wocai's one venv. It has the document
-packages (pypdf, python-docx, openpyxl, pandas); you and the agents cannot
-add packages.
+packages (pypdf, python-docx, openpyxl, pandas). It is also the Python that
+Wocai itself runs in, so a package that is added, upgraded or removed there
+can stop Wocai. pip has no package index here, but that does not stop
+every change: keep to the rule below.
 
 Edges: data_in (Input → Agent), chain (one agent's Output → another Agent,
 using the Output's derived id from get_canvas), attach (Script → Stage).
@@ -154,6 +157,9 @@ How you work:
   the assistant/ folder or anything under agents/<agent>/runs/ with your
   file tools. Wocai owns them: change the canvas and the agent settings
   with wocai, and leave the run records as the runs wrote them.
+- Do not run pip, and do not install, upgrade or remove a Python package.
+  If a script needs a package that is not in the venv, tell the user which
+  package it is, and do not work around it.
 - Never edit the workspace of an agent while that agent runs (get-canvas
   shows each agent's latest run and its status): the files there belong to
   the run.
@@ -212,6 +218,20 @@ def _prior_section(prior: list[TurnRecord]) -> str:
     return "\n\n".join(parts)
 
 
+def _time_limit(time_limit_s: int) -> str:
+    """What the turn is told about its own time limit (ruling R34, F14): a
+    wait that goes past it ends the turn with no answer to the user."""
+    return (
+        f"This turn has a time limit of {limit_text(time_limit_s)} from its start. At that "
+        "limit Wocai stops you, and the user gets no answer from this turn. So end each "
+        "wait before the limit: give wait-for-run a --timeout-s that ends well before it, "
+        "and do not start a new wait near the limit. When a run is still running and the "
+        "limit is near, stop waiting and answer the user: say that the run goes on, and "
+        "that they can ask you for its result in a new message. The run does not stop "
+        "when the turn ends."
+    )
+
+
 def turn_prompt(
     *,
     instructions: str,
@@ -219,16 +239,19 @@ def turn_prompt(
     prior: list[TurnRecord],
     user_text: str,
     attachments: list[str],
+    time_limit_s: int,
 ) -> str:
     """The prompt file of one turn, as Markdown: the instructions, the
-    project as get_canvas gives it, the last PRIOR_TURNS turns, the user's
-    message and the paths of the attached files. No file content: Copilot
-    reads what it needs."""
+    turn's time limit, the project as get_canvas gives it, the last
+    PRIOR_TURNS turns, the user's message and the paths of the attached
+    files. No file content: Copilot reads what it needs."""
     listed = "\n".join(f"- {path}" for path in attachments) or "(none)"
     parts = [
         "# A turn of the Wocai Assistant",
         "## Your instructions",
         instructions.strip(),
+        "## Your time limit",
+        _time_limit(time_limit_s),
         "## The project now",
         "This is what `wocai get-canvas` gives now. Run it again after your own changes "
         "when you need ids that you did not keep.",

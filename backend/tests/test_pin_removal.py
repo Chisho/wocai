@@ -214,7 +214,7 @@ async def test_update_node_has_no_pinned_run_and_get_canvas_has_no_pin(store, tm
     toolset = AssistantToolset(
         store=store, runs=runs, project="demo", author=Author(kind="assistant", id="20261025-120000")
     )
-    result = await toolset.dispatch(ToolCall(id="c1", name="get_canvas", arguments="{}"))
+    result = await toolset.dispatch(ToolCall(name="get_canvas", arguments={}))
     assert not result.is_error, result.content
     nodes = json.loads(result.content)["nodes"]
     assert any(node["type"] == "output" for node in nodes)
@@ -222,7 +222,7 @@ async def test_update_node_has_no_pinned_run_and_get_canvas_has_no_pin(store, tm
 
     output_id = next(node["id"] for node in nodes if node["type"] == "output")
     refused = await toolset.dispatch(
-        ToolCall(id="c2", name="update_node", arguments=json.dumps({"node_id": output_id, "pinned_run": "r1"}))
+        ToolCall(name="update_node", arguments={"node_id": output_id, "pinned_run": "r1"})
     )
     assert refused.is_error
     assert "pinned_run" not in refused.content

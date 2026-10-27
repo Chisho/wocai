@@ -42,7 +42,7 @@ async def world(tmp_path: Path):
 
 async def call(toolset: AssistantToolset, tool: str, **arguments):
     return await toolset.dispatch(
-        ToolCall(id="c1", name=tool, arguments=json.dumps(arguments))
+        ToolCall(name=tool, arguments=arguments)
     )
 
 
@@ -392,12 +392,10 @@ async def test_wrongly_shaped_arguments_are_a_tool_error_not_an_exception(world)
     assert minutes.is_error and "time_limit_minutes" in minutes.content
 
 
-async def test_unknown_tools_and_bad_json_are_tool_errors_not_exceptions(world):
+async def test_an_unknown_tool_is_a_tool_error_not_an_exception(world):
     _, _, _, toolset = world
-    unknown = await toolset.dispatch(ToolCall(id="c", name="finish_stage", arguments="{}"))
+    unknown = await toolset.dispatch(ToolCall(name="finish_stage", arguments={}))
     assert unknown.is_error and "no tool called" in unknown.content
-    bad = await toolset.dispatch(ToolCall(id="c", name="get_canvas", arguments="{not json"))
-    assert bad.is_error and "JSON" in bad.content
 
 
 # -- add_node(type="input", path): a file that is in the project (TASK-078) --

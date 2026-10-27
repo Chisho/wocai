@@ -18,9 +18,16 @@ temporary folder, set here before any module of `wocai` is imported:
 no test reads or writes the folders of the repo (`projects/`,
 `config-copilot/`, `.tmp/exports/`) or the config of the main line
 (`config/`). A test that needs its own folders sets the variables again.
+
+`WOCAI_COPILOT_COMMAND` names a program that does not exist (ruling R34,
+F17). So a test that does not give the fake Copilot gets "Copilot CLI was
+not found", and never starts the real Copilot that is signed in on a work
+machine and spends its requests. A test that needs the fake sets the
+variable again, or gives the runner its command.
 """
 
 import atexit
+import json
 import os
 import shutil
 import tempfile
@@ -34,3 +41,4 @@ os.environ["WOCAI_STATIC_ROOT"] = ""
 os.environ["WOCAI_PROJECTS_ROOT"] = str(_SUITE_ROOT / "projects")
 os.environ["WOCAI_CONFIG_ROOT"] = str(_SUITE_ROOT / "config")
 os.environ["WOCAI_EXPORTS_ROOT"] = str(_SUITE_ROOT / "exports")
+os.environ["WOCAI_COPILOT_COMMAND"] = json.dumps(["wocai-test-no-such-copilot"])

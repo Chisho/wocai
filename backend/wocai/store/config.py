@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from wocai.store.confined import replace_with_retry, temp_name_for
 from wocai.store.paths import PathError
@@ -11,6 +12,23 @@ APP_FILE = "app.json"
 COPILOT_MODEL_MAX_CHARS = 100
 """The longest Copilot model name (`--model`), for an agent and for the
 Assistant alike."""
+
+
+def _model_text(value: str) -> str:
+    """A Copilot model name is one argument of `--model` (ruling R34, F9): a
+    text that starts with "-" would be read as a flag of its own, and a
+    space or another whitespace character makes no model name."""
+    if value.startswith("-") or any(char.isspace() for char in value):
+        raise ValueError(
+            'A Copilot model name cannot start with "-" or hold a space; '
+            "Wocai gives it to Copilot CLI as the value of --model."
+        )
+    return value
+
+
+CopilotModel = Annotated[str, Field(max_length=COPILOT_MODEL_MAX_CHARS), AfterValidator(_model_text)]
+"""The type of each Copilot model field: an agent's, the default of the
+agents and the Assistant's."""
 
 
 class Defaults(BaseModel):
@@ -34,8 +52,8 @@ class Defaults(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     copilot_path: str | None = None
-    agent_model: str | None = Field(default=None, max_length=COPILOT_MODEL_MAX_CHARS)
-    assistant_model: str | None = Field(default=None, max_length=COPILOT_MODEL_MAX_CHARS)
+    agent_model: CopilotModel | None = None
+    assistant_model: CopilotModel | None = None
     stage_time_limit_minutes: int = Field(default=20, gt=0, le=600)
     turn_time_limit_minutes: int = Field(default=15, gt=0, le=120)
     script_timeout_s: int = Field(default=120, gt=0)

@@ -717,8 +717,8 @@ class RunManager:
         """Block until this run's task ends or `timeout_s` passes, then read it.
 
         For the Assistant's wait_for_run tool: "start the run and report what
-        came out" is one iteration this way instead of a polling loop that
-        spends tokens. A timeout returns the run as it stands — running — and
+        came out" is one `wocai wait-for-run` call this way, not a loop of
+        status calls that each take a Copilot step. A timeout returns the run as it stands — running — and
         never cancels it; `asyncio.wait` leaves the awaited task alone. If the
         caller is itself cancelled, the wait ends and the run keeps going.
         """
@@ -1205,6 +1205,7 @@ class RunManager:
                 prior_source=state.stage_run.source if state.stage_run is not None else None,
             ),
             previous=previous,
+            attempt=stage.attempts,
         )
 
         async def observe(event: CopilotEvent) -> None:

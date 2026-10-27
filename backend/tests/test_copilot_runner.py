@@ -157,6 +157,20 @@ async def test_path_has_venv_first(project, tmp_path):
     assert Path(output.text.splitlines()[0].strip()).parent == REPO / ".venv" / "Scripts"
 
 
+async def test_the_shell_of_copilot_gets_the_python_variables_of_the_venv(project, tmp_path):
+    """As a script gets them (`venv_env`): VIRTUAL_ENV, no .pyc files, and
+    no package index, so a `pip install` cannot download into the venv that
+    Wocai runs in (ruling R34, F2 and F8)."""
+    seen = Collector()
+    code = (
+        "import os; print(*(os.environ.get(n) for n in "
+        "('VIRTUAL_ENV', 'PYTHONDONTWRITEBYTECODE', 'PIP_NO_INDEX', 'PYTHONUTF8')), sep='|')"
+    )
+    await run_fake(project, tmp_path, [{"shell": ["python", "-c", code]}], on_event=seen)
+    output = next(e for e in seen.events if e.kind == "output")
+    assert output.text.strip().split("|") == [str(VENV_SCRIPTS.parent), "1", "1", "1"]
+
+
 def child_pid(project: Path) -> int:
     return int((project / "child.pid").read_text())
 

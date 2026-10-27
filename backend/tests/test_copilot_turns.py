@@ -371,3 +371,72 @@ async def test_the_turns_tools_are_the_structure_and_run_commands(world):
         "add-node", "connect", "disconnect", "get-canvas", "get-run-status", "move-node",
         "remove-node", "resume-run", "run-script", "start-run", "update-node", "wait-for-run",
     ]
+
+
+async def test_the_turn_ends_after_a_wocai_call_that_is_still_in_flight(tmp_path: Path, monkeypatch):
+    """Ruling R34, F12: the time limit ends Copilot while its `wocai
+    add-node` call still runs in the app. The turn waits for the call, so
+    the change that the call records is in the turn's changes."""
+    from wocai.assistant.tools import AssistantToolset
+
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    use_fake_copilot(
+        monkeypatch, tmp_path, [[shell("wocai", "add-node", "--type", "agent", "--name", "slow"), final("Done.")]]
+    )
+    original = AssistantToolset._tool_add_node
+
+    async def slow_add_node(self, arguments):
+        await asyncio.sleep(4)
+        return await original(self, arguments)
+
+    monkeypatch.setattr(AssistantToolset, "_tool_add_node", slow_add_node)
+    app = create_app()
+    monkeypatch.setattr(app.state.assistant, "_time_limit_s", lambda defaults: 2)
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            turn_id = await start_turn(http, "Add an agent slowly.")
+            turn = await wait_turn(http, turn_id, seconds=30)
+    assert turn["status"] == "failed"
+    assert turn["reason"] == "The turn passed its time limit of 2 s."
+    assert [change["command"] for change in turn["changes"]] == ["CreateAgent"]
+
+
+async def test_a_turn_live_when_the_app_stops_reads_back_interrupted(tmp_path: Path, monkeypatch):
+    """Ruling R34, F13: the stop of the app ends Copilot's process tree, and
+    the turn is not "cancelled by the user": its record stays `running`, so
+    it reads back as `interrupted`."""
+    from wocai.store.store import ProjectStore
+
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    use_fake_copilot(monkeypatch, tmp_path, [[{"child_sleep": 60}, {"sleep": 60}]])
+    app = create_app()
+    began = None
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            turn_id = await start_turn(http, "Work for a long time.")
+            pid_file = projects / "demo" / "child.pid"
+            for _ in range(300):
+                if pid_file.exists():
+                    break
+                await asyncio.sleep(0.05)
+            pid = int(pid_file.read_text())
+            assert alive(pid)
+            began = time.monotonic()
+    assert time.monotonic() - began < 10
+    assert not alive(pid)
+    [turn] = ProjectStore(projects_root=projects).list_turns("demo")
+    assert turn.turn_id == turn_id
+    assert turn.status == "interrupted"
+    trail = (projects / "demo/assistant/assistant.log").read_text(encoding="utf-8")
+    assert f"[end] {turn_id} interrupted: the backend stopped" in trail
+    assert "Cancelled" not in trail

@@ -36,7 +36,9 @@ def prior(n: int) -> list[TurnRecord]:
 
 
 def prompt(**overrides) -> str:
-    fields = dict(instructions=INSTRUCTIONS, snapshot=SNAPSHOT, prior=[], user_text=MESSAGE, attachments=[])
+    fields = dict(
+        instructions=INSTRUCTIONS, snapshot=SNAPSHOT, prior=[], user_text=MESSAGE, attachments=[], time_limit_s=900
+    )
     fields.update(overrides)
     return turn_prompt(**fields)
 
@@ -57,7 +59,7 @@ def section(text: str, title: str) -> str:
 def test_the_sections_come_in_order():
     text = prompt()
     titles = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)
-    assert titles[:1] == ["Your instructions"]
+    assert titles[:2] == ["Your instructions", "Your time limit"]
     assert titles[-4:] == [
         "The project now", "The conversation before this message", "The user's message", "Attached files",
     ]
@@ -193,6 +195,25 @@ def test_the_assistant_runs_scripts_itself_with_the_one_venv():
     assert "Scripts run with the Python of Wocai's one venv." in text
     assert "To test a script: call run_script on it, read its output, fix, repeat." in text
     assert "Finish with one full agent run." in text
+
+
+def test_the_assistant_is_told_not_to_change_the_packages_of_the_venv():
+    """Nothing in the venv stops pip, so the prompt does not say that the
+    Assistant cannot add packages: it says not to (ruling R34, F2)."""
+    text = _flat(INSTRUCTIONS)
+    assert "cannot add packages" not in text
+    assert "Do not run pip, and do not install, upgrade or remove a Python package." in text
+    assert "tell the user which package it is" in text
+
+
+def test_the_turn_is_told_its_time_limit_and_to_end_each_wait_before_it():
+    """Ruling R34, F14: a wait_for_run past the turn's limit ends the turn
+    with no answer; the turn says that the run goes on."""
+    body = _flat(section(prompt(time_limit_s=900), "Your time limit"))
+    assert "a time limit of 15 min from its start" in body
+    assert "give wait-for-run a --timeout-s that ends well before it" in body
+    assert "say that the run goes on" in body
+    assert "a time limit of 90 s" in _flat(prompt(time_limit_s=90))
 
 
 def test_no_memory_and_no_model_list():

@@ -119,6 +119,14 @@ async def test_the_venv_scripts_come_first_on_the_path(executor, project):
     assert Path(result.stdout.strip()) == VENV_SCRIPTS
 
 
+async def test_pip_in_a_script_has_no_package_index(executor, project):
+    """The venv is the one that Wocai runs in: pip cannot download a
+    package into it (ruling R34, F2)."""
+    path = script(project, "import os\nprint(os.environ.get('PIP_NO_INDEX'))\n")
+    result = await run(executor, project, path)
+    assert result.stdout.strip() == "1"
+
+
 async def test_non_ascii_output_reaches_the_result(executor, project):
     result = await run(executor, project, script(project, "print('raport ştiinţific')\n"))
     assert result.exit_code == 0, result.stderr
@@ -265,7 +273,10 @@ async def test_kill_tree_ends_the_job_and_never_hangs(project):
 
 
 async def test_the_tokens_of_the_app_do_not_reach_a_script(executor, project, monkeypatch):
-    names = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "WOCAI_TOKEN")
+    names = (
+        "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+        "WOCAI_TOKEN",
+    )
     for name in names:
         monkeypatch.setenv(name, "secret-value")
     monkeypatch.setenv("WOCAI_SOMETHING_ELSE", "kept")

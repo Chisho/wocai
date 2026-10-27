@@ -67,7 +67,7 @@ async def world(tmp_path: Path, monkeypatch):
 
 
 async def call(toolset, tool, **arguments):
-    return await toolset.dispatch(ToolCall(id="c1", name=tool, arguments=json.dumps(arguments)))
+    return await toolset.dispatch(ToolCall(name=tool, arguments=arguments))
 
 
 def payload(result) -> dict:

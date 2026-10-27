@@ -66,6 +66,13 @@ LIVE_STEPS = 50
 is sent whole on each Copilot event, and the panel shows the current step
 (copilot-local design §8.3); the full trail is in assistant.log."""
 
+CALLS_SETTLE_S = 10.0
+"""How long the end of a turn waits for the `wocai` calls of the turn that
+are still in flight (ruling R34, F12). The token dies when Copilot ends, so
+no new call comes; a call that started before is waited for, so what it
+records is in the turn's history and changes. A call that takes longer (a
+wait_for_run) is not waited for to its end."""
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -127,18 +134,39 @@ def _outcome(
 class _RecordFirst:
     """The toolset of a turn as the `wocai` command calls it: before each
     call, the edits that Copilot made with its own file tools are recorded,
-    so the history of the turn is in the order that Copilot worked."""
+    so the history of the turn is in the order that Copilot worked. It
+    counts the calls in flight, so the end of the turn can wait for them
+    (`settled`)."""
 
     def __init__(self, toolset: AssistantToolset, reconcile: Callable[[], Awaitable[None]]) -> None:
         self._toolset = toolset
         self._reconcile = reconcile
+        self._in_flight = 0
+        self._idle = asyncio.Event()
+        self._idle.set()
 
     def specs(self) -> list[ToolSpec]:
         return self._toolset.specs()
 
     async def dispatch(self, call: ToolCall) -> ToolResult:
-        await self._reconcile()
-        return await self._toolset.dispatch(call)
+        self._in_flight += 1
+        self._idle.clear()
+        try:
+            await self._reconcile()
+            return await self._toolset.dispatch(call)
+        finally:
+            self._in_flight -= 1
+            if self._in_flight == 0:
+                self._idle.set()
+
+    async def settled(self, timeout_s: float) -> bool:
+        """Wait until no call is in flight, at most `timeout_s`. False when
+        a call was still in flight at the limit."""
+        try:
+            await asyncio.wait_for(self._idle.wait(), timeout_s)
+        except TimeoutError:
+            return False
+        return True
 
 
 def _step_for(event: CopilotEvent) -> Step | None:
@@ -196,6 +224,9 @@ class AssistantService:
         self._tasks: dict[str, asyncio.Task] = {}
         self._inner: dict[str, asyncio.Task] = {}
         self._cancel_requester: dict[str, Author] = {}
+        self._stopping = False
+        """Set by `stop()`: the app stops. A turn that ends then is not
+        recorded as ended, and no turn starts."""
 
     # -- public -------------------------------------------------------
 
@@ -273,6 +304,12 @@ class AssistantService:
         attachments: list[str] | None = None,
     ) -> TurnView:
         self._store.project_root(project)  # 404 before anything else
+        if self._stopping:
+            raise PathError(
+                "backend_stopping",
+                "The backend is stopping, so the Assistant cannot start a turn now. Send the "
+                "message again once the backend is back.",
+            )
         # Checked and claimed before the first await: a second start, a
         # rename or an undo that comes while this one waits on a write sees
         # the turn at once. Every way out of `_open` but a started turn
@@ -297,6 +334,18 @@ class AssistantService:
                 log.exception("the status of %s after a refused start could not be sent", project)
             raise
         return view
+
+    async def stop(self, timeout_s: float = 5.0) -> None:
+        """The app stops (ruling R34, F13), as `RunManager.stop`: each live
+        turn's Copilot process tree ends, the turn's disk edits are
+        reconciled and assistant.log says that the backend stopped. The
+        record of the turn stays `running`: a turn with no live task reads
+        back as `interrupted` (`list_turns`), not as cancelled by the user."""
+        self._stopping = True
+        for inner in list(self._inner.values()):
+            inner.cancel()
+        if self._tasks:
+            await asyncio.wait(list(self._tasks.values()), timeout=timeout_s)
 
     async def cancel(self, project: str, turn_id: str, requested_by: Author) -> TurnView:
         """Stop the turn: the runner ends Copilot's process tree, then the
@@ -374,6 +423,7 @@ class AssistantService:
             prior=prior,
             user_text=text,
             attachments=attachments,
+            time_limit_s=time_limit_s,
         )
         # Set BEFORE notify, not after: `_notify` awaits the hub, which
         # yields control, and a GET landing in that gap must see this turn
@@ -420,19 +470,31 @@ class AssistantService:
         self, view: TurnView, toolset: AssistantToolset, prompt: str, author: Author, time_limit_s: int
     ) -> None:
         key = f"{view.project}/{view.turn_id}"
+        project = view.project
+        calls = _RecordFirst(toolset, lambda: self._reconcile_project(project, f"in turn {view.turn_id}"))
 
         async def supervise() -> None:
-            inner = asyncio.create_task(self._drive(view, toolset, prompt, author, time_limit_s))
+            inner = asyncio.create_task(self._drive(view, calls, prompt, author, time_limit_s))
             self._inner[key] = inner
             try:
                 try:
                     status, reason = await inner
                 except asyncio.CancelledError:
+                    if self._stopping:
+                        await self._interrupted(view, author)
+                        return
                     requester = self._cancel_requester.pop(key, None)
                     who = requester.id if requester is not None else "the user"
                     status, reason = "cancelled", f"Cancelled by {who}"
                 except BaseException as exc:  # noqa: BLE001 — last line of defence, as in RunManager
                     status, reason = "failed", f"{type(exc).__name__}: {exc}"
+                # A `wocai` call that started before Copilot ended can still
+                # record a change: the turn ends after it (ruling R34, F12).
+                if not await calls.settled(CALLS_SETTLE_S):
+                    log.warning(
+                        "turn %s ended with a wocai call still in flight after %.0f s",
+                        view.turn_id, CALLS_SETTLE_S,
+                    )
                 # While the turn is still live: each edit that the watcher
                 # has not seen yet becomes the turn's (copilot-local §8.3).
                 await self._reconcile_project(view.project, f"at the end of turn {view.turn_id}")
@@ -445,8 +507,24 @@ class AssistantService:
 
         self._tasks[key] = asyncio.create_task(supervise())
 
+    async def _interrupted(self, view: TurnView, author: Author) -> None:
+        """The end of a turn when the app stops: the disk edits of the turn
+        become its own, and assistant.log says why the turn has no end. No
+        terminal record: the `running` line reads back as `interrupted`."""
+        await self._reconcile_project(view.project, f"at the stop of turn {view.turn_id}")
+        try:
+            await self._store.apply(
+                AppendAssistantLog(
+                    project=view.project,
+                    text=_log_line(_now(), "end", f"{view.turn_id} interrupted: the backend stopped"),
+                ),
+                author,
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("the log line of interrupted turn %s could not be written", view.turn_id)
+
     async def _drive(
-        self, view: TurnView, toolset: AssistantToolset, prompt: str, author: Author, time_limit_s: int
+        self, view: TurnView, calls: _RecordFirst, prompt: str, author: Author, time_limit_s: int
     ) -> tuple[str, str | None]:
         """Run Copilot for the turn and give (status, reason). Sets the
         reply on the view. A cancel raises CancelledError after Copilot's
@@ -482,14 +560,7 @@ class AssistantService:
             deny_writes=_deny_writes(root),
             share_file=root / _session_path(view.turn_id),
         )
-        grant = Grant(
-            project=project,
-            author=author,
-            kind="turn",
-            toolset=_RecordFirst(
-                toolset, lambda: self._reconcile_project(project, f"in turn {view.turn_id}")
-            ),
-        )
+        grant = Grant(project=project, author=author, kind="turn", toolset=calls)
         ran, unavailable = await run_with_grant(
             self._runner,
             self._tokens,

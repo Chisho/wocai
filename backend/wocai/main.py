@@ -266,6 +266,8 @@ def create_app() -> FastAPI:
             if settings.watch_force_polling
             else "file watcher: native events"
         )
+        # Before the watcher: it watches only a folder that exists.
+        store.make_projects_root()
         # The export files a crash left (L2): no ticket of this process
         # names them, so no download can reach them.
         store.exports.sweep()
@@ -287,11 +289,16 @@ def create_app() -> FastAPI:
             stop.set()
             # Live runs are cancelled, each with a run.log line, and read back
             # as interrupted (BUG-027); the cancel ends each Copilot process
-            # tree. A Copilot check that runs is stopped with its tree too.
-            # The three waits run at the same time, each with a bound of
+            # tree. A live Assistant turn is stopped the same way, with an
+            # assistant.log line, and reads back as interrupted (ruling R34,
+            # F13). A Copilot check that runs is stopped with its tree too.
+            # The four waits run at the same time, each with a bound of
             # about 5 s.
             await asyncio.gather(
-                runs.stop(timeout_s=5), asyncio.wait([task], timeout=5), copilot_checker.aclose()
+                runs.stop(timeout_s=5),
+                assistant.stop(timeout_s=5),
+                asyncio.wait([task], timeout=5),
+                copilot_checker.aclose(),
             )
 
     app = FastAPI(title="Wocai", version="0.1.0", lifespan=lifespan)

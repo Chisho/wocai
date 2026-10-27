@@ -19,16 +19,10 @@ class ToolSpec(BaseModel):
 
 
 class ToolCall(BaseModel):
-    id: str
     name: str
-    arguments: str
-    """Raw JSON text, as the caller sent it (the route of the `wocai`
-    command).
-
-    Not a parsed dict, deliberately. Arguments that are not JSON are the
-    same kind of mistake as a bad path — recoverable: the toolset hands them
-    back as a tool error, and the caller can try again.
-    """
+    arguments: dict
+    """The arguments as a JSON object: the route of the `wocai` command
+    parsed and checked the body already, so a toolset gets a dict."""
 
 
 class ToolResult(BaseModel):

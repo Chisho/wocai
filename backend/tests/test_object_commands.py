@@ -368,7 +368,15 @@ async def test_settings_are_a_partial_edit_that_keeps_every_field_it_was_not_giv
 
 @pytest.mark.parametrize(
     "change",
-    [{"time_limit_minutes": 0}, {"time_limit_minutes": 601}, {"model": "m" * 101}],
+    [
+        {"time_limit_minutes": 0},
+        {"time_limit_minutes": 601},
+        {"model": "m" * 101},
+        # Read as a flag of Copilot CLI, or no model name (ruling R34, F9).
+        {"model": "--allow-all-paths"},
+        {"model": "gpt 5"},
+        {"model": "gpt-5\t"},
+    ],
 )
 async def test_a_time_limit_or_a_model_out_of_bounds_is_refused(store, change):
     await make_agent(store)

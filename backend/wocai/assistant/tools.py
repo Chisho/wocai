@@ -344,16 +344,7 @@ class AssistantToolset:
         if handler is None:
             return _error(f"There is no tool called {call.name!r}. The tools are: {_NAMES}.")
         try:
-            arguments = json.loads(call.arguments or "{}")
-        except json.JSONDecodeError as exc:
-            return _error(
-                f"The arguments for {call.name} were not valid JSON ({exc.msg}). "
-                "Send them again as a JSON object."
-            )
-        if not isinstance(arguments, dict):
-            return _error(f"The arguments for {call.name} must be a JSON object.")
-        try:
-            return await handler(arguments)
+            return await handler(call.arguments)
         except PathError as exc:
             return _error(exc.message)
         except ValidationError as exc:
@@ -818,8 +809,8 @@ def _error(message: str) -> ToolResult:
 
 def run_summary(state: RunState) -> dict[str, Any]:
     """A run as the Assistant reads it: status, per-stage outcome, where the
-    report is. No token figures — the panel shows spend; the model acts on
-    outcomes. A stage run adds the stage, the run it copied from and the
+    report is. No token figures: Copilot CLI gives none, and the
+    Assistant acts on outcomes. A stage run adds the stage, the run it copied from and the
     warnings of the copy."""
     folder = f"agents/{state.agent}/runs/{state.run_id}"
     summary: dict[str, Any] = {

@@ -33,7 +33,7 @@ from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent, limit_text, parse_line
 from wocai.copilot.tokens import Grant, TokenRegistry
-from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
+from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained, venv_env
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
 """The only prompt text on the command line."""
@@ -230,13 +230,12 @@ class CopilotRunner:
         return (path,) if path else None
 
     def _env(self, env: dict[str, str]) -> dict[str, str]:
-        """The environment of the app, with `env` added and the venv's
-        Scripts folder first on PATH, so `python` and `wocai` are the venv's.
-        The tokens of the app stay: Copilot needs them to sign in."""
-        full = {**os.environ, **env}
-        full["PATH"] = os.pathsep.join([str(self.venv_scripts), full.get("PATH", "")])
-        full["PYTHONUTF8"] = "1"
-        return full
+        """The environment of the app, with `env` added and the venv of
+        Wocai (`venv_env`: PATH, VIRTUAL_ENV, UTF-8, no .pyc files, no
+        package index for pip), so the shell of Copilot uses the venv's
+        `python` and `wocai`. The tokens of the app stay: Copilot needs them
+        to sign in."""
+        return venv_env({**os.environ, **env}, self.venv_scripts)
 
     async def run(
         self,

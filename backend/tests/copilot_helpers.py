@@ -138,7 +138,7 @@ class EchoToolset:
 
     async def dispatch(self, call: ToolCall) -> ToolResult:
         self.calls.append(call)
-        arguments = json.loads(call.arguments)
+        arguments = call.arguments
         if call.name == "echo":
             return ToolResult(content=arguments["text"])
         if call.name == "say_twice":

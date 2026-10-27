@@ -5,6 +5,7 @@ No test calls the real Copilot."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -267,6 +268,7 @@ async def test_prompt_file_saved(world, monkeypatch):
         run_folder=str(world.run_folder),
         manifest=Manifest(inputs=(str(world.root / INPUT),)),
         previous=None,
+        attempt=1,
     )
     await run(world, monkeypatch, [say("hi")], prompt=prompt)
     saved = world.store.read_file("demo", f"{RUN_REL}/10-x/prompt.md").text
@@ -301,6 +303,11 @@ async def test_args_add_dirs(world, monkeypatch):
     assert flags(world, "--model") == ["gpt-test"]
 
 
+def run_records(world: World) -> list[str]:
+    """The deny rules of the run's own records (ruling R34, F5)."""
+    return [f"write({world.run_folder / name})" for name in ("run-report.md", "run.json", "run.log")]
+
+
 async def test_the_deny_rules_are_absolute_and_hold_the_attached_scripts(world, monkeypatch):
     await run(world, monkeypatch, [])
     denied = flags(world, "--deny-tool")
@@ -309,6 +316,9 @@ async def test_the_deny_rules_are_absolute_and_hold_the_attached_scripts(world, 
         f"write({world.root / 'history'})",
         f"write({world.root / 'agents/x/agent.json'})",
         f"write({world.root / 'agents/x/workflow/10-x/scripts'})",
+        *run_records(world),
+        # The folder of the wired input: read-only to the stage (F6).
+        f"write({world.root / 'files'})",
     ]
     assert all(Path(rule[len("write("):-1]).is_absolute() for rule in denied)
 
@@ -321,7 +331,77 @@ async def test_a_stage_with_no_scripts_folder_gets_no_scripts_dir_and_no_rule_fo
         f"write({world.root / 'canvas.json'})",
         f"write({world.root / 'history'})",
         f"write({world.root / 'agents/x/agent.json'})",
+        *run_records(world),
+        f"write({world.root / 'files'})",
     ]
+
+
+async def test_each_reach_folder_is_read_only_but_not_the_own_folders(world, monkeypatch):
+    """An upstream run folder and the folder of an input get a deny rule; the
+    workspace and the run folder never do, also when the reach names a file
+    in them (ruling R34, F6)."""
+    upstream = "agents/y/runs/r1/out.csv"
+    (world.root / "agents/y/runs/r1").mkdir(parents=True)
+    (world.root / upstream).write_text("a\n", encoding="utf-8")
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(world.tmp_path, [])))
+    await run_copilot_stage(
+        runner=CopilotRunner(command=fake_command(), venv_scripts=VENV_SCRIPTS),
+        tokens=world.tokens, base_url=world.url, store=world.store, project="demo", agent="x",
+        run_id=RUN_ID, stage="10-x", attempt=1,
+        reach=[INPUT, upstream, f"{RUN_REL}/10-x/prompt.md", "agents/x/workspace/notes.md"],
+        prompt="Do the stage.\n", model=None, time_limit_s=60, author=world.author,
+        on_event=lambda event: asyncio.sleep(0),
+    )
+    denied = flags(world, "--deny-tool")
+    assert denied[-2:] == [f"write({world.root / 'files'})", f"write({world.root / 'agents/y/runs/r1'})"]
+    assert f"write({world.workspace})" not in denied
+    assert f"write({world.run_folder})" not in denied
+    assert f"write({world.run_folder / '10-x'})" not in denied
+    assert flags(world, "--add-dir")[-2:] == [str(world.root / "files"), str(world.root / "agents/y/runs/r1")]
+
+
+async def test_a_missing_workspace_is_named_before_copilot_starts(world, monkeypatch):
+    """Not "[WinError 267]": the stage fails and names the folder to make
+    again (ruling R34, F15)."""
+    shutil.rmtree(world.workspace)
+    outcome, events = await run(world, monkeypatch, [say("never")])
+    assert outcome.status == "failed" and outcome.ended_by == "copilot_error"
+    assert str(world.workspace) in outcome.reason
+    assert "Make the folder again" in outcome.reason
+    assert events == []
+    assert not (world.run_folder / "10-x" / "argv.json").exists()
+
+
+async def test_one_spelling_of_the_root_through_a_junction(tmp_path, monkeypatch):
+    """The projects root is a junction (ruling R34, F3): the settings resolve
+    it one time, so the cwd of Copilot, the paths of the prompt and the deny
+    rules have the same prefix."""
+    from tests.junctions import make_junction
+    from wocai.settings import load_settings
+
+    target = tmp_path / "real root"
+    target.mkdir()
+    make_junction(tmp_path / "link root", target)
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "link root"))
+    store = ProjectStore(projects_root=load_settings().projects_root)
+    await store.apply(CreateProject(name="demo"), USER)
+    await store.apply(CreateAgent(project="demo", name="x", position=Position(x=0, y=0)), USER)
+    await store.apply(CreateStage(project="demo", agent="x", name="x"), USER)
+    await store.apply(
+        CreateRunFolder(project="demo", agent="x", run_id=RUN_ID), Author(kind="agent_run", id=RUN_ID)
+    )
+    tokens = TokenRegistry()
+    with call_server(tokens) as url:
+        world = World(tmp_path, store, tokens, url)
+        _, events = await run(world, monkeypatch, [shell("python", "-c", "import os; print(os.getcwd())")])
+    prefix = str(target.resolve() / "demo")
+    cwd = next(event for event in events if event.kind == "output").text.strip()
+    argv = json.loads((world.run_folder / "10-x" / "argv.json").read_text(encoding="utf-8"))
+    pointer = argv[argv.index("-p") + 1]
+    assert cwd == str(target.resolve() / "demo" / "agents" / "x" / "workspace")
+    assert f"Read the file {prefix}\\" in pointer
+    assert all(rule.startswith(f"write({prefix}\\") for rule in flags(world, "--deny-tool"))
+    assert all(folder.startswith(f"{prefix}\\") for folder in flags(world, "--add-dir"))
 
 
 async def test_the_events_reach_the_caller(world, monkeypatch):
@@ -338,7 +418,7 @@ def toolset(world: World) -> StageToolset:
 
 
 async def call(tools: StageToolset, name: str, **arguments):
-    return await tools.dispatch(ToolCall(id="t", name=name, arguments=json.dumps(arguments)))
+    return await tools.dispatch(ToolCall(name=name, arguments=arguments))
 
 
 def test_the_toolset_has_the_two_stage_tools(world):
@@ -431,6 +511,7 @@ def test_the_prompt_has_the_manifest_the_deliverables_and_how_to_finish():
             stage_scripts=("D:\\Ana Maria\\scripts\\count.py",),
         ),
         previous=None,
+        attempt=1,
     )
     assert "stage 2 of 3" in prompt
     assert "D:\\Ana Maria\\files\\raport ştiinţific.pdf" in prompt
@@ -440,7 +521,25 @@ def test_the_prompt_has_the_manifest_the_deliverables_and_how_to_finish():
     assert "wocai fail-stage --tried" in prompt
     assert "Do not stop before one of the two commands succeeded." in prompt
     assert "UTF-16" in prompt
+    assert "Do not run pip" in prompt
+    assert '--report "@D:\\Ana Maria\\run\\20-report\\report.md"' in prompt
     assert "This is attempt" not in prompt
+
+
+def test_each_attempt_has_its_own_report_draft():
+    """Attempt 2 does not write over the report draft of attempt 1: the
+    draft has the suffix of the attempt, as the prompt has (ruling R34, F7)."""
+
+    def report_line(attempt: int) -> str:
+        prompt = stage_prompt(
+            soul="", rules="", agent="x", stage_folder="10-x", position=(1, 1), run_folder="R",
+            manifest=Manifest(), previous=None, attempt=attempt,
+        )
+        return next(line for line in prompt.splitlines() if "wocai finish-stage --outputs" in line)
+
+    assert '--report "@R\\10-x\\report.md"' in report_line(1)
+    assert '--report "@R\\10-x\\report-2.md"' in report_line(2)
+    assert '--report "@R\\10-x\\report-3.md"' in report_line(3)
 
 
 def test_a_resumed_stage_is_told_how_the_last_attempt_ended():
@@ -448,6 +547,7 @@ def test_a_resumed_stage_is_told_how_the_last_attempt_ended():
         soul="", rules="", agent="x", stage_folder="10-x", position=(1, 1), run_folder="R",
         manifest=Manifest(),
         previous=PreviousAttempt(attempt=1, ended_by="no_result", reason="It stopped early."),
+        attempt=2,
     )
     assert "This is attempt 2 at this stage." in prompt
     assert "It stopped early." in prompt
@@ -459,6 +559,7 @@ def test_a_stage_run_says_so_and_names_the_source():
         soul="", rules="", agent="x", stage_folder="20-x", position=(2, 2), run_folder="R",
         manifest=Manifest(stage_run=True, prior_source="20261001-000000"),
         previous=None,
+        attempt=1,
     )
     assert "This is a stage run" in prompt
     assert "copied from run 20261001-000000" in prompt
@@ -483,3 +584,15 @@ def test_a_long_event_is_cut_in_the_log():
     kind, detail = event_log("10-x", CopilotEvent(kind="output", text="y" * 10_000))
     assert len(detail) < 4_200
     assert detail.endswith("(6000 more characters)")
+
+
+def test_a_reach_folder_in_an_own_folder_is_checked_as_it_resolves(world):
+    """A reach path that is spelled in the workspace but leaves the project
+    fails closed; it is not skipped as one of the stage's own folders."""
+    from wocai.copilot.stage import _reach_folders
+    from wocai.store.paths import PathError
+
+    own = ["agents/x/workspace", RUN_REL]
+    assert _reach_folders(world.root, own, ["agents/x/workspace/sub/a.md", INPUT]) == ["files"]
+    with pytest.raises(PathError):
+        _reach_folders(world.root, own, ["agents/x/workspace/../../../../outside/a.md"])

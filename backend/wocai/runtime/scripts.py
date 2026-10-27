@@ -51,7 +51,10 @@ LEFT_OVER_NOTE = (
 """The note the executor adds to stderr when it killed the processes that
 a script left behind."""
 
-_ENV_DROPPED = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "WOCAI_TOKEN")
+_ENV_DROPPED = (
+    "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+    "WOCAI_TOKEN",
+)
 """The tokens of the app's environment that a script never gets."""
 
 
@@ -349,20 +352,33 @@ async def pump(stream: asyncio.StreamReader, capture: Capture) -> None:
         capture.feed(chunk)
 
 
-def _child_env(venv_scripts: Path) -> dict[str, str]:
-    """The environment of the app less its tokens, with the venv's Scripts
-    folder first on PATH, so `python` and `pip` in a script are the venv's.
-    SYSTEMROOT and the other Windows variables stay: Python cannot start
-    without them."""
-    env = {name: value for name, value in os.environ.items() if name.upper() not in _ENV_DROPPED}
+def venv_env(env: dict[str, str], venv_scripts: Path) -> dict[str, str]:
+    """`env` with the venv of Wocai made the Python of the process: its
+    Scripts folder first on PATH, so `python` and `wocai` are the venv's.
+    A script and Copilot CLI (its shell) both get this environment."""
+    env = dict(env)
     env["PATH"] = os.pathsep.join([str(venv_scripts), env.get("PATH", "")])
     env["VIRTUAL_ENV"] = str(venv_scripts.parent)
-    # Unbuffered, so a script that dies part way shows what it printed.
-    env["PYTHONUNBUFFERED"] = "1"
     # UTF-8 on the pipes, so a non-ASCII name prints on a Windows code page.
     env["PYTHONUTF8"] = "1"
     # No .pyc files in the workspace or the run folder: they are a trail.
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # The venv is the one that Wocai itself runs in: a package that pip
+    # adds, changes or removes there can stop Wocai. With no index, pip
+    # cannot download a package (ruling R34, F2). It is not a lock: a
+    # wheel file on disk still installs.
+    env["PIP_NO_INDEX"] = "1"
+    return env
+
+
+def _child_env(venv_scripts: Path) -> dict[str, str]:
+    """The environment of the app less its tokens, with the venv of Wocai
+    (`venv_env`). SYSTEMROOT and the other Windows variables stay: Python
+    cannot start without them."""
+    env = {name: value for name, value in os.environ.items() if name.upper() not in _ENV_DROPPED}
+    env = venv_env(env, venv_scripts)
+    # Unbuffered, so a script that dies part way shows what it printed.
+    env["PYTHONUNBUFFERED"] = "1"
     return env
 
 
