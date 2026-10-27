@@ -24,17 +24,18 @@ under %TEMP% (its name starts with `wocai-e2e-`).
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import shutil
 import sys
 import tempfile
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 import uvicorn
 
+from wocai.__main__ import make_server
 from wocai.settings import REPO
 
 APP_PORT = 8701
@@ -56,6 +57,17 @@ def check_roots(*roots: Path) -> None:
                 sys.exit(f"refusing to run the e2e backend in a real folder of the repo: {root}")
 
 
+def foreign_variables(names: Iterable[str]) -> list[str]:
+    """The names of `names` that the e2e backend removes before it sets its
+    own: every `WOCAI_*` and `FAKE_COPILOT_*` variable that a developer's
+    shell can hold. The e2e keeps none of them: it sets the ones it needs
+    (`e2e_environment`), and the others take their defaults. Those defaults
+    are what the e2e needs: native file events, loopback hosts only
+    (`WOCAI_ALLOWED_HOSTS`), and the repo's `.venv/Scripts` for scripts and
+    the `wocai` command (`WOCAI_VENV_SCRIPTS`)."""
+    return [name for name in names if name.upper().startswith(("WOCAI_", "FAKE_COPILOT_"))]
+
+
 def e2e_environment(base: Path) -> dict[str, str]:
     """The variables that point the app at the folders in `base` and at the
     fake Copilot."""
@@ -72,7 +84,12 @@ def e2e_environment(base: Path) -> dict[str, str]:
 
 
 def _stop_when_stdin_closes(server: uvicorn.Server) -> None:
-    """Stop `server` when the standard input of this process closes."""
+    """Stop `server` when the standard input of this process closes. With no
+    standard input (`sys.stdin` is None, as under pythonw), this does
+    nothing: the backend then stops only on Ctrl+C or through the kill of
+    run.mjs."""
+    if sys.stdin is None:
+        return
 
     def wait() -> None:
         sys.stdin.buffer.read()
@@ -91,21 +108,14 @@ def main() -> None:
         check_roots(*roots)
         for root in roots:
             root.mkdir()
+        # A FAKE_COPILOT_SCRIPT would put the fake in its script mode.
+        for name in foreign_variables(list(os.environ)):
+            del os.environ[name]
         os.environ.update(environment)
-        # The fake takes its actions from a script file when one is named.
-        os.environ.pop("FAKE_COPILOT_SCRIPT", None)
         print(f"e2e backend: temporary folder {base}", flush=True)
 
-        # The app needs the Proactor loop to start Copilot (wocai/__main__.py).
-        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-        from wocai.main import app  # after the variables are set: the module builds the app
-
-        # A socket of the event hub ends only when the lifespan stops, and
-        # uvicorn waits for the open connections before it stops the
-        # lifespan: the limit ends that wait (BUG-007).
-        server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=APP_PORT, loop="asyncio", timeout_graceful_shutdown=3)
-        )
+        # The app's own recipe: the Proactor loop and the shutdown limit.
+        server = make_server("wocai.main:app", APP_PORT)
         _stop_when_stdin_closes(server)
         server.run()
     finally:

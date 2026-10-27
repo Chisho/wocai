@@ -39,7 +39,9 @@ prompt file:
 - A stage prompt (`# Stage ...`, wocai/copilot/stage.py `stage_prompt`):
   write `out.md` in the run folder that the prompt names, write the report
   to the file that its `wocai finish-stage` line names, run that command
-  with `--outputs <run folder>\\out.md`, and give a final message.
+  with `--outputs <run folder>\\out.md`, and give a final message. So a
+  spec that runs an agent must declare the output `out.md` in the agent's
+  output template: an Output shows only the file of its own name.
 - An Assistant turn prompt (`# A turn of the Wocai Assistant`,
   wocai/assistant/prompt.py `turn_prompt`): when the user's message is
   "Add a stage <name> to <agent>", run `wocai add-node --type stage --agent

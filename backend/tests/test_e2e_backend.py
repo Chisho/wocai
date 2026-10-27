@@ -68,6 +68,21 @@ def test_the_e2e_environment_points_into_its_folder_and_at_the_fake(tmp_path):
     assert Path(fake) == Path(e2e_backend.__file__).with_name("fake_copilot.py")
 
 
+def test_the_e2e_backend_removes_the_variables_of_a_developers_shell():
+    names = [
+        "WOCAI_VENV_SCRIPTS",
+        "WOCAI_ALLOWED_HOSTS",
+        "WOCAI_PORT",
+        "WOCAI_STATIC_ROOT",
+        "wocai_watch_poll_ms",
+        "FAKE_COPILOT_SCRIPT",
+        "PATH",
+        "TEMP",
+        "COPILOT_GITHUB_TOKEN",
+    ]
+    assert e2e_backend.foreign_variables(names) == names[:6]
+
+
 def _stage_prompt(run_folder: Path) -> str:
     return stage_prompt(
         soul="# Extractor",
