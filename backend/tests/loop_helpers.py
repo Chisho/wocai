@@ -14,6 +14,10 @@ from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 TERMINAL_TOOLS = ("finish_stage", "fail_stage")
 RESULT_CHARS = 6_000
+CLEARABLE = {"read_file": "refetch", "list_files": "refetch", "run_script": "rerun_agent"}
+"""The tools of `SizedToolset` whose old results masking may clear, with the
+stub each gets. The loop tests use it; no production toolset has these
+three now (the agents' toolset went with copilot-local Task 5)."""
 
 
 class SizedToolset:

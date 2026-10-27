@@ -1,22 +1,26 @@
 """Phase 3's exit criterion (SPEC §15), under the fake LLM.
 
 Two flows, both through the real HTTP API with the real store, run manager,
-loop, both toolsets, the scope gate, the script executor, real subprocesses
-and real files. Two scripted models: one plays the Assistant, one plays the
-agent. No token is spent.
+the Assistant's loop and toolset, the Copilot runner, real subprocesses and
+real files. A scripted model plays the Assistant; the fake Copilot plays the
+agent (copilot-local design §8.2). No token is spent.
 """
 
 import json
-import re
 from pathlib import Path
 
 import pytest
 
-from tests.fake_llm import ScriptedModel, fail, finish, from_last_result, say, tool
-from tests.phase_harness import drain, make_world, settle, with_run_folder
+from tests.copilot_helpers import fail_stage, finish_stage, shell, write
+from tests.fake_llm import ScriptedModel, from_last_result, say, tool
+from tests.phase_harness import agent_stages, drain, make_world, settle
 
-BROKEN = "rows = ['a', 'b']\nopen('10-items.csv', 'w').write(rows)\n"
-FIXED = "rows = ['a', 'b']\nopen('10-items.csv', 'w').write('\\n'.join(rows) + '\\n')\n"
+BROKEN = "import sys\nrows = ['a', 'b']\nopen(sys.argv[1] + '/10-items.csv', 'w').write(rows)\n"
+FIXED = (
+    "import sys\nrows = ['a', 'b']\n"
+    "open(sys.argv[1] + '/10-items.csv', 'w', newline='\\n').write('\\n'.join(rows) + '\\n')\n"
+    "print('count.py wrote', len(rows), 'rows')\n"
+)
 
 SOUL = "# extractor\n\nYou pull the items out of whatever you are handed.\n"
 RULES_10 = "# Stage 10 — extract\n\nWrite 10-items.csv, one item per line.\n\nDone when 10-items.csv exists in the run folder.\n"
@@ -57,16 +61,19 @@ async def test_add_an_extractor_agent_wired_to_this_pdf_and_run_it(world):
             say("Built extractor with 3 stages, wired source.pdf, ran it: report.md is on the canvas."),
         ]
     )
-    agent = ScriptedModel(
+    agent_stages(
+        tmp_path,
+        [write("{run_dir}/10-items.csv", "a\nb\n"), *finish_stage("{run_dir}/10-items.csv", report="Two items.")],
         [
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/10-items.csv", text="a\nb\n")),
-            with_run_folder(lambda run: finish([f"{run}/10-items.csv"], "Two items.")),
-            finish([], "Nothing to classify in this fixture."),
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/report.md", text="# Report\n\n2 items.\n")),
-            with_run_folder(lambda run: finish([f"{run}/report.md"], "Reported on 2 items.")),
-        ]
+            write("{run_dir}/20-classes.md", "none\n"),
+            *finish_stage("{run_dir}/20-classes.md", report="Nothing to classify in this fixture."),
+        ],
+        [
+            write("{run_dir}/report.md", "# Report\n\n2 items.\n"),
+            *finish_stage("{run_dir}/report.md", report="Reported on 2 items."),
+        ],
     )
-    adapters.update({"fake-assistant": assistant, "fake-agent": agent})
+    adapters["fake-assistant"] = assistant
     queue = app.state.hub.subscribe("phase3")
 
     started = await http.post(
@@ -92,7 +99,7 @@ async def test_add_an_extractor_agent_wired_to_this_pdf_and_run_it(world):
     assert "added Agent 'extractor' + 3 stages" in turn["changelog"]
     assert "wired source.pdf → extractor" in turn["changelog"]
 
-    # 3. The run really ran, with the fake AGENT, and its output landed: the
+    # 3. The run really ran, with the fake Copilot, and its output landed: the
     #    Assistant declared report.md in the output template itself, through
     #    update_node, before running — an Output is derived when the canvas
     #    is read, and resolves to the run that produced it.
@@ -126,8 +133,12 @@ async def test_add_an_extractor_agent_wired_to_this_pdf_and_run_it(world):
     assert assistant_frames[-1]["payload"]["status"] == "finished"
     assert any(s["kind"] == "tool_call" for s in assistant_frames[-1]["payload"]["steps"])
 
-    # 6. The agent never saw the Assistant's add_node.
-    assert all("add_node" not in {t.name for t in offered} for offered in agent.tools_offered)
+    # 6. The agent was told its stage, not the Assistant's job: the prompt
+    #    of each stage names its rules and the two ways to end it.
+    run_folder = tmp_path / "projects/phase3/agents/extractor/runs" / runs[0]["run_id"]
+    first = (run_folder / "10-extract/prompt.md").read_text(encoding="utf-8")
+    assert "Write 10-items.csv, one item per line." in first
+    assert "wocai finish-stage" in first and "add_node" not in first
 
     # 7. No secret anywhere in the project folder.
     for path in (tmp_path / "projects").rglob("*"):
@@ -148,32 +159,37 @@ async def test_look_at_what_failed_and_fix_it(world):
     await http.post("/api/projects/phase3/scripts", json={"owner": "agents/extractor/workflow/10-extract/scripts", "name": "count", "position": {"x": 0, "y": 100}})
     script_path = "agents/extractor/workflow/10-extract/scripts/count.py"
     await http.put(f"/api/projects/phase3/file?path={script_path}", json={"text": BROKEN})
-    await http.patch("/api/projects/phase3/agents/extractor/settings", json={"model": "fake-agent", "budgets": {}})
+    await http.patch("/api/projects/phase3/agents/extractor/settings", json={"model": "fake-agent"})
     input_id = next(n["id"] for n in (await http.get("/api/projects/phase3")).json()["canvas"]["nodes"] if n["type"] == "input")
     await http.post("/api/projects/phase3/edges", json={"source": input_id, "target": agent_node, "type": "data_in"})
 
-    agent = ScriptedModel(
+    # The attached script, run in place: from the run folder, it is two
+    # folders up and then in the workflow.
+    attached = "{run_dir}/../../workflow/10-extract/scripts/count.py"
+    agent_stages(
+        tmp_path,
+        # attempt 1: run the attached script as-is, it crashes, give up
         [
-            # attempt 1: run the attached script as-is, it crashes, give up
-            tool("run_script", path=script_path),
-            fail("ran count.py as attached; TypeError on write(rows)", "a count.py that joins the rows"),
-            # attempt 2, after the Assistant fixed the attached script
-            tool("run_script", path=script_path),
-            with_run_folder(lambda run: finish([f"{run}/10-items.csv"], "count.py wrote two rows.")),
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/report.md", text="# Report\n\n2 items.\n")),
-            with_run_folder(lambda run: finish([f"{run}/report.md"], "Reported.")),
-        ]
+            shell("python", attached, "{run_dir}"),
+            *fail_stage("ran count.py as attached; TypeError on write(rows)", "a count.py that joins the rows"),
+        ],
+        # attempt 2, after the Assistant fixed the attached script
+        [
+            shell("python", attached, "{run_dir}"),
+            *finish_stage("{run_dir}/10-items.csv", report="count.py wrote two rows."),
+        ],
+        [write("{run_dir}/report.md", "# Report\n\n2 items.\n"), *finish_stage("{run_dir}/report.md", report="Reported.")],
     )
-    adapters["fake-agent"] = agent
     started = await http.post("/api/projects/phase3/agents/extractor/runs")
     assert started.status_code == 200, started.text
     run_id = started.json()["run_id"]
     await settle(app)
     failed = (await http.get(f"/api/projects/phase3/agents/extractor/runs/{run_id}")).json()
     assert failed["status"] == "failed"
-    assert agent.saw_tool_result_containing("TypeError"), "the planted crash did not happen"
-
     run_folder = f"agents/extractor/runs/{run_id}"
+    log_file = tmp_path / "projects/phase3" / run_folder / "run.log"
+    assert "TypeError" in log_file.read_text(encoding="utf-8"), "the planted crash did not happen"
+
     assistant = ScriptedModel(
         [
             tool("get_run_status", agent="extractor"),
@@ -202,14 +218,13 @@ async def test_look_at_what_failed_and_fix_it(world):
     final = (await http.get(f"/api/projects/phase3/agents/extractor/runs/{run_id}")).json()
     assert final["status"] == "finished"
     assert final["stages"][0]["attempts"] == 2
-    assert agent.saw_tool_result_containing("exit code 0")
 
     report = (tmp_path / "projects/phase3" / run_folder / "run-report.md").read_text(encoding="utf-8")
     assert report.count("## Stage 10 —") == 2 and "(FAILED)" in report
-    log = (tmp_path / "projects/phase3" / run_folder / "run.log").read_text(encoding="utf-8")
-    # Positive proof the attached script actually ran in place (BUG-008),
-    # not just the absence of a phrase the log format could stop using.
-    assert re.search(r"run_script: ok — .*count\.py", log), log
+    # Positive proof the attached script, as the Assistant fixed it, ran in
+    # place (BUG-008): its own output line, and the file it made.
+    assert "count.py wrote 2 rows" in log_file.read_text(encoding="utf-8")
+    assert (tmp_path / "projects/phase3" / run_folder / "10-items.csv").read_text(encoding="utf-8") == "a\nb\n"
     assert (tmp_path / "projects/phase3" / script_path).read_text(encoding="utf-8") == FIXED
 
 

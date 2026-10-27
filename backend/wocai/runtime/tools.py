@@ -1,35 +1,25 @@
 from __future__ import annotations
 
-import json
 from typing import Callable, Protocol
 
-from wocai.runtime.masking import StubKind
-from wocai.runtime.scope import AgentScope
-from wocai.runtime.scripts import LocalScriptExecutor, ScriptLimits
-from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
-from wocai.store.runstate import run_dir
-from wocai.store.store import FolderNames, ProjectStore, hidden_note
-from wocai.tooltypes import ScriptStreams, ToolCall, ToolResult, ToolSpec
+from wocai.store.store import FolderNames, hidden_note
+from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
-# A read that fills the context window becomes a provider 400 the agent cannot
-# recover from, and a large read stays in every later prompt of the stage: one
-# 67 KB index made each later call cost about 24 000 tokens (BUG-033). So a
-# read returns at most this much, and the rest is read by line with
-# offset/limit or processed by a script.
+# A read that fills the context window becomes a provider 400 the model cannot
+# recover from, and a large read stays in every later prompt: one 67 KB index
+# made each later call cost about 24 000 tokens (BUG-033). So a read returns
+# at most this much, and the rest is read by line with offset/limit or
+# processed by a script.
 READ_CAP_CHARS = 20_000
 # The largest file read_file opens at all: the whole file is read and decoded
 # before a window of it is cut (security M-1). Larger is a job for a script.
 READ_MAX_BYTES = 50_000_000
-SCRIPT_OUTPUT_IN_RESULT = 8_000
 
 
 class Toolset(Protocol):
-    """The seam that lets agents and the Assistant share one engine (SPEC §6).
-
-    `run_loop` knows this Protocol and nothing else about what a tool does, so
-    Phase 3 supplies a different implementation — canvas tools, project-wide
-    authoring, run control — and the loop is untouched.
+    """What `run_loop` knows of a toolset (SPEC §6): the Assistant's toolset
+    gives its tools, and the loop knows nothing else about what a tool does.
     """
 
     def specs(self) -> list[ToolSpec]: ...
@@ -54,10 +44,9 @@ def read_window(path: str, text: str, arguments: dict, *, tail: bool = False) ->
     READ_CAP_CHARS characters, cut at a line boundary, and a note whenever
     the result is not the whole file.
 
-    Shared by the agents' read_file and the Assistant's, so the two cannot
-    drift. `tail` is the Assistant's (right for run.log): the last lines that
-    fit. A bad `offset` or `limit` raises PathError, which both toolsets
-    return as a tool error.
+    The Assistant's read_file. `tail` gives the last lines that fit (right
+    for run.log). A bad `offset` or `limit` raises PathError, which the
+    toolset returns as a tool error.
     """
     offset = _line_number(arguments, "offset")
     limit = _line_number(arguments, "limit")
@@ -168,128 +157,13 @@ def _line_number(arguments: dict, field: str) -> int | None:
     return value
 
 
-TOOL_SPECS: list[ToolSpec] = [
-    ToolSpec(
-        name="read_file",
-        description=(
-            "Read a text file. Paths are project-relative. You can read your "
-            "workspace, this run's folder, the files wired into this run, the "
-            "outputs of upstream runs, and your own workflow's rules. One read "
-            f"returns at most {READ_CAP_CHARS} characters: a longer file comes "
-            "back cut at a line, with a note that gives its size and the offset "
-            "to read on from. 'offset' and 'limit' read a part, by line. What "
-            "you read stays in every later prompt of this stage, so read what "
-            "you need and process a large file with a script. Binary files do "
-            "not come back at all — process those with a script."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "offset": LINE_OFFSET,
-                "limit": LINE_LIMIT,
-            },
-            "required": ["path"],
-        },
-    ),
-    ToolSpec(
-        name="write_file",
-        description=(
-            "Write a text file, creating or replacing it. You can write inside "
-            "your workspace and inside this run's folder, nowhere else. Report "
-            "what a stage did through finish_stage, not by writing the run report."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {"path": {"type": "string"}, "text": {"type": "string"}},
-            "required": ["path", "text"],
-        },
-    ),
-    ToolSpec(
-        name="list_files",
-        description="List a folder's direct contents. Same reach as read_file.",
-        parameters={
-            "type": "object",
-            "properties": {"path": {"type": "string"}},
-            "required": ["path"],
-        },
-    ),
-    ToolSpec(
-        name="run_script",
-        description=(
-            "Run a Python script and get its exit code, stdout and stderr back. "
-            "The script runs with its working directory set to this run's folder, "
-            "so inside the script the run folder is '.' — a file you wrote at "
-            "'agents/<you>/runs/<run>/data.csv' is just 'data.csv' there. The "
-            "project's environment decides what a script can import: see "
-            "`environment/requirements.txt`. If it crashes you get the "
-            "traceback: read it, fix the script, run it again. You can run scripts "
-            "in your workspace, in this run's folder, and the ones attached to "
-            "your stages — the attached ones are read-only, so copy one into your "
-            "workspace to change it."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "args": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["path"],
-        },
-    ),
-    ToolSpec(
-        name="finish_stage",
-        description=(
-            "Declare this stage done. 'outputs' names the files this stage "
-            "produced, project-relative, inside this run's folder — they must "
-            "already exist. 'report' is your account of what you did and why; it "
-            "becomes this stage's section of the run report, so write what "
-            "actually happened, including anything that went wrong on the way."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "outputs": {"type": "array", "items": {"type": "string"}},
-                "report": {"type": "string"},
-            },
-            "required": ["outputs", "report"],
-        },
-    ),
-    ToolSpec(
-        name="fail_stage",
-        description=(
-            "Give up on this stage. Only after you have genuinely tried to "
-            "recover. 'tried' is what you attempted; 'needed' is what would let "
-            "this stage succeed. Both go on the record and are what a human "
-            "reads first."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {"tried": {"type": "string"}, "needed": {"type": "string"}},
-            "required": ["tried", "needed"],
-        },
-    ),
-]
-
-_NAMES = ", ".join(sorted(spec.name for spec in TOOL_SPECS))
-
-CLEARABLE: dict[str, StubKind] = {
-    "read_file": "refetch",
-    "list_files": "refetch",
-    "run_script": "rerun_agent",
-}
-"""The agent tools whose old results masking may clear (Phase 8D, R4), with
-the stub each gets. write_file, finish_stage and fail_stage are not in it:
-their results are short, and they say what the agent did."""
-
-
 class _MissingArgument(PathError):
-    """A tool called with the wrong shape. Carried as a PathError so `dispatch`
-    turns it into a tool result through the same path as a scope refusal."""
+    """A tool called with the wrong shape. Carried as a PathError so the
+    toolset turns it into a tool result as it does a path refusal."""
 
 
 def list_files_result(path: str, listed: FolderNames) -> ToolResult:
-    """`list_files` of the agent and of the Assistant: one path a line, and
+    """`list_files` of the Assistant: one path a line, and
     a last line that counts the hidden names when there are some."""
     if listed.paths:
         lines = list(listed.paths)
@@ -300,200 +174,6 @@ def list_files_result(path: str, listed: FolderNames) -> ToolResult:
     if listed.skipped:
         lines.append(f"({hidden_note(listed.skipped)})")
     return ToolResult(content="\n".join(lines))
-
-
-class AgentToolset:
-    """SPEC §5's six tools, bound to one agent, one run and one scope.
-
-    Every failure mode below returns a ToolResult with `is_error=True`. None of
-    them raises. That is not defensive style — it is the mechanism SPEC §5's
-    self-recovery is made of: an exception here ends a run, while a result
-    gives the agent the error text and another iteration to act on it. The only
-    things that escape this class are genuine infrastructure failures, which
-    the loop is meant to end a run on.
-    """
-
-    def __init__(
-        self,
-        *,
-        store: ProjectStore,
-        scope: AgentScope,
-        executor: LocalScriptExecutor,
-        limits: ScriptLimits,
-        project: str,
-        agent: str,
-        run_id: str,
-        author: Author,
-        redact: Callable[[str], str],
-        holds_secret: Callable[[str], bool],
-    ) -> None:
-        """`redact` is the run's redactor: a text is redacted whole before
-        any cut, so a cut never leaves part of a key in view.
-        `holds_secret` tells whether a text holds a configured key: a
-        run_script command line that does is refused."""
-        self._store = store
-        self._scope = scope
-        self._redact = redact
-        self._holds_secret = holds_secret
-        self._executor = executor
-        self._limits = limits
-        self._project = project
-        self._agent = agent
-        self._run_id = run_id
-        self._author = author
-        self._run_prefix = run_dir(agent, run_id)
-
-    def specs(self) -> list[ToolSpec]:
-        return TOOL_SPECS
-
-    async def dispatch(self, call: ToolCall) -> ToolResult:
-        handler = getattr(self, f"_tool_{call.name}", None)
-        if handler is None:
-            return _error(f"There is no tool called {call.name!r}. The tools are: {_NAMES}.")
-        try:
-            arguments = json.loads(call.arguments or "{}")
-        except json.JSONDecodeError as exc:
-            return _error(
-                f"The arguments for {call.name} were not valid JSON ({exc.msg}). "
-                "Send them again as a JSON object."
-            )
-        if not isinstance(arguments, dict):
-            return _error(f"The arguments for {call.name} must be a JSON object.")
-        try:
-            return await handler(arguments)
-        except PathError as exc:
-            # Scope and path refusals. The message names the allowed roots, so
-            # the agent can correct itself on the next iteration.
-            return _error(exc.message)
-        except OSError as exc:
-            # The filesystem refusing an operation the agent asked for is an
-            # ordinary agent mistake, not infrastructure breakage. Writing to
-            # "data.csv/inner.txt" when data.csv is a file raises
-            # NotADirectoryError from mkdir; without this arm that escapes the
-            # loop, kills the run, and — because nothing else catches it — the
-            # run is left saying "running" on disk and reads back as
-            # "interrupted" with a reason that never happened.
-            return _error(
-                f"{call.name} could not touch {arguments.get('path', 'that path')!r}: "
-                f"{exc.strerror or exc}. Check the path and try again."
-            )
-
-    # -- the six ------------------------------------------------------
-
-    async def _tool_read_file(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "read_file")
-        self._scope.resolve_read(path)
-        content = self._store.read_file(self._project, path, max_bytes=READ_MAX_BYTES)
-        if content.binary or content.text is None:
-            return ToolResult(
-                content=(
-                    f"{path} is a binary file, so it cannot be read as text. "
-                    "Process it with a script instead. The project's environment "
-                    "decides what a script can import: see `environment/requirements.txt`."
-                )
-            )
-        # The whole file first: a window, or a later page, can then never
-        # return part of a key.
-        return ToolResult(content=read_window(path, self._redact(content.text), arguments))
-
-    async def _tool_write_file(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "write_file")
-        text = _require(arguments, "text", "write_file")
-        # The runtime-owned carve-out (CR-002 delta C) is enforced inside
-        # `resolve_write`, not here. One rule, one place: two spellings of "the
-        # run owns this file" drift, and the drift is silent until an agent
-        # overwrites its own run report.
-        self._scope.resolve_write(path)
-        await self._store.apply(
-            WriteFile(project=self._project, path=path, text=text), self._author
-        )
-        return ToolResult(content=f"Wrote {len(text)} characters to {path}.")
-
-    async def _tool_list_files(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "list_files")
-        self._scope.resolve_read(path)
-        return list_files_result(path, self._store.list_dir(self._project, path))
-
-    async def _tool_run_script(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "run_script")
-        args = arguments.get("args") or []
-        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-            return _error("run_script's 'args' must be a list of strings.")
-        refuse_oversized_arguments(args)
-        refuse_nul_arguments(args)
-        refuse_secret_arguments(self._holds_secret, path, args)
-        script = self._scope.resolve_script(path)
-        cwd = self._scope.resolve_read(self._run_prefix)
-        result = await self._executor.run(
-            project_root=self._scope.project_root, script=script, cwd=cwd, args=args, limits=self._limits
-        )
-        # Redacted one time, whole, here: the excerpt that the model gets and
-        # the streams that run.log gets come from the same redacted text.
-        streams = ScriptStreams.from_result(result).redacted(self._redact)
-
-        if result.timed_out:
-            return ToolResult(
-                content=(
-                    f"{path} was killed after the time limit. Make it finish faster, or "
-                    f"do the work in smaller pieces.\n{_streams(streams)}"
-                ),
-                is_error=True,
-                streams=streams,
-            )
-        if result.killed:
-            # The script itself exited; a helper it started was still running
-            # and was killed (security I-2). Said plainly, and with no word of
-            # a time limit, or the agent "fixes" a script that finished in a
-            # moment.
-            return ToolResult(
-                content=(
-                    f"{path} finished with exit code {result.exit_code}, but a process it "
-                    "started was still running after the script ended and was killed. A script must not leave "
-                    f"processes behind — wait for every helper before it exits.\n{_streams(streams)}"
-                ),
-                is_error=True,
-                streams=streams,
-            )
-        summary = f"{path} finished with exit code {result.exit_code}.\n{_streams(streams)}"
-        # A non-zero exit is a TOOL RESULT, not a run failure (SPEC §5). The
-        # traceback is in stderr and the agent gets another iteration.
-        return ToolResult(content=summary, is_error=result.exit_code != 0, streams=streams)
-
-    async def _tool_finish_stage(self, arguments: dict) -> ToolResult:
-        outputs = arguments.get("outputs")
-        report = arguments.get("report")
-        if not isinstance(outputs, list) or not all(isinstance(o, str) for o in outputs):
-            return _error("finish_stage's 'outputs' must be a list of file paths.")
-        if not isinstance(report, str) or not report.strip():
-            return _error(
-                "finish_stage needs a 'report': what you did and why. It becomes "
-                "this stage's section of the run report."
-            )
-        prefix = f"{self._run_prefix}/"
-        for path in outputs:
-            if not path.startswith(prefix):
-                return _error(
-                    f"{path} is not in this run's folder. A stage's outputs live in "
-                    f"{self._run_prefix}/ — copy the file there and declare it again."
-                )
-            self._scope.resolve_read(path)
-            if not self._store.file_exists(self._project, path):
-                return _error(
-                    f"You declared {path} as an output, but it is not on disk. "
-                    "Write it first, then finish the stage."
-                )
-        return ToolResult(
-            content="Stage finished.", terminal="finish", outputs=outputs, report=report
-        )
-
-    async def _tool_fail_stage(self, arguments: dict) -> ToolResult:
-        tried = _require(arguments, "tried", "fail_stage")
-        needed = _require(arguments, "needed", "fail_stage")
-        return ToolResult(
-            content=f"Stage failed.\nTried: {tried}\nNeeded: {needed}",
-            terminal="fail",
-            report=f"Tried: {tried}\nNeeded: {needed}",
-        )
 
 
 SCRIPT_ARGS_MAX = 256
@@ -536,27 +216,3 @@ def refuse_secret_arguments(
     process of the user can read."""
     if any(holds_secret(text) for text in (path, *args)):
         raise PathError("invalid_name", "A script argument may not hold an API key.")
-
-
-def _require(arguments: dict, field: str, tool_name: str) -> str:
-    value = arguments.get(field)
-    if not isinstance(value, str):
-        raise _MissingArgument(
-            "invalid_name", f"{tool_name} needs a '{field}' argument (a string)."
-        )
-    return value
-
-
-def _error(message: str) -> ToolResult:
-    return ToolResult(content=message, is_error=True)
-
-
-def _streams(streams: ScriptStreams) -> str:
-    """The excerpt of each stream that the model gets: the start of the
-    redacted stream, at most SCRIPT_OUTPUT_IN_RESULT characters."""
-    parts = []
-    if streams.stdout:
-        parts.append(f"stdout:\n{streams.stdout[:SCRIPT_OUTPUT_IN_RESULT]}")
-    if streams.stderr:
-        parts.append(f"stderr:\n{streams.stderr[:SCRIPT_OUTPUT_IN_RESULT]}")
-    return "\n".join(parts) if parts else "(no output)"

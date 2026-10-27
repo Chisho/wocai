@@ -1,20 +1,12 @@
 import json
-from pathlib import Path
 
 import pytest
 
 from tests.mock_openai import MockOpenAI, ok_tool_call
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool, unmetered
-from tests.local_runs import local_executor
 from wocai.models.openai_compat import OpenAICompatAdapter
 from wocai.models.types import Message, ModelError
 from wocai.runtime.loop import Budget, run_loop
-from wocai.runtime.scope import AgentScope
-from wocai.runtime.tools import AgentToolset
-from wocai.store.canvas import Position
-from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
-from wocai.store.store import ProjectStore
-from wocai.runtime.scripts import ScriptLimits
 from wocai.tooltypes import ScriptStreams, ToolResult, ToolSpec
 
 RUN = "agents/extractor/runs/r1"
@@ -283,81 +275,6 @@ async def test_the_observer_sees_the_loop_as_it_happens():
     assert kinds[0] == "iteration"
     assert "tool_call" in kinds and "tool_result" in kinds
     assert kinds[-1] == "end"
-
-
-async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing(tmp_path: Path):
-    """TASK-008's headline case, against the REAL toolset, executor and store.
-
-    The model writes a broken script, runs it, gets a traceback back as a tool
-    result, writes a fixed one, runs that, and finishes. Nothing about this is
-    mocked except the model itself.
-    """
-    root = tmp_path / "projects"
-    root.mkdir()
-    store = ProjectStore(projects_root=root)
-    author = Author(kind="agent_run", id="r1")
-    await store.apply(CreateProject(name="demo"), Author())
-    await store.apply(
-        CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), Author()
-    )
-    await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r1"), author)
-
-    toolset = AgentToolset(
-        store=store,
-        scope=AgentScope(
-            project_root=store.project_root("demo"),
-            agent="extractor",
-            run_id="r1",
-            inputs=(),
-            upstream=(),
-        ),
-        executor=local_executor(),
-        limits=ScriptLimits(timeout_s=20, output_cap_bytes=16_384),
-        project="demo",
-        agent="extractor",
-        run_id="r1",
-        author=author,
-        redact=lambda text: text,
-        holds_secret=lambda text: False,
-    )
-    model = ScriptedModel(
-        [
-            tool(
-                "write_file",
-                path=f"{RUN}/build.py",
-                text="rows = [1, 2, 3]\nopen('out.csv', 'w').write(rows)\n",
-            ),
-            tool("run_script", path=f"{RUN}/build.py"),
-            tool(
-                "write_file",
-                path=f"{RUN}/build.py",
-                text="rows = [1, 2, 3]\nopen('out.csv', 'w').write('\\n'.join(str(r) for r in rows))\n",
-            ),
-            tool("run_script", path=f"{RUN}/build.py"),
-            finish(
-                [f"{RUN}/out.csv"],
-                "First attempt passed a list to write(); fixed it and reran.",
-            ),
-        ]
-    )
-
-    outcome = await run_loop(
-        adapter=model,
-        messages=list(START),
-        toolset=toolset,
-        redact=lambda text: text,
-        budget=plain_budget(),
-    )
-
-    assert outcome.status == "finished"
-    assert outcome.outputs == [f"{RUN}/out.csv"]
-    # The crash genuinely reached the model — otherwise "it recovered" is a
-    # claim about a script that happened to be replaced, not about recovery.
-    assert model.saw_tool_result_containing("TypeError")
-    # And every file produced along the way is still there, failed attempt
-    # included: that trail is the point (SPEC §5).
-    # The script wrote in text mode, so Windows put CRLF in the file.
-    assert store.read_file("demo", f"{RUN}/out.csv").text == "1\r\n2\r\n3"
 
 
 async def test_a_text_reply_ends_the_loop_when_the_caller_asks_for_that():

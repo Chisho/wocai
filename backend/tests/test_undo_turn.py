@@ -7,7 +7,6 @@ import pytest
 from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, say, tool
 from tests.user_helpers import set_assistant_model
-from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.store.author import Author
 from wocai.store.commands import CreateProject, WriteFile
@@ -41,14 +40,14 @@ async def world(tmp_path: Path):
     (tmp_path / "config").mkdir()
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
-    for label in ("fake-assistant", "fake-agent"):
+    for label in ("fake-assistant",):
         config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     user_config = set_assistant_model(config, "fake-assistant")
     await store.apply(CreateProject(name="demo"), USER)
 
     def make(model):
-        models = ManyModels({"fake-assistant": model, "fake-agent": ScriptedModel([])})
-        runs = run_manager(store=store, config=config, models=models, executor=local_executor())
+        models = ManyModels({"fake-assistant": model})
+        runs = run_manager(store=store, config=config)
         return AssistantService(
             store=store, config=config, user_config=user_config, runs=runs,
             models=models,

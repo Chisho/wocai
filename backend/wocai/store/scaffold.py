@@ -50,7 +50,7 @@ declare it in the template with the same name."""
 
 AGENT_JSON_STUB = {
     "model": None,
-    "budgets": {"stage_token_budget": None, "max_iterations": None},
+    "time_limit_minutes": None,
     "outputs": [],
 }
 

@@ -1,7 +1,7 @@
 """Phase 4's exit criterion (SPEC §15): undo an entire Assistant turn; undo
 an edit made in VS Code. Both through the real HTTP API with the real store,
-watcher, run manager, loop, both toolsets and real files; only the two
-models are faked. No token is spent."""
+watcher, run manager, the Assistant's loop and toolset and real files; only
+the Assistant's model and Copilot are faked. No token is spent."""
 
 import asyncio
 import hashlib
@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_llm import ScriptedModel, finish, from_last_result, say, tool
-from tests.phase_harness import drain, make_world, settle, with_run_folder
+from tests.copilot_helpers import finish_stage, write
+from tests.fake_llm import ScriptedModel, from_last_result, say, tool
+from tests.phase_harness import agent_stages, drain, make_world, settle
 
 SOUL = "# extractor\n\nYou pull the items out of whatever you are handed.\n"
 
@@ -106,13 +107,12 @@ async def test_undo_a_turn_whose_agent_ran_needs_the_run_deleted_first(world):
         from_last_result(lambda run: tool("wait_for_run", agent="extractor", run_id=run["run_id"], timeout_s=60)),
         say("Built and ran it."),
     ])
-    adapters["fake-agent"] = ScriptedModel([
-        with_run_folder(lambda run: tool("write_file", path=f"{run}/10-items.csv", text="a\nb\n")),
-        with_run_folder(lambda run: finish([f"{run}/10-items.csv"], "Two items.")),
-        finish([], "Nothing to classify."),
-        with_run_folder(lambda run: tool("write_file", path=f"{run}/report.md", text="# Report\n")),
-        with_run_folder(lambda run: finish([f"{run}/report.md"], "Reported.")),
-    ])
+    agent_stages(
+        tmp_path,
+        [write("{run_dir}/10-items.csv", "a\nb\n"), *finish_stage("{run_dir}/10-items.csv", report="Two items.")],
+        [write("{run_dir}/20-classes.md", "none\n"), *finish_stage("{run_dir}/20-classes.md", report="Nothing to classify.")],
+        [write("{run_dir}/report.md", "# Report\n"), *finish_stage("{run_dir}/report.md", report="Reported.")],
+    )
     turn_id = (await http.post("/api/projects/phase4/assistant/turns", json={"text": "build and run"})).json()["turn_id"]
     await settle(app)
     run_id = (await http.get("/api/projects/phase4/agents/extractor/runs")).json()["runs"][0]["run_id"]

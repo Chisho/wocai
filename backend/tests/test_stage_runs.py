@@ -3,10 +3,10 @@ and 4): a stage run runs one stage of the workflow, from the results of the
 earlier stages copied in from the newest run that holds them.
 
 The world is `tests.phase_harness`: the app built the production way, the
-real store, run manager, loop, scope gate and script executor. The model is
-`ScriptedModel`, so no test here spends a token. The run manager's clock is
-a counter that moves one second at each read, so each finish time is after
-the one before it (the source rule and the stale rule compare them).
+real store, run manager and Copilot runner. Each stage attempt is the fake
+Copilot, so no test here spends a Copilot request. The run manager's clock
+is a counter that moves one second at each read, so each finish time is
+after the one before it (the source rule and the stale rule compare them).
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import asyncio
 import errno
 import itertools
 import json
-import re
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,8 +22,8 @@ from typing import NamedTuple
 
 import pytest
 
-from tests.fake_llm import ScriptedModel, fail, finish, tool
-from tests.phase_harness import make_world, settle, with_run_folder
+from tests.copilot_helpers import fail_stage, finish_stage, shell, write
+from tests.phase_harness import agent_stages, make_world, settle
 from wocai.assistant.tools import AssistantToolset, run_summary
 from wocai.runtime import runs as runs_module
 from wocai.runtime import stage_run as planner
@@ -44,6 +43,7 @@ from wocai.store.commands import (
     WriteFile,
     WriteRunState,
 )
+from wocai.store.runstate import StageState
 from wocai.store.outputs import stale_sentence
 from wocai.store.paths import PathError
 from wocai.store.runstate import RunState, run_dir
@@ -82,13 +82,13 @@ class World(NamedTuple):
     app: object
     store: object
     runs: RunManager
-    adapters: dict
+    tmp_path: Path
     project: Path
 
 
 @pytest.fixture
 async def world(tmp_path: Path, monkeypatch):
-    async for _http, app, adapters, root in make_world(tmp_path, monkeypatch, P):
+    async for _http, app, _adapters, root in make_world(tmp_path, monkeypatch, P):
         store = app.state.store
         await store.apply(CreateAgent(project=P, name=A, position=Position(x=0, y=0)), USER)
         for name in ("extract", "classify", "report"):
@@ -98,75 +98,68 @@ async def world(tmp_path: Path, monkeypatch):
                 project=P,
                 agent=A,
                 model=MODEL,
-                budgets={},
                 outputs=[{"name": name} for name in ("pages.json", "labels.csv", "report.md")],
             ),
             USER,
         )
-        yield World(app, store, app.state.runs, adapters, root / "projects" / P)
+        yield World(app, store, app.state.runs, root, root / "projects" / P)
         # A failed test can leave a gated run waiting: stop it, then wait.
         await app.state.runs.stop(timeout_s=5)
         await settle(app)
 
 
-# -- the scripted agent ------------------------------------------------
+# -- the fake agent ----------------------------------------------------
 
 
-def facts(messages) -> tuple[str, str]:
-    """The stage and the run folder that the first user message names."""
-    user = messages[1].content or ""
-    stage = re.search(r"^Run stage (\S+)\.$", user, re.M)
-    run = re.search(r"run folder for this run is (\S+)", user)
-    assert stage and run, "the stage context no longer names the stage or the run folder"
-    return stage.group(1), run.group(1).rstrip(".")
-
-
-def work(messages):
-    """One step of any stage: write the stage's file, then finish and
-    declare it."""
-    stage, run = facts(messages)
+def work(stage: str) -> list[dict]:
+    """One stage attempt: write the stage's file, then finish and declare it."""
     name = MADE_BY[stage]
-    if messages[-1].role != "tool":
-        return tool("write_file", path=f"{run}/{name}", text=f"{stage} of {run.rsplit('/', 1)[-1]}\n")
-    return finish([f"{run}/{name}"], f"Wrote {name}.")
+    return [
+        write("{run_dir}/" + name, "{stage} of {run_id}\n"),
+        *finish_stage("{run_dir}/" + name, report=f"Wrote {name}."),
+    ]
 
 
-def worker(stages: int) -> ScriptedModel:
-    return ScriptedModel([work] * (2 * stages))
+def held(stage: str) -> list[dict]:
+    """`work`, only after the test calls `release` for the stage."""
+    return [{"wait_for": "{prompt_dir}/release"}, *work(stage)]
 
 
-def stages_called(model: ScriptedModel) -> list[str]:
-    return [facts(call)[0] for call in model.calls]
+def release(w: World, run_id: str, stage: str, agent: str = A) -> None:
+    (w.project / run_dir(agent, run_id) / stage / "release").write_text("go", encoding="utf-8")
 
 
-class Gated:
-    """A model that answers as `inner` does, only after `gate` is set."""
+def failing() -> list[dict]:
+    return fail_stage("tried", "needed")
 
-    label = "fake"
-    max_tokens = None
-    send_reasoning = False
 
-    def __init__(self, inner: ScriptedModel) -> None:
-        self.gate = asyncio.Event()
-        self.inner = inner
+def prompted(w: World, run_id: str, agent: str = A) -> list[str]:
+    """The stage folders of the run that hold a prompt: the stages that
+    Copilot started in this run."""
+    folder = w.project / run_dir(agent, run_id)
+    return sorted(entry.parent.name for entry in folder.glob("*/prompt.md"))
 
-    async def complete(self, messages, tools):
-        await self.gate.wait()
-        return await self.inner.complete(messages, tools)
+
+def prompt(w: World, run_id: str, stage: str, name: str = "prompt.md", agent: str = A) -> str:
+    return text(w, f"{run_dir(agent, run_id)}/{stage}/{name}")
+
+
+def absolute(w: World, relpath: str) -> str:
+    return str(w.project / relpath)
 
 
 # -- helpers -----------------------------------------------------------
 
 
-async def full_run(w: World, model=None) -> RunState:
-    w.adapters[MODEL] = model or worker(len(w.store.stage_folders(P, A)))
+async def full_run(w: World, runs: list[list[dict]] | None = None) -> RunState:
+    agent_stages(w.tmp_path, *(runs or [work(stage) for stage in w.store.stage_folders(P, A)]))
     started = await w.runs.start(P, A, USER)
     await settle(w.app)
     return w.store.read_run(P, A, started.run_id, live=set())
 
 
-async def stage_run(w: World, stage: str, model=None, agent: str = A) -> RunState:
-    w.adapters[MODEL] = model or worker(1)
+async def stage_run(w: World, stage: str, runs: list[list[dict]] | None = None, agent: str = A) -> RunState:
+    agent_stages(w.tmp_path, *(runs if runs is not None else [work(stage)]))
     started = await w.runs.start_stage(P, agent, stage, USER)
     await settle(w.app)
     return w.store.read_run(P, agent, started.run_id, live=set())
@@ -231,24 +224,23 @@ def assert_nothing_held(w: World) -> None:
 
 
 async def test_a_stage_run_of_20_after_a_full_run(world):
-    full_model = worker(3)
-    full = await full_run(world, full_model)
-    model = worker(1)
-    t = await stage_run(world, "20-classify", model)
+    full = await full_run(world)
+    t = await stage_run(world, "20-classify")
     R, T = full.run_id, t.run_id
 
     assert t.status == "finished" and t.kind == "stage"
-    assert stages_called(model) == ["20-classify", "20-classify"]
-    full_20 = next(call for call in full_model.calls if facts(call)[0] == "20-classify")
-    assert model.calls[0][0].content == full_20[0].content  # the system message, byte-equal
-    first_user = model.calls[0][1].content
+    assert prompted(world, T) == ["20-classify"]
+    told = prompt(world, T, "20-classify")
     assert (
-        f"Your run folder for this run is {run_dir(A, T)}.\n\n{STAGE_LINE} The results of the "
-        f"earlier stages were copied from run {R} into your run folder.\n\n"
-    ) in first_user
+        f"{STAGE_LINE} The results of the earlier stages were copied from run {R} into your "
+        "run folder."
+    ) in told
     assert (
-        f"Produced by earlier stages (copied from run {R}):\n  {run_dir(A, T)}/pages.json"
-    ) in first_user
+        f"### Made by the earlier stages (copied from run {R})\n\n"
+        f"- {absolute(world, run_dir(A, T) + '/pages.json')}"
+    ) in told
+    # The rules and the soul are the ones of stage 20 in the full run.
+    assert told.split("## Your folders")[0] == prompt(world, R, "20-classify").split("## Your folders")[0]
 
     record = t.stage_run
     assert (record.stage, record.position, record.total, record.source) == (
@@ -267,7 +259,7 @@ async def test_a_stage_run_of_20_after_a_full_run(world):
     assert len(copy_entries(world, T)) == 1
 
     header = report(world, T)
-    assert header.startswith(f"# Stage run {T}\n\nAgent: {A}. Model: {MODEL} (fake-1). Started: ")
+    assert header.startswith(f"# Stage run {T}\n\nAgent: {A}. Copilot model: {MODEL}. Started: ")
     assert f"Source run: {R}, the newest run in which 10-extract finished.\n" in header
     assert f"Copied into this folder (1 file, {size_text(size)}):\n" in header
     assert f"  {run_dir(A, T)}/pages.json (from {run_dir(A, R)}/pages.json)\n" in header
@@ -326,7 +318,7 @@ async def test_a_chain_of_stage_runs_and_a_four_stage_warning(world):
 
 async def test_a_run_that_failed_at_20_is_the_source_of_a_stage_run_of_20(world):
     await full_run(world)
-    failed = await full_run(world, ScriptedModel([work, work, fail("tried", "needed")]))
+    failed = await full_run(world, [work("10-extract"), failing()])
     assert failed.status == "failed" and failed.stages[1].status == "failed"
 
     t = await stage_run(world, "20-classify")
@@ -372,19 +364,18 @@ async def test_no_source_refuses_and_leaves_no_run_folder(world):
 
 async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted(world):
     await full_run(world)
-    gated = Gated(worker(3))
-    world.adapters[MODEL] = gated
+    agent_stages(world.tmp_path, held("10-extract"), work("20-classify"), work("30-report"))
     live = await world.runs.start(P, A, USER)
     with pytest.raises(PathError) as refused:
         await world.runs.start_stage(P, A, "20-classify", USER)
     assert refused.value.code == "run_in_progress"
     assert world.runs.plan_stage(P, A, "20-classify").refusal.code == "run_in_progress"
-    gated.gate.set()
+    await until(lambda: (world.project / run_dir(A, live.run_id) / "10-extract/prompt.md").exists(), 30)
+    release(world, live.run_id, "10-extract")
     await settle(world.app)
     assert world.store.read_run(P, A, live.run_id, live=set()).status == "finished"
 
-    gated = Gated(worker(1))
-    world.adapters[MODEL] = gated
+    agent_stages(world.tmp_path, held("20-classify"))
     t = await world.runs.start_stage(P, A, "20-classify", USER)
     assert world.runs.active_run_for(P, A) == t.run_id
     with pytest.raises(PathError) as refused:
@@ -399,7 +390,8 @@ async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted
     done = await world.runs.wait(P, A, script.run_id, timeout_s=60)
     assert done.status == "finished" and done.kind == "script"
     assert world.runs.active_run_for(P, A) == t.run_id
-    gated.gate.set()
+    await until(lambda: (world.project / run_dir(A, t.run_id) / "20-classify/prompt.md").exists(), 30)
+    release(world, t.run_id, "20-classify")
     await settle(world.app)
     assert world.store.read_run(P, A, t.run_id, live=set()).status == "finished"
     assert_nothing_held(world)
@@ -408,14 +400,17 @@ async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted
 # -- design 6 ----------------------------------------------------------
 
 
-async def test_no_model_refuses(world):
+async def test_an_agent_with_no_model_runs_a_stage_on_the_default_of_copilot(world):
+    """No model is not a refusal (copilot-local design §8.2): the stage runs
+    on the app default, else on Copilot's own."""
     await world.store.apply(CreateAgent(project=P, name="b", position=Position(x=0, y=0)), USER)
     await world.store.apply(CreateStage(project=P, agent="b", name="work"), USER)
-    with pytest.raises(PathError) as refused:
-        await world.runs.start_stage(P, "b", "10-work", USER)
-    assert refused.value.code == "model_not_configured"
-    assert world.runs.plan_stage(P, "b", "10-work").refusal.code == "model_not_configured"
-    assert run_folders(world, "b") == []
+    assert world.runs.plan_stage(P, "b", "10-work").refusal is None
+    done = await stage_run(
+        world, "10-work", [[write("{run_dir}/w.md", "x"), *finish_stage("{run_dir}/w.md")]], agent="b"
+    )
+    assert done.status == "finished" and done.model is None
+    assert "Copilot model: the default of Copilot." in report(world, done.run_id, "b")
     assert_nothing_held(world)
 
 
@@ -484,11 +479,10 @@ async def test_a_deleted_source_file_and_the_limit_refuse(world, monkeypatch):
 
 async def test_resume_of_a_failed_stage_run_uses_the_same_folder_and_copies_nothing_again(world):
     full = await full_run(world)
-    t = await stage_run(world, "20-classify", ScriptedModel([fail("tried", "needed")]))
+    t = await stage_run(world, "20-classify", [failing()])
     assert t.status == "failed" and t.stage_run.copy_done and t.stages[0].attempts == 1
 
-    model = worker(1)
-    world.adapters[MODEL] = model
+    agent_stages(world.tmp_path, work("20-classify"))
     resumed = await world.runs.resume(P, A, t.run_id, USER)
     assert resumed.kind == "stage" and resumed.run_id == t.run_id
     await settle(world.app)
@@ -498,9 +492,9 @@ async def test_resume_of_a_failed_stage_run_uses_the_same_folder_and_copies_noth
     assert run_folders(world) == sorted([full.run_id, t.run_id])
     assert len(copy_entries(world, t.run_id)) == 1
     assert run_log(world, t.run_id).count("[copy]") == 1
-    first_user = model.calls[0][1].content
-    assert f"copied from run {full.run_id} into your run folder." in first_user
-    assert "This is attempt 2 at this stage." in first_user
+    told = prompt(world, t.run_id, "20-classify", "prompt-2.md")
+    assert f"copied from run {full.run_id} into your run folder." in told
+    assert "This is attempt 2 at this stage." in told
     text_of = report(world, t.run_id)
     assert "(FAILED)" in text_of and "— attempt 2" in text_of
     assert outputs(world)["labels.csv"].resolved_path == f"{run_dir(A, t.run_id)}/labels.csv"
@@ -516,7 +510,7 @@ async def test_a_failed_copy_ends_the_run_failed_and_resume_copies_again(world, 
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(confined, "write_stream", full_disk)
-    t = await stage_run(world, "20-classify", ScriptedModel([]))
+    t = await stage_run(world, "20-classify", [])
     reason = f"The copy from run {R} failed: {source} could not be copied: No space left on device."
     assert t.status == "failed" and t.reason == reason
     assert t.stages[0].status == "pending" and t.stages[0].attempts == 0
@@ -537,7 +531,7 @@ async def test_a_failed_copy_ends_the_run_failed_and_resume_copies_again(world, 
     (world.project / source).write_bytes(saved)
 
     monkeypatch.setattr(confined, "write_stream", original)
-    world.adapters[MODEL] = worker(1)
+    agent_stages(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     final = world.store.read_run(P, A, t.run_id, live=set())
@@ -554,7 +548,7 @@ async def test_resume_of_a_stage_run_whose_source_is_gone_is_refused(world, monk
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(confined, "write_stream", full_disk)
-    t = await stage_run(world, "20-classify", ScriptedModel([]))
+    t = await stage_run(world, "20-classify", [])
     assert t.status == "failed" and not t.stage_run.copy_done
     await world.store.apply(DeleteRun(project=P, agent=A, run_id=full.run_id), USER)
     with pytest.raises(PathError) as refused:
@@ -577,7 +571,7 @@ async def test_resume_of_a_stage_run_after_the_agent_got_a_new_name_names_the_re
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(confined, "write_stream", full_disk)
-    t = await stage_run(world, "20-classify", ScriptedModel([]))
+    t = await stage_run(world, "20-classify", [])
     assert t.status == "failed" and not t.stage_run.copy_done
     await world.store.apply(RenameAgent(project=P, agent=A, name="renamed"), USER)
     recorded = f"{run_dir(A, t.run_id)}/pages.json"
@@ -607,7 +601,6 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
         return original(root, relpath, source, max_bytes=max_bytes, block=block)
 
     monkeypatch.setattr(confined, "write_stream", held_stream)
-    world.adapters[MODEL] = ScriptedModel([])
     t = await world.runs.start_stage(P, A, "20-classify", USER)
     while not entered.is_set():
         await asyncio.sleep(0.01)
@@ -627,10 +620,12 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
     again = RunManager(
         store=app.state.store,
         config=app.state.config,
-        models=app.state.models,
+        runner=world.runs._runner,
+        tokens=app.state.tokens,
+        base_url=world.runs.base_url,
         executor=world.runs._executor,
     )
-    world.adapters[MODEL] = worker(1)
+    agent_stages(world.tmp_path, work("20-classify"))
     await again.resume(P, A, t.run_id, USER)
     await asyncio.gather(*list(again._tasks.values()), return_exceptions=True)
 
@@ -670,9 +665,7 @@ async def test_a_downstream_agent_of_a_stale_output_starts_and_names_it(world):
         CreateAgent(project=P, name="b", position=Position(x=400, y=0)), USER
     )
     await world.store.apply(CreateStage(project=P, agent="b", name="use"), USER)
-    await world.store.apply(
-        UpdateAgentSettings(project=P, agent="b", model=MODEL, budgets={}), USER
-    )
+    await world.store.apply(UpdateAgentSettings(project=P, agent="b", model=MODEL), USER)
     a_node = next(n for n in world.store.get_project(P).canvas.nodes if n.path == f"agents/{A}")
     await world.store.apply(
         Connect(project=P, source=output_id(a_node.id, "report.md"), target=b.node_id, type="chain"),
@@ -684,16 +677,15 @@ async def test_a_downstream_agent_of_a_stale_output_starts_and_names_it(world):
     assert note is not None
     line = f"Upstream Output report.md of agent {A} is stale: {stale_sentence(note)}"
 
-    world.adapters[MODEL] = ScriptedModel([finish([], "Used the report.")])
+    used = [write("{run_dir}/used.md", "x"), *finish_stage("{run_dir}/used.md", report="Used the report.")]
+    agent_stages(world.tmp_path, used)
     started = await world.runs.start(P, "b", USER)
     await settle(world.app)
     assert world.store.read_run(P, "b", started.run_id, live=set()).status == "finished"
-    assert f"Model: fake-1 (configured as {MODEL})\nWarning: {line}\n" in report(
-        world, started.run_id, "b"
-    )
+    assert f"Copilot model: {MODEL}\nWarning: {line}\n" in report(world, started.run_id, "b")
     assert f"[warn] {line}\n" in run_log(world, started.run_id, "b")
 
-    alone = await stage_run(world, "10-use", ScriptedModel([finish([], "Again.")]), agent="b")
+    alone = await stage_run(world, "10-use", [used], agent="b")
     assert alone.status == "finished"
     assert f"\nWarning: {line}\n" in report(world, alone.run_id, "b")
     assert f"[warn] {line}\n" in run_log(world, alone.run_id, "b")
@@ -702,27 +694,28 @@ async def test_a_downstream_agent_of_a_stale_output_starts_and_names_it(world):
 # -- design 12 ---------------------------------------------------------
 
 
-async def test_a_crashing_script_in_a_stage_run_is_a_tool_result(world):
+async def test_a_crashing_script_in_a_stage_run_is_not_a_failure(world):
+    """SPEC §5: Copilot sees the traceback, fixes the script and runs it
+    again; the stage is not failed for it."""
     await full_run(world)
     broken = "raise ValueError('boom in classify')\n"
-    fixed = "open('labels.csv', 'w').write('a,1\\n')\n"
-    model = ScriptedModel(
-        [
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/classify.py", text=broken)),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/classify.py")),
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/classify.py", text=fixed)),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/classify.py")),
-            with_run_folder(
-                lambda run: finish(
-                    [f"{run}/labels.csv"],
-                    "The first script crashed with a ValueError. I fixed it and ran it again.",
-                )
+    fixed = "import sys\nopen(sys.argv[1] + '/labels.csv', 'w').write('a,1\\n')\n"
+    t = await stage_run(
+        world,
+        "20-classify",
+        [[
+            write("classify.py", broken),
+            shell("python", "classify.py", "{run_dir}"),
+            write("classify.py", fixed),
+            shell("python", "classify.py", "{run_dir}"),
+            *finish_stage(
+                "{run_dir}/labels.csv",
+                report="The first script crashed with a ValueError. I fixed it and ran it again.",
             ),
-        ]
+        ]],
     )
-    t = await stage_run(world, "20-classify", model)
     assert t.status == "finished" and t.stages[0].attempts == 1
-    assert model.saw_tool_result_containing("ValueError: boom in classify")
+    assert "ValueError: boom in classify" in run_log(world, t.run_id)
     # The script wrote in text mode, so Windows put CRLF in the file.
     assert text(world, f"{run_dir(A, t.run_id)}/labels.csv") == "a,1\r\n"
     assert "The first script crashed with a ValueError." in report(world, t.run_id)
@@ -737,7 +730,7 @@ async def test_after_a_stage_run_ends_the_agent_runs_again(world):
     done = await stage_run(world, "20-classify")
     assert done.status == "finished"
     assert_nothing_held(world)
-    failed = await stage_run(world, "20-classify", ScriptedModel([fail("tried", "needed")]))
+    failed = await stage_run(world, "20-classify", [failing()])
     assert failed.status == "failed"
     assert_nothing_held(world)
     again = await full_run(world)
@@ -777,7 +770,7 @@ async def test_a_refused_stage_run_start_releases_the_claim(world, monkeypatch):
 
 async def test_a_resumed_stage_run_is_held_as_a_stage_run(world, monkeypatch):
     await full_run(world)
-    t = await stage_run(world, "20-classify", ScriptedModel([fail("tried", "needed")]))
+    t = await stage_run(world, "20-classify", [failing()])
     key = f"{P}/{A}/{t.run_id}"
     seen: list[str | None] = []
     original = world.store.apply
@@ -788,8 +781,7 @@ async def test_a_resumed_stage_run_is_held_as_a_stage_run(world, monkeypatch):
         return await original(cmd, author)
 
     monkeypatch.setattr(world.store, "apply", spy)
-    gated = Gated(worker(1))
-    world.adapters[MODEL] = gated
+    agent_stages(world.tmp_path, held("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     assert seen and set(seen) == {"stage"}
     assert world.runs._kinds[key] == "stage"
@@ -797,7 +789,8 @@ async def test_a_resumed_stage_run_is_held_as_a_stage_run(world, monkeypatch):
     with pytest.raises(PathError) as refused:
         await world.runs.start(P, A, USER)
     assert refused.value.code == "run_in_progress"
-    gated.gate.set()
+    await until(lambda: (world.project / run_dir(A, t.run_id) / "20-classify/prompt-2.md").exists(), 30)
+    release(world, t.run_id, "20-classify")
     await settle(world.app)
     assert world.store.read_run(P, A, t.run_id, live=set()).status == "finished"
     assert_nothing_held(world)
@@ -808,16 +801,15 @@ async def test_a_resumed_stage_run_is_held_as_a_stage_run(world, monkeypatch):
 
 
 async def test_the_first_stage_runs_with_no_source_and_no_copy_line(world):
-    model = worker(1)
-    t = await stage_run(world, "10-extract", model)
+    t = await stage_run(world, "10-extract")
     assert t.status == "finished" and t.kind == "stage"
     record = t.stage_run
     assert (record.source, record.copied, record.copy_done) == (None, [], True)
     assert (record.position, record.total) == (1, 3)
-    assert stages_called(model) == ["10-extract", "10-extract"]
-    first_user = model.calls[0][1].content
+    assert prompted(world, t.run_id) == ["10-extract"]
     assert (
-        f"{STAGE_LINE} This is the first stage, so there are no earlier results." in first_user
+        f"{STAGE_LINE} This is the first stage, so there are no earlier results."
+        in prompt(world, t.run_id, "10-extract")
     )
     header = report(world, t.run_id)
     assert (
@@ -853,7 +845,7 @@ async def test_an_error_after_the_copy_fails_the_run_with_a_record_that_agrees(w
         return await original(project, agent, run_id, name, text, author)
 
     monkeypatch.setattr(world.runs, "_append", no_copy_line)
-    t = await stage_run(world, "20-classify", ScriptedModel([]))
+    t = await stage_run(world, "20-classify", [])
     assert failed
     reason = f"OSError: [Errno {errno.EIO}] the log cannot be written"
     assert t.status == "failed" and t.reason == reason
@@ -863,7 +855,7 @@ async def test_an_error_after_the_copy_fails_the_run_with_a_record_that_agrees(w
     assert f"[end] failed: {reason}\n" in run_log(world, t.run_id)
     assert_nothing_held(world)
 
-    world.adapters[MODEL] = worker(1)
+    agent_stages(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     final = world.store.read_run(P, A, t.run_id, live=set())
@@ -884,7 +876,6 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
         return original(root, relpath, source, max_bytes=max_bytes, block=block)
 
     monkeypatch.setattr(confined, "write_stream", held_stream)
-    world.adapters[MODEL] = ScriptedModel([])
     t = await world.runs.start_stage(P, A, "20-classify", USER)
     while not entered.is_set():
         await asyncio.sleep(0.01)
@@ -901,7 +892,7 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
     assert_nothing_held(world)
 
     monkeypatch.setattr(confined, "write_stream", original)
-    world.adapters[MODEL] = worker(1)
+    agent_stages(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     final = world.store.read_run(P, A, t.run_id, live=set())
@@ -912,13 +903,31 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
     assert_nothing_held(world)
 
 
-def declared_nothing_in_10() -> ScriptedModel:
-    """A full run whose stage 10 finishes and declares no file."""
-    return ScriptedModel([finish([], "Nothing to declare."), work, work, work, work])
+async def declared_nothing_in_10(w: World) -> RunState:
+    """A finished full run whose stage 10 declared no file. `finish_stage`
+    takes at least one output now, so such a run is a record from before,
+    or a run.json edited by hand: written here as the run itself writes it."""
+    run_id = "20261025-090000"
+    author = Author(kind="agent_run", id=run_id)
+    folder = run_dir(A, run_id)
+    await w.store.apply(CreateRunFolder(project=P, agent=A, run_id=run_id), author)
+    stages = [StageState(folder="10-extract", status="finished", finished_at="2026-10-25T09:00:10Z")]
+    for n, stage in enumerate(("20-classify", "30-report"), start=2):
+        path = f"{folder}/{MADE_BY[stage]}"
+        await w.store.apply(WriteFile(project=P, path=path, text=f"{stage} of {run_id}\n"), author)
+        stages.append(
+            StageState(folder=stage, status="finished", finished_at=f"2026-10-25T09:00:{n}0Z", outputs=[path])
+        )
+    state = RunState(
+        run_id=run_id, project=P, agent=A, kind="agent", status="finished",
+        created_at="2026-10-25T09:00:00Z", finished_at="2026-10-25T09:00:40Z", stages=stages,
+    )
+    await w.store.apply(WriteRunState(project=P, agent=A, run_id=run_id, state=state), author)
+    return state
 
 
 async def test_a_source_stage_that_declared_no_file_warns_and_copies_nothing(world):
-    full = await full_run(world, declared_nothing_in_10())
+    full = await declared_nothing_in_10(world)
     R = full.run_id
     warning = (
         f"Stage 10-extract declared no result in run {R}, so nothing of it was copied. If "
@@ -946,10 +955,10 @@ async def test_a_source_stage_that_declared_no_file_warns_and_copies_nothing(wor
 async def test_the_warnings_of_a_stage_run_are_logged_one_time_also_after_a_resume(world):
     """SPEC §3: one `[warn]` line for each warning of the start. A stale
     upstream Output is said again at each start and resume (`_drive`)."""
-    full = await full_run(world, declared_nothing_in_10())
-    t = await stage_run(world, "20-classify", ScriptedModel([fail("tried", "needed")]))
+    full = await declared_nothing_in_10(world)
+    t = await stage_run(world, "20-classify", [failing()])
     assert t.status == "failed"
-    world.adapters[MODEL] = worker(1)
+    agent_stages(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     assert world.store.read_run(P, A, t.run_id, live=set()).status == "finished"
@@ -967,7 +976,7 @@ async def test_resume_of_a_stage_run_with_no_source_and_no_copy_is_refused(world
     state = RunState.model_validate(
         {
             "run_id": run_id, "project": P, "agent": A, "kind": "stage", "status": "failed",
-            "created_at": "2026-10-25T09:00:00Z", "model": {"label": MODEL, "name": "fake-1"},
+            "created_at": "2026-10-25T09:00:00Z", "model": MODEL,
             "stages": [{"folder": "20-classify"}],
             "stage_run": {
                 "stage": "20-classify", "position": 2, "total": 3, "source": None,
@@ -1022,7 +1031,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     assert_nothing_held(world)
 
     full = await full_run(world)
-    world.adapters[MODEL] = worker(1)
+    agent_stages(world.tmp_path, work("20-classify"))
     started = await call_tool(toolset, agent=A, stage="20-classify")
     assert not started.is_error, started.content
     summary = json.loads(started.content)
@@ -1037,7 +1046,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     done = world.store.read_run(P, A, summary["run_id"], live=set())
     assert done.status == "finished" and done.kind == "stage"
 
-    world.adapters[MODEL] = worker(3)
+    agent_stages(world.tmp_path, *(work(stage) for stage in ("10-extract", "20-classify", "30-report")))
     whole = json.loads((await call_tool(toolset, agent=A)).content)
     assert whole["kind"] == "agent" and "stage_run" not in whole
     assert toolset.changes[-1].summary == f"started run {whole['run_id']} of 'a'"
@@ -1047,7 +1056,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
 def test_run_summary_has_the_kind_and_the_stage_run():
     base = {
         "project": P, "agent": A, "status": "finished", "created_at": "2026-10-25T09:00:00Z",
-        "model": {"label": MODEL, "name": "fake-1"},
+        "model": MODEL,
     }
     plain = run_summary(
         RunState.model_validate(

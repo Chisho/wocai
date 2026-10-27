@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field
 
 from wocai.models.types import ChatResponse, Message, ModelAdapter, ModelError, Usage, stop_reason
 from wocai.runtime.compaction import (
+    CompactionRecord,
     CompactionSettings,
+    CompactionTrigger,
     CompactState,
     Span,
     advance,
@@ -34,10 +36,15 @@ from wocai.runtime.masking import (
     describe,
 )
 from wocai.runtime.tools import Toolset
-# Budget is re-exported: `run_loop`'s signature uses it, and
-# `from wocai.runtime.loop import Budget` keeps working for every caller.
-from wocai.store.runstate import Budget, CompactionRecord, CompactionTrigger
 from wocai.tooltypes import ScriptStreams
+
+
+class Budget(BaseModel):
+    """The two rails of the loop, for an Assistant turn: `None` is "no
+    limit", and the loop does not check that rail."""
+
+    max_iterations: int | None
+    stage_token_budget: int | None
 
 LoopStatus = Literal[
     "finished", "failed", "budget_exhausted", "iterations_exhausted", "model_error"

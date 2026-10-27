@@ -153,18 +153,17 @@ class Compaction(BaseModel):
 class Defaults(BaseModel):
     """App-level rails (SPEC §11). `agent.json` may override the first two.
 
-    The two loop rails are off by default: `None` is "no limit", so a stage
-    ends only through finish_stage, fail_stage, a model error or a cancel.
-    A number is a real cap. Every set rail is bounded (security M-5): a
-    zero or negative rail is a rail that lies — a timeout of 0 kills every
-    script "after the time limit", a negative budget ends every stage at
-    its first check — so the API refuses it with the field named. There
-    is no memory cap: Windows has no `setrlimit` (copilot-local design
-    §8.2).
+    `agent_model` is the Copilot model of a stage whose agent names none
+    (free text; None: Copilot's own default). `stage_time_limit_minutes` is
+    the time limit of one stage attempt (copilot-local design §8.2). Every
+    set rail is bounded (security M-5): a zero or negative rail is a rail
+    that lies — a timeout of 0 kills every script "after the time limit" —
+    so the API refuses it with the field named. There is no memory cap:
+    Windows has no `setrlimit` (copilot-local design §8.2).
     """
 
-    stage_token_budget: int | None = Field(default=None, gt=0)
-    max_iterations: int | None = Field(default=None, gt=0)
+    agent_model: str | None = Field(default=None, max_length=100)
+    stage_time_limit_minutes: int = Field(default=20, gt=0, le=600)
     script_timeout_s: int = Field(default=120, gt=0)
     script_output_cap_bytes: int = Field(default=65_536, gt=0)
     # SPEC §7: history is app-managed and capped — it is not a git replacement.

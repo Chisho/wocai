@@ -230,12 +230,12 @@ def test_the_snapshot_is_in_the_user_message_not_the_system_message():
     assert '"files/source.pdf"' not in messages[0].content
 
 
-def test_done_when_and_the_output_template_are_kept_in_sync_and_budgets_left_unset():
-    """BUG-033: the Assistant set a 20 000-token budget too small for the
-    stage, and a "Done when" that named a different file than the template."""
+def test_done_when_and_the_output_template_are_kept_in_sync_and_the_time_limit_left_unset():
+    """BUG-033: the Assistant set a rail too small for the stage, and a
+    "Done when" that named a different file than the template."""
     system = _flat(context()[0].content)
     assert 'Keep each stage\'s "Done when" and the agent\'s output template in sync' in system
-    assert "Leave an agent's budgets unset (no limit) unless the user asks for a limit." in system
+    assert "Leave an agent's time limit unset (the app default) unless the user asks for a limit." in system
 
 
 def test_the_assistant_runs_scripts_itself_with_the_one_venv():

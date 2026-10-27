@@ -25,7 +25,6 @@ from wocai.store.commands.base import (
 )
 from wocai.store.commands.agents import (
     AgentSettings,
-    Budgets,
     CreateAgent,
     CreateScript,
     CreateStage,
@@ -79,7 +78,6 @@ __all__ = [
     "Revert",
     "RevertGuard",
     "AgentSettings",
-    "Budgets",
     "CreateAgent",
     "CreateScript",
     "CreateStage",

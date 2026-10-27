@@ -3,9 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.copilot_helpers import write_script
 from tests.local_runs import run_manager
-from tests.fake_llm import ScriptedModel, finish
-from tests.local_runs import local_executor
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.store.canvas import Position, read_canvas
 from wocai.store.commands import (
@@ -18,7 +17,7 @@ from wocai.store.commands import (
     UpdateAgentSettings,
     WriteRunState,
 )
-from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore
 from wocai.store.runstate import RunState, StageRunRecord, StageState
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
@@ -30,14 +29,6 @@ USER = Author()
 TURN = Author(kind="assistant", id="20260916-120000")
 
 
-class OneModel:
-    def __init__(self, adapter) -> None:
-        self.adapter = adapter
-
-    def adapter_for(self, label: str):
-        return self.adapter
-
-
 @pytest.fixture
 async def world(tmp_path: Path):
     projects = tmp_path / "projects"
@@ -45,16 +36,8 @@ async def world(tmp_path: Path):
     (tmp_path / "config").mkdir()
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(
-        ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
-    )
     await store.apply(CreateProject(name="demo"), USER)
-    runs = run_manager(
-        store=store,
-        config=config,
-        models=OneModel(ScriptedModel([finish([], "done")])),
-        executor=local_executor(),
-    )
+    runs = run_manager(store=store, config=config)
     toolset = AssistantToolset(
         store=store, config=config, user_config=UserConfigStore(config), user="local",
         runs=runs,
@@ -127,9 +110,9 @@ async def test_add_output_is_refused_and_points_at_the_output_template(world):
 
 
 async def test_update_node_sets_the_output_template(world):
-    """D2/TASK-053: the same partial semantics `model`/`budgets` get — the
+    """D2/TASK-053: the same partial semantics `model`/`time_limit_minutes` get — the
     tool sends the whole list it was given, the handler merges it under the
-    agent.json's model and budgets. An Output is never added with add_node;
+    agent.json's model and time limit. An Output is never added with add_node;
     it docks the moment its template entry exists."""
     store, _, _, toolset = world
     agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
@@ -192,13 +175,21 @@ async def test_connect_chains_a_derived_output_id_into_another_agent(world):
     assert bad.is_error and "data_in" in bad.content
 
 
-async def test_update_node_sets_a_model_that_exists_and_refuses_one_that_does_not(world):
+async def test_update_node_sets_the_copilot_model_and_the_time_limit(world):
+    """The model is a Copilot model name, free text (copilot-local design
+    §8.2): no registry to check it against. The settings' own bounds still
+    refuse what the agent cannot run on."""
     store, _, _, toolset = world
     agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
-    payload(await call(toolset, "update_node", node_id=agent["node_id"], model="fake-agent"))
-    assert store.agent_settings("demo", "extractor").model == "fake-agent"
-    refused = await call(toolset, "update_node", node_id=agent["node_id"], model="nope")
-    assert refused.is_error and "nope" in refused.content
+    payload(await call(toolset, "update_node", node_id=agent["node_id"], model="gpt-5"))
+    assert store.agent_settings("demo", "extractor").model == "gpt-5"
+    payload(await call(toolset, "update_node", node_id=agent["node_id"], time_limit_minutes=30))
+    settings = store.agent_settings("demo", "extractor")
+    assert (settings.model, settings.time_limit_minutes) == ("gpt-5", 30)
+    for change in ({"model": "m" * 101}, {"time_limit_minutes": 0}, {"model": 5}):
+        refused = await call(toolset, "update_node", node_id=agent["node_id"], **change)
+        assert refused.is_error, change
+    assert store.agent_settings("demo", "extractor") == settings
 
 
 async def test_update_node_takes_exactly_one_change(world):
@@ -254,29 +245,22 @@ async def test_remove_node_keeps_the_backing_file_unless_asked(world):
     assert read_canvas(store.project_root("demo")).nodes == []
 
 
-async def test_structural_edits_are_refused_while_the_agent_is_running(world):
+async def test_structural_edits_are_refused_while_the_agent_is_running(world, monkeypatch, tmp_path):
     store, config, runs, toolset = world
     agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
     payload(await call(toolset, "add_node", type="stage", agent="extractor", name="extract"))
     await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent", budgets={}), USER
+        UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent"), USER
     )
-    # A run that never returns until we let it: hold the manager's task open
-    # by making the scripted model wait on an event.
+    # A run that waits until we let it: the fake Copilot of its stage waits
+    # for a file in the workspace.
     import asyncio
 
-    gate = asyncio.Event()
-
-    class Held(ScriptedModel):
-        async def complete(self, messages, tools):
-            await gate.wait()
-            return await super().complete(messages, tools)
-
-    runs._models = OneModel(Held([finish([], "done")]))
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, [{"wait_for": "release"}])))
     await runs.start("demo", "extractor", USER)
     refused = await call(toolset, "update_node", node_id=agent["node_id"], name="renamed")
     assert refused.is_error and "in progress" in refused.content
-    gate.set()
+    (store.project_root("demo") / "agents/extractor/workspace/release").write_text("go")
     await asyncio.gather(*list(runs._tasks.values()), return_exceptions=True)
 
 
@@ -409,10 +393,8 @@ async def test_wrongly_shaped_arguments_are_a_tool_error_not_an_exception(world)
     order = await call(toolset, "update_node", node_id=agent["node_id"], order=[10, 20])
     assert order.is_error and "wrong shape" in order.content
 
-    budgets = await call(
-        toolset, "update_node", node_id=agent["node_id"], budgets={"max_iterations": "ten"}
-    )
-    assert budgets.is_error and "wrong shape" in budgets.content
+    minutes = await call(toolset, "update_node", node_id=agent["node_id"], time_limit_minutes="ten")
+    assert minutes.is_error and "time_limit_minutes" in minutes.content
 
 
 async def test_unknown_tools_and_bad_json_are_tool_errors_not_exceptions(world):

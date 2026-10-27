@@ -10,9 +10,10 @@ here, before uvicorn makes its loop. The port is `WOCAI_PORT` (default 8700).
 from __future__ import annotations
 
 import asyncio
-import os
 
 import uvicorn
+
+from wocai.settings import load_settings
 
 
 def main() -> None:
@@ -20,7 +21,7 @@ def main() -> None:
     uvicorn.run(
         "wocai.main:app",
         host="127.0.0.1",
-        port=int(os.environ.get("WOCAI_PORT", "8700")),
+        port=load_settings().port,
         loop="asyncio",
     )
 

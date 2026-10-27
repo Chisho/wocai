@@ -8,11 +8,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from wocai.models.types import ModelError, Usage
-from wocai.runtime.context import Deliverable, Manifest, PreviousAttempt, build_stage_context
-from wocai.runtime.compaction import CompactionSettings, compaction_trigger
-from wocai.runtime.loop import LoopEvent, LoopOutcome, run_loop
-from wocai.runtime.masking import MaskingSettings, trigger_tokens
+from wocai.copilot.events import CopilotEvent
+from wocai.copilot.runner import CopilotRunner
+from wocai.copilot.stage import (
+    Deliverable,
+    Manifest,
+    PreviousAttempt,
+    StageOutcome,
+    event_log,
+    limit_text,
+    run_copilot_stage,
+    stage_prompt,
+)
+from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.report import (
     log_line,
     report_header,
@@ -21,9 +29,7 @@ from wocai.runtime.report import (
     stage_run_header,
     stage_section,
     stream_lines,
-    summary_lines,
 )
-from wocai.runtime.scope import AgentScope
 from wocai.runtime.scripts import LocalScriptExecutor, ScriptLimits, ScriptStartError
 from wocai.runtime.stage_run import (
     Refusal,
@@ -35,14 +41,13 @@ from wocai.runtime.stage_run import (
     plan_view,
 )
 from wocai.runtime.tools import (
-    CLEARABLE,
-    AgentToolset,
     refuse_nul_arguments,
     refuse_oversized_arguments,
     refuse_secret_arguments,
 )
 from wocai.runtime.wiring import Wiring, resolve_wiring
 from wocai.store.commands import (
+    AgentSettings,
     AppendFile,
     Author,
     CopyRunFiles,
@@ -57,13 +62,10 @@ from wocai.store.runstate import (
     RUN_LOG_FILE,
     RUN_REPORT_FILE,
     WORKFLOW_KINDS,
-    Budget,
     CopiedStage,
-    MaskRecord,
     RunKind,
     RunState,
     ScriptRecord,
-    StageCompaction,
     StageRunRecord,
     StageState,
     run_dir,
@@ -84,17 +86,9 @@ script can extract a million files; the record names the first ones and
 says there are more."""
 
 RUN_FILES_CAP = 50
-"""Entries of the run folder named in a stage's context. A run folder can hold
-hundreds of extracted files; the context names the first ones, breadth
+"""Entries of the run folder named in a stage's prompt. A run folder can hold
+hundreds of extracted files; the prompt names the first ones, breadth
 first, and says the list was cut (BUG-033)."""
-
-_ENDED_BY: dict[str, str] = {
-    "finished": "finish_stage",
-    "failed": "fail_stage",
-    "budget_exhausted": "budget",
-    "iterations_exhausted": "iterations",
-    "model_error": "model_error",
-}
 
 
 def _runtime_author(run_id: str) -> Author:
@@ -117,16 +111,13 @@ def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def _clearings(stage: StageState) -> list[MaskRecord]:
-    """The clearings of the stage's latest attempt: the ones its section
-    lists (Phase 8D)."""
-    return [record for record in stage.masking if record.attempt == stage.attempts]
-
-
-def _compactions(stage: StageState) -> list[StageCompaction]:
-    """The compactions of the stage's latest attempt: the ones its section
-    lists (Pass 7)."""
-    return [record for record in stage.compactions if record.attempt == stage.attempts]
+def _seconds(started_at: str | None, finished_at: str | None) -> int | None:
+    """The time from one `_now()` to another, in whole seconds; None when
+    either is missing."""
+    if started_at is None or finished_at is None:
+        return None
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    return int((datetime.strptime(finished_at, form) - datetime.strptime(started_at, form)).total_seconds())
 
 
 def _stream_block(streams: ScriptStreams) -> str:
@@ -175,7 +166,6 @@ class _StageStart(NamedTuple):
     """The minted id with the claim; `_PLAN_RUN_ID` with no claim."""
     workflow: list[str]
     wiring: Wiring
-    model_label: str
     choice: SourceChoice
     totals: tuple[int, int] | Refusal
     """`(files, bytes)` of the copy, or the refusal of the source files. The
@@ -195,7 +185,9 @@ class RunManager:
     stages copied in from an earlier run; a script run runs one script of
     the agent with the venv's Python, with no model (copilot-local design
     §8.2). The agent and stage runs are the workflow runs: at most one of
-    them per agent at a time. A script run can run beside one.
+    them per agent at a time. A script run can run beside one. Each stage
+    attempt of a workflow run is one Copilot CLI process
+    (`run_copilot_stage`).
     """
 
     def __init__(
@@ -203,13 +195,19 @@ class RunManager:
         *,
         store: ProjectStore,
         config: ConfigStore,
-        models,
+        runner: CopilotRunner,
+        tokens: TokenRegistry,
+        base_url: str,
         executor: LocalScriptExecutor,
         emit=None,
     ) -> None:
         self._store = store
         self._config = config
-        self._models = models
+        self._runner = runner
+        self._tokens = tokens
+        self.base_url = base_url
+        """The address of the app (no `/api`) that the `wocai` command of a
+        stage calls: `Settings.base_url`."""
         self._executor = executor
         self._emit = emit
         self._tasks: dict[str, asyncio.Task] = {}
@@ -324,10 +322,9 @@ class RunManager:
     async def start(self, project: str, agent: str, requested_by: Author) -> RunState:
         """`requested_by` is the human who asked (the inert auth seam); every
         write the run then performs is authored by the run itself."""
-        wiring, model_label = self._preflight(project, agent)
+        wiring = self._preflight(project, agent)
         run_id: str | None = None
         try:
-            entry = self._config.entry(model_label)
             stages = self._require_stages(project, agent)
             run_id = self._mint_run_id(project, agent, "agent")
             redact = self._config.redactor()
@@ -345,7 +342,7 @@ class RunManager:
                 kind="agent",
                 status="running",
                 created_at=_now(),
-                model={"label": entry.label, "name": entry.model},
+                model=self._model(project, agent),
                 inputs=list(wiring.inputs),
                 upstream=list(wiring.upstream),
                 stages=[StageState(folder=folder) for folder in stages],
@@ -429,7 +426,6 @@ class RunManager:
         run_id = checked.run_id
         try:
             assert isinstance(checked.totals, tuple)  # with the claim, a refusal raises
-            entry = self._config.entry(checked.model_label)
             author = _runtime_author(run_id)
             redact = self._config.redactor()
             choice = checked.choice
@@ -449,7 +445,7 @@ class RunManager:
                 kind="stage",
                 status="running",
                 created_at=_now(),
-                model={"label": entry.label, "name": entry.model},
+                model=self._model(project, agent),
                 inputs=list(checked.wiring.inputs),
                 upstream=list(checked.wiring.upstream),
                 stages=[StageState(folder=stage)],
@@ -542,7 +538,7 @@ class RunManager:
         # Re-resolve wiring (CR-002 delta E): SPEC §6's repair flow explicitly
         # fixes a bad input or a bad connection and then re-runs from the
         # failed stage, which only works if the graph is read again here.
-        wiring, model_label = self._preflight(project, agent)
+        wiring = self._preflight(project, agent)
         # Held from here, as a start holds its minted id: `_prepare_resume`
         # writes the `running` record and its `run.changed` before `_spawn`,
         # and the project status reads a run not in `_kinds` as interrupted.
@@ -550,9 +546,7 @@ class RunManager:
         kind = state.kind
         self._kinds[f"{project}/{agent}/{run_id}"] = kind
         try:
-            state = await self._prepare_resume(
-                state, project, agent, run_id, index, wiring, model_label, author
-            )
+            state = await self._prepare_resume(state, project, agent, run_id, index, wiring, author)
         except BaseException:
             self._release(project, agent, kind, run_id)
             raise
@@ -623,7 +617,7 @@ class RunManager:
 
     async def _prepare_resume(
         self, state: RunState, project: str, agent: str, run_id: str, index: int,
-        wiring: Wiring, model_label: str, author: Author,
+        wiring: Wiring, author: Author,
     ) -> RunState:
         """Everything a resume writes before its run spawns: the claim is
         held, and the caller releases it if this raises."""
@@ -634,7 +628,6 @@ class RunManager:
                 f"Stage {state.stages[index].folder!r} no longer exists — it was renamed "
                 "or deleted since this run failed. Start a new run instead.",
             )
-        entry = self._config.entry(model_label)
         # The read status and reason are needed below, after the copy resets
         # both — captured now, before that happens.
         was = state.status
@@ -656,7 +649,7 @@ class RunManager:
                 "reason": None,
                 "inputs": list(wiring.inputs),
                 "upstream": list(wiring.upstream),
-                "model": {"label": entry.label, "name": entry.model},
+                "model": self._model(project, agent),
             }
         )
         if recorded != (project, agent, run_id):
@@ -674,9 +667,7 @@ class RunManager:
             # Written now, at resume, because resume is the first moment the
             # runtime legitimately writes in this run folder again; a run
             # that is never resumed keeps its derived status and no section
-            # (CR-005 delta 6). The attempt's own figures and the stage totals
-            # were both persisted live by _run_stage, so the closing line is
-            # honest after a restart. A stage with no attempt gets none
+            # (CR-005 delta 6). A stage with no attempt gets none
             # (P18): the stop came before it started (between two stages, or
             # during the copy of a stage run), and no attempt is to report.
             await self._append(
@@ -686,20 +677,12 @@ class RunManager:
                     when=_today(),
                     status="interrupted",
                     attempt=stage.attempts,
-                    report=(
-                        "The backend stopped during this attempt after "
-                        f"{stage.attempt_iterations} iterations."
-                    ),
+                    report="The backend stopped during this attempt.",
                     outputs=(),
-                    attempt_iterations=stage.attempt_iterations,
-                    attempt_usage=stage.attempt_usage,
-                    total_iterations=stage.iterations,
-                    total_usage=stage.usage,
-                    usage_known=stage.usage_known,
-                    cache_reported=stage.cache_reported,
-                    attempt_cache_reported=stage.attempt_cache_reported,
-                    clearings=_clearings(stage),
-                    compactions=_compactions(stage),
+                    ended_by=None,
+                    duration_s=None,
+                    time_limit_s=stage.time_limit_s,
+                    session_file=stage.session_file,
                 ),
                 author,
             )
@@ -766,8 +749,8 @@ class RunManager:
 
     def _refuse_while_stopping(self) -> None:
         """No run starts once `stop()` has begun (W3): nothing would cancel
-        it, and it would end `failed` when the model client closes under it
-        — an Assistant turn still in flight can ask for one."""
+        it, and the app would stop under its Copilot process — an Assistant
+        turn still in flight can ask for one."""
         if self._stopping:
             raise PathError(
                 "backend_stopping",
@@ -840,7 +823,7 @@ class RunManager:
         With `claim`, the agent is claimed and the run id minted before the
         source rule (no await in between). A refusal after that gives both
         back."""
-        wiring, model_label = self._preflight(project, agent, claim=claim, stage=stage)
+        wiring = self._preflight(project, agent, claim=claim, stage=stage)
         run_id: str | None = None
         try:
             run_id = self._mint_run_id(project, agent, "stage") if claim else _PLAN_RUN_ID
@@ -865,7 +848,7 @@ class RunManager:
             if claim:
                 self._release(project, agent, "stage", run_id)
             raise
-        return _StageStart(run_id, workflow, wiring, model_label, choice, totals)
+        return _StageStart(run_id, workflow, wiring, choice, totals)
 
     def _check_sources(
         self, project: str, agent: str, run_id: str, source: str, copied: list[CopiedStage]
@@ -889,33 +872,34 @@ class RunManager:
 
     def _preflight(
         self, project: str, agent: str, *, claim: bool = True, stage: str | None = None
-    ) -> tuple[Wiring, str]:
+    ) -> Wiring:
         """Everything that can refuse a run, before anything is created.
 
         Order matters: a run that fails its preflight must leave NO folder
         behind, or the run list fills with empty runs that never happened.
         With `claim=False` it only refuses: the plan of a stage run. With
         `stage` (a stage run), the stage must be a folder of the current
-        workflow, checked before the model.
+        workflow. No model is required: an agent with none runs on the app
+        default, else on Copilot's own default.
         """
         self._refuse_while_stopping()
         self._require_agent(project, agent)
         if stage is not None:
             self._require_stage(project, agent, stage)
-        settings = self._store.agent_settings(project, agent)
-        if not settings.model:
-            raise PathError(
-                "model_not_configured",
-                f"Agent {agent!r} has no model. Choose one in the agent's settings.",
-            )
-        self._config.entry(settings.model)  # 404 now rather than mid-run
+        self._store.agent_settings(project, agent)  # an agent.json that does not read refuses now
         wiring = resolve_wiring(self._store.get_project(project), f"agents/{agent}")
         if self.active_run_for(project, agent) or f"{project}/{agent}" in self._starting:
             raise PathError("run_in_progress", f"Agent {agent!r} already has a run in progress")
         if claim:
             # Reserved here, with no await between the check and the claim.
             self._starting.add(f"{project}/{agent}")
-        return wiring, settings.model
+        return wiring
+
+    def _model(self, project: str, agent: str) -> str | None:
+        """The Copilot model of the agent's stages now: agent.json, else the
+        app default; None is Copilot's own default."""
+        settings = self._store.agent_settings(project, agent)
+        return settings.model or self._config.app_settings().defaults.agent_model
 
     def _mint_run_id(self, project: str, agent: str, kind: RunKind) -> str:
         """A new run id, held in `_kinds` from now on. Held ids count as
@@ -1084,10 +1068,8 @@ class RunManager:
         self, state: RunState, wiring: Wiring, author: Author, from_index: int
     ) -> None:
         await self._notify(state)
-        adapter = self._models.adapter_for(state.model["label"])
-        # Resolved once for the run: every tool result, log line, report
-        # section and stored reason below goes through it (Phase 8B final
-        # review — `ModelError.message` can hold a provider's response body).
+        # Resolved once for the run: every log line, report section and
+        # stored reason below goes through it.
         redact = self._config.redactor()
         # A stale upstream Output does not stop the run (C12): each start
         # and each resume says so, from the wiring it resolved.
@@ -1105,39 +1087,14 @@ class RunManager:
 
         for index in range(from_index, len(state.stages)):
             stage = state.stages[index]
-            # The rails are read at EVERY stage's start (BUG-006, CR-005
-            # delta 7): an edit in Settings applies to the next stage of a
-            # run in flight, and run.json records what this stage ran under.
+            # The time limit and the model are read at EVERY stage's start
+            # (BUG-006, CR-005 delta 7): an edit in Settings or in agent.json
+            # applies to the next stage of a run in flight, and run.json
+            # records what this stage ran under.
             defaults = self._config.app_settings().defaults
             settings = self._store.agent_settings(state.project, state.agent)
-            budget = Budget(
-                max_iterations=settings.budgets.max_iterations or defaults.max_iterations,
-                stage_token_budget=settings.budgets.stage_token_budget or defaults.stage_token_budget,
-            )
-            limits = ScriptLimits(
-                timeout_s=defaults.script_timeout_s,
-                output_cap_bytes=defaults.script_output_cap_bytes,
-            )
-            # Read once for the stage attempt: one MaskState lives for the
-            # attempt, and its settings must not change under it.
-            masking = MaskingSettings(**defaults.masking.model_dump())
-            # The trigger comes from the context window of the stage's model
-            # entry (none when the entry is gone: the flat trigger).
-            trigger = trigger_tokens(masking, self._config.context_window(state.model["label"]))
-            state.budget = budget
-            state.script_limits = limits
-            state.masking_settings = defaults.masking.model_copy()
-            state.masking_trigger_tokens = trigger
-            # The same for compaction (Pass 7): one CompactState lives for
-            # the attempt. Its trigger also takes the model's output limit
-            # into account; no context window gives None, and then only the
-            # provider's refusal starts a compaction.
-            compaction = CompactionSettings(**defaults.compaction.model_dump())
-            compaction_at = compaction_trigger(
-                compaction, self._config.context_window(state.model["label"]), adapter.max_tokens
-            )
-            state.compaction_settings = defaults.compaction.model_copy()
-            state.compaction_trigger_tokens = compaction_at
+            minutes = settings.time_limit_minutes or defaults.stage_time_limit_minutes
+            model = settings.model or defaults.agent_model
             # Read before the reset below: what a resumed stage is told about
             # the attempt before it (BUG-033).
             previous = (
@@ -1150,51 +1107,40 @@ class RunManager:
             stage.status = "running"
             stage.attempts += 1
             stage.started_at = _now()
-            # Both describe the latest attempt only (W2): a cancelled or
+            # These describe the latest attempt only (W2): a cancelled or
             # interrupted attempt sets no reason of its own, and without the
             # reset the next resume would report an older attempt's message
             # as this one's. A stage that succeeds on a retry keeps none.
+            stage.finished_at = None
             stage.ended_by = None
             stage.reason = None
-            stage.attempt_iterations = 0
-            stage.attempt_usage = Usage()
-            stage.attempt_cache_reported = False
+            stage.session_file = None
+            stage.time_limit_s = minutes * 60
             await self._persist(state, author)
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_LOG_FILE,
+                log_line(
+                    _now(),
+                    "stage",
+                    f"{stage.folder} attempt {stage.attempts} started; Copilot model "
+                    f"{model or 'the default of Copilot'}; time limit {limit_text(stage.time_limit_s)}",
+                ),
+                author,
+            )
 
             try:
                 outcome = await self._run_stage(
-                    state, wiring, stage, index, budget, limits, adapter, produced, author,
-                    settings, previous, redact, masking, trigger, compaction, compaction_at,
+                    state, wiring, stage, index, produced, author, settings, previous, redact, model
                 )
-            except ScriptStartError as exc:
-                # SPEC §5's infrastructure breakage: the venv's Python did
-                # not start. Named, and never a tool result — it is not the
-                # agent's work.
-                stage.status = "failed"
-                stage.ended_by = "infrastructure"
-                stage.finished_at = _now()
-                stage.reason = redact(str(exc))
-                await self._write_section(state, stage, "The script did not start.", author)
-                await self._finish(state, "failed", stage.reason, author)
-                return
-            except ModelError as exc:
-                # SPEC §5's third failure cause. The cause is named, not
-                # flattened into "the run failed".
-                stage.status = "failed"
-                stage.ended_by = "model_error"
-                stage.finished_at = _now()
-                stage.reason = redact(f"{exc.kind}: {exc.message}")
-                await self._write_section(state, stage, "The model call did not complete.", author)
-                await self._finish(state, "failed", stage.reason, author)
-                return
             except Exception as exc:  # noqa: BLE001 — see below
-                # Anything else is a bug in Wocai, not in the agent's work. It
-                # still has to end the run LOUDLY: without this arm the
-                # exception escapes into the task, `run.json` is left saying
-                # "running", and the run reads back as "interrupted" with a
-                # reason about a backend that never stopped — a record that
-                # lies about what happened, which is the one thing a run
-                # report may not do.
+                # A Copilot that fails is an outcome, never an exception
+                # (`run_copilot_stage`); anything that raises here is a bug in
+                # Wocai or a broken disk, not the agent's work. It still has
+                # to end the run LOUDLY: without this arm the exception
+                # escapes into the task, `run.json` is left saying "running",
+                # and the run reads back as "interrupted" with a reason about
+                # a backend that never stopped — a record that lies about what
+                # happened, which is the one thing a run report may not do.
                 stage.status = "failed"
                 stage.ended_by = "internal_error"
                 stage.finished_at = _now()
@@ -1206,13 +1152,19 @@ class RunManager:
                 return
 
             stage.finished_at = _now()
-            # Usage and iterations were accumulated live by the observer in
-            # _run_stage (BUG-012) — the one accumulator. Adding
-            # `outcome.usage` here again would double-count every stage and
-            # fire the budget rail early; the test pins the two equal.
-            stage.usage_known = stage.usage_known and outcome.usage_known
-            state.usage_known = state.usage_known and outcome.usage_known
-            stage.ended_by = _ENDED_BY[outcome.status]
+            stage.ended_by = outcome.ended_by
+            stage.session_file = outcome.session_file
+            reason = redact(outcome.reason) if outcome.reason is not None else None
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_LOG_FILE,
+                log_line(
+                    _now(),
+                    "stage",
+                    f"{stage.folder} attempt {stage.attempts} ended: {outcome.ended_by}"
+                    + (f": {reason}" if reason and outcome.status == "failed" else ""),
+                ),
+                author,
+            )
 
             if outcome.status == "finished":
                 stage.status = "finished"
@@ -1223,7 +1175,7 @@ class RunManager:
                 continue
 
             stage.status = "failed"
-            stage.reason = redact(outcome.reason) if outcome.reason is not None else None
+            stage.reason = reason
             await self._write_section(
                 state, stage, redact(outcome.report or outcome.reason or ""), author
             )
@@ -1233,154 +1185,83 @@ class RunManager:
         await self._finish(state, "finished", None, author)
 
     async def _run_stage(
-        self, state, wiring, stage, index, budget, limits, adapter, produced, author, settings,
-        previous: PreviousAttempt | None, redact: Callable[[str], str],
-        masking: MaskingSettings, trigger: int,
-        compaction: CompactionSettings, compaction_at: int | None,
-    ) -> LoopOutcome:
-        """`settings` is the agent's settings `_drive` already read for this
-        stage's budget — passed in rather than re-read, so one stage is
-        driven by one version of `agent.json` (TASK-052 review finding).
-        `redact` is the run's redactor, resolved once in `_drive`.
-        `masking` is the masking rails `_drive` read for this attempt, and
-        `trigger` the request size, in tokens, that starts a clearing.
-        `compaction` and `compaction_at` are the same for compaction
-        (Pass 7); a trigger of None: no proactive compaction."""
+        self, state: RunState, wiring: Wiring, stage: StageState, index: int,
+        produced: list[str], author: Author, settings: AgentSettings,
+        previous: PreviousAttempt | None, redact: Callable[[str], str], model: str | None,
+    ) -> StageOutcome:
+        """One attempt of one stage: its prompt, then one Copilot process
+        (copilot-local design §8.2). `settings` is the agent's settings
+        `_drive` already read for this stage — passed in rather than re-read,
+        so one stage is driven by one version of `agent.json` (TASK-052
+        review finding). `redact` is the run's redactor; each Copilot event
+        becomes one run.log line through it."""
+        root = self._store.project_root(state.project)
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
         run_files = self._list_run_folder(state.project, run_folder)
         workspace = self._safe_list(state.project, f"agents/{state.agent}/workspace")
         scripts = self._safe_list(state.project, f"{folder}/scripts")
-        messages = build_stage_context(
+
+        def absolute(paths) -> tuple[str, ...]:
+            # Copilot's tools and its shell take absolute paths. A folder
+            # keeps its trailing separator.
+            return tuple(
+                str(root / path) + ("\\" if path.endswith("/") else "") for path in paths
+            )
+
+        prompt = stage_prompt(
             soul=self._store.read_file(state.project, f"agents/{state.agent}/soul.md").text or "",
             rules=self._store.read_file(state.project, f"{folder}/rules.md").text or "",
             agent=state.agent,
             stage_folder=stage.folder,
             position=stage_position(state, index),
-            run_folder=run_folder,
+            run_folder=str(root / run_folder),
             manifest=Manifest(
+                workspace=str(root / f"agents/{state.agent}/workspace"),
                 deliverables=tuple(
                     Deliverable(name=entry.name, description=entry.description)
                     for entry in settings.outputs
                 ),
-                inputs=tuple(wiring.inputs),
-                upstream=tuple(wiring.upstream),
-                prior_outputs=tuple(produced),
-                run_files=tuple(run_files.paths),
+                inputs=absolute(wiring.inputs),
+                upstream=absolute(wiring.upstream),
+                prior_outputs=absolute(produced),
+                run_files=absolute(run_files.paths),
                 run_files_cut=run_files.truncated,
                 run_files_hidden=run_files.skipped,
-                workspace_files=tuple(workspace.paths),
+                workspace_files=absolute(workspace.paths),
                 workspace_hidden=workspace.skipped,
-                stage_scripts=tuple(scripts.paths),
+                stage_scripts=absolute(scripts.paths),
                 stage_scripts_hidden=scripts.skipped,
                 stage_run=state.stage_run is not None,
                 prior_source=state.stage_run.source if state.stage_run is not None else None,
             ),
             previous=previous,
         )
-        toolset = AgentToolset(
+
+        async def observe(event: CopilotEvent) -> None:
+            kind, detail = event_log(stage.folder, event)
+            await self._append(
+                state.project, state.agent, state.run_id, RUN_LOG_FILE,
+                log_line(_now(), kind, redact(detail)), author,
+            )
+
+        assert stage.time_limit_s is not None  # set by `_drive` at the attempt's start
+        return await run_copilot_stage(
+            runner=self._runner,
+            tokens=self._tokens,
+            base_url=self.base_url,
             store=self._store,
-            scope=AgentScope(
-                project_root=self._store.project_root(state.project),
-                agent=state.agent,
-                run_id=state.run_id,
-                inputs=tuple(wiring.inputs),
-                upstream=tuple(wiring.upstream),
-            ),
-            executor=self._executor,
-            limits=limits,
             project=state.project,
             agent=state.agent,
             run_id=state.run_id,
+            stage=stage.folder,
+            attempt=stage.attempts,
+            reach=[*wiring.inputs, *wiring.upstream],
+            prompt=prompt,
+            model=model,
+            time_limit_s=stage.time_limit_s,
             author=author,
-            redact=redact,
-            holds_secret=self._config.contains_secret,
-        )
-        # Iterations are cumulative across attempts (StageState's rule); the
-        # loop counts from 1 within this attempt.
-        base_iterations = stage.iterations
-
-        def add_spend(event: LoopEvent, usage: Usage) -> None:
-            # The one accumulator (BUG-012): run.json and run.changed carry
-            # each call's spend now, not when the stage ends — and a backend
-            # that dies mid-stage leaves a record of what was already spent
-            # (BUG-010). A main call's spend comes on its "iteration" event,
-            # a summary call's on its "compact" event.
-            stage.usage = stage.usage + usage
-            stage.usage_known = stage.usage_known and event.usage_reported
-            stage.cache_reported = stage.cache_reported or event.cache_reported
-            stage.attempt_usage = stage.attempt_usage + usage
-            stage.attempt_cache_reported = stage.attempt_cache_reported or event.cache_reported
-            state.usage = state.usage + usage
-            state.usage_known = state.usage_known and event.usage_reported
-            state.cache_reported = state.cache_reported or event.cache_reported
-
-        async def observe(event: LoopEvent) -> None:
-            spend = (
-                f" [{event.usage.prompt_tokens}p/{event.usage.completion_tokens}c]"
-                if event.usage is not None
-                else ""
-            )
-            text = log_line(
-                _now(),
-                event.kind,
-                f"{stage.folder} #{event.iteration} {event.detail}{spend}",
-            )
-            if event.streams is not None:
-                # The script's own output, under the line of its result (R4).
-                # One append: a reader of run.log never sees the result line
-                # without the lines that continue it.
-                text += _stream_block(event.streams)
-            if event.kind == "compact":
-                # The summary text, under its [compact] line, in the same
-                # append. run.log is the one file that holds it (C12).
-                text += summary_lines(event.summary)
-            await self._append(
-                state.project, state.agent, state.run_id, RUN_LOG_FILE, text, author
-            )
-            if event.kind == "iteration" and event.usage is not None:
-                add_spend(event, event.usage)
-                stage.iterations = base_iterations + event.iteration
-                stage.attempt_iterations = event.iteration
-                await self._persist(state, author)
-            if event.kind == "compact" and event.compaction is not None:
-                # A summary call is not an iteration, but its tokens are
-                # spend. A failed call with no spend (a ModelError) adds
-                # nothing and leaves the spend known (ruling R6). The record
-                # is persisted now, as a clearing is.
-                if event.usage is not None:
-                    add_spend(event, event.usage)
-                stage.compactions.append(
-                    StageCompaction(attempt=stage.attempts, **event.compaction.model_dump())
-                )
-                await self._persist(state, author)
-            if event.kind == "mask" and event.mask is not None:
-                # Persisted now: a section written at resume, after a
-                # backend stop, lists the clearings of its attempt.
-                stage.masking.append(
-                    MaskRecord(
-                        attempt=stage.attempts,
-                        iteration=event.iteration,
-                        count=event.mask.count,
-                        estimated_tokens=event.mask.estimated_tokens,
-                    )
-                )
-                await self._persist(state, author)
-
-        return await run_loop(
-            adapter=adapter,
-            messages=messages,
-            toolset=toolset,
-            redact=redact,
-            budget=budget,
-            observer=observe,
-            masking=masking,
-            trigger_tokens=trigger,
-            clearable=CLEARABLE,
-            context_window=self._config.context_window(state.model["label"]),
-            compaction=compaction,
-            compaction_trigger=compaction_at,
-            unit="stage",
+            on_event=observe,
         )
 
     async def _drive_script(self, state: RunState, script: Path, author: Author) -> None:
@@ -1497,7 +1378,9 @@ class RunManager:
         except PathError:
             return FolderNames([], 0)
 
-    async def _write_section(self, state, stage, report: str, author: Author) -> None:
+    async def _write_section(
+        self, state: RunState, stage: StageState, report: str, author: Author
+    ) -> None:
         await self._append(
             state.project,
             state.agent,
@@ -1511,15 +1394,10 @@ class RunManager:
                 attempt=stage.attempts,
                 report=report or "(the agent recorded no account of this stage)",
                 outputs=tuple(stage.outputs),
-                attempt_iterations=stage.attempt_iterations,
-                attempt_usage=stage.attempt_usage,
-                total_iterations=stage.iterations,
-                total_usage=stage.usage,
-                usage_known=stage.usage_known,
-                cache_reported=stage.cache_reported,
-                attempt_cache_reported=stage.attempt_cache_reported,
-                clearings=_clearings(stage),
-                compactions=_compactions(stage),
+                ended_by=stage.ended_by,
+                duration_s=_seconds(stage.started_at, stage.finished_at),
+                time_limit_s=stage.time_limit_s,
+                session_file=stage.session_file,
             ),
             author,
         )

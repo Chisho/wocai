@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from wocai.models.types import Usage
 from wocai.store.author import Author
-from wocai.store.runstate import CompactionRecord, compaction_failure_words
+from wocai.runtime.compaction import CompactionRecord, compaction_failure_words
 
 ASSISTANT_DIR = "assistant"
 TRANSCRIPT_MD = "transcript.md"

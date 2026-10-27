@@ -19,9 +19,9 @@ import pytest
 
 import wocai.store.commands.files as file_commands
 import wocai.store.store as store_module
-from tests.fake_llm import ScriptedModel, finish, tool
+from tests.copilot_helpers import finish_stage, write
 from tests.junctions import make_junction
-from tests.phase_harness import make_world, settle, with_run_folder
+from tests.phase_harness import agent_stages, make_world, settle
 from tests.run_fixtures import make_run
 from wocai.main import create_app
 from wocai.store import confined
@@ -386,38 +386,33 @@ async def test_the_route_uses_the_stamp_of_the_request(app_client, monkeypatch):
 # -- design 13 ---------------------------------------------------------
 
 
-def write_report(run: str):
-    return tool("write_file", path=f"{run}/report.md", text=f"report of {run.rsplit('/', 1)[-1]}\n")
-
-
-def one_stage_worker() -> ScriptedModel:
-    return ScriptedModel(
-        [
-            with_run_folder(write_report),
-            with_run_folder(lambda run: finish([f"{run}/report.md"], "Wrote report.md.")),
-        ]
-    )
+def one_stage_worker() -> list[dict]:
+    """The one stage of the agent, as the fake Copilot does it."""
+    return [
+        write("{run_dir}/report.md", "report of {run_id}\n"),
+        *finish_stage("{run_dir}/report.md", report="Wrote report.md."),
+    ]
 
 
 @pytest.fixture
 async def run_world(tmp_path: Path, monkeypatch):
-    async for http, app, adapters, _ in make_world(tmp_path, monkeypatch, "demo"):
+    async for http, app, _adapters, root in make_world(tmp_path, monkeypatch, "demo"):
         store = app.state.store
         await store.apply(CreateAgent(project="demo", name="a", position=Position(x=0, y=0)), USER)
         await store.apply(CreateStage(project="demo", agent="a", name="report"), USER)
         await store.apply(
             UpdateAgentSettings(
-                project="demo", agent="a", model="fake-agent", budgets={}, outputs=[{"name": "report.md"}]
+                project="demo", agent="a", model="fake-agent", outputs=[{"name": "report.md"}]
             ),
             USER,
         )
-        yield http, app, adapters
+        yield http, app, root
         await app.state.runs.stop(timeout_s=5)
         await settle(app)
 
 
 async def test_save_a_copy_of_an_output_survives_a_new_run(run_world):
-    http, app, adapters = run_world
+    http, app, root = run_world
     store = app.state.store
 
     def output() -> str | None:
@@ -427,7 +422,7 @@ async def test_save_a_copy_of_an_output_survives_a_new_run(run_world):
             if node.type == "output" and node.label == "report.md"
         )
 
-    adapters["fake-agent"] = one_stage_worker()
+    agent_stages(root, one_stage_worker())
     first = await app.state.runs.start("demo", "a", USER)
     await settle(app)
     source = output()
@@ -437,7 +432,7 @@ async def test_save_a_copy_of_an_output_survives_a_new_run(run_world):
     copy = response.json()["path"]
     assert copy == COPY
 
-    adapters["fake-agent"] = one_stage_worker()
+    agent_stages(root, one_stage_worker())
     second = await app.state.runs.start("demo", "a", USER)
     await settle(app)
     assert output() == f"agents/a/runs/{second.run_id}/report.md"

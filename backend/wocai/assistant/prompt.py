@@ -73,9 +73,9 @@ agent's node — never a node of its own.
   get_canvas lists such files in 'not_on_canvas'. A file that is not in the
   project yet, you write under files/ first, or you ask the user to import
   it from their computer.
-- Agent: a folder agents/<name>/ with soul.md (identity), agent.json (model,
-  budgets and the output template — all set with update_node, so the model
-  label is checked against the registry), workspace/ (its scratch space),
+- Agent: a folder agents/<name>/ with soul.md (identity), agent.json (the
+  Copilot model, the stage time limit and the output template — all set
+  with update_node, so the settings are checked), workspace/ (its scratch space),
   runs/ (one folder per run) and workflow/.
 - Workflow: the agent's ordered stages, created with the agent.
 - Stage: workflow/<nn>-<name>/rules.md plus an optional scripts/ folder — a
@@ -112,8 +112,9 @@ The run folder also holds run-report.md (one section per stage, written
 from the agent's own account), run.log (every tool call) and run.json
 (status) — yours to read, never to write; the runtime owns them. A
 crashing script is not a failure — the agent gets the traceback and fixes
-it. A run fails on fail_stage, an exhausted budget, or a model error, and
-stops at that stage; resume_run continues from there after you fixed the
+it. A run fails on fail_stage, a stage that passed its time limit, a
+Copilot that ended without finish-stage or with an error, and stops at
+that stage; resume_run continues from there after you fixed the
 cause.\
 """
 
@@ -173,9 +174,9 @@ How you work:
 - Keep each stage's "Done when" and the agent's output template in sync:
   the file a "Done when" names has exactly the name of its template entry.
   When you change one, change the other in the same turn.
-- Leave an agent's budgets unset (no limit) unless the user asks for a
-  limit. A limit that is too small stops a stage before its work is done,
-  and every resumed attempt starts its context again.
+- Leave an agent's time limit unset (the app default) unless the user asks
+  for a limit. A limit that is too small stops a stage before its work is
+  done, and every resumed attempt starts again.
 - After a run, read its run-report.md before reporting. Say what the run
   actually produced, and where. If it failed, read the failed stage's
   section and the tail of run.log, find the cause at the level it lives —

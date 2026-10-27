@@ -6,24 +6,13 @@ import pytest
 from pydantic import ValidationError
 
 from wocai.runtime.loop import LoopEvent
-from wocai.store.runstate import (
-    CompactionRecord,
-    StageCompaction,
-    StageState,
-    compaction_failure_words,
-)
+from wocai.runtime.compaction import CompactionRecord, compaction_failure_words
 from wocai.store.transcript import Step, TurnRecord
 from wocai.store.author import Author
 
 
-def test_a_run_json_without_compactions_loads_with_an_empty_list() -> None:
-    state = StageState.model_validate({"folder": "10-extract"})
-    assert state.compactions == []
-
-
-def test_a_stage_compaction_holds_numbers_and_codes_only() -> None:
-    record = StageCompaction(
-        attempt=1,
+def test_a_compaction_record_holds_numbers_and_codes_only() -> None:
+    record = CompactionRecord(
         iteration=37,
         trigger="estimate",
         messages=42,
@@ -32,7 +21,6 @@ def test_a_stage_compaction_holds_numbers_and_codes_only() -> None:
         outcome="done",
     )
     assert set(record.model_dump()) == {
-        "attempt",
         "iteration",
         "trigger",
         "messages",
@@ -78,8 +66,6 @@ def test_a_failed_outcome_holds_exactly_when_a_failure_is_set(
 ) -> None:
     with pytest.raises(ValidationError):
         CompactionRecord(**_record(outcome=outcome, failure=failure))  # type: ignore[arg-type]
-    with pytest.raises(ValidationError):
-        StageCompaction(attempt=1, **_record(outcome=outcome, failure=failure))  # type: ignore[arg-type]
 
 
 def test_a_done_record_with_no_failure_and_a_failed_record_with_one_load() -> None:

@@ -18,7 +18,6 @@ from wocai.store.user_config import UserConfigStore
 from wocai.tooltypes import ToolCall
 from tests.local_runs import run_manager
 from tests.test_config_store import SECRET, entry
-from tests.local_runs import local_executor
 
 TURN = Author(kind="assistant", id="t1")
 
@@ -37,7 +36,7 @@ async def world(tmp_path: Path):
     # would carry a dir-op for the store-owned folder, which no undo may
     # reverse — and this fixture would be testing a world no turn sees.
     await store.apply(AppendAssistantLog(project="demo", text="start t1\n"), TURN)
-    runs = run_manager(store=store, config=config, models=None, executor=local_executor())
+    runs = run_manager(store=store, config=config)
     toolset = AssistantToolset(
         store=store, config=config, user_config=user_config, user="local",
         runs=runs,
@@ -143,7 +142,7 @@ async def test_remember_in_a_project_no_turn_has_touched_is_still_undoable(tmp_p
     store = ProjectStore(projects_root=tmp_path / "projects")
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="fresh"), Author())
-    runs = run_manager(store=store, config=config, models=None, executor=local_executor())
+    runs = run_manager(store=store, config=config)
     toolset = AssistantToolset(
         store=store, config=config, user_config=UserConfigStore(config), user="local",
         runs=runs,

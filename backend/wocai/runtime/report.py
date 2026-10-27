@@ -3,14 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
-from wocai.models.types import Usage
-from wocai.runtime.masking import describe
-from wocai.store.runstate import (
-    CompactionRecord,
-    MaskRecord,
-    StageRunRecord,
-    compaction_failure_words,
-)
+from wocai.copilot.stage import ended_words, limit_text
+from wocai.store.runstate import EndedBy, StageRunRecord
 from wocai.store.sizes import files_text, size_text
 from wocai.store.store import hidden_note
 
@@ -27,20 +21,25 @@ COPIED_SHOWN = 50
 many more there are."""
 
 
+def _model_text(model: str | None) -> str:
+    return model or "the default of Copilot"
+
+
 def report_header(
     *,
     run_id: str,
     agent: str,
-    model: dict[str, str],
+    model: str | None,
     created_at: str,
     warnings: Sequence[str] = (),
 ) -> str:
-    """The first lines of an agent run's report. `warnings` are the lines of
-    the stale upstream Outputs (Pass 8, C12), one `Warning:` line each."""
+    """The first lines of an agent run's report. `model` is the Copilot model
+    of the first stage. `warnings` are the lines of the stale upstream
+    Outputs (Pass 8, C12), one `Warning:` line each."""
     return (
         f"# Run Report — {agent} / {run_id}\n\n"
         f"Started: {created_at}\n"
-        f"Model: {model.get('name', '?')} (configured as {model.get('label', '?')})\n"
+        f"Copilot model: {_model_text(model)}\n"
         + _warning_lines(warnings)
     )
 
@@ -49,7 +48,7 @@ def stage_run_header(
     *,
     run_id: str,
     agent: str,
-    model: dict[str, str],
+    model: str | None,
     created_at: str,
     record: StageRunRecord,
     sources: Mapping[str, str],
@@ -68,8 +67,7 @@ def stage_run_header(
     lines = [
         f"# Stage run {run_id}",
         "",
-        f"Agent: {agent}. Model: {model.get('label', '?')} ({model.get('name', '?')}). "
-        f"Started: {created_at}.",
+        f"Agent: {agent}. Copilot model: {_model_text(model)}. Started: {created_at}.",
         f"Stage: {record.stage} ({record.position} of {record.total}). Only this stage runs. "
         "The later stages do not run.",
     ]
@@ -108,15 +106,10 @@ def stage_section(
     attempt: int,
     report: str,
     outputs: tuple[str, ...] | list[str],
-    attempt_iterations: int,
-    attempt_usage: Usage,
-    total_iterations: int,
-    total_usage: Usage,
-    usage_known: bool,
-    cache_reported: bool,
-    attempt_cache_reported: bool,
-    clearings: Sequence[MaskRecord],
-    compactions: Sequence[CompactionRecord],
+    ended_by: EndedBy | None,
+    duration_s: int | None,
+    time_limit_s: int | None,
+    session_file: str | None,
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
 
@@ -124,70 +117,30 @@ def stage_section(
     section rather than replacing the first, so the trail shows what actually
     happened rather than only how it ended (CR-002 deltas E and F).
 
-    The closing line gives this attempt's own iterations and spend, then the
-    stage's total so far, each labelled (BUG-033): a reader adding up the
-    sections of a resumed stage must not count earlier attempts twice.
-    When the provider reported cached tokens, each figure also gives the
-    cached share of the prompt (Phase 8D): the attempt figure when a call of
-    this attempt reported them (`attempt_cache_reported`), the stage total
-    when a call of any attempt did (`cache_reported`). Then one line for each clearing
-    of old tool results in this attempt (`clearings`, Phase 8D), and after
-    them one line for each compaction of this attempt (`compactions`, Pass
-    7). The summary text is never in the report: it is in run.log.
+    The closing line gives the outputs, how the attempt ended, and its time
+    with the time limit (copilot-local design §8.2). A value the attempt did
+    not get is said to be missing, never shown as a zero. Then the Copilot
+    session file of the attempt, when there is one: the full trail.
     """
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
     listed = ", ".join(path.rsplit("/", 1)[-1] for path in outputs) or "none"
-    unknown = "" if usage_known else " (this provider does not report token usage)"
+    ended = ended_words(ended_by) if ended_by else "the backend stopped during this attempt"
+    time = "not measured" if duration_s is None else _duration(duration_s)
+    limit = "" if time_limit_s is None else f" (limit {limit_text(time_limit_s)})"
+    session = f"\nCopilot session: {session_file}\n" if session_file else ""
     return (
         f"## Stage {number} — {when}{_SUFFIX.get(status, '')}{retry}\n\n"
         f"{report.strip()}\n\n"
-        f"outputs: {listed}; "
-        f"this attempt: {_figures(attempt_iterations, attempt_usage, usage_known, attempt_cache_reported)}; "
-        f"stage total: {_figures(total_iterations, total_usage, usage_known, cache_reported)}{unknown}\n"
-        + "".join(
-            f"\nContext masking: {describe(record.count, record.estimated_tokens)} "
-            f"(iteration {record.iteration}).\n"
-            for record in clearings
-        )
-        + "".join("\n" + compaction_report_line(record) + "\n" for record in compactions)
+        f"outputs: {listed}; ended: {ended}; time: {time}{limit}\n"
+        + session
     )
 
 
-def compaction_report_line(record: CompactionRecord) -> str:
-    """The report line of one compaction (Pass 7). A done one gives the
-    messages it replaced, the summary's size and the spend of the summary
-    call ("spend unknown" when the provider reported none). A failed one
-    gives the failure in words and what the stage did then: on the proactive
-    path (`estimate`) the stage continued; on the reactive path (`provider`)
-    a failed summary ended the stage."""
-    if record.outcome == "failed":
-        words = compaction_failure_words(record.failure or "")
-        then = (
-            "The stage ended."
-            if record.trigger == "provider"
-            else "The stage continued without it."
-        )
-        return f"Context compaction failed at iteration {record.iteration}: {words}. {then}"
-    spend = (
-        record.usage.figures(record.cache_reported) if record.usage_reported else "spend unknown"
-    )
-    return (
-        f"Context compaction: {record.messages} messages replaced by a summary of about "
-        f"{record.summary_tokens} tokens (iteration {record.iteration}; the summary call: "
-        f"{spend})."
-    )
-
-
-def _figures(iterations: int, usage: Usage, usage_known: bool, cache_reported: bool) -> str:
-    spend = (
-        usage.figures(cache_reported)
-        if usage_known
-        # Not "0": the provider never reported usage, and a report that prints
-        # a confident zero is worse than one that admits the gap.
-        else "spend unknown"
-    )
-    return f"{iterations} iterations, {spend}"
+def _duration(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds} s"
+    return f"{seconds // 60} min {seconds % 60} s"
 
 
 def script_header(*, run_id: str, agent: str, path: str, created_at: str) -> str:

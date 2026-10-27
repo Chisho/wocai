@@ -10,7 +10,6 @@ import shutil
 from wocai.store.canvas import Edge, Position, output_id, read_canvas, write_canvas
 from wocai.store.commands import (
     Author,
-    Budgets,
     CreateAgent,
     CreateProject,
     CreateScript,
@@ -344,27 +343,37 @@ REPORT = {"name": "report.md", "description": "The report."}
 
 async def test_settings_are_a_partial_edit_that_keeps_every_field_it_was_not_given(store):
     """D2: `model_fields_set` decides. A model change never drops the output
-    template, a template edit never drops the model or the budgets."""
+    template, a template edit never drops the model or the time limit."""
     await make_agent(store)
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", outputs=[REPORT]), USER
     )
     await store.apply(
         UpdateAgentSettings(
-            project="demo", agent="extractor", model="m", budgets=Budgets(max_iterations=5)
+            project="demo", agent="extractor", model="m", time_limit_minutes=5
         ),
         USER,
     )
     assert settings_on_disk(store) == {
         "model": "m",
-        "budgets": {"stage_token_budget": None, "max_iterations": 5},
+        "time_limit_minutes": 5,
         "outputs": [REPORT],
     }
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", outputs=[]), USER
     )
     assert settings_on_disk(store)["model"] == "m"
-    assert settings_on_disk(store)["budgets"]["max_iterations"] == 5
+    assert settings_on_disk(store)["time_limit_minutes"] == 5
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"time_limit_minutes": 0}, {"time_limit_minutes": 601}, {"model": "m" * 101}],
+)
+async def test_a_time_limit_or_a_model_out_of_bounds_is_refused(store, change):
+    await make_agent(store)
+    with pytest.raises(PathError):
+        await store.apply(UpdateAgentSettings(project="demo", agent="extractor", **change), USER)
 
 
 async def test_an_explicit_null_model_clears_it_and_an_absent_one_does_not(store):

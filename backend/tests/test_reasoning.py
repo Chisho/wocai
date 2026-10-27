@@ -3,8 +3,8 @@ reasons (SPEC §5, §8; TASK-082, CR-014).
 
 Two kinds of test, both without a token spent. The adapter and the wire are
 tested against the mock OpenAI-compatible server (the raw request bytes are
-what is asserted). The loop, the run manager and the Assistant are tested
-with the fake LLM.
+what is asserted). The loop and the Assistant are tested with the fake
+LLM; agent stages run through Copilot now (copilot-local Task 5).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from tests.local_runs import run_manager
+from tests.loop_helpers import CLEARABLE
 from tests.fake_llm import ScriptedModel, cut, finish, reasoned, say, stopped, tool
 from tests.mock_openai import (
     MockOpenAI,
@@ -25,16 +26,14 @@ from tests.mock_openai import (
     with_reasoning,
 )
 from tests.user_helpers import set_assistant_model
-from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.manager import ModelManager
 from wocai.models.openai_compat import OpenAICompatAdapter
 from wocai.models.types import ChatResponse, Message, ModelError, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings, estimate
-from wocai.runtime.tools import CLEARABLE
 from wocai.store.canvas import Position
-from wocai.store.commands import Author, CreateAgent, CreateProject, CreateStage, UpdateAgentSettings
+from wocai.store.commands import Author, CreateAgent, CreateProject, CreateStage
 from wocai.store.config import AppSettings, Compaction, ConfigStore, Defaults, ModelEntry
 from wocai.store.store import ProjectStore
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
@@ -402,7 +401,7 @@ async def test_masking_never_clears_or_edits_a_replys_reasoning():
     assert [m.reasoning for m in messages if m.role == "assistant"] == ["t" * 20_000] * 10 + [None]
 
 
-# -- a stage and a turn under the fake LLM ------------------------------------
+# -- a turn under the fake LLM -------------------------------------------------
 
 
 class OneModel:
@@ -433,30 +432,13 @@ async def make_world(tmp_path: Path, **entry_fields):
     await store.apply(CreateProject(name="demo"), USER)
     await store.apply(CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), USER)
     await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model="fake", budgets={}), USER
-    )
     return store, config, user_config
-
-
-async def run_stage(world, model):
-    store, config, _ = world
-    runner = run_manager(
-        store=store, config=config, models=OneModel(model), executor=local_executor()
-    )
-    state = await runner.start("demo", "extractor", USER)
-    await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    root = store.project_root("demo") / "agents" / "extractor" / "runs" / state.run_id
-    return final, root
 
 
 def assistant_service(world, model) -> AssistantService:
     store, config, user_config = world
     models = OneModel(model)
-    runs = run_manager(
-        store=store, config=config, models=models, executor=local_executor()
-    )
+    runs = run_manager(store=store, config=config)
     return AssistantService(
         store=store, config=config, user_config=user_config, runs=runs,
         models=models, emit=None,
@@ -477,124 +459,6 @@ def files_holding(root: Path, needle: str) -> list[str]:
         for path in root.rglob("*")
         if path.is_file() and needle.encode() in path.read_bytes()
     ]
-
-
-async def test_reasoning_stays_in_the_conversation_and_is_redacted(world):
-    model = ScriptedModel(
-        [
-            reasoned(tool("list_files", path="."), f"{MARK} the key is {KEY}"),
-            reasoned(finish([], "Done."), f"{MARK} second"),
-        ]
-    )
-    final, root = await run_stage(world, model)
-    assert final.stages[0].ended_by == "finish_stage"
-
-    kept = [m for m in model.calls[1] if m.role == "assistant"]
-    assert [m.reasoning for m in kept] == [f"{MARK} the key is [redacted]"]
-
-    project = world[0].project_root("demo")
-    assert files_holding(project, MARK) == [], "the reasoning reached a file"
-    assert files_holding(project, KEY) == []
-    for name in ("run.log", "run-report.md", "run.json"):
-        assert (root / name).is_file(), name
-
-
-async def test_a_key_in_the_reasoning_is_redacted_in_the_request_of_a_real_adapter(tmp_path: Path):
-    world = await make_world(tmp_path, send_reasoning=True, reasoning_effort="high")
-    mock = MockOpenAI()
-    mock.push(
-        with_reasoning(ok_tool_call("list_files", '{"path": "."}'), f"{MARK} key {KEY} end"),
-        ok_tool_call("finish_stage", json.dumps({"outputs": [], "report": "Done."}), call_id="c2"),
-    )
-    made = ModelManager(config=world[1], client=mock.client()).adapter_for("fake")
-    final, _ = await run_stage(world, made)
-    assert final.stages[0].ended_by == "finish_stage"
-
-    assert len(mock.raw_bodies) == 2
-    assert KEY not in mock.raw_bodies[1].decode()
-    sent = mock.requests[1]["body"]
-    assert sent["reasoning_effort"] == "high"
-    assert [m["reasoning_content"] for m in sent["messages"] if m["role"] == "assistant"] == [
-        f"{MARK} key [redacted] end"
-    ]
-    assert files_holding(world[0].project_root("demo"), MARK) == []
-
-
-async def test_a_network_error_in_a_stage_is_retried_and_the_stage_goes_on(tmp_path: Path):
-    world = await make_world(tmp_path)
-    mock = MockOpenAI()
-    mock.push(
-        stopped_reply("network_error"),
-        ok_tool_call("finish_stage", json.dumps({"outputs": [], "report": "Done."})),
-    )
-
-    async def no_sleep(seconds: float) -> None:
-        return None
-
-    made = adapter(mock, sleep=no_sleep)
-    final, _ = await run_stage(world, made)
-    assert final.status == "finished" and final.stages[0].ended_by == "finish_stage"
-    assert len(mock.requests) == 2
-
-
-async def test_a_sensitive_reply_fails_the_stage_at_once(world):
-    reason = SENSITIVE
-    model = ScriptedModel([stopped("sensitive", prompt=100, completion=40)])
-    final, root = await run_stage(world, model)
-
-    stage = final.stages[0]
-    assert final.status == "failed"
-    assert (stage.status, stage.ended_by, stage.reason) == ("failed", "model_error", reason)
-    assert len(model.calls) == 1
-    assert stage.usage == Usage(prompt_tokens=100, completion_tokens=40) and stage.iterations == 1
-    assert reason in (root / "run.log").read_text(encoding="utf-8")
-    assert reason in (root / "run-report.md").read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize("compaction_on", [True, False])
-@pytest.mark.parametrize("entry", [{"context_window": 64_000}, {}])
-async def test_a_request_larger_than_the_context_fails_the_stage_and_names_the_window(
-    tmp_path: Path, entry, compaction_on
-):
-    """Compaction is on by default (Pass 7). The first request has no
-    earlier step, so a refusal of it is the `nothing` reason; with
-    compaction off, the reason also advises to turn it on."""
-    world = await make_world(tmp_path, **entry)
-    if not compaction_on:
-        off = Defaults(compaction=Compaction(enabled=False))
-        world[1].save_app_settings(AppSettings(defaults=off))
-    model = ScriptedModel([stopped("model_context_window_exceeded", prompt=900, completion=0)])
-    final, root = await run_stage(world, model)
-
-    stage = final.stages[0]
-    if compaction_on:
-        reason = TOO_LARGE_NOTHING_SET if entry else TOO_LARGE_NOTHING_UNSET
-    else:
-        reason = TOO_LARGE_OFF_SET if entry else TOO_LARGE_OFF_UNSET
-    assert stage.compactions == [] and model.summary_calls == []
-    assert final.status == "failed"
-    assert (stage.ended_by, stage.reason) == ("model_error", reason)
-    assert stage.usage.prompt_tokens == 900
-    assert reason in (root / "run.log").read_text(encoding="utf-8")
-
-
-async def test_a_stage_can_be_resumed_after_a_sensitive_reply(world):
-    first = ScriptedModel([stopped("sensitive")])
-    store, config, _ = world
-    runner = run_manager(
-        store=store, config=config, models=OneModel(first), executor=local_executor()
-    )
-    state = await runner.start("demo", "extractor", USER)
-    await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)
-
-    second = ScriptedModel([finish([], "Worked this time.")])
-    runner._models = OneModel(second)
-    await runner.resume("demo", "extractor", state.run_id, USER)
-    await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "finished"
-    assert SENSITIVE in "\n".join(m.content or "" for m in second.calls[0])
 
 
 async def test_an_assistant_turn_keeps_reasoning_out_of_every_record(world):

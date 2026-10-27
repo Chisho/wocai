@@ -39,6 +39,14 @@ class Settings:
     copilot_command: tuple[str, ...] | None
     """The command that starts Copilot CLI, from `WOCAI_COPILOT_COMMAND` (a
     JSON array of strings). None: the runner finds `copilot` itself."""
+    port: int
+    """The port of 127.0.0.1 that the app listens on, `WOCAI_PORT`; default
+    8700. The `wocai` command of a stage calls the app there."""
+
+    @property
+    def base_url(self) -> str:
+        """The address of the app for the `wocai` command, without `/api`."""
+        return f"http://127.0.0.1:{self.port}"
 
 
 # "[::1]" never matches in Starlette's TrustedHostMiddleware (it splits the
@@ -60,6 +68,7 @@ def load_settings() -> Settings:
         exports_root=_path("WOCAI_EXPORTS_ROOT", REPO / ".tmp" / "exports"),
         venv_scripts=_path("WOCAI_VENV_SCRIPTS", REPO / ".venv" / "Scripts"),
         copilot_command=_command(os.environ.get("WOCAI_COPILOT_COMMAND")),
+        port=_port(os.environ.get("WOCAI_PORT", "")),
     )
 
 
@@ -89,6 +98,17 @@ def _command(value: str | None) -> tuple[str, ...] | None:
             "Correct it or remove it, then start Wocai again."
         )
     return tuple(parsed)
+
+
+def _port(value: str) -> int:
+    if not value:
+        return 8700
+    if not value.isdigit() or not 0 < int(value) < 65536:
+        raise ValueError(
+            "WOCAI_PORT must be a port number from 1 to 65535. Correct it or remove it, "
+            "then start Wocai again."
+        )
+    return int(value)
 
 
 def _hosts(value: str) -> tuple[str, ...]:

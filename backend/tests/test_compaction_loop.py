@@ -32,7 +32,7 @@ from tests.fake_llm import (
     summary,
     tool,
 )
-from tests.loop_helpers import SizedToolset, assert_paired, canonical, metered, seeded
+from tests.loop_helpers import CLEARABLE, SizedToolset, assert_paired, canonical, metered, seeded
 from wocai.models.types import Message, ModelError, Usage, stop_reason
 from wocai.runtime.compaction import (
     SUMMARY_FRAME,
@@ -43,7 +43,6 @@ from wocai.runtime.compaction import (
 )
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings, estimate, message_chars, trigger_tokens
-from wocai.runtime.tools import CLEARABLE
 
 HEAD = 2
 TRIGGER = 16_000

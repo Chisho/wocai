@@ -36,7 +36,7 @@ from wocai.store.watcher import _WATCHER, ProjectWatcher
 CANVAS = b'{"version": 2, "nodes": [], "edges": []}'
 SETTINGS = {
     "model": "glm",
-    "budgets": {"stage_token_budget": None, "max_iterations": None},
+    "time_limit_minutes": None,
     "outputs": [{"name": "report.md", "description": ""}],
 }
 
@@ -206,7 +206,7 @@ async def test_every_export_of_an_odd_but_valid_project_imports(store):
     (root / "files" / "bad\x7fname.txt").write_text("del\n")
     settings = {
         "model": "glm",
-        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "time_limit_minutes": None,
         "outputs": [{"name": "report.md"}],
         "colour": "red",
     }

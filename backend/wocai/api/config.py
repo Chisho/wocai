@@ -8,7 +8,7 @@ from wocai.api.deps import current_author, get_config, get_models, get_store, ge
 from wocai.api.objects import MutationResponse, run as apply_command
 from wocai.models.manager import ModelManager, TestConnectionResult
 from wocai.models.types import ModelError
-from wocai.store.commands import AgentSettings, Author, Budgets, OutputEntry, UpdateAgentSettings
+from wocai.store.commands import AgentSettings, Author, OutputEntry, UpdateAgentSettings
 from wocai.store.config import (
     REASONING_EFFORT_PATTERN,
     AppSettings,
@@ -54,10 +54,13 @@ class AgentSettingsBody(BaseModel):
     """`agent.json` as the settings route reads and patches it. A PATCH sets
     only the fields it carries; the rest of the file is left as it is.
     `append_output` (R11) adds one entry at the end of the output template;
-    it is never sent with `outputs`, and a read gives it as null."""
+    it is never sent with `outputs`, and a read gives it as null. `model`
+    is the Copilot model of the agent's stages (free text) and
+    `time_limit_minutes` the time limit of one stage attempt; null is the
+    app default for both."""
 
-    model: str | None = None
-    budgets: Budgets = Budgets()
+    model: str | None = Field(None, max_length=100)
+    time_limit_minutes: int | None = Field(None, gt=0, le=600)
     outputs: list[OutputEntry] = []
     append_output: OutputEntry | None = None
 
@@ -172,8 +175,8 @@ async def delete_model(
         config.entry(replacement)  # 404 if the replacement is not real
         for agent in agents:
             project_id, slug = agent.split("/", 1)
-            # Only the model: the budgets and the output template stay as
-            # the file holds them.
+            # Only the model: the time limit and the output template stay
+            # as the file holds them.
             await store.apply(
                 UpdateAgentSettings(project=project_id, agent=slug, model=replacement),
                 author,
@@ -238,7 +241,7 @@ async def read_agent_settings(
 ) -> AgentSettingsBody:
     settings: AgentSettings = store.agent_settings(project_id, agent)
     return AgentSettingsBody(
-        model=settings.model, budgets=settings.budgets, outputs=settings.outputs
+        model=settings.model, time_limit_minutes=settings.time_limit_minutes, outputs=settings.outputs
     )
 
 
@@ -248,13 +251,8 @@ async def write_agent_settings(
     agent: str,
     body: AgentSettingsBody,
     store: ProjectStore = Depends(get_store),
-    config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> MutationResponse:
-    if body.model is not None:
-        # Fail closed at the boundary: an agent pointing at a model that does
-        # not exist would only surface at Run, as a confusing mid-flight error.
-        config.entry(body.model)
     cmd = UpdateAgentSettings(
         project=project_id,
         agent=agent,

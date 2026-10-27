@@ -217,5 +217,7 @@ def test_a_settings_summary_names_each_setting_once():
     assert summary(append_output=None, outputs=[]) == "changed x's output template"
     assert summary(append_output={"name": "a.md"}) == "changed x's output template"
     assert summary(model="m", outputs=[]) == "changed x's model and output template"
-    assert summary(model="m", budgets={}, outputs=[]) == "changed x's budgets and model and output template"
+    assert summary(model="m", time_limit_minutes=5, outputs=[]) == (
+        "changed x's model and output template and time limit"
+    )
     assert summary() == "changed x's settings"

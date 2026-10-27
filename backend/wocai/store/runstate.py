@@ -5,10 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from wocai.models.types import Usage
 from wocai.runtime.scripts import ScriptLimits
 from wocai.store import confined
-from wocai.store.config import Compaction, Masking
 from wocai.store.paths import PathError
 
 StageStatus = Literal[
@@ -19,11 +17,14 @@ TERMINAL_STATUSES = frozenset({"finished", "failed", "cancelled"})
 """The statuses a run writes when it ends. `interrupted` is derived on
 read, never written (CR-002 delta H)."""
 EndedBy = Literal[
-    "finish_stage", "fail_stage", "budget", "iterations", "model_error", "internal_error",
-    "infrastructure", "cancelled",
+    "finish_stage", "fail_stage", "no_result", "copilot_error", "time_limit", "internal_error",
+    "cancelled",
 ]
-"""How a stage ended, machine-readable: what the UI's hard-stop message is
-chosen by (CR-005 delta 5). The sentence stays in `reason`."""
+"""How a stage ended, machine-readable: what the UI's message is chosen by
+(CR-005 delta 5; copilot-local design §8.2). The sentence stays in `reason`.
+`no_result`: Copilot ended with neither `wocai finish-stage` nor `wocai
+fail-stage`. `copilot_error`: Copilot did not start, or exited with an
+error. `internal_error`: a fault in Wocai itself."""
 
 RUN_STATE_FILE = "run.json"
 RUN_REPORT_FILE = "run-report.md"
@@ -51,115 +52,22 @@ WORKFLOW_KINDS = frozenset({"agent", "stage"})
 ScriptEnd = Literal["exit", "timeout", "killed", "cancelled", "infrastructure"]
 
 
-class Budget(BaseModel):
-    """SPEC §11's two rails. App defaults, overridable per agent; `None` is
-    "no limit" and the loop does not check that rail. Lives with the run
-    record: run.json says what its stages ran under."""
-
-    max_iterations: int | None
-    stage_token_budget: int | None
-
-
-class MaskRecord(BaseModel):
-    """One clearing of old tool results in a stage (Phase 8D): the attempt
-    and the iteration of that attempt whose model call it came before, how
-    many results it cleared, and the estimate of the tokens it removed."""
-
-    attempt: int
-    iteration: int
-    count: int
-    estimated_tokens: int
-
-
-CompactionTrigger = Literal["estimate", "provider"]
-"""What started a compaction: the size estimate (the proactive path) or the
-provider's refusal of the request (the reactive path)."""
-CompactionOutcome = Literal["done", "failed"]
-
-
-class CompactionRecord(BaseModel):
-    """One compaction attempt: the summary call that replaced a span of old
-    messages (Pass 7). Numbers and short codes only. The summary text is in
-    the log, never here."""
-
-    iteration: int
-    trigger: CompactionTrigger
-    messages: int
-    """How many stored messages the summary replaces."""
-    span_tokens: int
-    summary_tokens: int
-    usage: Usage = Field(default_factory=Usage)
-    usage_reported: bool = True
-    cache_reported: bool = False
-    outcome: CompactionOutcome
-    failure: str | None = Field(
-        None, pattern=r"^(model_error:[a-z_]+|cut|stopped|empty|too_long)$"
-    )
-
-    @model_validator(mode="after")
-    def _failure_matches_outcome(self) -> CompactionRecord:
-        # A failed record names its failure; a done record has none.
-        if (self.outcome == "failed") != (self.failure is not None):
-            raise ValueError("a compaction failure is set exactly when the outcome is 'failed'")
-        return self
-
-
-class StageCompaction(CompactionRecord):
-    """A compaction of a stage: the attempt it happened in (Pass 7)."""
-
-    attempt: int
-
-
-def compaction_failure_words(code: str) -> str:
-    """The words for a failure code, as the log, the report and the chat show
-    them. Raises ValueError for a code outside the list."""
-    if code.startswith("model_error:") and len(code) > len("model_error:"):
-        return f"the summary call failed ({code.removeprefix('model_error:')})"
-    words = _FAILURE_WORDS.get(code)
-    if words is None:
-        raise ValueError(f"unknown compaction failure code: {code!r}")
-    return words
-
-
-_FAILURE_WORDS = {
-    "cut": "the summary was cut at the output limit",
-    "stopped": "the provider stopped the summary call",
-    "empty": "the summary was empty",
-    "too_long": "the summary was longer than half of the messages that it replaces",
-}
-
-
 class StageState(BaseModel):
     folder: str
     status: StageStatus = "pending"
     attempts: int = 0
-    """Incremented per resume. `usage` and `iterations` below are CUMULATIVE
-    across attempts; `reason` and `ended_by` describe the most recent one. A resume that overwrote
-    them would erase the spend of the attempt that failed."""
+    """Incremented per resume. `reason`, `ended_by`, `time_limit_s` and
+    `session_file` describe the most recent attempt."""
     started_at: str | None = None
     finished_at: str | None = None
-    iterations: int = 0
-    usage: Usage = Field(default_factory=Usage)
-    usage_known: bool = True
-    attempt_iterations: int = 0
-    attempt_usage: Usage = Field(default_factory=Usage)
-    """The latest attempt's own share of `iterations` and `usage`, reset at
-    each attempt's start and kept live with them (BUG-033). The report's
-    closing line gives both figures; an attempt the backend stop ended gets
-    its section at resume, after a restart, so these live on disk."""
-    cache_reported: bool = False
-    """True once any call of the stage, in any attempt, reported cached
-    tokens (Phase 8D). False: `usage.cached_tokens` is not known, not 0."""
-    attempt_cache_reported: bool = False
-    """True once a call of the latest attempt reported cached tokens. Reset
-    with `attempt_usage`; the attempt figure of the report reads it, so an
-    attempt with no cache field does not print "0 cached"."""
-    masking: list[MaskRecord] = Field(default_factory=list)
-    """Every clearing of the stage, in all attempts, in order. Kept live, so
-    a section written at resume lists the clearings of its attempt."""
-    compactions: list[StageCompaction] = Field(default_factory=list)
-    """Every compaction of the stage, in all attempts, in order. Kept live, so
-    a section written at resume lists the compactions of its attempt."""
+    time_limit_s: int | None = None
+    """The time limit of the latest attempt, in seconds, read from agent.json
+    and the app defaults when the attempt started. None before the first
+    attempt."""
+    session_file: str | None = None
+    """The Copilot session of the latest attempt (`--share`), relative to the
+    run folder, for example `10-extract/copilot-session.md`. None when
+    Copilot wrote none."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None
@@ -227,32 +135,16 @@ class RunState(BaseModel):
     created_at: str
     finished_at: str | None = None
     resumed_at: str | None = None
-    model: dict[str, str] = Field(default_factory=dict)
-    """`{"label": …, "name": …}` — the label alone stops being a record of what
-    ran the moment someone edits the registry. No base URL, no key, ever."""
+    model: str | None = None
+    """The Copilot model of the run's first stage (agent.json, else the app
+    default), as the run started or resumed. None: Copilot's own default."""
     inputs: list[str] = Field(default_factory=list)
     upstream: list[str] = Field(default_factory=list)
     stages: list[StageState] = Field(default_factory=list)
-    usage: Usage = Field(default_factory=Usage)
-    usage_known: bool = True
-    cache_reported: bool = False
-    """True once any call of the run reported cached tokens (Phase 8D)."""
     reason: str | None = None
-    budget: Budget | None = None
     script_limits: ScriptLimits | None = None
-    masking_settings: Masking | None = None
-    masking_trigger_tokens: int | None = None
-    compaction_settings: Compaction | None = None
-    compaction_trigger_tokens: int | None = None
-    """The rails the latest stage ran under (`budget`, `script_limits`,
-    `masking_settings` and `masking_trigger_tokens`, the request size in
-    tokens that starts a clearing, from the model entry's context window or
-    the flat trigger; `compaction_settings` and `compaction_trigger_tokens`,
-    the request size in tokens that starts a compaction, or None when the
-    model has no context window), resolved from agent.json and the
-    app defaults at that stage's start and written here at that moment, so
-    the spend counter's denominator is what the loop enforces. A record,
-    like `model`: a later edit of the settings does not rewrite it."""
+    """Set on a `script` run only: the time limit and the output cap of its
+    script, from the app defaults when it started."""
     script: ScriptRecord | None = None
     """Set on a `script` run only."""
     stage_run: StageRunRecord | None = None

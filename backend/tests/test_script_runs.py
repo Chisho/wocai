@@ -1,6 +1,7 @@
 """Script runs (copilot-local design §8.2): one script of an agent, as a
 run of its own, as a local subprocess of the venv's Python. The executor,
-the store and the run manager are the real ones; the model is the fake."""
+the store and the run manager are the real ones; an agent run beside one is
+the fake Copilot."""
 
 from __future__ import annotations
 
@@ -9,8 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.copilot_helpers import call_server, finish_stage, write_script
+from tests.copilot_helpers import write as write_action
 from tests.local_runs import run_manager
-from tests.fake_llm import finish
+from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.runs import RunManager
 from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.store.canvas import Position
@@ -32,31 +35,20 @@ PROJECT = "p"
 KEY = "sk-script-run-leak-0123456789"
 
 
-class GatedModel:
-    """Finishes each stage, but only once `gate` is set."""
+class Gate:
+    """Each agent stage of this file is the fake Copilot that waits for the
+    file `release` in the workspace (its working folder), then finishes.
+    `set` writes that file."""
 
-    label = "fake"
-    max_tokens = None
-    send_reasoning = False
+    def __init__(self, store: ProjectStore) -> None:
+        self._store = store
 
-    def __init__(self) -> None:
-        self.gate = asyncio.Event()
-
-    async def complete(self, messages, tools):
-        await self.gate.wait()
-        return finish([], "done")
-
-
-class OneModel:
-    def __init__(self, adapter) -> None:
-        self.adapter = adapter
-
-    def adapter_for(self, label: str):
-        return self.adapter
+    def set(self) -> None:
+        (self._store.project_root(PROJECT) / "agents/a/workspace/release").write_text("go")
 
 
 @pytest.fixture
-async def world(tmp_path: Path):
+async def world(tmp_path: Path, monkeypatch):
     projects = tmp_path / "projects"
     projects.mkdir()
     (tmp_path / "config").mkdir()
@@ -66,12 +58,15 @@ async def world(tmp_path: Path):
     await store.apply(CreateProject(name=PROJECT), USER)
     await store.apply(CreateAgent(project=PROJECT, name="a", position=Position(x=0, y=0)), USER)
     await store.apply(CreateStage(project=PROJECT, agent="a", name="work"), USER)
-    await store.apply(UpdateAgentSettings(project=PROJECT, agent="a", model="fake", budgets={}), USER)
-    model = GatedModel()
-    runs = run_manager(store=store, config=config, models=OneModel(model))
-    yield store, config, runs, model
-    model.gate.set()
-    await settle(runs)
+    stage = [{"wait_for": "release"}, write_action("{run_dir}/out.md", "x"), *finish_stage("{run_dir}/out.md")]
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, stage)))
+    tokens = TokenRegistry()
+    gate = Gate(store)
+    with call_server(tokens) as url:
+        runs = run_manager(store=store, config=config, tokens=tokens, base_url=url)
+        yield store, config, runs, gate
+        gate.set()
+        await settle(runs)
 
 
 def spelled(key: str) -> str:
@@ -111,7 +106,7 @@ async def test_a_script_run_makes_a_complete_run_folder(world):
     assert state.script.exit_code == 0 and state.script.ended == "exit"
     assert state.script.made == ["made.txt"]
     assert state.script.duration_s is not None
-    assert state.script_limits is not None and state.stages == [] and state.model == {}
+    assert state.script_limits is not None and state.stages == [] and state.model is None
     folder = f"agents/a/runs/{state.run_id}"
     # The streams are kept as the script wrote them: print() writes CRLF on Windows.
     assert store.read_file(PROJECT, f"{folder}/stdout.txt").text == "hi x y\r\n"
@@ -259,7 +254,7 @@ async def test_a_helper_left_running_is_killed_and_the_record_says_so(world):
 
 
 async def test_a_script_run_and_an_agent_run_of_one_agent_run_together(world):
-    store, _, runs, model = world
+    store, _, runs, gate = world
     await write(store, HELLO, "print('hi')\n")
     agent_run = await runs.start(PROJECT, "a", USER)
     script_run = await runs.start_script(PROJECT, "a", HELLO, [], USER)
@@ -270,7 +265,7 @@ async def test_a_script_run_and_an_agent_run_of_one_agent_run_together(world):
     assert done.status == "finished"
     # The agent run is still live, and it still holds the agent.
     assert runs.active_run_for(PROJECT, "a") == agent_run.run_id
-    model.gate.set()
+    gate.set()
     final = await runs.wait(PROJECT, "a", agent_run.run_id, timeout_s=60)
     assert final.status == "finished" and final.kind == "agent"
 
@@ -334,7 +329,7 @@ async def test_a_starting_agent_run_makes_the_project_busy_before_its_first_writ
 async def test_a_run_that_is_refused_after_its_claim_releases_it(world):
     store, _, runs, _ = world
     await store.apply(CreateAgent(project=PROJECT, name="empty", position=Position(x=0, y=0)), USER)
-    await store.apply(UpdateAgentSettings(project=PROJECT, agent="empty", model="fake", budgets={}), USER)
+    await store.apply(UpdateAgentSettings(project=PROJECT, agent="empty", model="fake"), USER)
     with pytest.raises(PathError) as refused:
         await runs.start(PROJECT, "empty", USER)
     assert refused.value.code == "upstream_not_produced"
@@ -388,8 +383,8 @@ async def test_a_script_outside_the_agent_folder_is_refused(world, path, code):
 async def test_a_script_run_whose_python_does_not_start_fails_as_infrastructure(world, tmp_path):
     store, config, _, _ = world
     await write(store, HELLO, "print('hi')\n")
-    runs = RunManager(
-        store=store, config=config, models=None,
+    runs = run_manager(
+        store=store, config=config,
         executor=LocalScriptExecutor(venv_scripts=tmp_path / "no-venv" / "Scripts"),
     )
     state = await run_script(runs, HELLO)

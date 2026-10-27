@@ -11,9 +11,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 import wocai
+from wocai.api import copilot as copilot_routes
+from wocai.copilot.tokens import TokenRegistry
+from wocai.store.paths import PathError
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 REPO = Path(wocai.__file__).parents[2]
@@ -46,6 +50,9 @@ def live_app(app: FastAPI) -> Iterator[str]:
     runs its lifespan: start and stop happen inside this context. On exit the
     server stops and the thread ends; if the server does not stop in 10
     seconds the context raises. Give the URL to the subprocess in `WOCAI_URL`.
+
+    When the app has a run manager, its `base_url` becomes this URL, so the
+    `wocai` command of a stage calls this server.
     """
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -61,7 +68,11 @@ def live_app(app: FastAPI) -> Iterator[str]:
             if time.monotonic() > deadline:
                 raise RuntimeError("The test server did not start in 20 seconds.")
             time.sleep(0.02)
-        yield f"http://127.0.0.1:{port}"
+        url = f"http://127.0.0.1:{port}"
+        runs = getattr(app.state, "runs", None)
+        if runs is not None:
+            runs.base_url = url
+        yield url
     finally:
         server.should_exit = True
         thread.join(10)
@@ -130,3 +141,84 @@ class EchoToolset:
         if call.name == "shape":
             return ToolResult(content=json.dumps(arguments, sort_keys=True))
         return ToolResult(content="No.", is_error=True)
+
+
+@contextmanager
+def call_server(tokens: TokenRegistry) -> Iterator[str]:
+    """A live server with the two routes of the `wocai` command only, for
+    the tokens of `tokens`; gives its base URL.
+
+    For a test whose app runs on the test's own event loop (an ASGI
+    transport) or that has no app: the `wocai` command of a stage needs a
+    real socket. A stage toolset does no write and takes no lock, so it is
+    safe to call it from the thread of this server."""
+    app = FastAPI()
+    app.state.tokens = tokens
+    app.include_router(copilot_routes.router, prefix="/api")
+
+    @app.exception_handler(PathError)
+    async def refused(request: Request, exc: PathError) -> JSONResponse:
+        status = 401 if exc.code.startswith("token_") else 400
+        return JSONResponse(
+            status_code=status,
+            content={"error": {"code": exc.code, "message": exc.message, "detail": exc.detail}},
+        )
+
+    with live_app(app) as url:
+        yield url
+
+
+@contextmanager
+def wocai_calls(app: FastAPI) -> Iterator[str]:
+    """A `call_server` for the tokens of `app`, with the base URL of the
+    app's run manager set to it."""
+    with call_server(app.state.tokens) as url:
+        app.state.runs.base_url = url
+        yield url
+
+
+def use_fake_copilot(monkeypatch, tmp_path: Path, runs: list[list[dict]] | None = None) -> Path:
+    """Make `create_app` start the fake Copilot, and give it `runs`: one list
+    of actions for each start of the fake, in order. Call this before
+    `create_app`. Returns the script file; `queue_runs` adds more lists."""
+    monkeypatch.setenv("WOCAI_COPILOT_COMMAND", json.dumps(list(fake_command())))
+    path = tmp_path / "fake-copilot-runs.json"
+    path.write_text(json.dumps({"runs": runs or []}), encoding="utf-8")
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(path))
+    return path
+
+
+def queue_runs(script: Path, runs: list[list[dict]]) -> None:
+    """Add `runs` after the lists that the fake has not used yet."""
+    queued = json.loads(script.read_text(encoding="utf-8"))["runs"]
+    script.write_text(json.dumps({"runs": [*queued, *runs]}), encoding="utf-8")
+
+
+# The actions of a fake stage. `{run_dir}` is the run folder and
+# `{prompt_dir}` the stage's folder in it (see tests/fake_copilot.py).
+
+
+def say(text: str) -> dict:
+    return {"emit": {"type": "assistant.message", "data": {"content": text}}}
+
+
+def write(path: str, text: str) -> dict:
+    return {"write": path, "text": text}
+
+
+def shell(*argv: str) -> dict:
+    return {"shell": list(argv)}
+
+
+def finish_stage(*outputs: str, report: str = "Done.") -> list[dict]:
+    """Write the report to a file, then run `wocai finish-stage` with it, as
+    the stage prompt tells Copilot to do."""
+    options = [part for output in outputs for part in ("--outputs", output)]
+    return [
+        write("{prompt_dir}/report.md", report),
+        shell("wocai", "finish-stage", *options, "--report", "@{prompt_dir}/report.md"),
+    ]
+
+
+def fail_stage(tried: str, needed: str) -> list[dict]:
+    return [shell("wocai", "fail-stage", "--tried", tried, "--needed", needed)]

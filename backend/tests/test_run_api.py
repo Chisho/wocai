@@ -1,23 +1,25 @@
+"""The run routes, with the fake Copilot as each stage attempt."""
+
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
 import pytest
 
-from tests.fake_llm import ScriptedModel, finish
+from tests.copilot_helpers import fake_command, finish_stage, say, wocai_calls, write, write_script
 from wocai.main import create_app
-from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.runstate import RunState
 
+EACH_STAGE = [write("{run_dir}/{stage}.md", "done\n"), *finish_stage("{run_dir}/{stage}.md", report="Stage done.")]
+"""Every stage attempt in this file: one file named after the stage."""
 
-class OneModel(ModelManager):
-    def __init__(self, config: ConfigStore, adapter) -> None:
-        super().__init__(config=config)
-        self._adapter = adapter
 
-    def adapter_for(self, label: str):
-        return self._adapter
+def use_copilot(monkeypatch, tmp_path: Path, actions: list[dict]) -> None:
+    """The fake Copilot for `create_app`, doing `actions` at each start."""
+    monkeypatch.setenv("WOCAI_COPILOT_COMMAND", json.dumps(list(fake_command())))
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, actions)))
 
 
 @pytest.fixture
@@ -27,24 +29,23 @@ async def running_app(tmp_path: Path, monkeypatch):
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
+    # A configured key: the redactor of the plan route knows it.
     config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    model = ScriptedModel(
-        [finish([], "Stage done."), finish([], "Second stage done."), finish([], "A stage run is done.")]
-    )
-    app = create_app(model_manager=OneModel(config, model))
+    use_copilot(monkeypatch, tmp_path, EACH_STAGE)
+    app = create_app()
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    async with http:
-        await http.post("/api/projects", json={"name": "demo"})
-        await http.post(
-            "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
-        )
-        for name in ("extract", "report"):
-            await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
-        await http.patch(
-            "/api/projects/demo/agents/extractor/settings",
-            json={"model": "fake", "budgets": {"stage_token_budget": None, "max_iterations": None}},
-        )
-        yield http, app
+    with wocai_calls(app):
+        async with http:
+            await http.post("/api/projects", json={"name": "demo"})
+            await http.post(
+                "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
+            )
+            for name in ("extract", "report"):
+                await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
+            await http.patch(
+                "/api/projects/demo/agents/extractor/settings", json={"model": "gpt-test"}
+            )
+            yield http, app
 
 
 async def settle(app) -> None:
@@ -60,7 +61,7 @@ async def test_starting_a_run_returns_immediately_with_a_run_view(running_app):
     body = response.json()
     assert body["status"] in ("running", "pending")
     assert body["agent_path"] == "agents/extractor"
-    assert body["model"]["name"] == "fake-1"
+    assert body["model"] == "gpt-test"
     assert len(body["stages"]) == 2
     await settle(app)
 
@@ -84,17 +85,16 @@ async def test_runs_are_listed_per_agent_and_per_project(running_app):
     assert [run["run_id"] for run in per_project] == [run["run_id"] for run in per_agent]
 
 
-async def test_an_agent_with_no_model_is_refused_with_a_pointer_to_settings(running_app):
-    http, _ = running_app
-    await http.patch(
-        "/api/projects/demo/agents/extractor/settings",
-        json={"model": None, "budgets": {"stage_token_budget": None, "max_iterations": None}},
-    )
+async def test_an_agent_with_no_model_runs_on_the_default_of_copilot(running_app):
+    """No model is not a refusal (copilot-local design §8.2)."""
+    http, app = running_app
+    await http.patch("/api/projects/demo/agents/extractor/settings", json={"model": None})
     response = await http.post("/api/projects/demo/agents/extractor/runs")
-    assert response.status_code == 409
-    error = response.json()["error"]
-    assert error["code"] == "model_not_configured"
-    assert "settings" in error["message"].lower()
+    assert response.status_code == 200, response.text
+    assert response.json()["model"] is None
+    await settle(app)
+    done = (await http.get(f"/api/projects/demo/agents/extractor/runs/{response.json()['run_id']}")).json()
+    assert done["status"] == "finished", done["reason"]
 
 
 async def test_deleting_a_finished_run_removes_it(running_app):
@@ -146,20 +146,17 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
     monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
-    config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    started = asyncio.Event()
+    use_copilot(monkeypatch, tmp_path, [say("working"), {"sleep": 60}])
+    app = create_app()
 
-    class Hanging:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
+    async def started(run_id: str) -> None:
+        log = tmp_path / "projects/demo/agents/extractor/runs" / run_id / "run.log"
+        for _ in range(600):
+            if log.exists() and "[message] 10-extract working" in log.read_text(encoding="utf-8"):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("the fake Copilot did not start")
 
-        async def complete(self, messages, tools):
-            started.set()
-            await asyncio.sleep(3600)
-
-    app = create_app(model_manager=OneModel(config, Hanging()))
     async with app.router.lifespan_context(app):
         http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         async with http:
@@ -168,9 +165,8 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
                 "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
             )
             await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
-            await http.patch("/api/projects/demo/agents/extractor/settings", json={"model": "fake"})
             run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
-            await asyncio.wait_for(started.wait(), timeout=5)
+            await started(run_id)
 
     store = app.state.store
     assert app.state.runs.live_run_ids("demo") == set()

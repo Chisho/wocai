@@ -74,7 +74,7 @@ def _state(run_id: str) -> RunState:
         kind="agent",
         status="running",
         created_at="2026-10-25T10:00:00Z",
-        model={"label": "glm", "name": "glm-test"},
+        model="glm-test",
         stages=[StageState(folder="10-extract")],
     )
 

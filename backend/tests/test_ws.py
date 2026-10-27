@@ -7,8 +7,9 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from tests.fake_llm import ScriptedModel, fail, finish, say
-from tests.phase_harness import drain, make_world
+from tests.copilot_helpers import fail_stage, finish_stage, write
+from tests.fake_llm import ScriptedModel, say
+from tests.phase_harness import agent_stages, drain, make_world
 from tests.phase_harness import settle as settle_all
 from tests.test_run_api import running_app, settle  # noqa: F401 — `running_app` is a fixture
 from wocai.hub import user_topic
@@ -84,16 +85,13 @@ async def world(tmp_path, monkeypatch):
 
 
 async def test_a_resumed_run_is_running_in_its_first_status_frame(world):
-    http, app, adapters, _ = world
+    http, app, _, tmp_path = world
     await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
     for name in ("extract", "report"):
         await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
-    await http.patch(
-        "/api/projects/demo/agents/extractor/settings", json={"model": "fake-agent", "budgets": {}}
-    )
-    adapters["fake-agent"] = ScriptedModel(
-        [fail("tried it", "a better input"), finish([], "One."), finish([], "Two.")]
-    )
+    await http.patch("/api/projects/demo/agents/extractor/settings", json={"model": "fake-agent"})
+    done = [write("{run_dir}/{stage}.md", "x"), *finish_stage("{run_dir}/{stage}.md")]
+    agent_stages(tmp_path, fail_stage("tried it", "a better input"), done, done)
     run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
     await settle_all(app)
     failed = (await http.get(f"/api/projects/demo/agents/extractor/runs/{run_id}")).json()

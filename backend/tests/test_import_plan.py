@@ -27,7 +27,7 @@ from wocai.store.project_import import ZIP_READ_ERRORS, ImportPlan, forbid_unkno
 CANVAS = ZipSpec("demo/canvas.json", b'{"version": 2, "nodes": [], "edges": []}')
 SETTINGS = {
     "model": "glm",
-    "budgets": {"stage_token_budget": None, "max_iterations": None},
+    "time_limit_minutes": None,
     "outputs": [{"name": "report.md", "description": ""}],
 }
 
@@ -160,12 +160,12 @@ def test_a_manifest_that_is_not_json_is_not_a_wocai_export(data):
 
 
 def test_an_unknown_format_version_is_refused():
-    error = refused_specs([CANVAS], manifest=manifest(version=3))
-    assert error.message == "This export has format version 3. This Wocai reads version 2 only."
+    error = refused_specs([CANVAS], manifest=manifest(version=2))
+    assert error.message == "This export has format version 2. This Wocai reads version 3 only."
 
 
-@pytest.mark.parametrize("version", [2.0, "2"])
-def test_a_version_that_only_looks_like_2_is_refused(version):
+@pytest.mark.parametrize("version", [3.0, "3"])
+def test_a_version_that_only_looks_like_3_is_refused(version):
     assert "format version" in refused_specs([CANVAS], manifest=manifest(version=version)).message
 
 
@@ -497,10 +497,10 @@ def test_an_unknown_field_in_an_output_entry_is_refused():
 
 
 def test_an_agent_json_that_is_not_valid_is_refused():
-    settings = {**SETTINGS, "budgets": {"max_iterations": -1}}
+    settings = {**SETTINGS, "time_limit_minutes": -1}
     error = refused_specs([CANVAS, agent_json(settings)])
     assert "agents/x/agent.json" in error.message
-    assert "max_iterations" in (error.detail or "")
+    assert "time_limit_minutes" in (error.detail or "")
 
 
 def test_a_damaged_entry_is_refused():
@@ -552,7 +552,8 @@ def test_forbid_unknown_starts_at_the_given_place():
 
 def test_forbid_unknown_walks_the_real_models():
     assert forbid_unknown(Canvas, {"edges": [{"id": "e", "weight": 1}]}) == "edges.0.weight"
-    assert forbid_unknown(AgentSettings, {"budgets": {"tokens": 1}}) == "budgets.tokens"
+    assert forbid_unknown(AgentSettings, {"budgets": {"tokens": 1}}) == "budgets"
+    assert forbid_unknown(AgentSettings, {"outputs": [{"name": "a", "pin": 1}]}) == "outputs.0.pin"
 
 
 def test_forbid_unknown_refuses_a_shape_it_cannot_walk():

@@ -6,7 +6,7 @@ routes apply, so an Assistant edit and a drag on the canvas are the same
 thing to the store, to the history log (Phase 4) and to every subscriber.
 The author is the turn: `Author(kind="assistant", id=<turn-id>)`.
 
-Differences from `AgentToolset`, on purpose:
+Choices made on purpose:
 - no scope object: the Assistant is unscoped inside the project (SPEC §6),
   and project confinement is the store's (`resolve_in_project` fails closed);
 - no executor of its own: run_script starts a script run through the run
@@ -45,7 +45,6 @@ from wocai.runtime.tools import (
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
-    Budgets,
     Connect,
     CreateAgent,
     CreateScript,
@@ -94,7 +93,7 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
         name="get_canvas",
         description=(
             "The whole project as structured JSON: every node (id, type, path, label, "
-            "status), every edge, each agent's model, budgets, stage folders and latest "
+            "status), every edge, each agent's model, time limit, stage folders and latest "
             "run, and the files on disk that no node points at ('not_on_canvas' lists the "
             "files under files/ that you can put on the canvas with add_node, type "
             "'input'). Paths only, never file content — read a file with read_file."
@@ -138,9 +137,10 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
         name="update_node",
         description=(
             "Change one thing about a node, per call. 'name' renames an agent or a "
-            "stage (the folder moves with it). 'model' (a configured model label) and/or "
-            "'budgets' set an agent's settings — this is the only way to set the model, "
-            "so the label is checked against the registry. 'outputs' replaces the whole "
+            "stage (the folder moves with it). 'model' (the Copilot model of the agent's "
+            "stages, a model name; null: the app default) and/or 'time_limit_minutes' (the "
+            "time limit of one stage attempt; null: the app default) set an agent's "
+            "settings — this is the only way to set them. 'outputs' replaces the whole "
             "output template — a list of {name, description} entries, in delivery "
             "order — declaring what the agent produces; an Output is never added with "
             "add_node, it docks to the agent node the moment its template entry exists, "
@@ -154,14 +154,8 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "properties": {
                 "node_id": {"type": "string"},
                 "name": {"type": "string"},
-                "model": {"type": "string"},
-                "budgets": {
-                    "type": "object",
-                    "properties": {
-                        "stage_token_budget": {"type": ["integer", "null"]},
-                        "max_iterations": {"type": ["integer", "null"]},
-                    },
-                },
+                "model": {"type": ["string", "null"]},
+                "time_limit_minutes": {"type": ["integer", "null"]},
                 "outputs": {
                     "type": "array",
                     "items": {
@@ -497,9 +491,9 @@ class AssistantToolset:
             name = node.path.split("/")[1]
             try:
                 settings = self._store.agent_settings(self._project, name)
-                model, budgets = settings.model, settings.budgets.model_dump()
+                model, time_limit = settings.model, settings.time_limit_minutes
             except PathError:
-                model, budgets = None, {}
+                model, time_limit = None, None
             try:
                 stages = self._store.stage_folders(self._project, name)
             except PathError:
@@ -512,7 +506,7 @@ class AssistantToolset:
             agents[name] = {
                 "node_id": node.id,
                 "model": model,
-                "budgets": budgets,
+                "time_limit_minutes": time_limit,
                 "stages": stages,
                 "latest_run": None
                 if latest is None
@@ -653,14 +647,15 @@ class AssistantToolset:
         node_id = _require(arguments, "node_id", "update_node")
         node = self._node(node_id)
         wanted = [
-            k for k in ("name", "model", "budgets", "outputs", "order", "path")
+            k for k in ("name", "model", "time_limit_minutes", "outputs", "order", "path")
             if k in arguments
         ]
-        settings_change = {"model", "budgets"} & set(wanted)
+        settings_change = {"model", "time_limit_minutes"} & set(wanted)
         distinct = (set(wanted) - settings_change) | ({"settings"} if settings_change else set())
         if len(distinct) != 1:
             return _error(
-                "update_node changes one thing per call: 'name', 'model' and/or 'budgets', "
+                "update_node changes one thing per call: 'name', 'model' and/or "
+                "'time_limit_minutes', "
                 "'outputs', 'order', or 'path'."
             )
         agent = node.path.split("/")[1] if node.path.startswith("agents/") else None
@@ -685,30 +680,23 @@ class AssistantToolset:
 
         if settings_change:
             if node.type != "agent":
-                return _error("'model' and 'budgets' apply to an agent node.")
+                return _error("'model' and 'time_limit_minutes' apply to an agent node.")
             current = self._store.agent_settings(self._project, agent)
             model = arguments.get("model", current.model)
-            if model is not None:
-                if not isinstance(model, str):
-                    return _error("'model' must be a configured model label.")
-                labels = [m.label for m in self._config.list_models()]
-                if model not in labels:
-                    listed = ", ".join(labels) or "none"
-                    return _error(
-                        f"There is no configured model called {model!r}. The labels are: {listed}."
-                    )
-            budgets = current.budgets
-            if "budgets" in arguments:
-                if not isinstance(arguments["budgets"], dict):
-                    return _error("'budgets' must be an object with stage_token_budget and/or max_iterations.")
-                budgets = Budgets(**{**current.budgets.model_dump(), **arguments["budgets"]})
+            if model is not None and not isinstance(model, str):
+                return _error("'model' must be a model name, or null for the app default.")
+            minutes = arguments.get("time_limit_minutes", current.time_limit_minutes)
+            if minutes is not None and (isinstance(minutes, bool) or not isinstance(minutes, int)):
+                return _error("'time_limit_minutes' must be a whole number of minutes, or null.")
             await self._apply(
-                UpdateAgentSettings(project=self._project, agent=agent, model=model, budgets=budgets)
+                UpdateAgentSettings(
+                    project=self._project, agent=agent, model=model, time_limit_minutes=minutes
+                )
             )
             self._record(
                 "UpdateAgentSettings", f"set '{agent}' model to {model}", [f"agents/{agent}/agent.json"], node_id
             )
-            return _ok(node_id=node_id, model=model, budgets=budgets.model_dump())
+            return _ok(node_id=node_id, model=model, time_limit_minutes=minutes)
 
         if "outputs" in wanted:
             if node.type != "agent":
@@ -1066,6 +1054,6 @@ def _assert_assistant_writable(path: str) -> None:
     if len(parts) == 3 and parts[0] == "agents" and parts[2] == "agent.json":
         raise PathError(
             "store_owned",
-            f"{path!r} holds the agent's model and budgets — set them with update_node "
-            "so the model label is checked against the registry.",
+            f"{path!r} holds the agent's model and time limit — set them with update_node "
+            "so the settings are checked.",
         )

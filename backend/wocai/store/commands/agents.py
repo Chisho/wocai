@@ -375,14 +375,6 @@ def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
 CANVAS_HANDLERS[CreateScript] = _create_script
 
 
-class Budgets(BaseModel):
-    """Bounded like `Defaults` (security M-5): null is "use the app
-    default" (itself "no limit" unless set); a number must be a real rail."""
-
-    stage_token_budget: int | None = Field(default=None, gt=0)
-    max_iterations: int | None = Field(default=None, gt=0)
-
-
 class OutputEntry(BaseModel):
     """One entry of an agent's output template (SPEC §2): a file the agent
     delivers, named relative to its run folder."""
@@ -406,11 +398,14 @@ class OutputEntry(BaseModel):
 class AgentSettings(BaseModel):
     """`agent.json` (SPEC §2, §3). Null means "use the app default" — an
     explicit absence, not a zero, so raising an app default lifts every
-    agent that never overrode it. `outputs` is the output template: the only
-    source of the agent's Output nodes, in this order."""
+    agent that never overrode it. `model` is the Copilot model of the
+    agent's stages, free text (copilot-local design §8.2);
+    `time_limit_minutes` the time limit of one stage attempt, bounded as
+    `Defaults.stage_time_limit_minutes` is. `outputs` is the output
+    template: the only source of the agent's Output nodes, in this order."""
 
-    model: str | None = None
-    budgets: Budgets = Field(default_factory=Budgets)
+    model: str | None = Field(default=None, max_length=100)
+    time_limit_minutes: int | None = Field(default=None, gt=0, le=600)
     outputs: list[OutputEntry] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -476,7 +471,7 @@ class UpdateAgentSettings(Command):
     project: str
     agent: str
     model: str | None = None
-    budgets: Budgets = Field(default_factory=Budgets)
+    time_limit_minutes: int | None = None
     outputs: list[OutputEntry] = Field(default_factory=list)
     append_output: OutputEntry | None = None
     """One entry added at the end of the output template (R11, the Files
@@ -484,7 +479,7 @@ class UpdateAgentSettings(Command):
     template comes from the document on disk. Never sent with `outputs`."""
 
 
-_SETTINGS_FIELDS = frozenset({"model", "budgets", "outputs"})
+_SETTINGS_FIELDS = frozenset({"model", "time_limit_minutes", "outputs"})
 
 
 def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -> CommandResult:

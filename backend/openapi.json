@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "AgentSettingsBody": {
-        "description": "`agent.json` as the settings route reads and patches it. A PATCH sets\nonly the fields it carries; the rest of the file is left as it is.\n`append_output` (R11) adds one entry at the end of the output template;\nit is never sent with `outputs`, and a read gives it as null.",
+        "description": "`agent.json` as the settings route reads and patches it. A PATCH sets\nonly the fields it carries; the rest of the file is left as it is.\n`append_output` (R11) adds one entry at the end of the output template;\nit is never sent with `outputs`, and a read gives it as null. `model`\nis the Copilot model of the agent's stages (free text) and\n`time_limit_minutes` the time limit of one stage attempt; null is the\napp default for both.",
         "properties": {
           "append_output": {
             "anyOf": [
@@ -14,13 +14,10 @@
               }
             ]
           },
-          "budgets": {
-            "$ref": "#/components/schemas/Budgets",
-            "default": {}
-          },
           "model": {
             "anyOf": [
               {
+                "maxLength": 100,
                 "type": "string"
               },
               {
@@ -36,6 +33,19 @@
             },
             "title": "Outputs",
             "type": "array"
+          },
+          "time_limit_minutes": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 600.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Limit Minutes"
           }
         },
         "title": "AgentSettingsBody",
@@ -175,70 +185,6 @@
           "upload"
         ],
         "title": "Body_import_project_api_project_imports_post",
-        "type": "object"
-      },
-      "Budget": {
-        "description": "SPEC \u00a711's two rails. App defaults, overridable per agent; `None` is\n\"no limit\" and the loop does not check that rail. Lives with the run\nrecord: run.json says what its stages ran under.",
-        "properties": {
-          "max_iterations": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Iterations"
-          },
-          "stage_token_budget": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stage Token Budget"
-          }
-        },
-        "required": [
-          "max_iterations",
-          "stage_token_budget"
-        ],
-        "title": "Budget",
-        "type": "object"
-      },
-      "Budgets": {
-        "description": "Bounded like `Defaults` (security M-5): null is \"use the app\ndefault\" (itself \"no limit\" unless set); a number must be a real rail.",
-        "properties": {
-          "max_iterations": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Iterations"
-          },
-          "stage_token_budget": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stage Token Budget"
-          }
-        },
-        "title": "Budgets",
         "type": "object"
       },
       "CanvasOp": {
@@ -504,8 +450,20 @@
         "type": "object"
       },
       "Defaults": {
-        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\nThe two loop rails are off by default: `None` is \"no limit\", so a stage\nends only through finish_stage, fail_stage, a model error or a cancel.\nA number is a real cap. Every set rail is bounded (security M-5): a\nzero or negative rail is a rail that lies \u2014 a timeout of 0 kills every\nscript \"after the time limit\", a negative budget ends every stage at\nits first check \u2014 so the API refuses it with the field named. There\nis no memory cap: Windows has no `setrlimit` (copilot-local design\n\u00a78.2).",
+        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\n`agent_model` is the Copilot model of a stage whose agent names none\n(free text; None: Copilot's own default). `stage_time_limit_minutes` is\nthe time limit of one stage attempt (copilot-local design \u00a78.2). Every\nset rail is bounded (security M-5): a zero or negative rail is a rail\nthat lies \u2014 a timeout of 0 kills every script \"after the time limit\" \u2014\nso the API refuses it with the field named. There is no memory cap:\nWindows has no `setrlimit` (copilot-local design \u00a78.2).",
         "properties": {
+          "agent_model": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Model"
+          },
           "compaction": {
             "$ref": "#/components/schemas/Compaction"
           },
@@ -536,18 +494,6 @@
           "masking": {
             "$ref": "#/components/schemas/Masking"
           },
-          "max_iterations": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Iterations"
-          },
           "script_output_cap_bytes": {
             "default": 65536,
             "exclusiveMinimum": 0.0,
@@ -560,17 +506,12 @@
             "title": "Script Timeout S",
             "type": "integer"
           },
-          "stage_token_budget": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stage Token Budget"
+          "stage_time_limit_minutes": {
+            "default": 20,
+            "exclusiveMinimum": 0.0,
+            "maximum": 600.0,
+            "title": "Stage Time Limit Minutes",
+            "type": "integer"
           }
         },
         "title": "Defaults",
@@ -1171,35 +1112,6 @@
           "items"
         ],
         "title": "ListingEntry",
-        "type": "object"
-      },
-      "MaskRecord": {
-        "description": "One clearing of old tool results in a stage (Phase 8D): the attempt\nand the iteration of that attempt whose model call it came before, how\nmany results it cleared, and the estimate of the tokens it removed.",
-        "properties": {
-          "attempt": {
-            "title": "Attempt",
-            "type": "integer"
-          },
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "estimated_tokens": {
-            "title": "Estimated Tokens",
-            "type": "integer"
-          },
-          "iteration": {
-            "title": "Iteration",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "attempt",
-          "iteration",
-          "count",
-          "estimated_tokens"
-        ],
-        "title": "MaskRecord",
         "type": "object"
       },
       "Masking": {
@@ -2345,42 +2257,6 @@
             "title": "Agent Path",
             "type": "string"
           },
-          "budget": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Budget"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "cache_reported": {
-            "default": false,
-            "title": "Cache Reported",
-            "type": "boolean"
-          },
-          "compaction_settings": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Compaction"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "compaction_trigger_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Compaction Trigger Tokens"
-          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -2412,33 +2288,16 @@
             "title": "Kind",
             "type": "string"
           },
-          "masking_settings": {
+          "model": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Masking"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "masking_trigger_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Masking Trigger Tokens"
-          },
-          "model": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Model",
-            "type": "object"
+            "title": "Model"
           },
           "project": {
             "title": "Project",
@@ -2526,14 +2385,6 @@
             },
             "title": "Upstream",
             "type": "array"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          },
-          "usage_known": {
-            "default": true,
-            "title": "Usage Known",
-            "type": "boolean"
           }
         },
         "required": [
@@ -2728,83 +2579,6 @@
         "title": "ScriptRunBody",
         "type": "object"
       },
-      "StageCompaction": {
-        "description": "A compaction of a stage: the attempt it happened in (Pass 7).",
-        "properties": {
-          "attempt": {
-            "title": "Attempt",
-            "type": "integer"
-          },
-          "cache_reported": {
-            "default": false,
-            "title": "Cache Reported",
-            "type": "boolean"
-          },
-          "failure": {
-            "anyOf": [
-              {
-                "pattern": "^(model_error:[a-z_]+|cut|stopped|empty|too_long)$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Failure"
-          },
-          "iteration": {
-            "title": "Iteration",
-            "type": "integer"
-          },
-          "messages": {
-            "title": "Messages",
-            "type": "integer"
-          },
-          "outcome": {
-            "enum": [
-              "done",
-              "failed"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "span_tokens": {
-            "title": "Span Tokens",
-            "type": "integer"
-          },
-          "summary_tokens": {
-            "title": "Summary Tokens",
-            "type": "integer"
-          },
-          "trigger": {
-            "enum": [
-              "estimate",
-              "provider"
-            ],
-            "title": "Trigger",
-            "type": "string"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          },
-          "usage_reported": {
-            "default": true,
-            "title": "Usage Reported",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "iteration",
-          "trigger",
-          "messages",
-          "span_tokens",
-          "summary_tokens",
-          "outcome",
-          "attempt"
-        ],
-        "title": "StageCompaction",
-        "type": "object"
-      },
       "StageOrder": {
         "properties": {
           "order": {
@@ -2976,35 +2750,10 @@
       },
       "StageState": {
         "properties": {
-          "attempt_cache_reported": {
-            "default": false,
-            "title": "Attempt Cache Reported",
-            "type": "boolean"
-          },
-          "attempt_iterations": {
-            "default": 0,
-            "title": "Attempt Iterations",
-            "type": "integer"
-          },
-          "attempt_usage": {
-            "$ref": "#/components/schemas/Usage"
-          },
           "attempts": {
             "default": 0,
             "title": "Attempts",
             "type": "integer"
-          },
-          "cache_reported": {
-            "default": false,
-            "title": "Cache Reported",
-            "type": "boolean"
-          },
-          "compactions": {
-            "items": {
-              "$ref": "#/components/schemas/StageCompaction"
-            },
-            "title": "Compactions",
-            "type": "array"
           },
           "ended_by": {
             "anyOf": [
@@ -3012,11 +2761,10 @@
                 "enum": [
                   "finish_stage",
                   "fail_stage",
-                  "budget",
-                  "iterations",
-                  "model_error",
+                  "no_result",
+                  "copilot_error",
+                  "time_limit",
                   "internal_error",
-                  "infrastructure",
                   "cancelled"
                 ],
                 "type": "string"
@@ -3042,18 +2790,6 @@
             "title": "Folder",
             "type": "string"
           },
-          "iterations": {
-            "default": 0,
-            "title": "Iterations",
-            "type": "integer"
-          },
-          "masking": {
-            "items": {
-              "$ref": "#/components/schemas/MaskRecord"
-            },
-            "title": "Masking",
-            "type": "array"
-          },
           "outputs": {
             "items": {
               "type": "string"
@@ -3071,6 +2807,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "session_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session File"
           },
           "started_at": {
             "anyOf": [
@@ -3097,13 +2844,16 @@
             "title": "Status",
             "type": "string"
           },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          },
-          "usage_known": {
-            "default": true,
-            "title": "Usage Known",
-            "type": "boolean"
+          "time_limit_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Limit S"
           }
         },
         "required": [

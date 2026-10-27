@@ -1,8 +1,6 @@
-from wocai.models.types import Usage
 from wocai.runtime.report import (
     RUN_LOG_STREAM_CAP,
     SUMMARY_LOG_CAP,
-    compaction_report_line,
     log_line,
     report_header,
     stage_run_header,
@@ -10,13 +8,7 @@ from wocai.runtime.report import (
     stream_lines,
     summary_lines,
 )
-from wocai.store.runstate import (
-    CompactionRecord,
-    CopiedStage,
-    MaskRecord,
-    StageCompaction,
-    StageRunRecord,
-)
+from wocai.store.runstate import CopiedStage, StageRunRecord
 from wocai.runtime.scripts import TRUNCATION_NOTE_START
 
 
@@ -28,113 +20,13 @@ def section(**overrides) -> str:
         attempt=1,
         report="Read 10 pages and wrote 175 items.",
         outputs=("agents/extractor/runs/r1/10-items.csv",),
-        attempt_iterations=6,
-        attempt_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
-        total_iterations=6,
-        total_usage=Usage(prompt_tokens=9000, completion_tokens=1200),
-        usage_known=True,
-        cache_reported=False,
-        attempt_cache_reported=False,
-        clearings=(),
-        compactions=(),
+        ended_by="finish_stage",
+        duration_s=95,
+        time_limit_s=1200,
+        session_file="10-extract/copilot-session.md",
     )
     fields.update(overrides)
     return stage_section(**fields)
-
-
-def test_each_clearing_is_one_line_after_the_closing_figures():
-    """Phase 8D: a clearing of old tool results is part of what the attempt
-    did, so its section says so, one line each, in order."""
-    text = section(
-        clearings=[
-            MaskRecord(attempt=1, iteration=21, count=19, estimated_tokens=27_900),
-            MaskRecord(attempt=1, iteration=40, count=1, estimated_tokens=1_480),
-        ]
-    )
-    after_closing = text.split("stage total: ", 1)[1].split("\n", 1)[1]
-    # Plural for 19, singular for 1.
-    assert after_closing == (
-        "\nContext masking: cleared 19 tool results, about 27900 tokens (iteration 21).\n"
-        "\nContext masking: cleared 1 tool result, about 1480 tokens (iteration 40).\n"
-    )
-
-
-def test_no_clearing_adds_no_line():
-    assert "Context masking" not in section()
-
-
-# -- Pass 7: context compaction ------------------------------------------------
-
-
-def compaction(**overrides) -> StageCompaction:
-    fields = dict(
-        attempt=1,
-        iteration=37,
-        trigger="estimate",
-        messages=42,
-        span_tokens=30_000,
-        summary_tokens=1_800,
-        usage=Usage(prompt_tokens=41_000, completion_tokens=1_900),
-        usage_reported=True,
-        cache_reported=False,
-        outcome="done",
-        failure=None,
-    )
-    fields.update(overrides)
-    return StageCompaction(**fields)
-
-
-def test_each_compaction_is_one_line_after_the_masking_lines():
-    text = section(
-        clearings=[MaskRecord(attempt=1, iteration=21, count=19, estimated_tokens=27_900)],
-        compactions=[
-            compaction(),
-            compaction(
-                iteration=40, messages=8, summary_tokens=900, cache_reported=True,
-                usage=Usage(prompt_tokens=2_000, completion_tokens=100, cached_tokens=500),
-            ),
-            compaction(iteration=41, usage=Usage(), usage_reported=False),
-        ],
-    )
-    after_closing = text.split("stage total: ", 1)[1].split("\n", 1)[1]
-    assert after_closing == (
-        "\nContext masking: cleared 19 tool results, about 27900 tokens (iteration 21).\n"
-        "\nContext compaction: 42 messages replaced by a summary of about 1800 tokens "
-        "(iteration 37; the summary call: 41000 prompt / 1900 completion tokens).\n"
-        "\nContext compaction: 8 messages replaced by a summary of about 900 tokens "
-        "(iteration 40; the summary call: 2000 prompt / 100 completion tokens, 500 cached (25%)).\n"
-        "\nContext compaction: 42 messages replaced by a summary of about 1800 tokens "
-        "(iteration 41; the summary call: spend unknown).\n"
-    )
-
-
-def test_no_compaction_adds_no_line():
-    assert "Context compaction" not in section()
-
-
-def test_a_failed_estimate_compaction_says_the_stage_continued():
-    record = compaction(outcome="failed", failure="cut", summary_tokens=0)
-    assert compaction_report_line(record) == (
-        "Context compaction failed at iteration 37: the summary was cut at the output limit. "
-        "The stage continued without it."
-    )
-    failed = compaction(
-        outcome="failed", failure="model_error:rate_limited", usage=Usage(), usage_reported=False
-    )
-    assert compaction_report_line(failed) == (
-        "Context compaction failed at iteration 37: the summary call failed (rate_limited). "
-        "The stage continued without it."
-    )
-
-
-def test_a_failed_provider_compaction_says_the_stage_ended():
-    record = CompactionRecord(
-        iteration=3, trigger="provider", messages=4, span_tokens=3_000, summary_tokens=0,
-        outcome="failed", failure="empty",
-    )
-    assert compaction_report_line(record) == (
-        "Context compaction failed at iteration 3: the summary was empty. The stage ended."
-    )
 
 
 def test_the_summary_log_cap_is_16000_characters():
@@ -202,125 +94,98 @@ def test_the_agents_own_words_are_reproduced_verbatim():
     assert "Read 10 pages and wrote 175 items." in section()
 
 
-def test_the_footer_records_outputs_iterations_and_spend():
-    footer = section().strip().splitlines()[-1]
-    assert "10-items.csv" in footer
-    assert "6 iterations" in footer
-    assert "9000" in footer and "1200" in footer
+def footer(**overrides) -> str:
+    """The closing line of a section: the line that starts with "outputs:"."""
+    return next(line for line in section(**overrides).splitlines() if line.startswith("outputs: "))
 
 
-def test_the_footer_gives_the_attempts_own_figures_and_the_stage_total_each_labelled():
-    """BUG-033: the line used to give the stage total under each attempt's
-    section, so attempt 3 read "14 iterations" for its own 7. Both figures
-    now, each said for what it is."""
-    footer = section(
-        attempt=3,
-        attempt_iterations=7,
-        attempt_usage=Usage(prompt_tokens=114_000, completion_tokens=229),
-        total_iterations=14,
-        total_usage=Usage(prompt_tokens=179_601, completion_tokens=3_000),
-    ).strip().splitlines()[-1]
-    assert footer == (
-        "outputs: 10-items.csv; "
-        "this attempt: 7 iterations, 114000 prompt / 229 completion tokens; "
-        "stage total: 14 iterations, 179601 prompt / 3000 completion tokens"
+def test_the_footer_gives_the_outputs_how_the_attempt_ended_its_time_and_the_limit():
+    """copilot-local design §8.2: no spend, the time and how it ended."""
+    assert footer() == (
+        "outputs: 10-items.csv; ended: the agent ran wocai finish-stage; time: 1 min 35 s (limit 20 min)"
     )
 
 
-def test_an_unmetered_run_reports_unknown_rather_than_zero():
-    """CR-002 delta I. A spend line reading "0 tokens" for a provider that
-    never reported any is the report lying, which is the one thing it may
-    not do."""
-    footer = section(attempt_usage=Usage(), total_usage=Usage(), usage_known=False).strip().splitlines()[-1]
-    assert "unknown" in footer.lower()
-    assert "0 prompt" not in footer
+def test_each_way_an_attempt_ends_has_its_words():
+    words = {
+        "fail_stage": "the agent ran wocai fail-stage",
+        "no_result": "Copilot ended without wocai finish-stage or wocai fail-stage",
+        "copilot_error": "Copilot CLI did not start or exited with an error",
+        "time_limit": "the stage passed its time limit",
+        "internal_error": "Wocai hit an internal error",
+        "cancelled": "the run was cancelled",
+    }
+    for ended_by, said in words.items():
+        assert f"ended: {said};" in footer(ended_by=ended_by, status="failed")
 
 
-def test_the_footer_gives_the_cached_share_when_the_provider_reported_it():
-    footer = section(
-        attempt_usage=Usage(prompt_tokens=1000, completion_tokens=10, cached_tokens=800),
-        total_usage=Usage(prompt_tokens=2200, completion_tokens=20, cached_tokens=1800),
-        cache_reported=True,
-        attempt_cache_reported=True,
-    ).strip().splitlines()[-1]
-    assert footer == (
-        "outputs: 10-items.csv; "
-        "this attempt: 6 iterations, 1000 prompt / 10 completion tokens, 800 cached (80%); "
-        "stage total: 6 iterations, 2200 prompt / 20 completion tokens, 1800 cached (81%)"
+def test_an_attempt_the_backend_stop_ended_says_so_and_has_no_time():
+    """An attempt that a stop ended has no end time: the time is said to be
+    missing, never shown as a zero."""
+    assert footer(ended_by=None, duration_s=None, status="interrupted") == (
+        "outputs: 10-items.csv; ended: the backend stopped during this attempt; "
+        "time: not measured (limit 20 min)"
     )
 
 
-def test_the_attempt_figure_follows_the_attempts_own_cache_flag():
-    """A stage whose earlier attempt reported the cache and whose latest
-    attempt did not: the attempt figure has no cached figure (not "0
-    cached"); the stage total keeps it."""
-    footer = section(
-        attempt_usage=Usage(prompt_tokens=200, completion_tokens=3),
-        total_usage=Usage(prompt_tokens=400, completion_tokens=23, cached_tokens=100),
-        cache_reported=True,
-        attempt_cache_reported=False,
-    ).strip().splitlines()[-1]
-    assert footer == (
-        "outputs: 10-items.csv; "
-        "this attempt: 6 iterations, 200 prompt / 3 completion tokens; "
-        "stage total: 6 iterations, 400 prompt / 23 completion tokens, 100 cached (25%)"
-    )
+def test_a_short_attempt_and_a_limit_in_seconds_are_said_in_seconds():
+    assert footer(duration_s=42, time_limit_s=90).endswith("time: 42 s (limit 90 s)")
 
 
-def test_no_cached_figure_when_the_provider_did_not_report_one():
-    assert "cached" not in section(cache_reported=False)
+def test_no_limit_recorded_adds_no_limit():
+    assert footer(time_limit_s=None).endswith("time: 1 min 35 s")
 
 
-def test_no_cached_figure_when_the_usage_is_unknown():
-    assert "cached" not in section(
-        usage_known=False, cache_reported=True, attempt_cache_reported=True
-    )
+def test_the_copilot_session_file_is_named_after_the_footer():
+    text = section()
+    assert text.endswith("\nCopilot session: 10-extract/copilot-session.md\n")
+    assert "Copilot session" not in section(session_file=None)
 
 
-def test_no_percent_when_the_prompt_is_zero():
-    footer = section(
-        attempt_usage=Usage(), total_usage=Usage(), cache_reported=True,
-        attempt_cache_reported=True,
-    ).strip().splitlines()[-1]
-    assert "0 prompt / 0 completion tokens, 0 cached;" in footer
-    assert "%" not in footer
+def test_no_spend_in_a_section():
+    assert "tokens" not in section() and "iterations" not in section()
 
 
 def test_a_stage_with_no_outputs_says_none_rather_than_leaving_a_gap():
-    assert "none" in section(outputs=()).strip().splitlines()[-1].lower()
+    assert footer(outputs=()).startswith("outputs: none;")
 
 
 def test_the_header_names_the_run_the_agent_and_the_model():
     header = report_header(
         run_id="20260902-101500",
         agent="extractor",
-        model={"label": "zai", "name": "glm-5.3-flash"},
+        model="gpt-5",
         created_at="2026-09-02T10:15:00Z",
     )
     assert "20260902-101500" in header
     assert "extractor" in header
-    assert "glm-5.3-flash" in header
+    assert "Copilot model: gpt-5\n" in header
     assert header.startswith("# ")
+
+
+def test_a_header_with_no_model_names_the_default_of_copilot():
+    header = report_header(run_id="r1", agent="a", model=None, created_at="2026-09-02T10:15:00Z")
+    assert "Copilot model: the default of Copilot\n" in header
 
 
 def test_a_full_run_header_gives_each_warning_after_the_model_line():
     header = report_header(
         run_id="r1",
         agent="b",
-        model={"label": "zai", "name": "glm-5.3-flash"},
+        model="gpt-5",
         created_at="2026-10-25T10:00:00Z",
         warnings=["Upstream Output report.md of agent a is stale: x", "second"],
     )
     assert header == (
         "# Run Report — b / r1\n\n"
         "Started: 2026-10-25T10:00:00Z\n"
-        "Model: glm-5.3-flash (configured as zai)\n"
+        "Copilot model: gpt-5\n"
         "Warning: Upstream Output report.md of agent a is stale: x\n"
         "Warning: second\n"
     )
 
 
-MODEL = {"label": "zai", "name": "glm-5.3-flash"}
+MODEL = "gpt-5"
 T_DIR = "agents/a/runs/T"
 S_DIR = "agents/a/runs/S"
 
@@ -361,7 +226,7 @@ def test_the_stage_run_header_is_exact():
     assert header == (
         "# Stage run T\n"
         "\n"
-        "Agent: a. Model: zai (glm-5.3-flash). Started: 2026-10-25T10:00:00Z.\n"
+        "Agent: a. Copilot model: gpt-5. Started: 2026-10-25T10:00:00Z.\n"
         "Stage: 30-report (3 of 4). Only this stage runs. The later stages do not run.\n"
         "Source run: S, the newest run in which 20-classify finished.\n"
         "  10-extract: made in run R; 2 files copied.\n"
@@ -415,7 +280,7 @@ def test_the_first_stage_header_says_no_earlier_stage():
     assert header == (
         "# Stage run T\n"
         "\n"
-        "Agent: a. Model: zai (glm-5.3-flash). Started: 2026-10-25T10:00:00Z.\n"
+        "Agent: a. Copilot model: gpt-5. Started: 2026-10-25T10:00:00Z.\n"
         "Stage: 10-extract (1 of 3). Only this stage runs. The later stages do not run.\n"
         "No earlier stage: no source run. Only the wired inputs.\n"
     )
@@ -434,13 +299,6 @@ def test_a_log_line_never_breaks_the_one_line_per_event_rule():
     into two and make the trail unreadable at exactly the wrong moment."""
     line = log_line("2026-09-02T10:15:03Z", "tool_result", "Traceback:\nValueError: boom")
     assert line.count("\n") == 1
-
-
-def test_the_percent_is_rounded_down():
-    """With mixed calls the percent is a lower bound, so it is never rounded
-    up: 999 of 1000 is 99%, never 100%."""
-    assert Usage(prompt_tokens=1000, cached_tokens=999).figures(True).endswith("999 cached (99%)")
-    assert Usage(prompt_tokens=3, cached_tokens=2).figures(True).endswith("2 cached (66%)")
 
 
 # -- Phase 9, R4: script streams in run.log ----------------------------------

@@ -1,9 +1,9 @@
 """The masking view in the loop (Phase 8D, Task 7), under the fake LLM.
 
 The loop sends the view `build_request_view` returns; the message list it
-keeps is not changed. A clearing is a `mask` event: the run manager records
-it in run.json, in run.log and in the stage section of that attempt; the
-Assistant writes it to assistant.log. No test here spends a token.
+keeps is not changed. A clearing is a `mask` event: the Assistant writes it
+to assistant.log. Agent stages run through Copilot now and have no masking
+(copilot-local Task 5). No test here spends a token.
 """
 
 from __future__ import annotations
@@ -15,26 +15,22 @@ from pathlib import Path
 import pytest
 
 from tests.local_runs import run_manager
-from tests.fake_llm import ScriptedModel, fail, finish, say, tool
-from tests.loop_helpers import RESULT_CHARS, SizedToolset, canonical, metered, seeded
+from tests.fake_llm import ScriptedModel, finish, say, tool
+from tests.loop_helpers import CLEARABLE, RESULT_CHARS, SizedToolset, canonical, metered, seeded
 from tests.user_helpers import set_assistant_model
-from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.types import Message, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings
-from wocai.runtime.tools import CLEARABLE
 from wocai.store.canvas import Position
 from wocai.store.commands import (
     Author,
     CreateAgent,
     CreateProject,
     CreateStage,
-    UpdateAgentSettings,
     WriteFile,
 )
 from wocai.store.config import AppSettings, ConfigStore, Defaults, Masking, ModelEntry
-from wocai.store.runstate import MaskRecord, RunState
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.tooltypes import ToolCall
@@ -207,7 +203,7 @@ async def test_a_provider_with_no_usage_still_masks():
     assert STUB_OPENING in (model.calls[-1][3].content or "")
 
 
-# -- runs -------------------------------------------------------------
+# -- the world of the Assistant tests ----------------------------------
 
 MASK_SETTINGS = Masking(enabled=True, trigger_ratio=0.5, keep_recent=1, min_clear_tokens=0)
 """With context_window 1024 the trigger is 512 tokens: any request with two
@@ -238,9 +234,6 @@ async def world(tmp_path: Path):
         CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), USER
     )
     await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model="fake", budgets={}), USER
-    )
     for n in range(3):
         await store.apply(
             WriteFile(
@@ -261,146 +254,8 @@ class OneModel:
         return self.adapter
 
 
-def runner(store, config, model):
-    return run_manager(store=store, config=config, models=OneModel(model), executor=local_executor())
-
-
-async def settle(run) -> None:
-    await asyncio.gather(*list(run._tasks.values()), return_exceptions=True)
-
-
 def reads() -> list:
     return [tool("read_file", path=f"agents/extractor/workspace/part{n}.txt") for n in range(3)]
-
-
-def section_lines(report: str, marker: str) -> list[str]:
-    """The masking lines of the one section whose heading holds `marker`."""
-    sections = report.split("\n## ")
-    found = [s for s in sections if s.startswith("Stage") and marker in s.split("\n", 1)[0]]
-    assert len(found) == 1, (marker, report)
-    return [line for line in found[0].splitlines() if line.startswith("Context masking:")]
-
-
-def line(record: MaskRecord) -> str:
-    """The report line of a clearing. Every clearing in these runs clears
-    one result, so the noun is singular."""
-    assert record.count == 1
-    return (
-        f"Context masking: cleared 1 tool result, about "
-        f"{record.estimated_tokens} tokens (iteration {record.iteration})."
-    )
-
-
-async def test_each_clearing_is_in_run_json_and_in_the_stage_section(world):
-    store, config = world
-    model = ScriptedModel([*reads(), finish([], "Read the three parts.")])
-    run = runner(store, config, model)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "finished"
-    records = final.stages[0].masking
-    assert [(r.attempt, r.iteration, r.count) for r in records] == [(1, 3, 1), (1, 4, 1)]
-    assert all(r.estimated_tokens > 0 for r in records)
-    assert final.masking_settings == MASK_SETTINGS
-    assert final.masking_trigger_tokens == 512  # 0.5 × the 1024-token window
-
-    folder = f"agents/extractor/runs/{state.run_id}"
-    report = store.read_file("demo", f"{folder}/run-report.md").text
-    assert section_lines(report, "Stage 10") == [line(r) for r in records]
-    log = store.read_file("demo", f"{folder}/run.log").text
-    mask_lines = [l for l in log.splitlines() if "[mask]" in l]
-    assert len(mask_lines) == 2
-    assert f"10-extract #3 cleared 1 tool result, about {records[0].estimated_tokens} tokens" in mask_lines[0]
-    # The request of iteration 3 had the first result cleared.
-    assert STUB_OPENING in (model.calls[2][3].content or "")
-
-
-class ThenHang:
-    """Plays `script`, then a call that never returns — a backend stop
-    lands during it."""
-
-    label = "fake"
-    max_tokens = None
-    send_reasoning = False
-
-    def __init__(self, script: list) -> None:
-        self.inner = ScriptedModel(script)
-        self.hanging = asyncio.Event()
-
-    @property
-    def calls(self):
-        return self.inner.calls
-
-    async def complete(self, messages, tools):
-        if self.inner._script:
-            return await self.inner.complete(messages, tools)
-        self.inner.calls.append([m.model_copy(deep=True) for m in messages])
-        self.hanging.set()
-        await asyncio.sleep(3600)
-
-
-async def test_a_stop_and_resume_puts_the_clearings_in_the_interrupted_section(world):
-    """Review Focus 2. The attempt a backend stop ended gets its section at
-    resume; its clearings were persisted live, so the section lists them."""
-    store, config = world
-    first = ThenHang(reads())
-    run = runner(store, config, first)
-    state = await run.start("demo", "extractor", USER)
-    await asyncio.wait_for(first.hanging.wait(), timeout=10)
-    await run.stop(timeout_s=5)
-
-    folder = f"agents/extractor/runs/{state.run_id}"
-    on_disk = RunState.model_validate_json(store.read_file("demo", f"{folder}/run.json").text)
-    # Iteration 4 is the hanging call: its view cleared before the call.
-    assert [(r.attempt, r.iteration) for r in on_disk.stages[0].masking] == [(1, 3), (1, 4)]
-
-    second = ScriptedModel([*reads(), finish([], "Read the three parts again.")])
-    again = runner(store, config, second)
-    await again.resume("demo", "extractor", state.run_id, USER)
-    await settle(again)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "finished"
-    records = final.stages[0].masking
-    assert [(r.attempt, r.iteration) for r in records] == [(1, 3), (1, 4), (2, 3), (2, 4)]
-    report = store.read_file("demo", f"{folder}/run-report.md").text
-    assert section_lines(report, "(INTERRUPTED)") == [line(r) for r in records[:2]]
-    assert section_lines(report, "attempt 2") == [line(r) for r in records[2:]]
-
-
-async def test_masking_state_starts_empty_on_a_resume(world):
-    """A resumed attempt builds a new message list and a new MaskState: its
-    first request holds no stub, and it clears exactly as the first attempt
-    did, one result at iteration 3."""
-    store, config = world
-    first = ScriptedModel([*reads(), fail("reading", "a second try")])
-    run = runner(store, config, first)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-    failed = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert failed.status == "failed"
-    assert [(r.attempt, r.iteration, r.count) for r in failed.stages[0].masking] == [
-        (1, 3, 1), (1, 4, 1)
-    ]
-
-    second = ScriptedModel([*reads(), finish([], "Done on the second try.")])
-    again = runner(store, config, second)
-    await again.resume("demo", "extractor", state.run_id, USER)
-    await settle(again)
-
-    assert not any(STUB_OPENING in (m.content or "") for m in second.calls[0])
-    assert not any(STUB_OPENING in (m.content or "") for m in second.calls[1])
-    assert STUB_OPENING in (second.calls[2][3].content or "")
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert [(r.attempt, r.iteration, r.count) for r in final.stages[0].masking] == [
-        (1, 3, 1), (1, 4, 1), (2, 3, 1), (2, 4, 1)
-    ]
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    records = final.stages[0].masking
-    assert section_lines(report, "(FAILED)") == [line(r) for r in records[:2]]
-    assert section_lines(report, "attempt 2") == [line(r) for r in records[2:]]
 
 
 # -- the Assistant ----------------------------------------------------
@@ -409,9 +264,7 @@ async def test_masking_state_starts_empty_on_a_resume(world):
 async def test_an_assistant_turn_masks_inside_the_turn_and_logs_the_line(world):
     store, config = world
     model = ScriptedModel([*reads(), say("I read the three parts.")])
-    runs = run_manager(
-        store=store, config=config, models=OneModel(model), executor=local_executor()
-    )
+    runs = run_manager(store=store, config=config)
     service = AssistantService(
         store=store, config=config, user_config=UserConfigStore(config), runs=runs,
         models=OneModel(model),
@@ -454,38 +307,11 @@ async def test_a_tool_result_seeded_in_the_head_is_never_stubbed():
         assert request[3].content == "s" * 40_000
 
 
-async def test_a_model_entry_deleted_between_stages_does_not_fail_the_next_stage(world):
-    """A missing entry at a stage start gives no context window, so the
-    flat trigger applies; the masking lookup adds no failure. With the
-    1024-token window, stage 20's three reads would clear at iterations 3
-    and 4; under the flat 100,000-token trigger nothing is cleared."""
-    store, config = world
-    await store.apply(CreateStage(project="demo", agent="extractor", name="report"), USER)
-
-    def delete_then_finish(messages):
-        config.delete_model("fake")
-        return finish([], "Stage 10 done.")
-
-    model = ScriptedModel([delete_then_finish, *reads(), finish([], "Read the three parts.")])
-    run = runner(store, config, model)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "finished", final.reason
-    assert [s.ended_by for s in final.stages] == ["finish_stage", "finish_stage"]
-    assert final.stages[1].masking == []
-    assert final.masking_trigger_tokens == 100_000  # stage 20 ran under the flat trigger
-    assert not any(STUB_OPENING in (m.content or "") for r in model.calls for m in r)
-
-
 async def test_an_assistant_turn_with_no_model_entry_uses_the_flat_trigger(world):
     store, config = world
     config.delete_model("fake")
     model = ScriptedModel([*reads(), say("I read the three parts.")])
-    runs = run_manager(
-        store=store, config=config, models=OneModel(model), executor=local_executor()
-    )
+    runs = run_manager(store=store, config=config)
     service = AssistantService(
         store=store, config=config, user_config=UserConfigStore(config), runs=runs,
         models=OneModel(model),

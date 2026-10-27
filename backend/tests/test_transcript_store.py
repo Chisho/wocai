@@ -13,7 +13,7 @@ from wocai.store.commands import (
 )
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
-from wocai.store.runstate import CompactionRecord
+from wocai.runtime.compaction import CompactionRecord
 from wocai.store.transcript import (
     Change,
     TurnRecord,
@@ -383,3 +383,10 @@ async def test_a_non_utf8_line_does_not_stop_later_turns_being_recorded(store):
     assert [t.turn_id for t in store.list_turns_page("demo")[0]] == ["t1", "t2"]
     md = (root / "assistant" / "transcript.md").read_text(encoding="utf-8")
     assert "## Turn 2 " in md
+
+
+def test_the_percent_is_rounded_down():
+    """With mixed calls the percent is a lower bound, so it is never rounded
+    up: 999 of 1000 is 99%, never 100%."""
+    assert Usage(prompt_tokens=1000, cached_tokens=999).figures(True).endswith("999 cached (99%)")
+    assert Usage(prompt_tokens=3, cached_tokens=2).figures(True).endswith("2 cached (66%)")

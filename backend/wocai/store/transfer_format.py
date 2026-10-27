@@ -21,7 +21,7 @@ from wocai.store.paths import (
 
 EXPORT_MANIFEST = "wocai-export.json"
 EXPORT_FORMAT = "wocai-project"
-EXPORT_VERSION = 2
+EXPORT_VERSION = 3
 
 PROJECT_IMPORT_MAX_FILES = 5_000
 PROJECT_IMPORT_FILE_MAX_BYTES = 268_435_456

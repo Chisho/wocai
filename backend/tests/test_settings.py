@@ -32,6 +32,22 @@ def test_defaults_are_under_the_repo(clean_env):
     assert settings.static_root == (dist if dist.is_dir() else None)
     assert settings.venv_scripts == REPO / ".venv" / "Scripts"
     assert settings.copilot_command is None
+    assert settings.port == 8700
+    assert settings.base_url == "http://127.0.0.1:8700"
+
+
+def test_the_port_has_its_variable_and_gives_the_base_url(clean_env):
+    clean_env.setenv("WOCAI_PORT", "8711")
+    settings = load_settings()
+    assert settings.port == 8711
+    assert settings.base_url == "http://127.0.0.1:8711"
+
+
+@pytest.mark.parametrize("value", ["eighty", "0", "65536", "-1", "87.5"])
+def test_a_port_that_is_not_a_port_stops_the_start(clean_env, value):
+    clean_env.setenv("WOCAI_PORT", value)
+    with pytest.raises(ValueError, match="WOCAI_PORT"):
+        load_settings()
 
 
 def test_each_folder_has_its_variable(clean_env, tmp_path):

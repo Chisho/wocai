@@ -1,40 +1,36 @@
+"""What a live run freezes (SPEC §5): structure is refused, files stay
+editable. The run's one stage is the fake Copilot, held until the test
+releases it."""
+
 import asyncio
 from pathlib import Path
 
 import httpx
 import pytest
 
-from tests.fake_llm import finish
+from tests.copilot_helpers import finish_stage, say, use_fake_copilot, wocai_calls, write
 from wocai.main import create_app
-from wocai.models.manager import ModelManager
-from wocai.store.config import ConfigStore, ModelEntry
 
 
-class Blocking:
-    """A model that holds the first call open until released, so the run under
-    test is genuinely mid-stage rather than racing to finish."""
+class Held:
+    """The one run of the fixture, held mid-stage until `release`."""
 
-    label = "blocking"
-    max_tokens = None
-    send_reasoning = False
+    def __init__(self, app, run_id: str) -> None:
+        self.app = app
+        self.run_id = run_id
+        root = app.state.store.project_root("demo")
+        self.folder = root / "agents/extractor/runs" / run_id
 
-    def __init__(self) -> None:
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
+    def release(self) -> None:
+        (self.folder / "10-extract" / "release").write_text("go", encoding="utf-8")
 
-    async def complete(self, messages, tools):
-        self.started.set()
-        await self.release.wait()
-        return finish([], "done")
-
-
-class OneModel(ModelManager):
-    def __init__(self, config, adapter):
-        super().__init__(config=config)
-        self._adapter = adapter
-
-    def adapter_for(self, label: str):
-        return self._adapter
+    async def started(self) -> None:
+        log = self.folder / "run.log"
+        for _ in range(600):
+            if log.exists() and "[message] 10-extract working" in log.read_text(encoding="utf-8"):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("the fake Copilot did not start")
 
 
 @pytest.fixture
@@ -43,26 +39,31 @@ async def live(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
-    config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://m", model="f", api_key="fake-api-key-1234567890"))
-    blocking = Blocking()
-    app = create_app(model_manager=OneModel(config, blocking))
+    use_fake_copilot(
+        monkeypatch,
+        tmp_path,
+        [[
+            say("working"),
+            {"wait_for": "{prompt_dir}/release"},
+            write("{run_dir}/out.md", "x"),
+            *finish_stage("{run_dir}/out.md"),
+        ]],
+    )
+    app = create_app()
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    async with http:
-        await http.post("/api/projects", json={"name": "demo"})
-        await http.post(
-            "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
-        )
-        await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
-        await http.patch(
-            "/api/projects/demo/agents/extractor/settings",
-            json={"model": "fake", "budgets": {"stage_token_budget": None, "max_iterations": None}},
-        )
-        await http.post("/api/projects/demo/agents/extractor/runs")
-        await asyncio.wait_for(blocking.started.wait(), timeout=5)
-        yield http, app, blocking
-        blocking.release.set()
-        await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
+    with wocai_calls(app):
+        async with http:
+            await http.post("/api/projects", json={"name": "demo"})
+            await http.post(
+                "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
+            )
+            await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
+            started = await http.post("/api/projects/demo/agents/extractor/runs")
+            held = Held(app, started.json()["run_id"])
+            await held.started()
+            yield http, app, held
+            held.release()
+            await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
 
 
 @pytest.mark.parametrize(
@@ -110,9 +111,9 @@ async def test_another_agent_is_unaffected_by_this_agents_run(live):
 async def test_run_progress_reaches_a_websocket_subscriber(live):
     """The run monitor is fed by these events, so "progress is streamed" has to
     be proved against the real hub rather than assumed from the emit callback."""
-    http, app, blocking = live
+    http, app, held = live
     queue = app.state.hub.subscribe("demo")
-    blocking.release.set()
+    held.release()
     await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
     events = []
     while not queue.empty():

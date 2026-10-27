@@ -42,7 +42,7 @@ def state(run_id: str = "20260902-101500", **overrides) -> RunState:
         kind="agent",
         status="running",
         created_at="2026-09-02T10:15:00Z",
-        model={"label": "glm", "name": "glm-test"},
+        model="glm-test",
         stages=[StageState(folder="10-extract")],
     )
     fields.update(overrides)
@@ -104,7 +104,7 @@ async def test_run_state_round_trips_through_the_store(store):
     read = store.read_run("demo", "extractor", "20260902-101500")
     assert read.status == "interrupted"  # nothing is live in this test
     assert read.stages[0].folder == "10-extract"
-    assert read.model["label"] == "glm"
+    assert read.model == "glm-test"
 
 
 async def test_a_running_run_with_no_live_task_reads_as_interrupted(store):
@@ -161,24 +161,23 @@ async def test_agent_settings_round_trip(store):
             project="demo",
             agent="extractor",
             model="glm",
-            budgets={"stage_token_budget": 5000, "max_iterations": None},
+            time_limit_minutes=45,
         ),
         USER,
     )
     settings = store.agent_settings("demo", "extractor")
     assert settings.model == "glm"
-    assert settings.budgets.stage_token_budget == 5000
-    assert settings.budgets.max_iterations is None
+    assert settings.time_limit_minutes == 45
 
 
 async def test_agents_using_a_model_are_found_across_projects(store):
     await store.apply(CreateProject(name="other"), USER)
     await store.apply(CreateAgent(project="other", name="summarizer", position=ORIGIN), USER)
     await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model="glm", budgets={}), USER
+        UpdateAgentSettings(project="demo", agent="extractor", model="glm"), USER
     )
     await store.apply(
-        UpdateAgentSettings(project="other", agent="summarizer", model="glm", budgets={}), USER
+        UpdateAgentSettings(project="other", agent="summarizer", model="glm"), USER
     )
     assert sorted(store.agents_using_model("glm")) == ["demo/extractor", "other/summarizer"]
     assert store.agents_using_model("absent") == []

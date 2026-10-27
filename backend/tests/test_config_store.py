@@ -163,14 +163,17 @@ def test_deleting_a_model_removes_it(config):
 
 def test_app_settings_have_working_defaults_before_any_file_exists(config):
     settings = config.app_settings()
-    assert settings.defaults.max_iterations is None  # no loop rail unless set
-    assert settings.defaults.stage_token_budget is None
+    assert settings.defaults.agent_model is None  # Copilot's own default
+    assert settings.defaults.stage_time_limit_minutes == 20
     assert settings.defaults.script_timeout_s > 0
 
 
 def test_app_settings_round_trip(config):
-    config.save_app_settings(AppSettings(defaults=Defaults(max_iterations=7)))
-    assert config.app_settings().defaults.max_iterations == 7
+    config.save_app_settings(
+        AppSettings(defaults=Defaults(agent_model="gpt-5", stage_time_limit_minutes=7))
+    )
+    defaults = config.app_settings().defaults
+    assert (defaults.agent_model, defaults.stage_time_limit_minutes) == ("gpt-5", 7)
 
 
 def test_masking_defaults_before_any_file_exists(config):

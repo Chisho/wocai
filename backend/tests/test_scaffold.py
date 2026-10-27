@@ -64,12 +64,12 @@ def test_the_soul_stub_names_the_agent_and_carries_no_todo_marker(project):
     assert "{{TODO" not in soul
 
 
-def test_the_agent_config_records_no_model_no_budgets_and_no_outputs_yet(project):
+def test_the_agent_config_records_no_model_no_time_limit_and_no_outputs_yet(project):
     scaffold_agent(tx(project), "extractor")
     config = json.loads((project / "agents" / "extractor" / "agent.json").read_text(encoding="utf-8"))
     assert config == {
         "model": None,
-        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "time_limit_minutes": None,
         "outputs": [],
     }
 

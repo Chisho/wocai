@@ -19,12 +19,63 @@ from __future__ import annotations
 
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
-from wocai.models.types import Message, window_text
+from wocai.models.types import Message, Usage, window_text
 from wocai.runtime.masking import call_name, estimate, message_chars
-from wocai.store.runstate import compaction_failure_words
 from wocai.tooltypes import ToolSpec
+
+CompactionTrigger = Literal["estimate", "provider"]
+"""What started a compaction: the size estimate (the proactive path) or the
+provider's refusal of the request (the reactive path)."""
+CompactionOutcome = Literal["done", "failed"]
+
+
+class CompactionRecord(BaseModel):
+    """One compaction attempt: the summary call that replaced a span of old
+    messages (Pass 7). Numbers and short codes only. The summary text is in
+    the log, never here."""
+
+    iteration: int
+    trigger: CompactionTrigger
+    messages: int
+    """How many stored messages the summary replaces."""
+    span_tokens: int
+    summary_tokens: int
+    usage: Usage = Field(default_factory=Usage)
+    usage_reported: bool = True
+    cache_reported: bool = False
+    outcome: CompactionOutcome
+    failure: str | None = Field(
+        None, pattern=r"^(model_error:[a-z_]+|cut|stopped|empty|too_long)$"
+    )
+
+    @model_validator(mode="after")
+    def _failure_matches_outcome(self) -> CompactionRecord:
+        # A failed record names its failure; a done record has none.
+        if (self.outcome == "failed") != (self.failure is not None):
+            raise ValueError("a compaction failure is set exactly when the outcome is 'failed'")
+        return self
+
+
+def compaction_failure_words(code: str) -> str:
+    """The words for a failure code, as the log, the report and the chat show
+    them. Raises ValueError for a code outside the list."""
+    if code.startswith("model_error:") and len(code) > len("model_error:"):
+        return f"the summary call failed ({code.removeprefix('model_error:')})"
+    words = _FAILURE_WORDS.get(code)
+    if words is None:
+        raise ValueError(f"unknown compaction failure code: {code!r}")
+    return words
+
+
+_FAILURE_WORDS = {
+    "cut": "the summary was cut at the output limit",
+    "stopped": "the provider stopped the summary call",
+    "empty": "the summary was empty",
+    "too_long": "the summary was longer than half of the messages that it replaces",
+}
+
 
 MIN_SPAN_SHARE = 0.25
 """A proactive compaction needs a span of at least this share of the

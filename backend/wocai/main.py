@@ -22,6 +22,7 @@ from wocai.api.runs import run_view
 from wocai.api.transfer import ExportTickets
 from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
+from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub, user_topic
 from wocai.models.manager import ModelManager
@@ -166,6 +167,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     exports = ExportTickets(store.exports)
     models = model_manager or ModelManager(config=config)
     executor = LocalScriptExecutor(venv_scripts=settings.venv_scripts)
+    tokens = TokenRegistry()
 
     async def on_change(project_id: str, info: dict) -> None:
         # The try wraps the conditional, not the other way round: a deleted
@@ -212,7 +214,9 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     runs = RunManager(
         store=store,
         config=config,
-        models=models,
+        runner=CopilotRunner(command=settings.copilot_command, venv_scripts=settings.venv_scripts),
+        tokens=tokens,
+        base_url=settings.base_url,
         executor=executor,
         emit=on_run_change,
     )
@@ -275,8 +279,8 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             hub.close()
             stop.set()
             # Live runs are cancelled, each with a run.log line, and read back
-            # as interrupted (BUG-027). Both waits share one 5 s bound. Before
-            # models.aclose: a run's last model call uses that client.
+            # as interrupted (BUG-027); the cancel ends each Copilot process
+            # tree. Both waits share one 5 s bound.
             await asyncio.gather(runs.stop(timeout_s=5), asyncio.wait([task], timeout=5))
             # One shared httpx client for the process, so it is closed once
             # here rather than per request. Lifespan rather than the
@@ -294,7 +298,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.watcher = watcher
     app.state.assistant = assistant
     app.state.exports = exports
-    app.state.tokens = TokenRegistry()
+    app.state.tokens = tokens
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)

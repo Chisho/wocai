@@ -25,7 +25,7 @@ from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn
 from wocai.store.config import ConfigStore
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath
-from wocai.store.runstate import compaction_failure_words
+from wocai.runtime.compaction import compaction_failure_words
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import STEP_TEXT_CAP, Step, TurnRecord, TurnView
@@ -358,10 +358,9 @@ class AssistantService:
         """`label` is the Assistant model the turn runs on: its entry's
         context window gives the masking and the compaction triggers."""
         defaults = self._config.app_settings().defaults
-        budget = Budget(
-            max_iterations=defaults.max_iterations,
-            stage_token_budget=defaults.stage_token_budget,
-        )
+        # No rails for a turn: the app has none now (copilot-local Task 5);
+        # Task 6 moves the turn to Copilot and its time limit.
+        budget = Budget(max_iterations=None, stage_token_budget=None)
         window = self._config.context_window(label)
         # Read once for the turn: one MaskState lives for the turn, and its
         # settings must not change under it (Phase 8D).

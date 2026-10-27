@@ -130,7 +130,7 @@ async def test_a_template_edit_in_vs_code_shows_the_new_output_and_is_undoable(w
     settings = root / "agents/x/agent.json"
     old = settings.read_bytes()
     settings.write_text(
-        '{"model": null, "budgets": {}, "outputs": [{"name": "summary.md", "description": "One page."}]}',
+        '{"model": null, "time_limit_minutes": null, "outputs": [{"name": "summary.md", "description": "One page."}]}',
         encoding="utf-8",
     )
     assert await wait_for(lambda: any(e.paths == ["agents/x/agent.json"] for e in store.history("demo").entries))

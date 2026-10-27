@@ -441,9 +441,9 @@ def canvas_diff(before: Canvas, after: Canvas) -> list[CanvasOp]:
 
 _SETTINGS_WORDS = {
     "append_output": "output template",
-    "budgets": "budgets",
     "model": "model",
     "outputs": "output template",
+    "time_limit_minutes": "time limit",
 }
 
 IMPORT_NAMES_SHOWN = 5

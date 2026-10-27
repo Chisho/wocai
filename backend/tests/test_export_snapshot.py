@@ -55,7 +55,7 @@ async def test_the_zip_has_one_root_folder_and_the_manifest(demo):
     assert all(n.startswith("demo/") for n in names[1:])
     manifest = json.loads(zf.read("wocai-export.json"))
     assert set(manifest) == {"format", "version", "project", "exported_at", "app"}
-    assert (manifest["format"], manifest["version"], manifest["project"]) == ("wocai-project", 2, "demo")
+    assert (manifest["format"], manifest["version"], manifest["project"]) == ("wocai-project", 3, "demo")
     assert manifest["app"] == "0.1.0"
     ExportManifest.model_validate(manifest)
 
@@ -70,7 +70,7 @@ async def test_an_agent_json_goes_out_as_the_app_writes_it_and_the_source_does_n
     root = demo.project_root("demo")
     settings = {
         "model": "m1",
-        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "time_limit_minutes": None,
         "outputs": [{"name": "report.md"}, {"name": "notes.md", "description": "Notes."}],
         "colour": "red",
     }

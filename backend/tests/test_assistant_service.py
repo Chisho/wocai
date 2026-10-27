@@ -5,12 +5,11 @@ from pathlib import Path
 import pytest
 
 from tests.local_runs import run_manager
-from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool, unmetered
+from tests.fake_llm import ScriptedModel, boom, commentary, say, tool, unmetered
 from tests.user_helpers import set_assistant_model
-from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.store.commands import Author, CreateProject, WriteFile
-from wocai.store.config import AppSettings, ConfigStore, Defaults, ModelEntry
+from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 
@@ -36,19 +35,14 @@ async def world(tmp_path: Path):
     (tmp_path / "config").mkdir()
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
-    for label in ("fake-assistant", "fake-agent"):
+    for label in ("fake-assistant",):
         config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     user_config = set_assistant_model(config, "fake-assistant")
     await store.apply(CreateProject(name="demo"), USER)
 
-    def make(assistant_model, agent_model=None, events=None):
-        models = ManyModels({"fake-assistant": assistant_model, "fake-agent": agent_model or ScriptedModel([])})
-        runs = run_manager(
-            store=store,
-            config=config,
-            models=models,
-            executor=local_executor(),
-        )
+    def make(assistant_model, events=None):
+        models = ManyModels({"fake-assistant": assistant_model})
+        runs = run_manager(store=store, config=config)
 
         async def emit(project, view):
             if events is not None:
@@ -329,18 +323,6 @@ async def test_a_model_error_fails_the_turn_and_names_the_cause(world):
     assert turn.reply_text is None
 
 
-async def test_the_iteration_rail_applies_per_turn(world):
-    store, config, make = world
-    config.save_app_settings(
-        AppSettings(defaults=Defaults(max_iterations=1))
-    )
-    service = make(ScriptedModel([tool("get_canvas"), tool("get_canvas"), say("never")]))
-    await service.start("demo", "x", USER)
-    await settle(service)
-    turn = service.list_turns("demo")[0]
-    assert turn.status == "failed" and "1 iterations" in turn.reason
-
-
 async def test_intermediate_replies_are_persisted_as_they_happen_in_order(world):
     """D10: a reply given between tool calls used to live only in the live
     `Step` list and vanish at reload. It must be on disk, in order, before
@@ -376,21 +358,23 @@ async def test_intermediate_replies_are_persisted_as_they_happen_in_order(world)
 
 
 async def test_a_failed_turn_keeps_the_replies_it_gave(world):
-    """D10: a turn that never reaches `finished` — here, the iteration rail
-    trips right after its one reply — must not lose that reply."""
+    """D10: a turn that never reaches `finished` — here, the model call
+    after its one reply fails — must not lose that reply."""
     store, config, make = world
-    config.save_app_settings(
-        AppSettings(defaults=Defaults(max_iterations=1))
-    )
     service = make(
-        ScriptedModel([commentary("get_canvas", text="Here is what I found so far.")])
+        ScriptedModel(
+            [
+                commentary("get_canvas", text="Here is what I found so far."),
+                boom("auth", "the key was refused"),
+            ]
+        )
     )
     await service.start("demo", "x", USER)
     await settle(service)
     turn = service.list_turns("demo")[0]
     assert turn.status == "failed"
     assert turn.messages == ["Here is what I found so far."]
-    assert "1 iterations" in turn.reason
+    assert "the key was refused" in turn.reason
 
 
 async def test_a_full_length_reply_is_persisted_uncapped(world):

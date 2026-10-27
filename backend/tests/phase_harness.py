@@ -1,21 +1,23 @@
-"""The world the phase exit tests run in (Phase 3 and 4).
+"""The world the phase exit tests run in (Phase 3 and 4, Pass 8).
 
 One app built the production way (`create_app`), the real store, run manager,
-loop, both toolsets, the scope gate, the script executor, the hub — and the
-file watcher when asked for. The only stand-ins are the two models, both
-`tests.fake_llm.ScriptedModel`, chosen by label through `ManyModels`. No test
-that uses this world spends a token.
+Copilot runner, Assistant loop and toolset, the script executor, the hub —
+and the file watcher when asked for. The stand-ins: the Assistant's model,
+a `tests.fake_llm.ScriptedModel` chosen by label through `ManyModels`, and
+Copilot, the fake Copilot (copilot-local design §12), whose stage actions a
+test gives with `agent_stages`. The `wocai` command of a stage calls a call
+server on a real socket. No test that uses this world spends a token.
 """
 
 from __future__ import annotations
 
 import asyncio
-import re
 from pathlib import Path
 from typing import AsyncIterator
 
 import httpx
 
+from tests.copilot_helpers import queue_runs, use_fake_copilot, wocai_calls
 from tests.user_helpers import set_assistant_model
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
@@ -23,17 +25,6 @@ from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.paths import PathError
 
 SECRET = "sk-phase3-must-not-leak"
-
-
-def with_run_folder(make_reply):
-    """A scripted agent reply that needs the run folder the stage context names."""
-
-    def reply(messages):
-        found = re.search(r"run folder for this run is (\S+)", messages[1].content or "")
-        assert found, "the stage context no longer names the run folder"
-        return make_reply(found.group(1).rstrip("."))
-
-    return reply
 
 
 class ManyModels(ModelManager):
@@ -49,40 +40,47 @@ class ManyModels(ModelManager):
         return self._adapters[label]
 
 
+def agent_stages(tmp_path: Path, *runs: list[dict]) -> None:
+    """Give the fake Copilot of the world in `tmp_path` one list of actions
+    for each next stage attempt, in order."""
+    queue_runs(tmp_path / "fake-copilot-runs.json", list(runs))
+
+
 async def make_world(
     tmp_path: Path, monkeypatch, project_name: str, *, watch: bool = False
 ) -> AsyncIterator[tuple[httpx.AsyncClient, object, dict, Path]]:
     """Yield `(http, app, adapters, tmp_path)` for one project with one dropped PDF.
 
     `watch=True` starts the file watcher the way the app's lifespan does —
-    minus the startup scan: `awatch` on the projects root, native events
-    inside the container — and stops it on teardown. The ASGI transport never runs the lifespan itself,
-    so the harness does the one part of it the exit tests need.
+    minus the startup scan — and stops it on teardown. The ASGI transport
+    never runs the lifespan itself, so the harness does the one part of it
+    the exit tests need.
     """
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    for label in ("fake-assistant", "fake-agent"):
-        config.save_model(
-            ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key=SECRET)
-        )
+    config.save_model(
+        ModelEntry(label="fake-assistant", base_url="http://mock", model="fake-1", api_key=SECRET)
+    )
     set_assistant_model(config, "fake-assistant")
+    use_fake_copilot(monkeypatch, tmp_path)
     adapters: dict = {}
     app = create_app(model_manager=ManyModels(config, adapters))
     stop = asyncio.Event()
     task = asyncio.create_task(app.state.watcher.run(stop)) if watch else None
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     try:
-        async with http:
-            await http.post("/api/projects", json={"name": project_name})
-            await http.post(
-                f"/api/projects/{project_name}/files",
-                data={"x": "0", "y": "200"},
-                files={"uploads": ("source.pdf", b"%PDF-1.4 not really", "application/pdf")},
-            )
-            yield http, app, adapters, tmp_path
+        with wocai_calls(app):
+            async with http:
+                await http.post("/api/projects", json={"name": project_name})
+                await http.post(
+                    f"/api/projects/{project_name}/files",
+                    data={"x": "0", "y": "200"},
+                    files={"uploads": ("source.pdf", b"%PDF-1.4 not really", "application/pdf")},
+                )
+                yield http, app, adapters, tmp_path
     finally:
         if task is not None:
             stop.set()

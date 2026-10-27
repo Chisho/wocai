@@ -1,17 +1,29 @@
+"""The run manager (SPEC §5; copilot-local design §8.2), with the fake
+Copilot as each stage attempt and a real `wocai` command against a call
+server. No test calls the real Copilot."""
+
 import asyncio
+import json
 import re
 import shutil
 from pathlib import Path
 
 import pytest
 
+from tests.copilot_helpers import (
+    call_server,
+    fail_stage,
+    finish_stage,
+    queue_runs,
+    say,
+    shell,
+    write,
+)
 from tests.local_runs import run_manager
-from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool
-from tests.local_runs import local_executor
-from wocai.models.types import Usage
+from wocai.copilot.stage import StageOutcome
+from wocai.copilot.tokens import TokenRegistry
+from wocai.runtime import runs as runs_module
 from wocai.runtime.runs import RUN_FILES_CAP, RunManager
-from wocai.runtime.tools import READ_CAP_CHARS, SCRIPT_OUTPUT_IN_RESULT
-from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.store.canvas import Position, output_id
 from wocai.store.commands import (
     Author,
@@ -24,7 +36,6 @@ from wocai.store.commands import (
     ImportFiles,
     ReconcileDiskChange,
     UpdateAgentSettings,
-    WriteFile,
     WriteRunState,
 )
 from wocai.store.config import ConfigStore, ModelEntry
@@ -36,52 +47,79 @@ USER = Author()
 KEY = "sk-run-manager-leak-0123456789"
 
 
-class OneModel:
-    """A ModelManager stand-in returning the same scripted adapter every time."""
-
-    def __init__(self, adapter) -> None:
-        self.adapter = adapter
-
-    def adapter_for(self, label: str):
-        return self.adapter
+def finished(name: str = "out.md", report: str = "Done.") -> list[dict]:
+    """A stage that writes one file in the run folder and finishes with it."""
+    return [write("{run_dir}/" + name, "x\n"), *finish_stage("{run_dir}/" + name, report=report)]
 
 
-def with_run_folder(make_reply):
-    """A scripted reply that needs the run folder, which only exists once the
-    manager has minted a run id. The folder is stated in the first user message, so
-    the reply reads it back from the conversation it is handed."""
+def hanging(note: str = "working") -> list[dict]:
+    """A stage that says one thing, then works for a minute."""
+    return [say(note), {"sleep": 60}]
 
-    def reply(messages):
-        found = re.search(r"run folder for this run is (\S+)", messages[1].content or "")
-        assert found, "the stage context no longer names the run folder"
-        # The context states it in a sentence, so the capture picks up the
-        # full stop. A path segment ending in "." is refused by
-        # validate_segment, and the resulting tool error is a confusing way to
-        # learn that a test helper mis-parsed a prompt.
-        return make_reply(found.group(1).rstrip("."))
 
-    return reply
+class World:
+    def __init__(self, store, config, tmp_path, tokens, url, script) -> None:
+        self.store: ProjectStore = store
+        self.config: ConfigStore = config
+        self.tmp_path: Path = tmp_path
+        self.tokens: TokenRegistry = tokens
+        self.url: str = url
+        self.script: Path = script
+
+    def queue(self, *runs: list[dict]) -> None:
+        queue_runs(self.script, list(runs))
+
+    def manager(self, events: list | None = None, emit=None) -> RunManager:
+        async def record(project: str, state) -> None:
+            if events is not None:
+                events.append((project, state.run_id, state.status))
+
+        return run_manager(
+            store=self.store, config=self.config, tokens=self.tokens, base_url=self.url,
+            emit=emit or record,
+        )
+
+    def folder(self, run_id: str) -> str:
+        return f"agents/extractor/runs/{run_id}"
+
+    def text(self, run_id: str, name: str) -> str:
+        return self.store.read_file("demo", f"{self.folder(run_id)}/{name}").text
+
+    def read(self, run_id: str) -> RunState:
+        return self.store.read_run("demo", "extractor", run_id, live=set())
+
+    def argv(self, run_id: str, stage: str) -> list[str]:
+        """The command line that the fake Copilot of `stage` got."""
+        return json.loads(self.text(run_id, f"{stage}/argv.json"))
+
+    async def log_has(self, run_id: str, text: str, timeout_s: float = 30) -> None:
+        """Wait until run.log holds `text`: the fake Copilot is then running."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        while loop.time() < deadline:
+            if self.store.file_exists("demo", f"{self.folder(run_id)}/run.log") and text in self.text(run_id, "run.log"):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"run.log never held {text!r}")
+
+    def set_defaults(self, **changes) -> None:
+        current = self.config.app_settings()
+        self.config.save_app_settings(
+            current.model_copy(update={"defaults": current.defaults.model_copy(update=changes)})
+        )
 
 
 @pytest.fixture
-async def world(tmp_path: Path):
+async def world(tmp_path: Path, monkeypatch):
     projects = tmp_path / "projects"
     projects.mkdir()
     (tmp_path / "config").mkdir()
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(
-        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
-    )
     await store.apply(CreateProject(name="demo"), USER)
-    await store.apply(
-        CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), USER
-    )
+    await store.apply(CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), USER)
     await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
     await store.apply(CreateStage(project="demo", agent="extractor", name="report"), USER)
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model="fake", budgets={}), USER
-    )
     await store.apply(
         ImportFiles(
             project="demo",
@@ -90,21 +128,12 @@ async def world(tmp_path: Path):
         ),
         USER,
     )
-    return store, config, tmp_path
-
-
-def manager(store, config, model, events=None) -> RunManager:
-    async def emit(project: str, state) -> None:
-        if events is not None:
-            events.append((project, state.run_id, state.status))
-
-    return run_manager(
-        store=store,
-        config=config,
-        models=OneModel(model),
-        executor=local_executor(),
-        emit=emit,
-    )
+    script = tmp_path / "fake-copilot-runs.json"
+    script.write_text('{"runs": []}', encoding="utf-8")
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(script))
+    tokens = TokenRegistry()
+    with call_server(tokens) as url:
+        yield World(store, config, tmp_path, tokens, url, script)
 
 
 async def settle(run: RunManager) -> None:
@@ -114,292 +143,142 @@ async def settle(run: RunManager) -> None:
 
 
 async def test_a_two_stage_run_finishes_and_leaves_a_report(world):
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            with_run_folder(
-                lambda run: tool("write_file", path=f"{run}/10-items.csv", text="id\n1\n")
-            ),
-            with_run_folder(
-                lambda run: finish([f"{run}/10-items.csv"], "Extracted one row.")
-            ),
-            finish([], "Nothing further to report."),
-        ]
-    )
-    runner = manager(store, config, model)
+    world.queue(finished("10-items.csv", "Extracted one row."), finished("report.md", "Reported."))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "finished"
     assert [stage.status for stage in final.stages] == ["finished", "finished"]
-    report = store.read_file(
-        "demo", f"agents/extractor/runs/{state.run_id}/run-report.md"
-    ).text
-    assert "## Stage 10 —" in report
-    assert "## Stage 20 —" in report
+    assert final.stages[0].outputs == [f"{world.folder(state.run_id)}/10-items.csv"]
+    report = world.text(state.run_id, "run-report.md")
+    assert "## Stage 10 —" in report and "## Stage 20 —" in report
     assert "Extracted one row." in report
+    assert "Copilot model: the default of Copilot" in report
 
 
-async def test_spend_is_live_per_iteration_and_never_double_counted(world):
-    """BUG-012: run.json and run.changed carry a stage's spend on every model
-    call, not only when the stage ends; and the stage's total is exactly the
-    loop's total (the observer is the one accumulator)."""
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            tool("read_file", path="files/input.csv", prompt=100, completion=10),
-            tool("read_file", path="files/input.csv", prompt=200, completion=20),
-            finish([], "done"),
-            finish([], "done"),
-        ]
+async def test_the_model_and_the_time_limit_are_read_at_every_stage_start(world):
+    """BUG-006: an edit of agent.json applies to the next stage of a run in
+    flight; run.json records what each stage ran under."""
+    edit = (
+        "import json, pathlib; p = pathlib.Path('../agent.json'); s = json.loads(p.read_text()); "
+        "s.update(model='second-model', time_limit_minutes=3); p.write_text(json.dumps(s))"
     )
-    frames = []
-
-    async def emit(project, state):
-        frames.append(state.model_copy(deep=True))
-
-    run = run_manager(
-        store=store, config=config, models=OneModel(model),
-        executor=local_executor(), emit=emit,
-    )
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-    final = store.read_run("demo", "extractor", state.run_id)
-    first = final.stages[0]
-    # Three calls in stage 1: 100/10, 200/20 and the finish call (10/5 default).
-    assert first.usage.prompt_tokens == 310 and first.usage.completion_tokens == 35
-    assert first.iterations == 3
-    # The frames show the spend growing mid-stage, before the stage ends.
-    mid = [f.stages[0].usage.total for f in frames if f.stages[0].status == "running"]
-    assert 110 in mid and 330 in mid
-    assert final.usage.total == sum(s.usage.total for s in final.stages)
-    assert final.budget is not None and final.budget.stage_token_budget is None  # no limit by default
-    assert final.script_limits is not None and final.script_limits.timeout_s == 120
-    assert [s.ended_by for s in final.stages] == ["finish_stage", "finish_stage"]
-
-
-async def test_cached_tokens_reach_run_json_and_the_report(world):
-    """8D: the cached share of the prompt is summed by the one accumulator
-    and printed in the report when the provider reported it."""
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            tool("read_file", path="files/input.csv", prompt=1000, completion=10, cached=800),
-            tool("finish_stage", outputs=[], report="done", prompt=1200, completion=10, cached=1000),
-            finish([], "two"),
-        ]
-    )
-    runner = manager(store, config, model)
-    started = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-
-    state = store.read_run("demo", "extractor", started.run_id, live=set())
-    stage = state.stages[0]
-    assert stage.usage.cached_tokens == 1800 and stage.attempt_usage.cached_tokens == 1800
-    assert state.usage.cached_tokens == 1800 and stage.cache_reported and state.cache_reported
-    assert not state.stages[1].cache_reported
-    report = store.read_file("demo", f"agents/extractor/runs/{started.run_id}/run-report.md").text
-    assert "2200 prompt / 20 completion tokens, 1800 cached (81%)" in report
-
-
-async def test_no_cache_field_shows_no_cached_figure(world):
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            tool("read_file", path="files/input.csv", prompt=1000, completion=10),
-            tool("finish_stage", outputs=[], report="done", prompt=1200, completion=10),
-            finish([], "two"),
-        ]
-    )
-    runner = manager(store, config, model)
-    started = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-
-    state = store.read_run("demo", "extractor", started.run_id, live=set())
-    assert state.usage.cached_tokens == 0
-    assert not state.cache_reported
-    assert not any(stage.cache_reported for stage in state.stages)
-    report = store.read_file("demo", f"agents/extractor/runs/{started.run_id}/run-report.md").text
-    assert "cached" not in report
-
-
-async def test_a_resumed_stage_does_not_count_cached_tokens_twice(world):
-    """BUG-012 with the cached figure: the stage total is the sum of its
-    attempts, cached tokens included, and each section gives its own."""
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            say("thinking", prompt=100, completion=10, cached=40),
-            say("still thinking", prompt=100, completion=10, cached=60),
-            fail("tried", "needed"),
-        ]
-    )
-    runner = manager(store, config, model)
+    world.queue([shell("python", "-c", edit), *finished()], finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    first = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
-    runner._models = OneModel(
-        ScriptedModel(
-            [
-                tool("finish_stage", outputs=[], report="done", prompt=200, completion=3, cached=150),
-                finish([], "two"),
-            ]
-        )
-    )
-    await runner.resume("demo", "extractor", state.run_id, USER)
-    await settle(runner)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    stage = final.stages[0]
-    assert first.usage.cached_tokens == 100
-    assert stage.attempt_usage.cached_tokens == 150
-    assert stage.usage == first.usage + stage.attempt_usage
-    assert stage.usage.cached_tokens == 250
-    assert final.usage.cached_tokens == sum(s.usage.cached_tokens for s in final.stages) == 250
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    # The fail call reported no cache field: it adds 10 prompt tokens and 0 cached.
-    assert (
-        "this attempt: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (47%); "
-        "stage total: 3 iterations, 210 prompt / 25 completion tokens, 100 cached (47%)"
-    ) in report
-    assert (
-        "this attempt: 1 iterations, 200 prompt / 3 completion tokens, 150 cached (75%); "
-        "stage total: 4 iterations, 410 prompt / 28 completion tokens, 250 cached (60%)"
-    ) in report
+    final = world.read(state.run_id)
+    assert final.status == "finished", final.reason
+    assert [stage.time_limit_s for stage in final.stages] == [1200, 180]
+    assert final.model is None
+    assert "--model" not in world.argv(state.run_id, "10-extract")
+    argv = world.argv(state.run_id, "20-report")
+    assert argv[argv.index("--model") + 1] == "second-model"
 
 
-async def test_an_attempt_with_no_cache_field_prints_no_cached_figure(world):
-    """Attempt 1 reports the cache; attempt 2, after a resume, does not. The
-    attempt figure of attempt 2 has no cached figure: "0 cached" would be a
-    confident zero for an unknown. The stage total keeps its cached figure,
-    because some calls of the stage reported it."""
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            say("thinking", prompt=100, completion=10, cached=40),
-            tool("fail_stage", tried="tried", needed="needed", prompt=100, completion=10, cached=60),
-        ]
-    )
-    runner = manager(store, config, model)
+async def test_the_app_default_model_is_used_when_the_agent_names_none(world):
+    world.set_defaults(agent_model="default-model", stage_time_limit_minutes=7)
+    world.queue(finished(), finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    first = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
-    assert first.cache_reported and first.attempt_cache_reported
-    runner._models = OneModel(
-        ScriptedModel(
-            [
-                tool("finish_stage", outputs=[], report="done", prompt=200, completion=3),
-                finish([], "two"),
-            ]
-        )
-    )
-    await runner.resume("demo", "extractor", state.run_id, USER)
-    await settle(runner)
+    final = world.read(state.run_id)
+    assert final.model == "default-model"
+    assert [stage.time_limit_s for stage in final.stages] == [420, 420]
+    argv = world.argv(state.run_id, "20-report")
+    assert argv[argv.index("--model") + 1] == "default-model"
 
-    stage = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
-    assert stage.cache_reported and not stage.attempt_cache_reported
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    assert (
-        "this attempt: 1 iterations, 200 prompt / 3 completion tokens; "
-        "stage total: 3 iterations, 400 prompt / 23 completion tokens, 100 cached (25%)"
-    ) in report
+
+async def test_no_model_anywhere_gives_copilot_no_model_flag(world):
+    world.queue(finished(), finished())
+    runner = world.manager()
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    assert "--model" not in world.argv(state.run_id, "10-extract")
 
 
 async def test_each_way_a_stage_ends_is_recorded(world):
-    store, config, _ = world
-    config.save_app_settings(
-        config.app_settings().model_copy(
-            update={"defaults": config.app_settings().defaults.model_copy(update={"max_iterations": 2})}
+    cases = [
+        (fail_stage("everything", "a miracle"), "fail_stage", "a miracle"),
+        ([say("All done!")], "no_result", "All done!"),
+        ([{"stderr": "Error: not logged in"}, {"exit": 1}], "copilot_error", "Error: not logged in"),
+    ]
+    runner = world.manager()
+    for actions, ended_by, said in cases:
+        world.queue(actions)
+        state = await runner.start("demo", "extractor", USER)
+        await settle(runner)
+        final = world.read(state.run_id)
+        assert final.status == "failed"
+        assert final.stages[0].ended_by == ended_by
+        assert said in final.reason
+        assert final.stages[1].status == "pending"
+
+
+async def test_a_stage_that_passed_its_time_limit_fails_the_run_and_says_so(world, monkeypatch):
+    """The runner stops the process tree at the limit (Task 3's test, and
+    test_copilot_stage's); here, how the run manager records it."""
+
+    async def timed_out(**kwargs):
+        return StageOutcome(
+            status="failed", ended_by="time_limit", reason="The stage passed its time limit of 20 min."
         )
-    )
-    model = ScriptedModel(
-        [
-            tool("read_file", path="files/input.csv"),
-            tool("read_file", path="files/input.csv"),
-            tool("read_file", path="files/input.csv"),
-        ]
-    )
-    run = manager(store, config, model)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-    final = store.read_run("demo", "extractor", state.run_id)
+
+    monkeypatch.setattr(runs_module, "run_copilot_stage", timed_out)
+    runner = world.manager()
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    final = world.read(state.run_id)
     assert final.status == "failed"
-    assert final.stages[0].ended_by == "iterations"
-    assert final.stages[0].iterations == 2
-
-    model = ScriptedModel([fail("everything", "a miracle")])
-    run = manager(store, config, model)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-    assert store.read_run("demo", "extractor", state.run_id).stages[0].ended_by == "fail_stage"
-
-    model = ScriptedModel([boom()])
-    run = manager(store, config, model)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-    assert store.read_run("demo", "extractor", state.run_id).stages[0].ended_by == "model_error"
+    assert final.stages[0].ended_by == "time_limit"
+    assert final.reason == "The stage passed its time limit of 20 min."
+    report = world.text(state.run_id, "run-report.md")
+    assert "ended: the stage passed its time limit" in report
+    assert "(limit 20 min)" in report
 
 
-async def test_script_limits_are_read_at_every_stage_start(world):
-    """BUG-006: a limit edited in app.json applies to the next stage of a run
-    already in flight; no restart, and the run's record says which values
-    the latest stage ran under."""
-    store, config, _ = world
-
-    def shrink_timeout(messages):
-        current = config.app_settings()
-        config.save_app_settings(
-            current.model_copy(
-                update={"defaults": current.defaults.model_copy(update={"script_timeout_s": 7})}
-            )
-        )
-        return finish([], "stage one done")
-
-    model = ScriptedModel([shrink_timeout, with_run_folder(lambda run: finish([], "two"))])
-    run = manager(store, config, model)
-    state = await run.start("demo", "extractor", USER)
-    await settle(run)
-    final = store.read_run("demo", "extractor", state.run_id)
-    assert final.status == "finished"
-    assert final.script_limits is not None and final.script_limits.timeout_s == 7
+async def test_copilot_that_is_not_installed_fails_the_run_as_a_copilot_error(world):
+    runner = world.manager()
+    runner._runner.command = ("wocai-no-such-copilot",)
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    final = world.read(state.run_id)
+    assert final.status == "failed"
+    assert final.stages[0].ended_by == "copilot_error"
+    assert "was not found" in final.reason
+    assert world.tokens._grants == {}
 
 
 async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log_line(world):
-    store, config, _ = world
     run_id = "20260918-090000"
-    await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id=run_id), USER)
+    await world.store.apply(CreateRunFolder(project="demo", agent="extractor", run_id=run_id), USER)
     state = RunState(
         run_id=run_id, project="demo", agent="extractor", kind="agent", status="running",
-        created_at="2026-09-18T09:00:00Z", model={"label": "fake", "name": "fake-1"},
+        created_at="2026-09-18T09:00:00Z",
         stages=[
-            StageState(folder="10-extract", status="running", attempts=2, iterations=5,
-                       usage=Usage(prompt_tokens=100, completion_tokens=20),
-                       attempt_iterations=2,
-                       attempt_usage=Usage(prompt_tokens=40, completion_tokens=6)),
+            StageState(
+                folder="10-extract", status="running", attempts=2,
+                started_at="2026-09-18T09:00:01Z", time_limit_s=1200,
+            ),
             StageState(folder="20-report"),
         ],
     )
-    await store.apply(WriteRunState(project="demo", agent="extractor", run_id=run_id, state=state), USER)
-    model = ScriptedModel([with_run_folder(lambda r: finish([], "again")), with_run_folder(lambda r: finish([], "two"))])
-    run = manager(store, config, model)
-    await run.resume("demo", "extractor", run_id, USER)
-    await settle(run)
-    folder = store.project_root("demo") / f"agents/extractor/runs/{run_id}"
-    report = (folder / "run-report.md").read_text(encoding="utf-8")
+    await world.store.apply(WriteRunState(project="demo", agent="extractor", run_id=run_id, state=state), USER)
+    world.queue(finished(), finished())
+    runner = world.manager()
+    await runner.resume("demo", "extractor", run_id, USER)
+    await settle(runner)
+    report = world.text(run_id, "run-report.md")
     assert "## Stage 10 — " in report and "(INTERRUPTED) — attempt 2" in report
-    assert "The backend stopped during this attempt after 2 iterations." in report
-    # The attempt's own figures, then the stage's, both from run.json: the
-    # section is written after a restart, from what was persisted live.
-    assert (
-        "this attempt: 2 iterations, 40 prompt / 6 completion tokens; "
-        "stage total: 5 iterations, 100 prompt / 20 completion tokens"
-    ) in report
-    log = (folder / "run.log").read_text(encoding="utf-8")
+    assert "The backend stopped during this attempt." in report
+    assert "ended: the backend stopped during this attempt; time: not measured (limit 20 min)" in report
+    log = world.text(run_id, "run.log")
     assert "[resume] 10-extract attempt 3 after interrupted:" in log
     # The resumed stage is told that a backend stop ended the attempt before.
-    assert "Attempt 2 ended because the backend stopped during it" in model.calls[0][1].content
-    final = store.read_run("demo", "extractor", run_id)
+    assert "Attempt 2 ended because the backend stopped during it" in world.text(run_id, "10-extract/prompt-3.md")
+    final = world.read(run_id)
     assert final.status == "finished"
     assert final.stages[0].attempts == 3
 
@@ -407,53 +286,41 @@ async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log
 async def test_a_failed_stage_halts_the_run_and_keeps_what_was_produced(world):
     """SPEC §5: a failed run halts at its stage and keeps every file produced
     so far, including failed attempts — that trail is the point."""
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            with_run_folder(
-                lambda run: tool("write_file", path=f"{run}/partial.csv", text="id\n")
-            ),
-            fail("parsed it three ways", "a CSV with a header row"),
-        ]
-    )
-    runner = manager(store, config, model)
+    world.queue([write("{run_dir}/partial.csv", "id\n"), *fail_stage("parsed it three ways", "a CSV with a header row")])
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "failed"
     assert [stage.status for stage in final.stages] == ["failed", "pending"]
     assert "a CSV with a header row" in final.reason
-    assert store.file_exists("demo", f"agents/extractor/runs/{state.run_id}/partial.csv")
-    report = store.read_file(
-        "demo", f"agents/extractor/runs/{state.run_id}/run-report.md"
-    ).text
+    assert world.store.file_exists("demo", f"{world.folder(state.run_id)}/partial.csv")
+    report = world.text(state.run_id, "run-report.md")
     assert "(FAILED)" in report
+    assert "Tried: parsed it three ways" in report
 
 
 async def test_resuming_restarts_at_the_failed_stage_and_adds_a_second_section(world):
-    store, config, _ = world
-    failing = ScriptedModel([fail("nothing worked", "a different input")])
-    runner = manager(store, config, failing)
+    world.queue(fail_stage("nothing worked", "a different input"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    succeeding = ScriptedModel(
-        [finish([], "Worked this time."), finish([], "And the second stage.")]
-    )
-    runner._models = OneModel(succeeding)
+    world.queue(finished(report="Worked this time."), finished(report="And the second stage."))
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "finished"
     assert final.stages[0].attempts == 2
-    report = store.read_file(
-        "demo", f"agents/extractor/runs/{state.run_id}/run-report.md"
-    ).text
+    report = world.text(state.run_id, "run-report.md")
     # The failure and the retry are both on the record.
     assert report.count("## Stage 10 —") == 2
     assert "attempt 2" in report.lower()
+    # And so are the files of both attempts.
+    assert world.store.file_exists("demo", f"{world.folder(state.run_id)}/10-extract/prompt.md")
+    assert world.store.file_exists("demo", f"{world.folder(state.run_id)}/10-extract/prompt-2.md")
 
 
 async def test_a_copied_project_resumes_its_own_run_not_the_original(world):
@@ -461,37 +328,37 @@ async def test_a_copied_project_resumes_its_own_run_not_the_original(world):
     run.json still names the original. The folder the route names is the
     run's identity; the copy is what runs, and the log says the record
     disagreed."""
-    store, config, tmp_path = world
-    runner = manager(store, config, ScriptedModel([fail("nothing worked", "a different input")]))
+    world.queue(fail_stage("nothing worked", "a different input"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    projects = tmp_path / "projects"
+    projects = world.tmp_path / "projects"
     shutil.copytree(projects / "demo", projects / "demo-copy")
-    run_json = f"agents/extractor/runs/{state.run_id}/run.json"
+    run_json = f"{world.folder(state.run_id)}/run.json"
     original_before = (projects / "demo" / run_json).read_bytes()
     original_report = (projects / "demo" / run_json).with_name("run-report.md").read_bytes()
 
-    runner._models = OneModel(ScriptedModel([finish([], "Worked."), finish([], "And again.")]))
+    world.queue(finished(), finished())
     resumed = await runner.resume("demo-copy", "extractor", state.run_id, USER)
     assert (resumed.project, resumed.agent) == ("demo-copy", "extractor")
     await settle(runner)
 
     assert (projects / "demo" / run_json).read_bytes() == original_before
     assert (projects / "demo" / run_json).with_name("run-report.md").read_bytes() == original_report
-    copy = store.read_run("demo-copy", "extractor", state.run_id, live=set())
+    copy = world.store.read_run("demo-copy", "extractor", state.run_id, live=set())
     assert copy.status == "finished" and copy.project == "demo-copy"
-    log = store.read_file("demo-copy", f"agents/extractor/runs/{state.run_id}/run.log").text
+    log = world.store.read_file("demo-copy", f"{world.folder(state.run_id)}/run.log").text
     assert f"[resume] record named demo/extractor/{state.run_id}; running as demo-copy/extractor/{state.run_id}" in log
     # The original's own resume writes no such line: the names agree.
-    runner._models = OneModel(ScriptedModel([finish([], "Worked."), finish([], "And again.")]))
+    world.queue(finished(), finished())
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
-    assert "record named" not in store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run.log").text
+    assert "record named" not in world.text(state.run_id, "run.log")
 
 
 async def test_a_finished_run_cannot_be_resumed(world):
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([finish([], "a"), finish([], "b")]))
+    world.queue(finished(), finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     with pytest.raises(PathError) as exc:
@@ -503,14 +370,14 @@ async def test_a_resume_that_fails_after_its_claim_leaves_nothing_held(world):
     """The claim of `resume` is the run's key in `_kinds`; a refusal after it
     gives the key back, so the project is not busy and the status is not
     `running` for a run that never started."""
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([fail("nothing worked", "a different input")]))
+    world.queue(fail_stage("nothing worked", "a different input"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     assert runner.busy("demo") is None and runner.held_run_keys() == set()
     # The failed stage is gone since the run failed: the resume is refused
     # after the claim, when it looks for the stage.
-    shutil.rmtree(store.project_root("demo") / "agents/extractor/workflow/10-extract")
+    shutil.rmtree(world.store.project_root("demo") / "agents/extractor/workflow/10-extract")
     with pytest.raises(PathError) as exc:
         await runner.resume("demo", "extractor", state.run_id, USER)
     assert exc.value.code == "not_found" and "10-extract" in exc.value.message
@@ -521,42 +388,20 @@ async def test_a_resume_that_fails_after_its_claim_leaves_nothing_held(world):
 
 
 async def test_a_second_run_for_the_same_agent_is_refused_while_one_is_live(world):
-    store, config, _ = world
-    gate = asyncio.Event()
-
-    class Blocking:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
-
-        async def complete(self, messages, tools):
-            await gate.wait()
-            return finish([], "done")
-
-    runner = manager(store, config, Blocking())
-    await runner.start("demo", "extractor", USER)
+    world.queue(hanging())
+    runner = world.manager()
+    state = await runner.start("demo", "extractor", USER)
     with pytest.raises(PathError) as exc:
         await runner.start("demo", "extractor", USER)
     assert exc.value.code == "run_in_progress"
-    gate.set()
+    await world.log_has(state.run_id, "[message] 10-extract working")
+    await runner.cancel("demo", "extractor", state.run_id)
     await settle(runner)
-
-
-async def test_a_missing_model_refuses_the_run_before_anything_is_created(world):
-    store, config, _ = world
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model=None, budgets={}), USER
-    )
-    runner = manager(store, config, ScriptedModel([]))
-    with pytest.raises(PathError) as exc:
-        await runner.start("demo", "extractor", USER)
-    assert exc.value.code == "model_not_configured"
-    assert store.list_runs("demo", "extractor") == []
 
 
 async def test_an_unproduced_upstream_refuses_the_run_and_creates_no_folder(world):
     """The run must not leave a half-made folder behind when it refuses."""
-    store, config, _ = world
+    store = world.store
     scanner = await store.apply(
         CreateAgent(project="demo", name="scanner", position=Position(x=0, y=0)), USER
     )
@@ -575,7 +420,7 @@ async def test_an_unproduced_upstream_refuses_the_run_and_creates_no_folder(worl
         ),
         USER,
     )
-    runner = manager(store, config, ScriptedModel([]))
+    runner = world.manager()
     with pytest.raises(PathError) as exc:
         await runner.start("demo", "extractor", USER)
     assert exc.value.code == "upstream_not_produced"
@@ -583,68 +428,26 @@ async def test_an_unproduced_upstream_refuses_the_run_and_creates_no_folder(worl
     assert store.list_runs("demo", "extractor") == []
 
 
-async def test_an_infrastructure_failure_fails_the_run_with_the_cause_named(world):
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([boom("unreachable", "provider is down")]))
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "failed"
-    assert "unreachable" in final.reason.lower()
-
-
-async def test_a_budget_breach_ends_the_run_loudly(world):
-    store, config, _ = world
-    await store.apply(
-        UpdateAgentSettings(
-            project="demo",
-            agent="extractor",
-            model="fake",
-            budgets={"stage_token_budget": 20, "max_iterations": 50},
-        ),
-        USER,
-    )
-    runner = manager(
-        store, config, ScriptedModel([say("thinking", prompt=15, completion=10)] * 3)
-    )
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "failed"
-    assert "budget" in final.reason.lower() or "token" in final.reason.lower()
-
-
 async def test_cancelling_a_run_records_it_as_cancelled(world):
-    store, config, _ = world
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    class Hanging:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
-
-        async def complete(self, messages, tools):
-            started.set()
-            await release.wait()
-            return finish([], "never reached")
-
-    runner = manager(store, config, Hanging())
+    world.queue(hanging())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
-    await asyncio.wait_for(started.wait(), timeout=5)
+    await world.log_has(state.run_id, "[message] 10-extract working")
     cancelled = await runner.cancel("demo", "extractor", state.run_id)
     assert cancelled.status == "cancelled"
-    release.set()
     await settle(runner)
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "cancelled"
+    assert final.stages[0].ended_by == "cancelled"
     assert runner.active_run_for("demo", "extractor") is None
+    assert world.tokens._grants == {}
+    assert "(CANCELLED)" in world.text(state.run_id, "run-report.md")
 
 
 async def test_every_status_change_is_emitted(world):
-    store, config, _ = world
     events: list[tuple[str, str, str]] = []
-    runner = manager(store, config, ScriptedModel([finish([], "a"), finish([], "b")]), events)
+    world.queue(finished(), finished())
+    runner = world.manager(events)
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     statuses = [status for _, run_id, status in events if run_id == state.run_id]
@@ -652,30 +455,33 @@ async def test_every_status_change_is_emitted(world):
     assert statuses[-1] == "finished"
 
 
-async def test_the_run_log_records_the_loop(world):
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([finish([], "a"), finish([], "b")]))
+async def test_the_run_log_records_what_copilot_did(world):
+    world.queue([say("Reading the input."), *finished()], finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    log = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run.log").text
-    assert "[iteration]" in log
-    assert "[tool_call]" in log
+    log = world.text(state.run_id, "run.log")
+    assert "[stage] 10-extract attempt 1 started; Copilot model the default of Copilot; time limit 20 min" in log
+    assert "[message] 10-extract Reading the input." in log
+    assert "[output] 10-extract shell: The stage is finished." in log
+    assert "[stage] 10-extract attempt 1 ended: finish_stage" in log
     assert log.endswith("\n")
+    event = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \[[a-z_]+\] ")
+    assert all(event.match(line) for line in log.splitlines())
 
 
 async def test_every_write_a_run_makes_is_authored_by_the_run_not_the_user(world):
     """Found by review. SPEC §7 decides undoability from the author: files an
     agent produced are records and are not undoable. Recorded as `user`, Phase
-    4 would offer to undo an agent's output — and fixing it then would mean
-    reopening Phase 2, which is exactly what the constraint existed to stop."""
-    store, config, _ = world
+    4 would offer to undo an agent's output."""
     seen: list[tuple[str, str]] = []
 
     async def spy(project_id: str, info: dict) -> None:
         seen.append((info["command"], info["author"]["kind"]))
 
-    store.on_change = spy
-    runner = manager(store, config, ScriptedModel([finish([], "a"), finish([], "b")]))
+    world.store.on_change = spy
+    world.queue(finished(), finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
@@ -683,73 +489,62 @@ async def test_every_write_a_run_makes_is_authored_by_the_run_not_the_user(world
     assert {kind for _, kind in seen} == {"agent_run"}
     assert any(command == "CreateRunFolder" for command, _ in seen)
     assert any(command == "WriteRunState" for command, _ in seen)
+    assert any(command == "WriteFile" for command, _ in seen)  # the prompt files
     assert state.run_id
 
 
-async def test_an_internal_error_fails_the_run_loudly_instead_of_leaving_it_running(world):
+async def test_an_internal_error_fails_the_run_loudly_instead_of_leaving_it_running(world, monkeypatch):
     """Found by review. Anything escaping the stage loop used to leave
     run.json saying "running", which then reads back as "interrupted" with a
     reason about a backend that never stopped — a record that lies."""
-    store, config, _ = world
 
-    class Exploding:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
+    async def exploding(**kwargs):
+        raise RuntimeError("something in Wocai broke")
 
-        async def complete(self, messages, tools):
-            raise RuntimeError("something in Wocai broke")
-
-    runner = manager(store, config, Exploding())
+    monkeypatch.setattr(runs_module, "run_copilot_stage", exploding)
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "failed"
+    assert final.stages[0].ended_by == "internal_error"
     assert "RuntimeError" in final.reason
     assert "something in Wocai broke" in final.reason
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    assert "(FAILED)" in report
+    assert "(FAILED)" in world.text(state.run_id, "run-report.md")
 
 
 async def test_a_run_never_writes_the_canvas_and_its_output_resolves_once_it_succeeds(world):
     """SPEC §5 step 5, R6: a failed run leaves the template Output a
     placeholder; the resume that succeeds resolves it — and neither run
     touches canvas.json."""
-    store, config, _ = world
+    store = world.store
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", outputs=[{"name": "out.csv"}]),
         USER,
     )
     canvas_before = (store.project_root("demo") / "canvas.json").read_bytes()
-    failing = ScriptedModel(
-        [
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/out.csv", text="x\n")),
-            with_run_folder(lambda run: finish([f"{run}/out.csv"], "Stage 10 done.")),
-            fail("stage 20 could not run", "a fix"),
-        ]
-    )
-    runner = manager(store, config, failing)
+    world.queue(finished("out.csv", "Stage 10 done."), fail_stage("stage 20 could not run", "a fix"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     output = next(n for n in store.get_project("demo").canvas.nodes if n.type == "output")
     assert output.status == "placeholder"
 
-    runner._models = OneModel(ScriptedModel([finish([], "Stage 20 done on the retry.")]))
+    world.queue(finished("report.md", "Stage 20 done on the retry."))
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
     output = next(n for n in store.get_project("demo").canvas.nodes if n.type == "output")
     assert output.status == "ok"
-    assert output.resolved_path == f"agents/extractor/runs/{state.run_id}/out.csv"
+    assert output.resolved_path == f"{world.folder(state.run_id)}/out.csv"
     assert (store.project_root("demo") / "canvas.json").read_bytes() == canvas_before
 
 
 async def test_every_stage_is_told_the_agents_deliverables(world):
-    """SPEC §5: the stage context names the output template's entries, so the
-    agent knows what it must produce and where."""
-    store, config, _ = world
-    await store.apply(
+    """SPEC §5: the stage prompt names the output template's entries, so the
+    agent knows what it must make and where."""
+    await world.store.apply(
         UpdateAgentSettings(
             project="demo",
             agent="extractor",
@@ -757,107 +552,58 @@ async def test_every_stage_is_told_the_agents_deliverables(world):
         ),
         USER,
     )
-    seen: list[str] = []
-
-    def reply(messages):
-        seen.append(messages[1].content or "")
-        return finish([], "done")
-
-    runner = manager(store, config, ScriptedModel([reply, reply]))
+    world.queue(finished(), finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    assert len(seen) == 2
-    line = f"agents/extractor/runs/{state.run_id}/report.md — The requirements report."
-    assert all(line in opening for opening in seen)
+    root = world.store.project_root("demo")
+    line = f"{root / world.folder(state.run_id) / 'report.md'} — The requirements report."
+    for stage in ("10-extract", "20-report"):
+        assert line in world.text(state.run_id, f"{stage}/prompt.md")
 
 
 async def test_agent_settings_is_read_once_per_stage_not_twice(world, monkeypatch):
-    """TASK-052 review finding: `_drive` already reads the agent's settings
-    for the stage's budget; `_run_stage` used to read them again for the
-    deliverables manifest. One stage must be driven by one read, so the two
-    can never disagree if a template edit lands mid-run."""
-    store, config, _ = world
+    """TASK-052 review finding: `_drive` reads the agent's settings for the
+    stage's time limit and model, and `_run_stage` uses that one read for the
+    deliverables. One stage must be driven by one read, so the two can never
+    disagree if a template edit lands mid-run."""
     calls: list[str] = []
-    original = store.agent_settings
+    original = world.store.agent_settings
 
     def spy(project_id, agent):
         calls.append(agent)
         return original(project_id, agent)
 
-    monkeypatch.setattr(store, "agent_settings", spy)
-    model = ScriptedModel(
-        [with_run_folder(lambda run: finish([], "one")), with_run_folder(lambda run: finish([], "two"))]
-    )
-    runner = manager(store, config, model)
+    monkeypatch.setattr(world.store, "agent_settings", spy)
+    world.queue(finished(), finished())
+    runner = world.manager()
     await runner.start("demo", "extractor", USER)
     await settle(runner)
-    # One read in `_preflight`, then exactly one per stage (2 stages here)
-    # — not two per stage, which is what a second, redundant read would
-    # show.
-    assert calls == ["extractor"] * 3
+    # Two reads at the start (`_preflight`, and the run's model for run.json),
+    # then exactly one per stage (2 stages here).
+    assert calls == ["extractor"] * 4
 
 
 async def test_a_stage_that_succeeds_on_retry_does_not_keep_the_old_failure_reason(world):
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([fail("nothing worked", "a different input")]))
+    world.queue(fail_stage("nothing worked", "a different input"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    runner._models = OneModel(ScriptedModel([finish([], "Worked."), finish([], "And stage 20.")]))
+    world.queue(finished(), finished())
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.stages[0].status == "finished"
     assert final.stages[0].reason is None
-
-
-async def test_a_cancelled_run_says_so_in_its_report(world):
-    """The report is the trail (SPEC §5.4). A run that stops and leaves only a
-    header does not say what happened."""
-    store, config, _ = world
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    class Hanging:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
-
-        async def complete(self, messages, tools):
-            started.set()
-            await release.wait()
-            return finish([], "never reached")
-
-    runner = manager(store, config, Hanging())
-    state = await runner.start("demo", "extractor", USER)
-    await asyncio.wait_for(started.wait(), timeout=5)
-    await runner.cancel("demo", "extractor", state.run_id)
-    release.set()
-    await settle(runner)
-
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    assert "(CANCELLED)" in report
-
-
-class SlowModel(ScriptedModel):
-    """Answers after a pause, so a test can observe a run mid-flight."""
-
-    def __init__(self, script, delay_s: float) -> None:
-        super().__init__(script)
-        self._delay_s = delay_s
-
-    async def complete(self, messages, tools):
-        await asyncio.sleep(self._delay_s)
-        return await super().complete(messages, tools)
 
 
 async def test_wait_returns_the_run_when_it_ends_or_when_the_timeout_passes(world):
     """Phase 3's wait_for_run tool. A timeout returns the run as it stands
     and does NOT cancel it — the Assistant asked to look, not to stop."""
-    store, config, _ = world
-    model = SlowModel([finish([], "first"), finish([], "second")], delay_s=0.3)
-    runner = manager(store, config, model)
+    world.queue([{"sleep": 1}, *finished()], finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
 
     early = await runner.wait("demo", "extractor", state.run_id, timeout_s=0.05)
@@ -866,46 +612,30 @@ async def test_wait_returns_the_run_when_it_ends_or_when_the_timeout_passes(worl
     assert f"extractor/{state.run_id}" in runner.live_run_ids("demo")
     assert runner.live_run_ids("demo") == runner.live_run_ids("demo", "extractor")
 
-    done = await runner.wait("demo", "extractor", state.run_id, timeout_s=10)
+    done = await runner.wait("demo", "extractor", state.run_id, timeout_s=60)
     assert done.status == "finished"
     assert runner.live_run_ids("demo") == set()
 
 
 async def test_wait_on_a_run_that_is_not_live_reads_it_from_disk(world):
-    store, config, _ = world
-    model = ScriptedModel([finish([], "a"), finish([], "b")])
-    runner = manager(store, config, model)
+    world.queue(finished(), finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     final = await runner.wait("demo", "extractor", state.run_id, timeout_s=1)
     assert final.status == "finished"
 
 
-async def test_a_late_workspace_write_belongs_to_the_run_and_is_not_a_disk_edit_later(world):
-    """A script's write straight into the workspace — no Tx, no entry of its
-    own — is reconciled by the run on exit under the run's author, so the
-    watcher's later event for it is an echo, never a reversible disk edit."""
-    store, config, _ = world
-    started = asyncio.Event()
-    gate = asyncio.Event()
-
-    class Held:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
-
-        async def complete(self, messages, tools):
-            started.set()
-            await gate.wait()
-            return finish([], "done")
-
-    runner = manager(store, config, Held())
+async def test_a_workspace_write_of_copilot_belongs_to_the_run_and_is_not_a_disk_edit_later(world):
+    """Copilot writes straight into the workspace — no Tx, no entry of its
+    own. The run reconciles the workspace on exit under the run's author, so
+    the watcher's later event for it is an echo, never a reversible disk
+    edit."""
+    world.queue([write("scratch.py", "print(1)\n"), *finished()], finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
-    await asyncio.wait_for(started.wait(), timeout=5)
-    workspace = store.project_root("demo") / "agents" / "extractor" / "workspace"
-    (workspace / "scratch.py").write_bytes(b"print(1)\n")
-    gate.set()
     await settle(runner)
+    store = world.store
     entry = next(
         e for e in store.history("demo").entries if "agents/extractor/workspace/scratch.py" in e.paths
     )
@@ -921,154 +651,109 @@ async def test_a_late_workspace_write_belongs_to_the_run_and_is_not_a_disk_edit_
 
 
 async def test_a_resumed_stage_is_told_how_the_last_attempt_ended_and_what_it_left(world):
-    """BUG-033: a resumed attempt started from an empty context and did the
-    finished work again. It is now told its attempt number, how the last
+    """BUG-033: a resumed attempt started with no knowledge of the finished
+    work and did it again. It is told its attempt number, how the last
     attempt ended, and what the run folder holds."""
-    store, config, _ = world
-    first = ScriptedModel(
-        [
-            with_run_folder(
-                lambda run: tool("write_file", path=f"{run}/index.md", text="# index\n")
-            ),
-            fail("the checker would not run", "a checker that runs"),
-        ]
-    )
-    runner = manager(store, config, first)
+    world.queue([write("{run_dir}/index.md", "# index\n"), *fail_stage("the checker would not run", "a checker that runs")])
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    second = ScriptedModel([finish([], "index.md was already there."), finish([], "Stage 20.")])
-    runner._models = OneModel(second)
+    world.queue(finished(report="index.md was already there."), finished())
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    opening = second.calls[0][1].content
-    run_folder = f"agents/extractor/runs/{state.run_id}"
+    opening = world.text(state.run_id, "10-extract/prompt-2.md")
+    root = world.store.project_root("demo")
     assert "This is attempt 2 at this stage." in opening
-    assert "Attempt 1 ended because the agent called fail_stage (ended_by: fail_stage)" in opening
+    assert "Attempt 1 ended because the agent ran wocai fail-stage (ended_by: fail_stage)" in opening
     assert "Needed: a checker that runs" in opening
-    assert f"  {run_folder}/index.md   (from a script: index.md)" in opening
-    assert "Check what already exists before you do any work again." in opening
+    assert f"- {root / world.folder(state.run_id) / 'index.md'}" in opening
+    assert "Look at what exists before you do any work again." in opening
     # The next stage of the same resume is a first attempt: no resume facts.
-    assert "This is attempt" not in second.calls[1][1].content
+    assert "This is attempt" not in world.text(state.run_id, "20-report/prompt.md")
 
 
-async def test_the_run_folder_list_in_the_context_is_capped_and_says_so(world):
-    store, config, _ = world
-    names = [f"extracted/part-{n:03}.txt" for n in range(RUN_FILES_CAP + 10)]
-    seen: list[str] = []
-
-    def write_many(run):
-        return batch(*[("write_file", {"path": f"{run}/{name}", "text": "x"}) for name in names])
-
-    def look(messages):
-        seen.append(messages[1].content)
-        return finish([], "done")
-
-    model = ScriptedModel([with_run_folder(write_many), finish([], "wrote them"), look])
-    runner = manager(store, config, model)
+async def test_the_run_folder_list_in_the_prompt_is_capped_and_says_so(world):
+    many = (
+        "import pathlib, sys; d = pathlib.Path(sys.argv[1]) / 'extracted'; d.mkdir(); "
+        f"[(d / f'part-{{n:03}}.txt').write_text('x') for n in range({RUN_FILES_CAP + 10})]"
+    )
+    world.queue([shell("python", "-c", many, "{run_dir}"), *finished()], finished())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    listing = seen[0].split("Already in this run's folder:")[1].split("In your workspace")[0]
-    entries = [line for line in listing.splitlines() if "(from a script:" in line]
+    prompt = world.text(state.run_id, "20-report/prompt.md")
+    listing = prompt.split("### Already in this run's folder")[1].split("### In your workspace")[0]
+    entries = [line for line in listing.splitlines() if line.startswith("- ") and "(the list stops" not in line]
     assert len(entries) == RUN_FILES_CAP
-    # Breadth first: the folder and the run's own files come before the
-    # folder's contents.
-    run_folder = f"agents/extractor/runs/{state.run_id}"
-    assert entries[0].startswith(f"  {run_folder}/extracted/   ")
+    # Breadth first: the folders and the run's own files come before the
+    # folders' contents.
+    root = world.store.project_root("demo")
+    assert f"- {root / world.folder(state.run_id) / 'extracted'}\\" in entries
     assert "the list stops here" in listing
 
 
-async def test_each_section_gives_the_attempts_own_figures_and_the_stage_total(world):
-    """BUG-033: attempt 2's closing line used to give the stage total as if
-    it were the attempt's own. run.json stays cumulative per stage, with the
-    latest attempt's own figures beside the totals."""
-    store, config, _ = world
-    model = ScriptedModel(
-        [
-            say("thinking", prompt=100, completion=10),
-            say("still thinking", prompt=100, completion=10),
-            fail("tried", "needed"),
-        ]
-    )
-    runner = manager(store, config, model)
+async def test_each_section_gives_how_the_attempt_ended_its_time_and_the_limit(world):
+    world.queue(fail_stage("tried", "needed"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    runner._models = OneModel(
-        ScriptedModel(
-            [
-                tool("finish_stage", outputs=[], report="done", prompt=7, completion=3),
-                finish([], "two"),
-            ]
-        )
-    )
+    world.queue(finished(report="done"), finished())
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    assert (
-        "this attempt: 3 iterations, 210 prompt / 25 completion tokens; "
-        "stage total: 3 iterations, 210 prompt / 25 completion tokens"
-    ) in report
-    assert (
-        "this attempt: 1 iterations, 7 prompt / 3 completion tokens; "
-        "stage total: 4 iterations, 217 prompt / 28 completion tokens"
-    ) in report
-    stage = store.read_run("demo", "extractor", state.run_id, live=set()).stages[0]
-    assert (stage.iterations, stage.usage.total) == (4, 245)
-    assert (stage.attempt_iterations, stage.attempt_usage.total) == (1, 10)
-
-
-def hanging_model(started: asyncio.Event, *, until: asyncio.Event | None = None):
-    """A model call that never returns. With `until`, a cancellation is held
-    off until that event is set — the case the bounded wait exists for."""
-
-    class Hanging:
-        label = "fake"
-        max_tokens = None
-        send_reasoning = False
-
-        async def complete(self, messages, tools):
-            started.set()
-            try:
-                await asyncio.sleep(3600)
-            except asyncio.CancelledError:
-                if until is not None:
-                    await until.wait()
-                raise
-
-    return Hanging()
+    report = world.text(state.run_id, "run-report.md")
+    sections = re.findall(r"outputs: [^\n]*", report)
+    assert re.fullmatch(
+        r"outputs: none; ended: the agent ran wocai fail-stage; time: \d+ s \(limit 20 min\)", sections[0]
+    )
+    assert re.fullmatch(
+        r"outputs: out\.md; ended: the agent ran wocai finish-stage; time: \d+ s \(limit 20 min\)", sections[1]
+    )
+    assert "Copilot session: 10-extract/copilot-session-2.md" in report
+    assert "tokens" not in report and "iterations" not in report
 
 
 async def test_stopping_the_backend_cancels_a_live_run_and_leaves_it_interrupted(world):
     """BUG-027: a run in flight at shutdown is cancelled and says so in
     run.log; its run.json is not rewritten, because `interrupted` is derived
     on read (SPEC §5), and the run resumes like a failed one."""
-    store, config, _ = world
-    started = asyncio.Event()
-    runner = manager(store, config, hanging_model(started))
+    world.queue(hanging())
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
-    await asyncio.wait_for(started.wait(), timeout=5)
+    await world.log_has(state.run_id, "[message] 10-extract working")
 
-    await runner.stop(timeout_s=5)
+    await runner.stop(timeout_s=20)
 
     assert runner.live_run_ids("demo") == set()
-    folder = f"agents/extractor/runs/{state.run_id}"
-    log = store.read_file("demo", f"{folder}/run.log").text
+    log = world.text(state.run_id, "run.log")
     assert log.rstrip().endswith("[stop] backend stopped during 10-extract; run interrupted")
-    on_disk = RunState.model_validate_json(store.read_file("demo", f"{folder}/run.json").text)
+    on_disk = RunState.model_validate_json(world.text(state.run_id, "run.json"))
     assert on_disk.status == "running"
     assert on_disk.stages[0].status == "running"
-    assert "(CANCELLED)" not in store.read_file("demo", f"{folder}/run-report.md").text
-    assert store.read_run("demo", "extractor", state.run_id, live=set()).status == "interrupted"
+    assert "(CANCELLED)" not in world.text(state.run_id, "run-report.md")
+    assert world.read(state.run_id).status == "interrupted"
+    assert world.tokens._grants == {}
 
 
-async def test_stopping_waits_a_bounded_time_for_a_run_that_does_not_end(world):
-    store, config, _ = world
+async def test_stopping_waits_a_bounded_time_for_a_run_that_does_not_end(world, monkeypatch):
+    """The bound of `stop`: a stage that holds off its cancel (here a stand-in
+    for `run_copilot_stage`) does not hold the stop."""
     started = asyncio.Event()
     release = asyncio.Event()
-    runner = manager(store, config, hanging_model(started, until=release))
+
+    async def stubborn(**kwargs):
+        started.set()
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    monkeypatch.setattr(runs_module, "run_copilot_stage", stubborn)
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await asyncio.wait_for(started.wait(), timeout=5)
 
@@ -1080,50 +765,47 @@ async def test_stopping_waits_a_bounded_time_for_a_run_that_does_not_end(world):
 
     release.set()
     await settle(runner)
-    log = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run.log").text
-    assert "[stop] backend stopped during 10-extract; run interrupted" in log
+    assert "[stop] backend stopped during 10-extract; run interrupted" in world.text(state.run_id, "run.log")
 
 
 async def test_a_run_stopped_before_its_first_step_still_logs_the_stop(world):
     """A task cancelled before its first step never runs its own except arm,
     so the supervisor, never cancelled itself, writes the line."""
-    store, config, _ = world
-    runner = manager(store, config, hanging_model(asyncio.Event()))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await runner.stop(timeout_s=5)  # before the supervisor has run at all
 
     assert runner.live_run_ids("demo") == set()
-    log = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run.log").text
+    log = world.text(state.run_id, "run.log")
     assert "[stop] backend stopped before its next stage began; run interrupted" in log
-    assert store.read_run("demo", "extractor", state.run_id, live=set()).status == "interrupted"
+    assert world.read(state.run_id).status == "interrupted"
 
 
 async def test_a_resume_after_a_stop_before_the_first_attempt_writes_no_interrupted_section(world):
     """P18: a stage that the stop left with no attempt gets no (INTERRUPTED)
-    section at resume. "The backend stopped during this attempt after 0
-    iterations" would tell of an attempt that never started."""
-    store, config, _ = world
-    runner = manager(store, config, hanging_model(asyncio.Event()))
+    section at resume: it would tell of an attempt that never started."""
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await runner.stop(timeout_s=5)
-    stopped = store.read_run("demo", "extractor", state.run_id, live=set())
+    stopped = world.read(state.run_id)
     assert stopped.stages[0].status == "pending" and stopped.stages[0].attempts == 0
 
-    again = manager(store, config, ScriptedModel([finish([], "one"), finish([], "two")]))
+    world.queue(finished(), finished())
+    again = world.manager()
     await again.resume("demo", "extractor", state.run_id, USER)
     await settle(again)
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "finished" and final.stages[0].attempts == 1
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
+    report = world.text(state.run_id, "run-report.md")
     assert "(INTERRUPTED)" not in report
     assert "The backend stopped during this attempt" not in report
 
 
 async def test_no_run_starts_or_resumes_once_the_backend_is_stopping(world):
     """W3: an Assistant turn still in flight could start a run after stop();
-    nothing would cancel it, and it would fail when the model client closed."""
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([fail("tried", "needed")]))
+    nothing would cancel it."""
+    world.queue(fail_stage("tried", "needed"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     await runner.stop()
@@ -1134,30 +816,28 @@ async def test_no_run_starts_or_resumes_once_the_backend_is_stopping(world):
     with pytest.raises(PathError) as resumed:
         await runner.resume("demo", "extractor", state.run_id, USER)
     assert resumed.value.code == "backend_stopping"
-    assert len(store.list_runs("demo", "extractor")) == 1
+    assert len(world.store.list_runs("demo", "extractor")) == 1
 
 
 async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(world):
     """W2: `reason` belongs to the latest attempt. A cancelled attempt used to
     inherit attempt 1's "Tried … Needed …", and the next resume reported it
     as the cancel's message."""
-    store, config, _ = world
-    runner = manager(store, config, ScriptedModel([fail("the old approach", "an old need")]))
+    world.queue(fail_stage("the old approach", "an old need"))
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    started = asyncio.Event()
-    runner._models = OneModel(hanging_model(started))
+    world.queue(hanging("second attempt"))
     await runner.resume("demo", "extractor", state.run_id, USER)
-    await asyncio.wait_for(started.wait(), timeout=5)
+    await world.log_has(state.run_id, "[message] 10-extract second attempt")
     await runner.cancel("demo", "extractor", state.run_id)
 
-    third = ScriptedModel([finish([], "done"), finish([], "two")])
-    runner._models = OneModel(third)
+    world.queue(finished(), finished())
     await runner.resume("demo", "extractor", state.run_id, USER)
     await settle(runner)
 
-    resume = third.calls[0][1].content.split("This is attempt")[1]
+    resume = world.text(state.run_id, "10-extract/prompt-3.md").split("This is attempt")[1]
     assert (
         "Attempt 2 ended because the run was cancelled (ended_by: cancelled). "
         "Its message: Cancelled by the user"
@@ -1165,257 +845,39 @@ async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(w
     assert "an old need" not in resume
 
 
-async def test_a_python_that_does_not_start_fails_the_run_as_infrastructure(world):
-    """A script call whose Python does not start fails the run as
-    infrastructure — never the agent's mistake — and the report says so.
-    The same kind of run finishes with a Python that starts."""
-    store, config, tmp_path = world
-    broken = manager(
-        store, config, ScriptedModel([with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py"))])
-    )
-    broken._executor = LocalScriptExecutor(venv_scripts=tmp_path / "no-venv" / "Scripts")
-    state = await broken.start("demo", "extractor", USER)
-    await settle(broken)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    stage = final.stages[0]
-    assert final.status == "failed"
-    assert stage.ended_by == "infrastructure"
-    assert "did not start" in stage.reason and "no-venv" in stage.reason
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    assert "The script did not start." in report
-
-    working = manager(
-        store,
-        config,
-        ScriptedModel(
-            [
-                with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py")),
-                with_run_folder(lambda run: finish([], "ran a script")),
-                finish([], "stage two done"),
-            ]
-        ),
-    )
-    working._executor = local_executor()
-    state2 = await working.start("demo", "extractor", USER)
-    await settle(working)
-
-    final2 = store.read_run("demo", "extractor", state2.run_id, live=set())
-    assert final2.status == "finished"
-
-
-async def test_a_key_a_script_prints_never_reaches_the_model_or_the_log(world):
-    """Phase 8B security I-4: a script that echoes the configured model's own
-    key must not hand it back to the model on a later call, and must not
-    land in run.log or run-report.md — the loop's redaction covers a run the
-    same as it covers the Assistant. The stage's own `finish_stage` report
-    (fix round 1, F2) is made to hold the key too, so the report path into
-    run-report.md is exercised for real, not only the tool-result path."""
-    store, config, _ = world
-    config.save_model(
-        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY)
-    )
-    leak_script = "import sys\n" f"print({KEY!r})\n" f"print({KEY!r}, file=sys.stderr)\n"
-    model = ScriptedModel(
+async def test_a_key_that_copilot_prints_never_reaches_the_log_or_the_report(world):
+    """Phase 8B security I-4, for Copilot: a configured key in a message of
+    Copilot, in a command's output and in the stage's own report is
+    `[redacted]` in run.log and in run-report.md."""
+    world.config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    world.queue(
         [
-            with_run_folder(
-                lambda run: tool("write_file", path=f"{run}/leak.py", text=leak_script)
-            ),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/leak.py")),
-            with_run_folder(lambda run: finish([], f"printed {KEY} and moved on")),
-            finish([], "stage 20 done"),
-        ]
+            say(f"I found {KEY} in a file."),
+            shell("python", "-c", f"print({KEY!r})"),
+            *finished(report=f"printed {KEY} and moved on"),
+        ],
+        finished(),
     )
-    runner = manager(store, config, model)
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
 
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "finished"
-    run_log_text = store.read_file(
-        "demo", f"agents/extractor/runs/{state.run_id}/run.log"
-    ).text
-    assert KEY not in run_log_text
-    run_report_text = store.read_file(
-        "demo", f"agents/extractor/runs/{state.run_id}/run-report.md"
-    ).text
-    assert KEY not in run_report_text
-    assert "[redacted]" in run_report_text
-
-    # calls[2] is the call right after run_script's result was appended;
-    # calls[3] is stage 20's fresh context. Neither may carry the key.
-    for conversation in model.calls[2:]:
-        for message in conversation:
-            assert KEY not in (message.content or "")
-    tool_message = next(m for m in reversed(model.calls[2]) if m.role == "tool")
-    assert "[redacted]" in (tool_message.content or "")
+    assert world.read(state.run_id).status == "finished"
+    log = world.text(state.run_id, "run.log")
+    report = world.text(state.run_id, "run-report.md")
+    assert KEY not in log and KEY not in report
+    assert "[redacted]" in log and "[redacted]" in report
 
 
-# -- Phase 8B final review: redact the whole text first, then cut ------------
-
-CUT = KEY[:12]
-"""The part of KEY a cut leaves in view: long enough to be a real leak."""
-
-
-def _tool_messages(model) -> list[str]:
-    return [m.content or "" for call in model.calls for m in call if m.role == "tool"]
-
-
-def _spelled(key: str) -> str:
-    """A Python expression that makes `key` at run time. The loop redacts a
-    tool call's arguments, so a script that holds the key literally would
-    only ever print "[redacted]"."""
-    half = len(key) // 2
-    return f"{key[:half]!r} + {key[half:]!r}"
-
-
-async def test_a_key_cut_by_the_read_window_never_reaches_the_model(world):
-    store, config, _ = world
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    # On disk before the run: a tool call's arguments are redacted, so the
-    # model could not write the key itself.
-    await store.apply(
-        WriteFile(
-            project="demo",
-            path="agents/extractor/workspace/wide.txt",
-            text="x" * (READ_CAP_CHARS - len(CUT)) + KEY + "\n",
-        ),
-        USER,
-    )
-    model = ScriptedModel(
-        [
-            tool("read_file", path="agents/extractor/workspace/wide.txt"),
-            finish([], "read it"),
-            finish([], "stage 20 done"),
-        ]
-    )
-    runner = manager(store, config, model)
-    await runner.start("demo", "extractor", USER)
-    await settle(runner)
-    assert all(CUT not in content for content in _tool_messages(model))
-
-
-async def test_a_key_cut_by_the_script_output_limit_never_reaches_the_model(world):
-    store, config, _ = world
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    pad = SCRIPT_OUTPUT_IN_RESULT - len(CUT)
-    script = f"import sys\nprint('x' * {pad} + {_spelled(KEY)})\nprint('err', file=sys.stderr)\n"
-    model = ScriptedModel(
-        [
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/cut.py", text=script)),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/cut.py")),
-            finish([], "ran it"),
-            finish([], "stage 20 done"),
-        ]
-    )
-    runner = manager(store, config, model)
-    await runner.start("demo", "extractor", USER)
-    await settle(runner)
-    assert all(CUT not in content for content in _tool_messages(model))
-
-
-async def test_a_key_cut_by_the_output_cap_never_reaches_the_model(world):
-    store, config, _ = world
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    cap = 1_000
-    config.save_app_settings(
-        config.app_settings().model_copy(
-            update={
-                "defaults": config.app_settings().defaults.model_copy(
-                    update={"script_output_cap_bytes": cap}
-                )
-            }
-        )
-    )
-    script = f"print('x' * {cap - len(CUT)} + {_spelled(KEY)})\n"
-    model = ScriptedModel(
-        [
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/cap.py", text=script)),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/cap.py")),
-            finish([], "ran it"),
-            finish([], "stage 20 done"),
-        ]
-    )
-    runner = manager(store, config, model)
-    await runner.start("demo", "extractor", USER)
-    await settle(runner)
-    contents = _tool_messages(model)
-    assert any("output truncated" in content for content in contents)
-    assert all(CUT not in content for content in contents)
-
-
-async def test_a_key_in_a_model_error_is_not_stored_in_the_run_records(world):
-    """`ModelError.message` can hold the provider's response body."""
-    store, config, _ = world
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    model = ScriptedModel([boom("bad_response", f"the provider echoed {KEY} back")])
-    runner = manager(store, config, model)
+async def test_a_key_in_copilots_error_is_not_stored_in_the_run_records(world):
+    world.config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
+    world.queue([{"stderr": f"Error: the server echoed {KEY} back"}, {"exit": 1}])
+    runner = world.manager()
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
+    final = world.read(state.run_id)
     assert final.status == "failed"
+    assert final.stages[0].ended_by == "copilot_error"
     assert "[redacted]" in (final.reason or "")
-    run_folder = store.project_root("demo") / "agents" / "extractor" / "runs" / state.run_id
     for name in ("run.json", "run.log", "run-report.md"):
-        if (run_folder / name).exists():
-            assert KEY not in (run_folder / name).read_text(encoding="utf-8"), name
-
-
-# -- Phase 9, R4: the streams of a script in run.log -------------------------
-
-EVENT_LINE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \[[a-z_]+\] ")
-
-
-async def test_a_crashing_scripts_streams_are_in_run_log_redacted_and_the_agent_recovers(world):
-    """R4 under the fake LLM. The agent's script crashes. Its traceback is in
-    run.log under the result line as `stderr |` lines, and the last line of
-    the traceback is the last of them. A key that the script prints is
-    `[redacted]` there. The agent fixes the script and the run finishes."""
-    store, config, _ = world
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    crash = (
-        f"print('token:', {_spelled(KEY)})\n"
-        "raise ValueError('deliberate crash for the run log')\n"
-    )
-    fixed = "print('fixed')\n"
-    model = ScriptedModel(
-        [
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/job.py", text=crash)),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/job.py")),
-            with_run_folder(lambda run: tool("write_file", path=f"{run}/job.py", text=fixed)),
-            with_run_folder(lambda run: tool("run_script", path=f"{run}/job.py")),
-            finish([], "The first script crashed. I fixed it and ran it again."),
-            finish([], "stage 20 done"),
-        ]
-    )
-    runner = manager(store, config, model)
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.status == "finished"
-    assert model.saw_tool_result_containing("ValueError: deliberate crash for the run log")
-
-    log = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run.log").text
-    assert KEY not in log
-    lines = log.splitlines()
-    # Each line is an event line or a continuation line: the Console's format.
-    assert all(
-        EVENT_LINE.match(line) or line.startswith(("    stdout | ", "    stderr | "))
-        for line in lines
-    )
-
-    results = [
-        index for index, line in enumerate(lines)
-        if "[tool_result]" in line and " run_script: " in line
-    ]
-    assert len(results) == 2
-    crashed, rerun = results
-    assert "run_script: error" in lines[crashed]
-    assert lines[crashed + 1] == "    stdout | token: [redacted]"
-    assert lines[crashed + 2] == "    stderr | Traceback (most recent call last):"
-    stderr = [line for line in lines[crashed + 1 : rerun] if line.startswith("    stderr | ")]
-    assert stderr[-1] == "    stderr | ValueError: deliberate crash for the run log"
-    # The second run: one stdout line, no stderr line, then the next event.
-    assert lines[rerun + 1] == "    stdout | fixed"
-    assert EVENT_LINE.match(lines[rerun + 2])
+        assert KEY not in world.text(state.run_id, name), name

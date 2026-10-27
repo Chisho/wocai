@@ -167,7 +167,7 @@ async def test_deleting_a_model_in_use_refuses_and_names_the_agents(app_and_mock
         )
         await http.patch(
             "/api/projects/demo/agents/extractor/settings",
-            json={"model": "glm", "budgets": {"stage_token_budget": None, "max_iterations": None}},
+            json={"model": "glm"},
         )
         refused = await http.delete("/api/config/models/glm")
     assert refused.status_code == 409
@@ -188,7 +188,7 @@ async def test_deleting_with_a_replacement_repoints_every_agent(app_and_mock):
         )
         await http.patch(
             "/api/projects/demo/agents/extractor/settings",
-            json={"model": "glm", "budgets": {"stage_token_budget": None, "max_iterations": None}},
+            json={"model": "glm"},
         )
         deleted = await http.delete("/api/config/models/glm", params={"replacement": "backup"})
         assert deleted.status_code == 204
@@ -196,7 +196,7 @@ async def test_deleting_with_a_replacement_repoints_every_agent(app_and_mock):
     assert settings.json()["model"] == "backup"
 
 
-async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_template(app_and_mock):
+async def test_repointing_to_a_replacement_keeps_the_time_limit_and_the_output_template(app_and_mock):
     """D2: delete_model sends only `model`, so nothing else in agent.json is
     rewritten from a copy that could be stale."""
     http, _, _ = app_and_mock
@@ -212,7 +212,7 @@ async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_temp
             "/api/projects/demo/agents/extractor/settings",
             json={
                 "model": "glm",
-                "budgets": {"stage_token_budget": 700, "max_iterations": 9},
+                "time_limit_minutes": 30,
                 "outputs": [{"name": "report.md", "description": "The report."}],
             },
         )
@@ -220,7 +220,7 @@ async def test_repointing_to_a_replacement_keeps_the_budgets_and_the_output_temp
         settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
     assert settings == {
         "model": "backup",
-        "budgets": {"stage_token_budget": 700, "max_iterations": 9},
+        "time_limit_minutes": 30,
         "outputs": [{"name": "report.md", "description": "The report."}],
         "append_output": None,
     }
@@ -271,9 +271,15 @@ async def test_app_settings_round_trip_through_the_api(app_and_mock):
     http, _, _ = app_and_mock
     async with http:
         current = (await http.get("/api/config/app")).json()
-        current["defaults"]["max_iterations"] = 12
+        assert current["defaults"]["stage_time_limit_minutes"] == 20
+        assert current["defaults"]["agent_model"] is None
+        current["defaults"]["stage_time_limit_minutes"] = 30
+        current["defaults"]["agent_model"] = "gpt-5"
         saved = await http.put("/api/config/app", json=current)
-    assert saved.json()["defaults"]["max_iterations"] == 12
+    assert saved.json()["defaults"]["stage_time_limit_minutes"] == 30
+    assert saved.json()["defaults"]["agent_model"] == "gpt-5"
+    assert "max_iterations" not in saved.json()["defaults"]
+    assert "stage_token_budget" not in saved.json()["defaults"]
 
 
 async def test_a_zero_or_negative_rail_is_refused_with_the_field_named(app_and_mock):
@@ -287,15 +293,21 @@ async def test_a_zero_or_negative_rail_is_refused_with_the_field_named(app_and_m
         assert any(detail["loc"][-1] == "script_timeout_s" for detail in refused.json()["detail"])
         assert (await http.get("/api/config/app")).json()["defaults"]["script_timeout_s"] == 120
         current["defaults"]["script_timeout_s"] = 120
+        for minutes in (0, 601):
+            current["defaults"]["stage_time_limit_minutes"] = minutes
+            refused = await http.put("/api/config/app", json=current)
+            assert refused.status_code == 422
+            assert any(detail["loc"][-1] == "stage_time_limit_minutes" for detail in refused.json()["detail"])
+        current["defaults"]["stage_time_limit_minutes"] = 20
         assert (await http.put("/api/config/app", json=current)).status_code == 200
         await http.post("/api/projects", json={"name": "demo"})
         await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
         response = await http.patch(
             "/api/projects/demo/agents/extractor/settings",
-            json={"model": None, "budgets": {"max_iterations": -1}},
+            json={"model": None, "time_limit_minutes": -1},
         )
         assert response.status_code == 422
-        assert any(detail["loc"][-1] == "max_iterations" for detail in response.json()["detail"])
+        assert any(detail["loc"][-1] == "time_limit_minutes" for detail in response.json()["detail"])
 
 
 async def test_masking_defaults_appear_in_app_settings(app_and_mock):
@@ -608,7 +620,7 @@ async def test_agent_settings_default_to_nulls_before_anything_is_set(app_and_mo
         settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
     assert settings == {
         "model": None,
-        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "time_limit_minutes": None,
         "outputs": [],
         "append_output": None,
     }
@@ -633,12 +645,12 @@ async def test_a_settings_patch_sets_only_the_fields_it_carries(app_and_mock):
         assert patched.status_code == 200, patched.text
         await http.patch(
             "/api/projects/demo/agents/extractor/settings",
-            json={"budgets": {"stage_token_budget": 900, "max_iterations": None}},
+            json={"time_limit_minutes": 15},
         )
         settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
     assert settings == {
         "model": "glm",
-        "budgets": {"stage_token_budget": 900, "max_iterations": None},
+        "time_limit_minutes": 15,
         "outputs": [{"name": "report.md", "description": "The report."}],
         "append_output": None,
     }
@@ -661,7 +673,9 @@ async def test_an_output_name_that_leaves_the_run_folder_is_refused(app_and_mock
     assert settings["outputs"] == []
 
 
-async def test_pointing_an_agent_at_an_unknown_model_is_refused(app_and_mock):
+async def test_an_agents_model_is_a_copilot_model_name_with_no_registry_check(app_and_mock):
+    """copilot-local design §8.2: the agent's model is the Copilot model,
+    free text up to 100 characters; it names no entry of the model list."""
     http, _, _ = app_and_mock
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
@@ -670,10 +684,15 @@ async def test_pointing_an_agent_at_an_unknown_model_is_refused(app_and_mock):
             json={"name": "extractor", "position": {"x": 0, "y": 0}},
         )
         response = await http.patch(
-            "/api/projects/demo/agents/extractor/settings",
-            json={"model": "ghost", "budgets": {}},
+            "/api/projects/demo/agents/extractor/settings", json={"model": "gpt-5"}
         )
-    assert response.status_code == 404
+        too_long = await http.patch(
+            "/api/projects/demo/agents/extractor/settings", json={"model": "m" * 101}
+        )
+        settings = (await http.get("/api/projects/demo/agents/extractor/settings")).json()
+    assert response.status_code == 200, response.text
+    assert too_long.status_code == 422
+    assert settings["model"] == "gpt-5"
 
 
 async def test_a_base_url_carrying_a_key_is_refused_on_create_and_update(app_and_mock):

@@ -15,7 +15,6 @@ import pytest
 
 from tests.local_runs import run_manager
 from tests.run_fixtures import make_run
-from tests.local_runs import local_executor
 from tests.zip_helpers import DEFAULT_MANIFEST, ZipSpec, make_zip
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.main import create_app
@@ -70,7 +69,7 @@ def write_old_settings(store: ProjectStore, entry: dict = OLD_ENTRY) -> None:
     """An agent.json as an earlier Wocai wrote it: each entry with a pin."""
     settings = {
         "model": None,
-        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "time_limit_minutes": None,
         "outputs": [entry],
     }
     settings_path(store).write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
@@ -171,7 +170,7 @@ async def test_the_export_writes_agent_json_with_no_pin_key_also_from_a_file_tha
         zf = ZipFile(io.BytesIO(handle.read()))
     out = json.loads(zf.read("demo/agents/extractor/agent.json"))
     assert out["outputs"] == [{"name": "report.md", "description": ""}]
-    assert json.loads(zf.read("wocai-export.json"))["version"] == 2
+    assert json.loads(zf.read("wocai-export.json"))["version"] == 3
     assert settings_path(store).read_bytes() == source
 
 
@@ -184,13 +183,13 @@ def refusal(specs: list[ZipSpec], **kwargs) -> PathError:
 
 def test_the_import_refuses_a_version_1_manifest_with_the_version_message():
     exc = refusal([CANVAS], manifest={**DEFAULT_MANIFEST, "version": 1})
-    assert exc.message == "This export has format version 1. This Wocai reads version 2 only."
+    assert exc.message == "This export has format version 1. This Wocai reads version 3 only."
 
 
 def test_the_import_refuses_an_agent_json_that_holds_pin_as_an_unknown_field():
     settings = {
         "model": None,
-        "budgets": {"stage_token_budget": None, "max_iterations": None},
+        "time_limit_minutes": None,
         "outputs": [{"name": "report.md", "description": "", "pin": None}],
     }
     agent_json = ZipSpec("demo/agents/x/agent.json", json.dumps(settings).encode("utf-8"))
@@ -213,12 +212,7 @@ async def test_update_node_has_no_pinned_run_and_get_canvas_has_no_pin(store, tm
     )
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    runs = run_manager(
-        store=store,
-        config=config,
-        models=None,
-        executor=local_executor(),
-    )
+    runs = run_manager(store=store, config=config)
     toolset = AssistantToolset(
         store=store, config=config, user_config=UserConfigStore(config), user="local",
         runs=runs,

@@ -328,7 +328,7 @@ def test_path_refusal():
 def test_the_constants_have_the_exact_values():
     assert transfer_format.EXPORT_MANIFEST == "wocai-export.json"
     assert transfer_format.EXPORT_FORMAT == "wocai-project"
-    assert transfer_format.EXPORT_VERSION == 2
+    assert transfer_format.EXPORT_VERSION == 3
     assert transfer_format.PROJECT_IMPORT_MAX_FILES == 5_000
     assert transfer_format.PROJECT_IMPORT_FILE_MAX_BYTES == 268_435_456
     assert transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES == 1_073_741_824
@@ -348,7 +348,7 @@ def test_the_constants_have_the_exact_values():
 def test_the_manifest_is_strict():
     good = {
         "format": "wocai-project",
-        "version": 2,
+        "version": 3,
         "project": "demo",
         "exported_at": "2026-10-17T10:00:00Z",
         "app": "1.2.3+x",
