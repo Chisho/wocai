@@ -14,9 +14,10 @@
 # take 5 to 15 minutes.
 #
 # The report holds the paths of this computer and the outputs of Copilot.
-# It never holds a token: the probe removes each line that holds a token
-# name with "=" or a value that looks like a GitHub token. Read the report
-# before you send it to someone.
+# The probe removes the token forms that it knows (gh*_ and github_pat_
+# values, and NAME=value and NAME: value lines of the token variables).
+# It does not catch every form. Read the whole report before you send it
+# to someone, and remove each token that you find.
 #
 # Run setup.ps1 one time before you use this script: the probe uses the
 # Python environment .venv and the Copilot code of Wocai itself, so the

@@ -7,7 +7,11 @@ contracts and the invariants this UI has to respect are in
 [`Wocai/SPEC.md`](../Wocai/SPEC.md). This file covers how to run and find
 your way in the frontend on the `copilot-local` branch (Windows,
 PowerShell). Every command below starts in the repo root and ends there,
-unless a step says something different.
+unless a step says something different. A step that must run in
+`frontend` or `backend` uses `npm --prefix frontend run <script>` or
+`Push-Location <folder>; ...; Pop-Location`. If Ctrl+C stops a step
+between `Push-Location` and `Pop-Location`, type `Pop-Location` to go back
+to the repo root.
 
 ## Running it
 
@@ -21,9 +25,10 @@ unless a step says something different.
    the backend.
 3. Restart `dev.ps1` after each backend change. There is no auto-reload.
 
-`WOCAI_BACKEND` points the Vite proxy at a different backend (for a backend
-on another port: `$env:WOCAI_BACKEND = "http://localhost:8710"` before
-`npm run dev`). Unset, it is `http://localhost:8700`.
+`WOCAI_BACKEND` points the Vite proxy at a different backend. For a backend
+on another port, type this in the repo root:
+`$env:WOCAI_BACKEND = "http://localhost:8710"; npm --prefix frontend run dev`.
+Unset, it is `http://localhost:8700`.
 
 ## Structure
 
@@ -99,11 +104,12 @@ Push-Location backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > ope
 Use `cmd /c`: the `>` of PowerShell 5.1 writes UTF-16, and the file must be
 UTF-8.
 
-## Browser test (`npm run e2e`)
+## Browser test (`npm --prefix frontend run e2e`)
 
 Prerequisites: `setup.ps1` was run (the `.venv` with the backend, and
 `npm ci`), and Playwright's Chromium is installed (one time:
-`Push-Location frontend; npx playwright install chromium; Pop-Location`). Ports 8701 and 5174 must be free.
+`Push-Location frontend; npx playwright install chromium; Pop-Location`).
+Ports 8701 and 5174 must be free.
 
 `npm --prefix frontend run e2e` runs `e2e/run.mjs`:
 
@@ -118,13 +124,15 @@ Prerequisites: `setup.ps1` was run (the `.venv` with the backend, and
    CLI need not be installed.
 3. It waits for `/api/health` (at most 60 s).
 4. It runs `npx playwright test` with your extra arguments
-   (`npm --prefix frontend run e2e -- --grep happy`). `playwright.config.ts` starts Vite on
-   5174 with `WOCAI_BACKEND=http://127.0.0.1:8701`.
+   (`npm --prefix frontend run e2e -- --grep happy`).
+   `playwright.config.ts` starts Vite on 5174 with
+   `WOCAI_BACKEND=http://127.0.0.1:8701`.
 5. At the end (also after a failure or Ctrl+C), it stops the backend, which
    removes the temporary folder. A killed run can leave the folder; it is
    safe to delete.
 
-`npx playwright test` alone finds no backend: use `npm run e2e`. The
+`npx playwright test` alone finds no backend: use
+`npm --prefix frontend run e2e`. The
 backend's log is `%TEMP%\wocai-e2e-backend.log`; `run.mjs` prints its path
 when a test fails.
 
@@ -145,7 +153,8 @@ app's size. To add it, see
 
 ## Linting
 
-`oxlint` (`.oxlintrc.json`); `npm run lint` must report 0 errors. For
+`oxlint` (`.oxlintrc.json`); `npm --prefix frontend run lint` must report 0
+errors. For
 type-aware rules, install `oxlint-tsgolint` and enable `"typeAware": true`
 under `options` in `.oxlintrc.json` — see the
 [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules).

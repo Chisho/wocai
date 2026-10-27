@@ -19,9 +19,11 @@ environment from the runner, and the process runs in a job
 the results apply to Wocai as it is built. Each run has a limit of 5
 minutes.
 
-The probe never writes a token: `redact` removes each line of a captured
-output that holds a token name with "=", or a value that looks like a
-GitHub token, before the line goes into the report or into a file.
+The probe removes the token forms that it knows: `redact` removes each
+line of a captured output that holds a token value (gh*_ or github_pat_)
+or a token name with "=" or ":" (and some table and shell forms), before
+the line goes into the report or into a file. It does not catch every
+form, so the user must read the report before sending it.
 """
 
 from __future__ import annotations
@@ -1548,8 +1550,10 @@ def write_report(p: Probe) -> None:
         "",
         f"Written by probe-copilot.ps1 on {datetime.datetime.now().isoformat(timespec='seconds')}. "
         "Each run used the flags of Wocai (`copilot_args` of backend/wocai/copilot/runner.py) and was started as "
-        "Wocai starts Copilot. The report holds the paths of this computer; it holds no token. Read the "
-        "checklist (section 19) first.",
+        "Wocai starts Copilot. The report holds the paths of this computer. The probe removed the token "
+        "forms that it knows (GitHub token values, and NAME=value and NAME: value lines of the token "
+        "variables; .docs/copilot-connection.md names them), but it does not catch every form: read the whole report before you send it, "
+        "and remove each token that you find. Read the checklist (section 19) first.",
         "",
     ]
     if p.stopped:

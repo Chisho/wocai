@@ -79,8 +79,8 @@ repo root.
    the port.
 3. Development: `.\dev.ps1` (the backend only, no UI, on 127.0.0.1:8700),
    then in a second PowerShell window, in the repo root,
-   `npm --prefix frontend run dev` (the UI on http://localhost:5173). Restart `dev.ps1` after each backend change:
-   there is no auto-reload.
+   `npm --prefix frontend run dev` (the UI on http://localhost:5173).
+   Restart `dev.ps1` after each backend change: there is no auto-reload.
 4. If the start stops with `invalid_config`, correct or delete
    `config-copilot\app.json` (the message names the field). Never copy
    `config\app.json` (the main line's) into `config-copilot\`.
