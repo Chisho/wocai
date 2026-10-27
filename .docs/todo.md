@@ -139,6 +139,26 @@ From the reviews of Tasks 1–10 (each one checked against the code on
   `scripts._active_processes` (a public helper would be better).
 - `npm ci` reports 5 audit findings (1 moderate, 2 high, 2 critical) in the
   frontend dependency tree.
+- From the re-review of the final fix (2026-10-28):
+  - `_reach_folders` (`backend/wocai/copilot/stage.py`) leaves out a reach
+    folder that is inside an own folder, but not one that holds an own
+    folder. A hand-edited `canvas.json` with an Input at `notes.md` gives
+    `write(<project root>)`; at `agents/<a>/x.md` it gives
+    `write(agents/<a>)`. If a folder rule also covers the files under it
+    (probe 8.5), the stage cannot write its workspace (fails closed). Refuse
+    such an Input in `resolve_wiring`, or leave out the rule when an own
+    folder is in the reach folder.
+  - `_folder_exists` (`stage.py`) catches every `PathError`, so a workspace
+    that is a junction is reported as "missing". Name a link as a link.
+  - `AssistantService.stop` (`backend/wocai/assistant/service.py`): check
+    `_stopping` at the start of `supervise`, and skip the 10 s settle wait
+    when `_stopping` is set.
+  - F12: wait only for the mutating `wocai` calls at the end of a turn, so a
+    cancel during `wait-for-run`, `get-run-status` or `get-canvas` ends at
+    once.
+  - `stage_prompt` gets the attempt number from two places (`attempt`, and
+    `previous.attempt + 1` in `_resume`): use `attempt` in both.
+  - `ToolCall.arguments` (`backend/wocai/tooltypes.py`): `dict[str, Any]`.
 
 ### Main line: Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
 

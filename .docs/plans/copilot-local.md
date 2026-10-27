@@ -54,7 +54,7 @@
 - `backend/wocai/copilot/tokens.py` — `TokenRegistry`.
 - `backend/wocai/copilot/stage.py` — `StageToolset` (finish/fail), `stage_prompt`, `run_copilot_stage`.
 - `backend/wocai/copilot/check.py` — `check_copilot` for Settings and first run.
-- `backend/wocai/api/copilot.py` — `GET /copilot/tools`, `POST /copilot/call`, `GET /copilot/check`.
+- `backend/wocai/api/copilot.py` — `GET /copilot/tools`, `POST /copilot/call`, `POST /copilot/check` (POST since the final review).
 - `backend/wocai/cli.py` — the `wocai` console script.
 - `backend/wocai/runtime/scripts.py` — `LocalScriptExecutor`, `ScriptLimits`, `ScriptResult`.
 - `backend/wocai/tooltypes.py` — `ToolSpec`, `ToolCall`, `ToolResult` (moved from `wocai/models/types.py`).
@@ -243,7 +243,7 @@
 - Produces:
   - `Defaults`: `copilot_path: str | None = None`, `agent_model: str | None = None`, `assistant_model: str | None = None`, `stage_time_limit_minutes: int = Field(default=20, gt=0, le=600)`, `turn_time_limit_minutes: int = Field(default=15, gt=0, le=120)`, `script_timeout_s`, `script_output_cap_bytes`, the three history caps. Deleted: the budgets, `script_memory_cap_mb`, masking, compaction, models, prices, keys, `redactor`, `contains_secret` (each caller loses the call).
   - `async def check_copilot(command: tuple[str, ...] | None) -> CopilotCheck` with `CopilotCheck(BaseModel)`: `found: bool`, `path: str | None`, `version: str | None`, `message: str`. It runs only `<copilot> --version` (timeout 20 s); never a prompt. The login check is added after the probe (`.docs/copilot-connection.md` says how).
-  - `GET /copilot/check` → `CopilotCheck`. `GET/PUT /config/app` keep their shape with the new `Defaults`.
+  - `POST /copilot/check` (POST since the final review, so the Origin guard covers it) → `CopilotCheck`. `GET/PUT /config/app` keep their shape with the new `Defaults`.
 - [ ] **Step 1: Write the failing tests:** `test_copilot_check.py` — `test_found` (fake answers `--version` with `1.2.3`; `found`, `version == "1.2.3"`), `test_not_found` (message names `winget install GitHub.Copilot` and `npm install -g @github/copilot`), `test_hangs` (fake sleeps; the check returns `found=False` with "did not answer in 20 s" — use a 1 s test timeout parameter). `test_config_api.py` — `PUT /config/app` with `stage_time_limit_minutes: 0` → 422 naming the field; a valid PUT round-trips; the old keys (`masking`) → 422 (extra forbidden).
 - [ ] **Step 2: Run them** — FAIL.
 - [ ] **Step 3: Implement**; delete the guards, keys and models; regenerate `openapi.json` with `python -m wocai.api.schema`.
@@ -261,7 +261,7 @@
 - Consumes: the regenerated API types (Tasks 5–7): `AgentSettings.model`, `time_limit_minutes`; `Defaults` of Task 7; `CopilotCheck`; `StageState.ended_by` values; `StageState.session_file`.
 - Produces: `vscodeFileLink(absPath: string): string` → `vscode://file/D:/a%20b/x.md` (forward slashes, drive kept, each segment percent-encoded).
 
-- [ ] **Step 1: Write the failing tests:** `vscode.test.ts` — `vscodeFileLink("D:\\Ana Maria\\p\\x.md") === "vscode://file/D:/Ana%20Maria/p/x.md"`; `CopilotSection.test.tsx` — it shows the found version, and "Check Copilot" calls `GET /copilot/check`; `CopilotCheck.test.tsx` — not found shows both install commands and a "Check again" button; `AgentSettings` test — the Copilot model field and the time limit field save `{model, time_limit_minutes}`; `StageTimelineView` test — a stage shows its time and "Ended without finish-stage" for `no_result`, "Copilot error" for `copilot_error`, "Time limit" for `time_limit`, and a "Copilot session" link when `session_file` is set; `TurnFooter` test — it shows the time only.
+- [ ] **Step 1: Write the failing tests:** `vscode.test.ts` — `vscodeFileLink("D:\\Ana Maria\\p\\x.md") === "vscode://file/D:/Ana%20Maria/p/x.md"`; `CopilotSection.test.tsx` — it shows the found version, and "Check Copilot" calls `POST /copilot/check`; `CopilotCheck.test.tsx` — not found shows both install commands and a "Check again" button; `AgentSettings` test — the Copilot model field and the time limit field save `{model, time_limit_minutes}`; `StageTimelineView` test — a stage shows its time and "Ended without finish-stage" for `no_result`, "Copilot error" for `copilot_error`, "Time limit" for `time_limit`, and a "Copilot session" link when `session_file` is set; `TurnFooter` test — it shows the time only.
 - [ ] **Step 2: Run** `cd frontend; npm test` — FAIL.
 - [ ] **Step 3: Implement** the deletions and changes. Remove every import of the deleted files; the Console renders the new kinds with today's styles (tool lines use `text-secondary`, R15).
 - [ ] **Step 4: Run** `npm test`, `npx tsc -b`, `npm run lint`, `npm run build` — all green.
