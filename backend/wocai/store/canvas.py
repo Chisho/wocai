@@ -102,7 +102,7 @@ def read_canvas(project_root: Path) -> Canvas:
 
     This is the one place the app parses untrusted data from disk, so it is
     the one place a pydantic ValidationError means "the user's file is broken"
-    rather than "this code is broken". A project folder is a bind mount a
+    rather than "this code is broken". A project folder is a plain folder a
     human is invited to edit (SPEC §3), so a hand-edited or truncated
     canvas.json is an ordinary user action and deserves a named error.
 

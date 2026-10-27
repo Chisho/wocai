@@ -3,10 +3,10 @@
 Settings as a sheet, as in macOS System Settings: a sidebar of sections on the left and the selected section as grouped rows on the right.
 
 ## Sections
-Appearance, Models, Assistant (the Assistant's model and the app-wide memory), Run defaults, Masking, History. Run defaults, Masking and History are shared settings: a change applies to all users.
+Appearance, Copilot (the path to Copilot CLI, the model for agents, the model for the Assistant, the stage and turn time limits, and "Check Copilot"), Scripts (the script time limit and the output cap), History (the four caps). Copilot, Scripts and History are shared settings in `app.json`; Appearance is the user's own.
 
 ## Use
 - The sheet floats above `scrim`, `radius-panel`, `shadow-dialog`. Sidebar on `surface-1`, 200 px; the selected section is `accent-fill` with `text-on-accent`.
 - The section heading in `heading`; content as FormGroup cards.
 - Close with the x button or Escape.
-- The bottom of the sidebar shows the signed-in user (initial and email) and a Sign out icon button, so the user can sign out from inside a project.
+- The bottom of the sidebar has a place for the account. It is empty: there is no sign-in on this branch (see SignIn).

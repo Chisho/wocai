@@ -1,9 +1,9 @@
 # ListRow
 
-A 28 px row for every list in the bottom panels (Runs, Environment, History), menus' content lists and the Settings sidebar.
+A 28 px row for every list in the bottom panels (Runs, History), menus' content lists and the Settings sidebar.
 
 ## Anatomy
-A state dot (Runs) or a 16 px icon (files, history, packages), the name in `secondary` size, and on the right the meta in `caption`, `text-tertiary`, tabular figures (cost, duration, time, size).
+A state dot (Runs) or a 16 px icon (files, history), the name in `secondary` size, and on the right the meta in `caption`, `text-tertiary`, tabular figures (duration, time, size).
 
 ## States
 Hover `surface-3`; selected `surface-4`; row actions (20 px icon buttons) replace nothing and show only on hover or focus; disabled `opacity-disabled`.

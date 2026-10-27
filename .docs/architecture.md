@@ -68,7 +68,8 @@ never modified, and git-ignored on this branch).
 ├── Wocai/
 │   ├── SPEC.md              # the approved design spec of this branch — authoritative (amended 2026-10-27)
 │   └── USER-GUIDE.md        # the user documentation
-├── README.md                # what this branch is, the three commands
+├── README.md                # what this branch is, the three commands, the tested Copilot CLI version
+├── AGENTS.md                # instructions for a GitHub Copilot CLI session: commands, a copy of the rules, the docs map
 ├── setup.ps1                # prepare the computer: checks Python 3.12 and Node.js, makes .venv, pip installs
 │                            #   backend/requirements.txt + requirements-docs.txt + the backend (editable, so
 │                            #   .venv\Scripts\wocai.exe exists), npm ci + npm run build, shows copilot --version
@@ -85,7 +86,7 @@ never modified, and git-ignored on this branch).
 ├── .venv/                   # the one Python 3.12 venv (git-ignored)
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/)
-├── .docs/                   # architecture, todo, todo_done, conventions, plans/, design-system/
+├── .docs/                   # architecture, copilot-connection, todo, todo_done, conventions, plans/, design-system/
 │   ├── plans/                 # one plan per build phase + exit records; copilot-local-design.md, copilot-local.md
 │   └── design-system/         # the visual reference: brand book, tokens, component guidelines (the source of
 │                              #   frontend/src/design/tokens.css)
@@ -1120,7 +1121,7 @@ phases that used the model engine are not on this branch. Phase 10 (users)
 is deferred on the main line.
 
 **The `copilot-local` branch** (design §16; plan
-`.docs/plans/copilot-local.md`, Tasks 1–11; the ledger of rulings R1–R31 is
+`.docs/plans/copilot-local.md`, Tasks 1–11; the ledger of rulings R1–R32 is
 in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
 
 1. **A working version on Windows** — Tasks 1–9: the store on Windows
@@ -1131,10 +1132,13 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
    deleted, the interface for Copilot, and the PowerShell scripts with the
    probe. Built 2026-10-27.
 2. **The docs and the e2e path** — Task 10 (the Playwright suite on Windows
-   with the fake Copilot; built 2026-10-27) and Task 11: 11a (this
-   document, SPEC.md, the design and plan amendments; 2026-10-27) and 11b
-   (the user guide, CLAUDE.md, the rules, the agent files, `AGENTS.md`,
-   `.docs/copilot-connection.md`, the README files and `todo.md`).
+   with the fake Copilot; built 2026-10-27) and Task 11, built 2026-10-27
+   in two parts: 11a (this document, SPEC.md, the design and plan
+   amendments, script arguments at most 32,000 characters) and 11b (the
+   user guide, CLAUDE.md, the rules, the agent files, `AGENTS.md`,
+   `.docs/copilot-connection.md`, the README files, the design-system
+   component docs, `todo.md` and `todo_done.md`; the open work is TASK-085,
+   TASK-086 and BUG-046 to BUG-048).
 3. **The connection at work** — the user's: the probe, the changes it
    shows, one demo workflow. Open.
 

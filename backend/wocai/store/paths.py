@@ -33,9 +33,11 @@ _RESERVED_NAMES = (
 MAX_SEGMENT_LENGTH = 255
 MAX_SEGMENT_BYTES = 255
 MAX_RELPATH_BYTES = 4096
-"""A project-relative path is at most 4096 bytes in UTF-8: Linux's PATH_MAX.
-A longer path cannot be opened by name, and it is refused before it is
-parsed, so a path of many thousand parts costs no time (security Low-3)."""
+"""A project-relative path is at most 4096 bytes in UTF-8 (the limit comes
+from the main line: Linux's PATH_MAX). On Windows a path longer than 260
+characters also needs LongPathsEnabled. A longer path is refused before it
+is parsed, so a path of many thousand parts costs no time (security
+Low-3)."""
 MAX_PROJECT_ID_LENGTH = 250
 """A project id leaves room for `<id>.json`, the user's layout file of the
 project (`<config root>/users/<user>/layouts/`), within one path segment."""
@@ -53,8 +55,8 @@ CANVAS_TMP_FILE = f".{CANVAS_FILE}.tmp"
 STAGING_DIR = ".wocai-staging"
 
 # Top-level names the store owns; nothing else may write them. Compared
-# case-folded: projects/ is a Windows bind mount, where "Canvas.json" and
-# "canvas.json" are the same file, so a case-sensitive check is a bypass.
+# case-folded: on NTFS "Canvas.json" and "canvas.json" are the same file,
+# so a case-sensitive check is a bypass.
 #
 # The temp file is owned as strictly as canvas.json itself. Anything else that
 # can occupy that name breaks write_canvas permanently — a directory there
@@ -72,8 +74,9 @@ _STORE_OWNED = {CANVAS_FILE, CANVAS_TMP_FILE, "history", "assistant"}
 def validate_segment(segment: str) -> None:
     """Reject a path segment that is unsafe or not portable to Windows.
 
-    projects/ is a Windows bind mount, so a name that cannot exist on the host
-    makes the project non-portable — defeating the file-first contract (SPEC §3).
+    The projects are folders on Windows, so a name that Windows cannot use
+    cannot be written, and it would make the project non-portable —
+    defeating the file-first contract (SPEC §3).
 
     A segment contains no separator by definition. Checking that here rather
     than at each call site closes the whole class: callers that validate a
@@ -227,8 +230,7 @@ def assert_writable(project_root: Path, relpath: str) -> None:
 
     The casefold check catches the ordinary case and is the only gate that can
     work for a path that does not exist yet. It has to be case-insensitive:
-    projects/ is a Windows bind mount, and the container really does see
-    "CANVAS.JSON" and "canvas.json" as one file (verified through the mount).
+    on NTFS "CANVAS.JSON" and "canvas.json" are one file.
 
     The resolved-path check then delegates aliasing to the operating system.
     Any alias the filesystem honours — a case variant, an NTFS 8.3 short name

@@ -233,7 +233,7 @@ def _assert_renamable(path: str) -> None:
             "invalid_name",
             f"{path!r} is in a run folder: a run's files are records. Delete the run as a whole instead.",
         )
-    # Case-folded: on a Windows bind mount `RULES.md` is the stage's rules.md.
+    # Case-folded: on NTFS `RULES.md` is the stage's rules.md.
     if (
         len(parts) == 5
         and parts[0] == "agents"

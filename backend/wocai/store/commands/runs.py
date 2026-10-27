@@ -30,8 +30,7 @@ STAGE_COPY_TOTAL_MAX_BYTES = transfer_format.PROJECT_IMPORT_TOTAL_MAX_BYTES
 1 GiB in all (C9). The planner (`runtime/stage_run.py`) refuses a start with
 them; `CopyRunFiles` checks them again."""
 
-# Folded: projects/ can be a Windows bind mount, where "RUN.LOG" and
-# "run.log" are one file.
+# Folded: on NTFS "RUN.LOG" and "run.log" are one file.
 _RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)
 
 

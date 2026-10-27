@@ -16,7 +16,7 @@ You are a senior code reviewer working on **Wocai** — a Python/FastAPI + React
 
 ## When Invoked
 
-1. Identify what changed. **This repository is not a git repository** — do not rely on `git diff`. Ask the caller for the changed paths, or inspect recently modified files (e.g. `ls -lt`) and the task description.
+1. Identify what changed: `git diff` against the base the caller names (the branch is `copilot-local`), or the changed paths that the caller gives.
 2. Read the changed files and their immediate callers.
 3. Begin review immediately — don't narrate a plan.
 
@@ -25,10 +25,12 @@ You are a senior code reviewer working on **Wocai** — a Python/FastAPI + React
 ### Wocai invariants (check these first)
 
 - **One write path** — does the change mutate state anywhere except through the API → project store path? Does it produce a history entry with an author?
-- **Store isolation** — any disk access (`open`, `pathlib` writes, `os` filesystem calls, `shutil`) outside the project store or the script worker (`wocai.worker`, which also binds its socket)?
-- **Path confinement** — is every externally-supplied path resolved and validated inside the owning project (and, for agent tools, inside the agent's scope)? Any `..` or symlink escape?
-- **Secrets** — keys confined to `config/`, never serialized to the frontend, never written into a project, never logged.
-- **Failure semantics** — is a crashing script still returned to the loop as a tool result rather than failing the run? Do real failures keep produced files and halt at the stage?
+- **Store isolation** — any disk access (`open`, `pathlib` writes, `os` filesystem calls, `shutil`) outside the project store and the sanctioned exceptions of `.claude/rules/rules.md`?
+- **Path confinement** — is every externally-supplied path (API and `wocai` calls) resolved and validated inside the owning project? Any `..`, absolute path, link or junction escape? Do the add-dirs and deny rules of a stage or turn resolve inside the project?
+- **Secrets** — Wocai holds no key. Does the change write a token into a project, a log or a report, or give a script the GitHub tokens or `WOCAI_TOKEN`?
+- **Failure semantics** — is a crashing script still a result for Copilot rather than a run failure? Do real failures keep produced files (prompt and session files too) and halt at the stage?
+- **Copilot formats** — does any code other than `wocai/copilot/events.py` read a raw Copilot line, or build Copilot flags outside `copilot_args`?
+- **Processes** — does every `start_contained` end with `kill_tree`, so no process is left?
 - **Missing prerequisites** — does the code stop and name what must run first, rather than inventing or skipping an artifact?
 - **canvas.json** — does it hold only positions, wiring and the path registry? No duplicated file content?
 - **No legacy** — pre-production project: no compatibility shims, no dead code, no commented-out blocks.
@@ -49,18 +51,19 @@ You are a senior code reviewer working on **Wocai** — a Python/FastAPI + React
 ### Architecture
 
 - Follows the component boundaries in `.docs/architecture.md`
-- Doesn't fork the shared tool-loop engine or bypass the store interface
+- Doesn't add a second Copilot launch path or bypass the store interface
 - No unnecessary coupling; no premature abstraction
 
 ### Tests
 
-- Runtime changes exercised against the fake LLM, not a live model
+- Runtime changes exercised against the fake Copilot (`backend/tests/fake_copilot.py`), not the real Copilot CLI
 - Store changes asserted against real files in a temp project
-- Does any test silently spend tokens? That's a critical finding.
+- Does any test start the real Copilot CLI and spend Copilot requests? That's a critical finding.
+- A change of the event format: are the fake Copilot and `tests/copilot_helpers.py` changed in the same change?
 
 ### Performance
 
-- No expensive work in hot paths (per-token streaming, per-WebSocket-event renders)
+- No expensive work in hot paths (per-event handling of Copilot output, per-WebSocket-event renders)
 - No unnecessary re-renders in canvas node components
 
 ## Output Format

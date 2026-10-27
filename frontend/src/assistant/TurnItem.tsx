@@ -61,10 +61,11 @@ export function TurnItem({ turn, projectId }: { turn: TurnView; projectId: strin
         </div>
       )}
 
-      {/* Every reply the turn has given, in order — persisted as each one
-          happens (D10), so it shows live while the turn runs, stays after it
-          ends (a failed or cancelled turn included) and survives a reload.
-          A blank entry (a loop event with nothing to say) renders nothing. */}
+      {/* Every reply the turn has given, in order: in the live view while the
+          turn runs, and in the turn's end record after it ends (a failed or
+          cancelled turn included), so it survives a reload. An interrupted
+          turn has its messages in assistant.log only. A blank entry (a
+          message with no text) renders nothing. */}
       {replies.map((text, index) => (
         <div key={index} className="turn-reply">
           <Markdown text={text} onOpenProjectFile={openLink} />

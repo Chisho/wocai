@@ -9,9 +9,9 @@ The project name in the toolbar is a button. It opens a menu of the signed-in us
 
 ## Status line
 Use the most important fact first. One line; it ends with an ellipsis when too long.
-- Running: dot `running`, text in `accent-text`: "Running · stage 20 of 3 · 1 min".
-- Failed: dot `danger`, text in `status-danger`: "Failed at stage 30 · budget used up · 09:12".
-- Finished: dot `success`, `text-secondary`: "Finished · Yesterday 17:48 · $0.118".
+- Running: dot `running`, text in `accent-text`: "Running · stage 20 (2 of 3) · 1 min", or "Running a script · 12 s".
+- Failed: dot `danger`, text in `status-danger`: "Failed at stage 30".
+- Finished: dot `success`, `text-secondary`: "Finished · Yesterday 17:48".
 - Never run: dot `idle`, `text-secondary`: "No runs yet".
 - When the Assistant works in a project, the line says "Assistant is working…".
 The status updates live while the menu is open.

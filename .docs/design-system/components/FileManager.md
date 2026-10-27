@@ -6,9 +6,9 @@ The Files panel: the project's files as large tiles, as in the asset browser of 
 - Header: "Files", Open in VS Code, the panel menu.
 - Left: the folder tree (150 px), 24 px rows, in two scopes with a `hairline` separator and a small label (`caption`, `text-tertiary`) on each:
   - **Inputs**: `files/` and its sub-folders. The files the user brought into the project (dropped, uploaded or imported). Only these can become Input nodes, and only these get the "Not on canvas" dot.
-  - **Workflow**: `agents/` with each agent's `workflow`, `workspace` and `runs`, and `environment/`. What the agents and the app work with: rules, scripts, scratch files and run records.
+  - **Workflow**: `agents/` with each agent's `workflow`, `workspace` and `runs`. What the agents and the app work with: rules, scripts, scratch files and run records.
     A file in an agent's latest run of each kind (agent and script) that neither the output template nor any stage declared gets an 8 px `type-output` dot (tooltip "Not declared"), and its context menu has "Promote to output template". In this scope the filter reads "Not declared".
-- Store-owned files (`canvas.json`, `history/`, `assistant/` except `memory.md`) do not show.
+- Store-owned files (`canvas.json`, `history/`, `assistant/`) do not show.
 - Search and the "Not on canvas" filter stay inside the current scope. The breadcrumb starts at the scope's folder.
 - Bar: the breadcrumb (the current folder in 600), search, the "All / Not on canvas" filter, Grid / List, and Import (a menu, see FileImport).
 - Tiles: a 4:3 thumbnail on `surface-3` (`radius-control`), the name in `secondary` (two lines at most), and the size or item count in `caption`. Folders are a large folder icon in `text-secondary`, with no thumbnail card.

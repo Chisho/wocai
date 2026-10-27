@@ -1,5 +1,7 @@
 # AccountMenu
 
+**Not built on this branch** (Phase 10 of the main line, see SignIn).
+
 Shows who is signed in, and signs out. The user's initial in a small circle, in the top right of the project picker, next to Settings.
 
 ## Anatomy

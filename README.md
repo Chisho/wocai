@@ -1,34 +1,37 @@
-# Wocai — Work Canvas AI (alpha)
+# Wocai — Work Canvas AI (the `copilot-local` branch)
 
 A portable reasoning workbench: drop files onto a canvas, wire them into
 agents whose jobs are written in plain markdown, and run staged workflows
 that produce real files. An embedded Assistant builds alongside you, with
-undo/redo on every step.
+undo and redo on every step.
 
-**Status: alpha.** Not a product yet — expect rough edges and breaking
-changes. The design spec is [`Wocai/SPEC.md`](Wocai/SPEC.md); open work is in
-[`.docs/todo.md`](.docs/todo.md).
+**This branch** runs Wocai on native Windows. GitHub Copilot CLI is its only
+AI: each agent stage and each Assistant turn is one `copilot -p` process.
+There is no Docker, no script worker and no API key. The branch is for a
+demo; it is not a sandbox.
 
-## Run
+**Tested with Copilot CLI version:** (not yet — run the probe)
 
-```
-docker compose up -d        # UI and API at http://localhost:8700
-```
+## Three commands
 
-The first run opens a setup screen: add one OpenAI-compatible model (base
-URL, model name, key), choose the Assistant's model, create a project. Keys
-and settings live in `./config`, projects in `./projects` — both are local
-and not part of this repository.
-
-## Develop
+Run them in PowerShell, in the repo root.
 
 ```
-docker compose -f docker-compose.dev.yml up -d   # backend at 127.0.0.1:8700
-cd frontend && npm ci && npm run dev             # UI at http://localhost:5173
-
-docker compose -f docker-compose.dev.yml run --rm backend pytest
-cd frontend && npm test && npm run e2e
+.\setup.ps1            # one time: the Python 3.12 venv, the backend, the UI build
+.\start.ps1            # Wocai at http://localhost:8700; Ctrl+C stops it
+.\probe-copilot.ps1    # one time on a work computer: writes copilot-probe-report.md
 ```
 
-Stack: Python 3.12 + FastAPI backend, React + TypeScript frontend (React
-Flow, dockview, CodeMirror 6), one Docker image.
+Before you start: install Python 3.12, Node.js 22, and Copilot CLI
+(`winget install GitHub.Copilot`), then sign in to Copilot (`copilot`, then
+`/login`).
+
+## Read next
+
+- [`Wocai/USER-GUIDE.md`](Wocai/USER-GUIDE.md) — install, start, the
+  projects, backup, export and import, the probe, the known limits.
+- [`AGENTS.md`](AGENTS.md) — for a GitHub Copilot CLI session that continues
+  the work: how to run the app and the tests, the rules, the map of the docs.
+- [`.docs/copilot-connection.md`](.docs/copilot-connection.md) — how to make
+  Wocai read Copilot's output correctly, from the probe report.
+- [`Wocai/SPEC.md`](Wocai/SPEC.md) — the design spec of this branch.

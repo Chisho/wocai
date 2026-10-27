@@ -13,10 +13,10 @@ Wocai is a workbench for one technical user who works for hours at a time. The u
 - Write in plain, short sentences. Use the active voice and a verb first on every control: "Run", "Create project", "Test connection", "Open in VS Code".
 - Use sentence case everywhere. Do not use all-caps labels. Do not put a small label above every heading.
 - Name things as the user sees them: agent, stage, input, output, script, run, project. Stage numbers keep their gaps: 10, 20, 30.
-- An error says what went wrong and what to do: "Stage 30 failed: token budget used up (50,000 of 50,000 tokens). Raise the budget in the Inspector, then resume."
+- An error says what went wrong and what to do: "Hard stop — this stage passed its time limit of 20 min. Raise the time limit in the agent's settings, then resume."
 - A tooltip names the action and its object: "Undo: add stage".
 - No emoji. Use the ellipsis character for work in progress: "Running…", "Saving…".
-- Numbers (costs, stage numbers, times, sizes) use tabular figures (`.wc-num`, `font-variant-numeric: tabular-nums`).
+- Numbers (stage numbers, times, sizes) use tabular figures (`.wc-num`, `font-variant-numeric: tabular-nums`).
 
 ## Color
 
@@ -38,7 +38,7 @@ Wocai is a workbench for one technical user who works for hours at a time. The u
 
 ## Layout and spacing
 
-- The window (the default layout, see Workspace): the toolbar (`size-toolbar`, 34 px) on `surface-0`, then the panel cards with `space-2` (4 px) gaps. The Inspector on the left, the Canvas in the center with the collapsed Palette in its top-left corner, the Assistant on the right at full height. Under the Inspector and the Canvas: Files on the left and the Console group (Console, Runs, Environment, History) on the right.
+- The window (the default layout, see Workspace): the toolbar (`size-toolbar`, 34 px) on `surface-0`, then the panel cards with `space-2` (4 px) gaps. The Inspector on the left, the Canvas in the center with the collapsed Palette in its top-left corner, the Assistant on the right at full height. Under the Inspector and the Canvas: Files on the left and the Console group (Console, Runs, History) on the right.
 - Files is the project's file manager: large tiles, a folder tree, import from this computer or from another project. A file with no node on the canvas has a small `type-input` dot.
 - A panel group with one panel shows its title. A group with more panels shows its tabs as a segmented control.
 - Rows are `size-row` (28 px). Controls are `size-control` (24 px) in panels, `size-control-large` (28 px) on sheets.

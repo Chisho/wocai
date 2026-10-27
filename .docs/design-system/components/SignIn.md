@@ -1,5 +1,7 @@
 # SignIn
 
+**Not built on this branch.** This is the design of Phase 10 of the main line (users), which is deferred there and not in `copilot-local` (SPEC §16). The lists under "After sign-in" name parts of the main line (models, keys, masking) that this branch does not have.
+
 A simple sign-in with an email and a one-time code. Only emails on an allow list get in. The first screen of the app when nobody is signed in.
 
 ## Flow

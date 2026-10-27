@@ -461,8 +461,8 @@ def unique_name(root: Path, folder: str, name: str, taken: set[str]) -> str:
     nothing in `folder` holds and `taken` (the names this import already
     chose) does not hold (R9). A link at a name counts as taken. A number
     shortens the stem so that the name keeps the segment limit. `taken` holds
-    case-folded names, as a Windows bind mount holds "A.txt" and "a.txt" as
-    one file; the result is added to it."""
+    case-folded names, as NTFS holds "A.txt" and "a.txt" as one file; the
+    result is added to it."""
     candidate = PurePosixPath(name)
     stem, suffix = candidate.stem, candidate.suffix
     result, number = name, 1
@@ -507,8 +507,8 @@ def _import_files(tx: Tx, canvas: Canvas, cmd: ImportFiles) -> CommandResult:
         )
     # A dropped folder's top name is new or gets a number, so a path in it
     # can be taken only by this same import: refused before any write. The
-    # names are compared case-folded: a Windows bind mount holds "Data" and
-    # "data" as one folder.
+    # names are compared case-folded: NTFS holds "Data" and "data" as one
+    # folder.
     nested = [parts for parts in asked if len(parts) > 1]
     folded = [tuple(part.casefold() for part in parts) for parts in nested]
     if len(set(folded)) != len(folded):
@@ -654,9 +654,9 @@ def _append_file(tx: Tx, cmd: "AppendFile") -> CommandResult:
     if what == "dir":
         raise PathError("name_conflict", f"{cmd.path!r} is a folder, not a file")
     created = what is None
-    # Tx.append_text writes the caller's own "\n" literally: a run.log
-    # written in the container and read on a Windows host must be one file,
-    # not one whose line endings depend on where the backend ran.
+    # Tx.append_text writes the caller's own "\n" literally: a run.log has
+    # the same line endings on every machine, so an exported project reads
+    # the same everywhere.
     tx.append_text(cmd.path, cmd.text)
     return CommandResult(changed_paths=[cmd.path], canvas_changed=created)
 

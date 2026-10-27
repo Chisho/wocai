@@ -389,8 +389,8 @@ class OutputEntry(BaseModel):
         name = relpath_for_model(value)
         if name == ".":
             raise ValueError("An output needs a file name")
-        # Case-folded like the uniqueness check below (security M-2): on the
-        # Windows bind mount `Run.json` is `run.json`.
+        # Case-folded like the uniqueness check below (security M-2): on
+        # NTFS `Run.json` is `run.json`.
         if name.casefold() in _RUNTIME_OWNED_FOLDED:
             raise ValueError(f"{name} is the runtime's own record, not something an agent delivers")
         return name
@@ -411,8 +411,7 @@ class AgentSettings(BaseModel):
 
     @model_validator(mode="after")
     def _unique_names(self) -> AgentSettings:
-        # Case-folded: projects/ is a Windows bind mount, where Report.md
-        # and report.md are one file.
+        # Case-folded: on NTFS Report.md and report.md are one file.
         seen: set[str] = set()
         for entry in self.outputs:
             key = entry.name.casefold()

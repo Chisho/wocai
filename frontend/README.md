@@ -1,25 +1,27 @@
 # Wocai frontend
 
 React + TypeScript + Vite, talking to the `backend/` FastAPI service over
-REST and one WebSocket (`/ws?project=<id>`). Full architecture, the on-disk
-contracts and the invariants this UI has to respect live in
+REST and one WebSocket (`/ws?project=<id>`). The architecture, the on-disk
+contracts and the invariants this UI has to respect are in
 [`.docs/architecture.md`](../.docs/architecture.md) and
-[`Wocai/SPEC.md`](../Wocai/SPEC.md) — this file only covers running and
-navigating the frontend itself.
+[`Wocai/SPEC.md`](../Wocai/SPEC.md). This file covers how to run and find
+your way in the frontend on the `copilot-local` branch (Windows,
+PowerShell).
 
 ## Running it
 
-Against the dev backend (`docker compose -f ../docker-compose.dev.yml up -d`,
-port 8700):
+`..\setup.ps1` installs the packages (`npm ci`) and builds `dist/`, which
+`..\start.ps1` serves. For development:
 
-```
-npm install
-npm run dev          # http://localhost:5173, proxies /api and /ws to :8700
-```
+1. In one PowerShell window, start the backend: `..\dev.ps1` (from the repo
+   root: `.\dev.ps1`). It listens on 127.0.0.1:8700 and serves no UI.
+2. In a second window: `cd frontend`, then `npm run dev`. Vite serves the UI
+   on http://localhost:5173 and sends `/api` and `/ws` to the backend.
+3. Restart `dev.ps1` after each backend change. There is no auto-reload.
 
-`WOCAI_BACKEND` points the dev server's proxy at a different backend (the
-e2e harness sets it to `http://127.0.0.1:8701`); unset, it defaults to
-`http://localhost:8700`.
+`WOCAI_BACKEND` points the Vite proxy at a different backend (for a backend
+on another port: `$env:WOCAI_BACKEND = "http://localhost:8710"` before
+`npm run dev`). Unset, it is `http://localhost:8700`.
 
 ## Structure
 
@@ -27,88 +29,109 @@ e2e harness sets it to `http://127.0.0.1:8701`); unset, it defaults to
   gen:api` from `backend/openapi.json` and is **never hand-edited**;
   `generated.test.ts` (and the backend's `test_openapi_dump.py`) fail the
   moment either side drifts from the live schema. `wire.ts` restores the
-  non-optionality `generated.ts`'s JSON-Schema reading loses on fields the
-  backend always serializes. `types.ts`, `runTypes.ts`, `assistantTypes.ts`
-  and `historyTypes.ts` hold the frontend-only types (canvas node/edge
-  shapes, WS events) and re-export the generated schemas. `client.ts` makes
-  every REST call and turns any non-2xx response into one typed `ApiError`;
-  `ws.ts` is the WebSocket client (backoff reconnect, resync on reopen).
+  non-optionality that `generated.ts` loses on fields the backend always
+  sends. `types.ts`, `runTypes.ts`, `assistantTypes.ts`, `historyTypes.ts`
+  and `userTypes.ts` hold the frontend-only types and re-export the
+  generated schemas. `client.ts` makes every REST call and turns any non-2xx
+  response into one typed `ApiError`; `ws.ts` is the WebSocket client
+  (backoff reconnect, resync on reopen).
 - `src/store/` — Zustand stores: canvas, runs, app settings, the Assistant,
   history, open file windows (`windowStore.ts`) and the one toast queue
-  (`toastStore.ts`). Each mirrors server state or derives from it; none owns
-  data the store (backend) doesn't.
+  (`toastStore.ts`). Each mirrors server state or derives from it.
 - `src/shell/` — the dockview panel layout (`Layout.tsx`, `layout.ts`,
-  `ViewMenu.tsx`): palette, canvas (locked centre, never closable),
-  inspector, Assistant and a bottom group (Runs, Unplaced files, History),
-  resizable, movable and closable, reopened from the View menu, persisted to
-  `localStorage` per browser.
-- `src/windows/` — floating file windows layered over the whole shell
-  through a portal (`WindowLayer.tsx`), each one a `react-rnd` window
-  (`FileWindow.tsx`) hosting the CodeMirror editor (`FileEditor.tsx`), a
-  diff view for a stale-save conflict (`DiffView.tsx`, `ConflictBar.tsx`)
-  and a chip bar for minimized windows.
-- `src/canvas/` — the React Flow surface, the palette, the unplaced-files
-  tray, and `nodes/`: `AgentNode.tsx` (one compound node per agent — header,
-  ordered stage rows, docked Output rows) and `ObjectNode.tsx` (Input and
-  Script).
-- `src/inspector/` — a summary panel for the selected object: name, path,
-  status, Open / Open in VS Code, agent settings (model, budgets), and
-  `OutputsEditor.tsx` for the output template.
-- `src/assistant/`, `src/history/`, `src/runs/`, `src/settings/`,
-  `src/setup/`, `src/projects/`, `src/vscode/` — the chat panel, the
-  history panel and controls, the run monitor and stage timeline, the
-  Settings screen, the first-run setup flow, the project picker and the
-  "Open in VS Code" button.
-- `app.css` — the whole design-token system on `:root` (surfaces, ink,
-  accent, state colours, radii, spacing, shadows); no colour literal
-  belongs anywhere else in `src/` (`colorLiterals.test.ts` fails on one),
-  and `theme.test.ts` checks every token pair actually in use against WCAG
-  AA with alpha blending.
+  `ViewMenu.tsx`): Palette, Inspector, Canvas (never closable), Assistant,
+  and the bottom panels Files, Console, Runs and History. The layout is kept
+  on the server for each project.
+- `src/windows/` — floating file windows over the whole shell, each one a
+  `react-rnd` window with the CodeMirror editor, a diff view for a
+  stale-save conflict and a chip bar for minimized windows.
+- `src/canvas/` — the React Flow surface, the Palette, and `nodes/`:
+  `AgentNode.tsx` (one compound node per agent: header with the Copilot
+  model, ordered stage rows, docked Output rows) and `ObjectNode.tsx` (Input
+  and Script).
+- `src/inspector/` — the selected object: name, path, status, Open / Open in
+  VS Code, the agent's Copilot model and time limit, and `OutputsEditor.tsx`
+  for the output template.
+- `src/assistant/` — the chat panel, the message box (`Composer.tsx`), the
+  working spark and the turn footer with "Undo this turn".
+- `src/setup/` — the Copilot check page (`CopilotCheck.tsx`), shown when the
+  first check does not find Copilot CLI.
+- `src/settings/` — the Settings sheet: Appearance, Copilot (with "Check
+  Copilot"), Scripts, History.
+- `src/files/`, `src/console/`, `src/runs/`, `src/history/`,
+  `src/projects/`, `src/markdown/`, `src/vscode/` — the Files panel and
+  import, the Console, the Runs panel, the History panel, the project picker
+  with export and import, the Markdown viewer, and the "Open in VS Code"
+  button (`vscode://file/` links, `src/vscode.ts`).
+- `src/design/tokens.css` — the design tokens, generated by `npm run
+  gen:tokens` from `.docs/design-system/tokens.json` (never hand-edited).
+  No color literal belongs anywhere else in `src/` (`colorLiterals.test.ts`
+  fails on one), and `theme.test.ts` checks the contrast of every token pair
+  in use.
 
-See [`.docs/architecture.md`](../.docs/architecture.md)'s repository tree
-for the full file-by-file map — it is kept in sync with this codebase, this
-README is not a duplicate of it.
+The repository tree in [`.docs/architecture.md`](../.docs/architecture.md)
+is the file-by-file map.
 
 ## Scripts
 
 ```
-npm run dev        # Vite dev server, HMR
-npm run build       # tsc -b && vite build
-npm run lint        # oxlint
-npm test            # vitest run — store and pure-logic tests, plus component
-                     #   tests under @testing-library/react
+npm run dev          # Vite dev server on 5173, HMR
+npm run build        # tsc -b && vite build (setup.ps1 runs it)
+npm run lint         # oxlint
+npm test             # vitest run: store, pure-logic and component tests
+npx tsc -b           # the type check alone
 npm run gen:api      # regenerate src/api/generated.ts from ../backend/openapi.json
-npm run e2e          # the Playwright happy path (below)
+npm run gen:tokens   # regenerate src/design/tokens.css from .docs/design-system/tokens.json
+npm run e2e          # the Playwright suite (below)
 ```
 
-Before `npm run gen:api` will produce anything new, the backend schema
-itself must be current: `python -m wocai.api.schema > backend/openapi.json`
-(from `backend/`, or inside the dev container).
+Before `npm run gen:api` gives anything new, `backend/openapi.json` must be
+current. From the repo root:
+
+```
+cd backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"
+```
+
+Use `cmd /c`: the `>` of PowerShell 5.1 writes UTF-16, and the file must be
+UTF-8.
 
 ## Browser test (`npm run e2e`)
 
-`npm run e2e` (`e2e/run.mjs`) removes any lingering `wocai-e2e` container,
-then runs Playwright (`playwright.config.ts`) against two servers it starts
-itself:
+Prerequisites: `setup.ps1` was run (the `.venv` with the backend, and
+`npm ci`), and Playwright's Chromium is installed (one time:
+`npx playwright install chromium`). Ports 8701 and 5174 must be free.
 
-- a second backend, `backend/tests/e2e_backend.py`, in the dev container on
-  a **temporary** root (`/tmp/e2e/projects`, `/tmp/e2e/config` inside the
-  container) with a scripted OpenAI-compatible mock playing the model, on
-  `127.0.0.1:8701` — never the repository's own `config/` or `projects/`,
-  and never a real API key (the only key string anywhere in this world is
-  `e2e-not-a-key`, which `npm test` never runs);
-- Vite itself on port 5174 (`WOCAI_BACKEND=http://127.0.0.1:8701`), so the
-  UI under test proxies to the temporary backend, not the dev one on 8700.
+`npm run e2e` runs `e2e/run.mjs`:
 
-`e2e/happy-path.spec.ts` drags an Input and an Agent from the palette
-through dockview onto the React Flow canvas, declares an output through the
-inspector's `OutputsEditor` (never through the API — the output template in
-`agent.json` is the only source of Outputs), wires them, runs under the
-mock model, and opens the docked Output's resolved file in a floating
-window once it stops being a placeholder; a second scenario sends an
-Assistant message and confirms the reply is still there after a full page
-reload. A lingering `wocai-e2e` container from a killed previous run is
-removed both before and after.
+1. It refuses to start when `..\.venv\Scripts\python.exe` is missing ("Run
+   setup.ps1 first.") or when a server already answers on 127.0.0.1:8701.
+2. It starts a separate backend, `..\.venv\Scripts\python tests\e2e_backend.py`
+   (cwd `backend\`), on 127.0.0.1:8701. That backend uses a new temporary
+   folder `%TEMP%\wocai-e2e-<random>` (projects, config, exports) and
+   refuses the repo's real `config\`, `config-copilot\` and `projects\`.
+   Its Copilot is the fake Copilot (`backend/tests/fake_copilot.py`,
+   `FAKE_COPILOT_POLICY=prompt`): no Copilot request is spent, and Copilot
+   CLI need not be installed.
+3. It waits for `/api/health` (at most 60 s).
+4. It runs `npx playwright test` with your extra arguments
+   (`npm run e2e -- --grep happy`). `playwright.config.ts` starts Vite on
+   5174 with `WOCAI_BACKEND=http://127.0.0.1:8701`.
+5. At the end (also after a failure or Ctrl+C), it stops the backend, which
+   removes the temporary folder. A killed run can leave the folder; it is
+   safe to delete.
+
+`npx playwright test` alone finds no backend: use `npm run e2e`. The
+backend's log is `%TEMP%\wocai-e2e-backend.log`; `run.mjs` prints its path
+when a test fails.
+
+The specs (five files, 18 tests): `happy-path.spec.ts` (the Copilot check
+finds the fake and the picker shows; drop an input, create an agent that
+declares `out.md`, wire, run, and the docked Output opens in a file window,
+with the Console showing the run; a stage run; Save a copy; an Assistant
+reply that survives a reload; a turn that adds a stage and "Undo this turn"
+that removes it), `redesign.spec.ts`, `project-transfer.spec.ts`,
+`focus.spec.ts` and `layout.spec.ts`. A spec that runs an agent must declare
+the output `out.md`: the fake Copilot writes only that file.
 
 ## React Compiler
 
@@ -118,9 +141,7 @@ app's size. To add it, see
 
 ## Linting
 
-`oxlint` (`.oxlintrc.json`); `npm run lint` must report 0 errors (a small
-number of pre-existing `react(set-state-in-effect)` warnings are tracked,
-not silenced — see `.docs/architecture.md`'s Phase 6 status for the current
-list). For type-aware rules, install `oxlint-tsgolint` and enable
-`"typeAware": true` under `options` in `.oxlintrc.json` — see the
+`oxlint` (`.oxlintrc.json`); `npm run lint` must report 0 errors. For
+type-aware rules, install `oxlint-tsgolint` and enable `"typeAware": true`
+under `options` in `.oxlintrc.json` — see the
 [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules).

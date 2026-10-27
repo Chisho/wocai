@@ -4,7 +4,7 @@ What Wocai's Assistant teaches, and what its scaffolds follow. Distilled from
 the Req_Extractor pipeline in `archive/` (`extractor/pipeline.md` and
 `extractor/stages/*/rules.md`), which is reference material only. Twelve
 rules. `backend/wocai/assistant/prompt.py::HOUSE_STYLE` states the same
-rules to the model; when one changes, change both.
+rules to Copilot in the Assistant's prompt; when one changes, change both.
 
 1. **Stages are numbered with gaps.** `10-extract`, `20-classify`,
    `30-report`. A stage inserted later takes a number between its

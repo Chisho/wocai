@@ -125,7 +125,7 @@ class Mirror:
         absent, captured) — captured means the bytes are in the blob store.
 
         A read that fails between the existence check and the bytes (an
-        editor's tmp-and-rename save, a permission hiccup on a bind mount)
+        editor's tmp-and-rename save, a file that another program holds open)
         leaves the mirror as it was and reports the mirror's own sha: to the
         caller that is "no change", and the next event tells the truth.
 

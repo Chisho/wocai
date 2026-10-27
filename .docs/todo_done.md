@@ -1481,6 +1481,49 @@ Playwright path can serve it under uvicorn on a real port. Neither ships in
 
 ---
 
+### The `copilot-local` branch (parts 1 and 2 built 2026-10-27)
+
+#### TASK-084 — The `copilot-local` branch: Wocai on Windows with Copilot CLI — *done 2026-10-27*
+
+Design `.docs/plans/copilot-local-design.md` (approved 2026-10-27, with
+§17 "Changes after approval"), plan `.docs/plans/copilot-local.md`
+(Tasks 1–11), built task by task with a review after each task (the
+ledger of rulings R1–R32 is in the local `.superpowers/` folder, which is
+not in git). Commits `088696f` (the plan) to the Task 11 docs commit:
+
+1. The store on Windows: path-based confinement, junctions and
+   name-surrogate reparse points refused, `replace_with_retry` and
+   `rename_with_retry` for held files (`8632072`, `cc39b1a`).
+2. No Docker, no worker, no project environments; local scripts in
+   Windows Job Objects (`09bd43c`, `5bf8548`).
+3. The Copilot runner, the event module and the fake Copilot (`74e66f6`,
+   `735cf2f`).
+4. The call tokens, the call route and the `wocai` command (`5de8f8f`,
+   `9a4cb8c`).
+5. Agent stages through Copilot; the model engine deleted (`2a88a96`,
+   `750195b`).
+6. Assistant turns through Copilot (`d891431`, `11660db`).
+7. The Copilot settings; keys, models and prices deleted; a strict
+   `app.json` in its own folder `config-copilot/`; the Host and Origin
+   guards kept by the user's decision (`8eb4fe9`, `57b418b`; the title of
+   `8eb4fe9` says "guards deleted", which is wrong).
+8. The interface for Copilot (`4e7768b`, `4837f1c`).
+9. `setup.ps1`, `start.ps1`, `dev.ps1`, `probe-copilot.ps1` and
+   `probe_copilot.py` (`ef813c8`, `a3cd94e`, `f988b26`).
+10. The e2e path on Windows with the fake Copilot; one server recipe with a
+    shutdown limit of 3 s (`4f30310`, `bf5bc42`).
+11. The docs: 11a `Wocai/SPEC.md`, `.docs/architecture.md`, the design and
+    plan amendments, and script arguments at most 32,000 characters
+    (`860e9b7`); 11b `Wocai/USER-GUIDE.md`, `README.md`,
+    `frontend/README.md`, `AGENTS.md`, `.docs/copilot-connection.md`,
+    `.claude/CLAUDE.md`, `.claude/rules/rules.md`, `.claude/agents/*.md`,
+    the design-system component docs, this file and `.docs/todo.md`.
+
+Tests on Windows at the end of Task 11a: backend 1825 passed; frontend
+1244 tests; the browser suite 18 tests in five specs. No test spends a
+Copilot request. Open: TASK-085 (the connection at work), TASK-086 (the
+deferred minors), BUG-046 to BUG-048.
+
 ## BUG — Defects
 
 ### BUG-037 — `docker compose down` kills the egress proxy after 10 s — *fixed 2026-09-26*

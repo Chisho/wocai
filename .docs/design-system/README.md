@@ -1,7 +1,9 @@
 # Wocai design system
 
 The visual reference for Phase 9 (interface redesign) and Phase 10 (users),
-SPEC §4, §6 and §14. `Wocai/SPEC.md` stays authoritative for behavior; this
+SPEC §4, §6 and §14. On the `copilot-local` branch, Phase 10 is not built
+(`components/SignIn.md`, `components/AccountMenu.md`), and the components
+say what this branch shows. `Wocai/SPEC.md` stays authoritative for behavior; this
 folder says how it looks. CR-010 in `.docs/todo_done.md` records why.
 
 The live version, with a rendered preview of every component in light and

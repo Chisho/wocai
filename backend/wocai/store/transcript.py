@@ -84,11 +84,13 @@ class TurnRecord(BaseModel):
     reply_text: str | None = None
     messages: list[str] = Field(default_factory=list)
     """Every reply the turn has given so far, in order, full length (never
-    the 200-character `STEP_TEXT_CAP` a live `Step` carries). Persisted as
-    each reply happens — not only when the turn ends — so a turn that fails,
-    is cancelled, or is interrupted by a restart still keeps whatever it
-    managed to say (D10). A record from before this field existed loads with
-    the default `[]`, same as any other pydantic default."""
+    the 200-character `STEP_TEXT_CAP` a live `Step` carries). During the
+    turn they are in the live view only (and each one in assistant.log at
+    once). A turn writes two transcript lines, one at its start and one at
+    its end, and only the end line holds the messages: a turn that fails or
+    is cancelled keeps whatever it managed to say, and a turn interrupted by
+    a restart has its messages in assistant.log only. A record with no such
+    field loads with the default `[]`, same as any other pydantic default."""
     changes: list[Change] = Field(default_factory=list)
     changelog: str = ""
     reason: str | None = None

@@ -33,7 +33,89 @@ concrete implementation plan under `.docs/plans/` before any code is written.
 
 ## TASK — Features & Implementation
 
-### Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
+### The `copilot-local` branch — **parts 1 and 2 built 2026-10-27; part 3 open**
+
+This branch runs Wocai on native Windows with GitHub Copilot CLI as the only
+AI (design `.docs/plans/copilot-local-design.md`, plan
+`.docs/plans/copilot-local.md`). TASK-084, the build (Tasks 1–11), is done —
+see `.docs/todo_done.md`. The phase sections after this one are the history
+of the main line; the tasks there that name Docker, the worker, the project
+environments or the model engine are main-line work and do not apply here.
+
+#### TASK-085 — The connection at work (part 3) — **High**
+
+Work for the user, on a work computer with Copilot CLI. Follow
+`.docs/copilot-connection.md`.
+
+1. Run `.\setup.ps1`, sign in to Copilot CLI, run `.\probe-copilot.ps1`.
+2. For each checklist item (19.1–19.24) of `copilot-probe-report.md`, make
+   the change that the item asks for (the event module, the flags, the deny
+   rules, the fake Copilot), and fill "Results at work" in
+   `.docs/copilot-connection.md`. Changes of SPEC text (the image note of
+   19.18, a sign-in text or check of 19.20/19.21) need the user's approval
+   first.
+3. Run the tests (`.docs/copilot-connection.md`, Step 3).
+4. Run one demo workflow with the real Copilot (Step 4).
+5. Record the Copilot CLI version in `README.md` (Step 5).
+6. The manual checks that no automated test can make:
+   - A real Ctrl+C in the window of `.\start.ps1` while a browser tab is
+     open: Wocai stops within about 3 s ("Wocai stopped.").
+   - A real Ctrl+C during `npm run e2e` (in `frontend`) while the browser
+     tests run: Playwright and Vite stop, the backend stops, port 8701 is
+     free, and no `%TEMP%\wocai-e2e-*` folder stays.
+
+#### TASK-086 — The deferred minors of the branch build — **Low**
+
+From the reviews of Tasks 1–10 (each one checked against the code on
+2026-10-27; still true). None blocks the demo.
+
+- Tests: `tests/test_object_commands.py` (about line 198) patches the global
+  `time.sleep`; patch `confined._REPLACE_DELAY_SECONDS` instead. The
+  held-file test of `tests/test_confined_windows.py` holds the file 0.2 s
+  against a retry of about 0.45 s: a slow machine can make it flaky. The
+  timeout test of `tests/test_local_scripts.py` can flake on a slow machine
+  (use the `SLEEPING_CHILD` wait pattern). No test covers the drop of an
+  output line over 16 MiB in `_read_events` (`wocai/copilot/runner.py`);
+  the tail of such a line can parse as a raw event.
+- Junctions by `is_symlink`/`S_ISLNK`: `store/user_config.py` (the list of
+  users) takes a junction as a user; `store/commands/runs.py` (about lines
+  218 and 245) checks `S_ISLNK`, which misses a junction (safe: `confined`
+  refuses it later).
+- `wocai/copilot/stage.py` `_scripts_folder` catches every `PathError` and
+  returns None (safe; catch only `not_found`, or say why); `list_dir`
+  reads the whole folder only to test that it exists.
+- `wocai/runtime/scripts.py`: the `project_root` parameter of
+  `LocalScriptExecutor.run` is not used; the return value of
+  `TerminateJobObject` is not checked; an `OSError` of `_active_processes`
+  is not a `ScriptStartError`; `_SETTLE_S = 0.5` can read a slow console
+  host as a left-over process.
+- Dependency direction: `store/runstate.py` imports
+  `runtime.scripts.ScriptLimits`, and `store/store.py` imports
+  `settings.REPO` (`DEFAULT_EXPORTS_ROOT` is the same value as the
+  setting's default).
+- `wocai/copilot/runner.py`: `shutil.which` searches the cwd first on
+  Windows (low risk); `CREATE_NEW_PROCESS_GROUP` has no comment (it is
+  there so that CTRL_BREAK can reach Copilot, see copilot-connection 19.22).
+- `wocai/cli.py`: a string value that really starts with `@` cannot be
+  given inline (no `@@` escape).
+- `wocai/assistant/tools.py`: the change mark of `run_script` is taken
+  after its wait, so a direct edit during the script sorts before it.
+- Frontend: StrictMode runs the first Copilot check twice in development;
+  a late "not found" can replace the picker while the user types (at most
+  20 s, one time); a `\\?\` path is read as UNC in `src/vscode.ts`; one
+  weak assertion in `src/App.test.tsx` (about line 110).
+- The probe (`probe_copilot.py`): the `redact` docstring says "a name in a
+  sentence stays" (true only in the middle of a sentence); forms that it
+  does not catch by name (a JSON `\t` escape after the name,
+  `'GH_TOKEN' = 'abc'`, `Format-List` Name/Value rows, an old 40-character
+  hex token in a sentence; `gh*_` and `github_pat_` values are always
+  caught); sections 16 and 19.5 use different words for the same count;
+  it imports the private names `CopilotRunner._env` and
+  `scripts._active_processes` (a public helper would be better).
+- `npm ci` reports 5 audit findings (1 moderate, 2 high, 2 critical) in the
+  frontend dependency tree.
+
+### Main line: Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
 
 Exit test: build a full project (agent, workflow, stages, wiring) by hand,
 restart the container, everything persists and the canvas reconstructs from
@@ -201,19 +283,21 @@ current-behavior sections of SPEC into SPEC §16, "Users and sign-in"
 
 Deferred by the Phase 7 plan (the user did not confirm them, and TASK-062
 needs a spec ruling), by the Phase 8 designs, and by the user (TASK-075,
-2026-10-18). Not scheduled in a phase.
+2026-10-18). Not scheduled in a phase. On the `copilot-local` branch,
+TASK-062, TASK-072, TASK-073 and TASK-075 are main-line work: they name
+parts that this branch does not have.
 
 #### TASK-070 — Chain run — **Low**
 
 From 8C's principle. Run this agent, then each agent downstream, in order.
 
-#### TASK-072 — Remote Docker host — **Medium**
+#### TASK-072 — Remote Docker host — **Medium** (main line only)
 
 From 8A/8B: a host-folder volume option (TrueNAS datasets), the Docker host
 in the VS Code link (Dev Containers over SSH; probe first), authentication
 and HTTPS, and closing the path from a script to the published port.
 
-#### TASK-062 — Vision attachments — **Low**
+#### TASK-062 — Vision attachments — **Low** (main line only; on this branch the image question is item 19.18 of TASK-085)
 
 Deferred from Phase 6 (review C). The Assistant and agents name an attached
 image but cannot see it: the OpenAI-compatible adapter sends text only. Needs
@@ -232,7 +316,7 @@ to stop an Assistant turn; "All projects…" has no key (Shift+Ctrl+O is
 taken by other software on the user's machine). Confirm the rest with the user before it is
 scheduled.
 
-#### TASK-073 — Agents install packages — revisit after use (8C design backlog) — **Low**
+#### TASK-073 — Agents install packages — revisit after use (8C design backlog) — **Low** (main line only)
 
 From the 8C design's backlog. In 8C, only the human and the Assistant
 change the project environment; agents do not. The user is not sure that
@@ -241,7 +325,7 @@ install packages, decide how (a tool that edits `requirements.in` and
 syncs, or an agent-only environment), and how that agrees with the rule
 that a live run refuses a Sync. Needs a spec ruling.
 
-#### TASK-075 — Define the Phase 10 (users) plan — **Deferred 2026-10-18 by the user** (was High)
+#### TASK-075 — Define the Phase 10 (users) plan — **Deferred 2026-10-18 by the user** (was High; main line only)
 
 Deferred with Phase 10 (CR-017): the user skips users for now; each person
 runs their own set of containers. The text below is kept as the record.
@@ -278,13 +362,43 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 83 total (7 open, 76 done)*
+*Tally: 86 total (9 open, 77 done)*
 
 ---
 
 ## BUG — Defects
 
-*Tally: 45 total (0 open, 45 done)*
+### BUG-046 — A held file or a too-long name gives an unmapped 500 — **Low**
+
+`copilot-local`, from the review of Task 1 (F4) and its fix round. When a
+store write still gets `PermissionError` after the 10 tries of
+`replace_with_retry`/`rename_with_retry` (an antivirus or the indexer holds
+the file), and when Windows refuses a name as too long (`EINVAL`, WinError
+123), the API answers 500. `backend/wocai/main.py` `_STATUS_FOR_ERRNO` maps
+only `ENOENT`, `ENOTDIR`, `EISDIR` and `EEXIST`. Map them to named codes
+(for example "the file is held open by another program; try again"), with
+a test each. SPEC §11 ("Known limits of the branch") says only that such a
+write "gives an error"; `.docs/architecture.md` ("Known limits") names the
+500.
+
+### BUG-047 — The export's "no space" message names the app container — **Low**
+
+`copilot-local`, found in Task 11b. `backend/wocai/store/store.py` (about
+line 1524) answers `export_no_space` with "Free space in the app container,
+then export." There is no container on this branch: the export area is
+`<repo>/.tmp/exports` (`WOCAI_EXPORTS_ROOT`). Name the disk of the export
+area instead, and change the test that checks the text, if one does.
+
+### BUG-048 — A script run's command line uses POSIX quoting — **Low**
+
+`copilot-local`, from the review of Task 2 (M7). `backend/wocai/runtime/runs.py`
+(about line 1304) writes the command line of a script run into the report
+and `run.log` with `shlex.join`, which quotes for a POSIX shell. On Windows
+the process gets its arguments as `subprocess.list2cmdline` quotes them.
+The record does not say what Windows ran when an argument holds a space or
+a quote. Use `list2cmdline`, with a test.
+
+*Tally: 48 total (3 open, 45 done)*
 
 ---
 
