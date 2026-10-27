@@ -86,8 +86,7 @@ it('routes assistant frames to the assistant store, not the canvas store', async
       payload: {
         turn_id: 't1', project: 'demo', status: 'running', created_at: '2026-09-16T10:00:00Z',
         finished_at: null, requested_by: { kind: 'user', id: 'local' }, user_text: 'x',
-        reply_text: null, messages: [], changes: [], changelog: '', usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-        usage_known: true, iterations: 0, reason: null, steps: [],
+        reply_text: null, messages: [], changes: [], changelog: '', reason: null, steps: [],
       },
       author: { kind: 'assistant', id: 't1' },
     }),
@@ -118,35 +117,6 @@ it('routes history frames to the history store, not the canvas store', async () 
   expect(useHistoryStore.getState().entries[0].id).toBe('h1')
   expect(useHistoryStore.getState().cursor.undo?.id).toBe('h1')
   expect(useCanvasStore.getState().seq).toBe(0)
-})
-
-it('routes environment frames to the environment store', async () => {
-  const { useEnvironmentStore } = await import('../environment/environmentStore')
-  useEnvironmentStore.setState({ views: {}, lines: {} })
-  connectCanvasSocket('demo', vi.fn())
-  const socket = FakeSocket.instances[0]
-  const view = {
-    project: 'demo',
-    state: 'syncing',
-    live: 'sync',
-    in_path: 'environment/requirements.in',
-    txt_path: 'environment/requirements.txt',
-    last_failed_log: null,
-    logs: [],
-  }
-  socket.onmessage?.({
-    data: JSON.stringify({ type: 'environment.changed', seq: 1, payload: view, author: { kind: 'user', id: 'local' } }),
-  })
-  socket.onmessage?.({
-    data: JSON.stringify({
-      type: 'environment.line',
-      seq: 2,
-      payload: { line: 'Resolved 5 packages' },
-      author: { kind: 'user', id: 'local' },
-    }),
-  })
-  expect(useEnvironmentStore.getState().views.demo.state).toBe('syncing')
-  expect(useEnvironmentStore.getState().lines.demo).toEqual(['Resolved 5 packages'])
 })
 
 it('reads the runs again when a run folder itself changes (a run deleted or made)', async () => {

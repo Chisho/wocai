@@ -16,16 +16,11 @@ const scriptRun: RunView = {
   created_at: '2026-09-27T10:00:00Z',
   finished_at: null,
   resumed_at: null,
-  model: {},
+  model: null,
   inputs: [],
   upstream: [],
   stages: [],
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null,
   reason: null,
-  budget: null,
   script_limits: null,
   script: {
     path: 'agents/a/workspace/tool.py',
@@ -82,24 +77,23 @@ describe('RunScriptDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('a refusal because the environment is not ready opens the Environment panel', async () => {
+  it('shows a refusal of the server and stays open', async () => {
     vi.spyOn(api, 'startScriptRun').mockRejectedValue(
-      new ApiError(409, 'environment_not_ready', 'Installing the environment failed.'),
+      new ApiError(409, 'run_in_progress', 'Agent a already has a run in progress.'),
     )
     const onClose = renderDialog()
     fireEvent.click(screen.getByRole('button', { name: 'Run' }))
     await act(async () => {})
-    expect(screen.getByRole('alert').textContent).toContain('Installing the environment failed.')
-    expect(openPanel).toHaveBeenCalledWith('environment')
+    expect(screen.getByRole('alert').textContent).toContain('Agent a already has a run in progress.')
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('says that it is starting while the run start waits (an install can come first)', async () => {
+  it('says that it is starting while the run start waits', async () => {
     vi.spyOn(api, 'startScriptRun').mockReturnValue(new Promise(() => {}))
     renderDialog()
     expect(screen.queryByRole('status')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Run' }))
-    expect(screen.getByRole('status').textContent).toBe('Starting… The environment can install first.')
+    expect(screen.getByRole('status').textContent).toBe('Starting…')
     expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(true)
   })
 

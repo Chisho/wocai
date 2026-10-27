@@ -14,7 +14,7 @@ const summary = (id: string, status: ProjectStatus = idle): ProjectSummary => ({
 
 function setPins(pins: string[]) {
   useUserStore.setState({
-    settings: { version: 1, appearance: { theme: 'auto', accent: 'blue', text_size: 'default' }, assistant_model: null, pins },
+    settings: { version: 1, appearance: { theme: 'auto', accent: 'blue', text_size: 'default' }, pins },
   })
 }
 

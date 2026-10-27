@@ -1,9 +1,8 @@
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { RunView } from '../api/runTypes'
 import { useCanvasStore } from '../store/canvasStore'
 import { isWorkflowRun, useRunStore } from '../store/runStore'
-import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
 
 const LIVE: ReadonlySet<RunView['status']> = new Set(['pending', 'running'])
@@ -21,17 +20,15 @@ export function canResume(run: RunView): boolean {
 
 /**
  * Start, resume or cancel. The run in the answer goes into the store at
- * once; the `run.changed` frames come after it. When the environment is
- * not ready for the run (Phase 8C), the Environment panel opens: its state
- * and its failed log are there. The promise it gives back settles when the
- * call has ended, as a success or as a toast; it never rejects.
+ * once; the `run.changed` frames come after it. The promise it gives back
+ * settles when the call has ended, as a success or as a toast; it never
+ * rejects.
  */
 export function runCall(call: Promise<RunView>): Promise<void> {
   return call
     .then((run) => useRunStore.getState().upsertRun(run))
     .catch((failure) => {
       useToastStore.getState().push({ kind: 'error', message: errorMessage(failure) })
-      if (failure instanceof ApiError && failure.code === 'environment_not_ready') useShellStore.getState().openPanel('environment')
     })
 }
 

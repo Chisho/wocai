@@ -21,19 +21,11 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   created_at: '2026-10-01T10:00:00Z',
   finished_at: '2026-10-01T10:00:05Z',
   resumed_at: null,
-  model: { label: 'm', name: 'm' },
+  model: 'm',
   inputs: [],
   upstream: [],
   stages: [],
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  masking_settings: null,
-  masking_trigger_tokens: null,
-  compaction_settings: null,
-  compaction_trigger_tokens: null,
   reason: null,
-  budget: null,
   script_limits: null,
   script: null, stage_run: null,
   ...overrides,
@@ -73,34 +65,36 @@ describe('Console', () => {
   })
 
   it('shows the running run first, with its stage headings and tool calls', async () => {
-    logs['agents/a/runs/r2/run.log'] = `${T} [tool_call] 10-extract #1 read_file {"path": "files/a.csv"}\n`
+    logs['agents/a/runs/r2/run.log'] = `${T} [tool] 10-extract view {"path": "files/a.csv"}\n`
     useRunStore.getState().replaceRuns([
       run({ run_id: 'r1', created_at: '2026-10-01T09:00:00Z' }),
       run({ run_id: 'r2', status: 'running', finished_at: null }),
     ])
     render(<Console projectId="demo" />)
-    expect(await screen.findByText('› read_file {"path": "files/a.csv"}')).toBeTruthy()
+    const tool = await screen.findByText('› view {"path": "files/a.csv"}')
+    // R15: a tool line has the `tool` row style (text-secondary, not the accent).
+    expect(tool.closest('.wc-line')?.className).toContain('tool')
     expect(screen.getByText('10-extract')).toBeTruthy()
     expect((screen.getByLabelText('Run') as HTMLSelectElement).value).toBe('r2')
   })
 
-  it('"Errors" keeps the stage headings, the errors and stderr', async () => {
+  it('"Errors" keeps the stage headings and the errors', async () => {
     logs['agents/a/runs/r1/run.log'] = [
-      `${T} [tool_call] 10-x #1 run_script {"path": "t.py"}`,
-      `${T} [tool_result] 10-x #1 run_script: error — exit 1`,
-      '    stdout | rows: 3',
-      '    stderr | ValueError: bad',
+      `${T} [tool] 10-x powershell {"command": "python t.py"}`,
+      `${T} [output] 10-x powershell: rows: 3`,
+      `${T} [error] 10-x Copilot CLI stopped with exit code 1`,
+      `${T} [stage] 10-x attempt 1 ended: copilot_error: Copilot CLI stopped with exit code 1`,
       '',
     ].join('\n')
     useRunStore.getState().replaceRuns([run({ run_id: 'r1' })])
     render(<Console projectId="demo" />)
-    await screen.findByText('rows: 3')
+    await screen.findByText('powershell: rows: 3')
     fireEvent.click(screen.getByRole('radio', { name: 'Errors' }))
-    expect(screen.queryByText('rows: 3')).toBeNull()
-    expect(screen.queryByText('› run_script {"path": "t.py"}')).toBeNull()
+    expect(screen.queryByText('powershell: rows: 3')).toBeNull()
+    expect(screen.queryByText('› powershell {"command": "python t.py"}')).toBeNull()
     expect(screen.getByText('10-x')).toBeTruthy()
-    expect(screen.getByText('run_script: error — exit 1')).toBeTruthy()
-    expect(screen.getByText('ValueError: bad')).toBeTruthy()
+    expect(screen.getByText('Copilot CLI stopped with exit code 1')).toBeTruthy()
+    expect(screen.getByText('attempt 1 ended: copilot_error: Copilot CLI stopped with exit code 1')).toBeTruthy()
   })
 
   it('a new run takes the place of the shown run, unless the user chose a run', async () => {
@@ -154,12 +148,12 @@ describe('Console', () => {
   })
 
   it('a new live run replaces a shown run that was deleted; with no live run the deleted run stays', async () => {
-    logs['agents/a/runs/r1/run.log'] = `${T} [tool_call] 10-x #1 read_file {"path": "a"}
+    logs['agents/a/runs/r1/run.log'] = `${T} [tool] 10-x view {"path": "a"}
 `
     useRunStore.getState().replaceRuns([run({ run_id: 'r1' })])
     render(<Console projectId="demo" />)
     const select = () => screen.getByLabelText('Run') as HTMLSelectElement
-    await screen.findByText('› read_file {"path": "a"}')
+    await screen.findByText('› view {"path": "a"}')
     act(() => useRunStore.getState().replaceRuns([run({ run_id: 'r0', created_at: '2026-10-01T08:00:00Z' })]))
     expect(select().value).toBe('r1')
     expect(screen.getByText('This run was deleted. The lines below are what the Console showed.')).toBeTruthy()
@@ -196,12 +190,12 @@ describe('Console', () => {
     })
     expect(screen.queryByRole('status')).toBeNull()
     // The log is written, then it disappears.
-    logs['agents/a/runs/r1/run.log'] = `${T} [tool_call] 10-x #1 read_file {"path": "a"}
+    logs['agents/a/runs/r1/run.log'] = `${T} [tool] 10-x view {"path": "a"}
 `
     act(() =>
       useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 1, payload: { path: 'agents/a/runs/r1/run.log' }, author: { kind: 'agent_run', id: 'r1' } }),
     )
-    await screen.findByText('› read_file {"path": "a"}', {}, { timeout: 2000 })
+    await screen.findByText('› view {"path": "a"}', {}, { timeout: 2000 })
     delete logs['agents/a/runs/r1/run.log']
     act(() =>
       useCanvasStore.getState().applyEvent({ type: 'file.changed', seq: 2, payload: { path: 'agents/a/runs/r1/run.log' }, author: { kind: 'agent_run', id: 'r1' } }),

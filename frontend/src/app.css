@@ -131,7 +131,7 @@ button[type='submit']:hover:not(:disabled) {
   color: var(--text-on-accent);
 }
 
-/* A toggle that is on (Memory, Attach, a drawer tab). */
+/* A toggle that is on (Attach, a drawer tab). */
 button.active,
 button[aria-pressed='true'],
 button[aria-selected='true'] {
@@ -436,7 +436,7 @@ input[type='checkbox'] {
   height: var(--size-icon);
 }
 
-/* Text field (TextField.md), and the select button for model choices. The
+/* Text field (TextField.md), and the select button (the run of the Console). The
    look, the hover and the focus ring come from the `input` rules above; this
    class sets the size. */
 .wc-field {
@@ -2526,7 +2526,6 @@ button.wc-asset {
 .wc-account-slot { width: var(--size-control); height: var(--size-control); }
 .wc-picker-column { width: 480px; max-width: calc(100% - 2 * var(--space-6)); margin: var(--space-8) auto; display: flex; flex-direction: column; gap: var(--space-6); }
 .wc-picker-column h1 { margin: 0; font-size: var(--fs-heading); }
-.wc-picker-hint { margin: 0; font-size: var(--fs-secondary); color: var(--status-warning); }
 .wc-picker-new { display: flex; gap: var(--space-4); }
 .wc-picker-new .wc-field { flex: 1; }
 .wc-picker-import { display: flex; }
@@ -2595,12 +2594,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-dialog);
   background: var(--surface-1);
-}
-
-/* The question before a draft is dropped: over the sheet, not over the app. */
-.settings-sheet > .settings-discard {
-  position: absolute;
-  inset: 0;
 }
 
 .settings-sidebar {
@@ -2749,6 +2742,19 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   gap: var(--space-4);
 }
 
+/* Settings → Copilot: the result of "Check Copilot" (copilot-local design §9.1). */
+.copilot-check-found {
+  color: var(--status-success);
+}
+
+.copilot-check-missing {
+  color: var(--status-danger);
+}
+
+.copilot-check .form-help {
+  overflow-wrap: anywhere;
+}
+
 /* The six accent swatches (AppearanceSettings.md). */
 .swatches {
   display: flex;
@@ -2814,53 +2820,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   background: var(--accent-graphite-fill);
 }
 
-/* Settings → Models: one row for each entry in a form-group card. */
-.model-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-5);
-  padding: var(--space-4) var(--space-5);
-}
-
-.model-row + .model-row {
-  border-top: 1px solid var(--hairline);
-}
-
-.model-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.model-row-label {
-  font-weight: 600;
-}
-
-.model-row-detail {
-  font-size: var(--fs-secondary);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.model-row-actions {
-  display: flex;
-  gap: var(--space-3);
-}
-
-.model-row > .test-result,
-.model-row > .model-form,
-.model-row > .settings-inuse {
-  flex-basis: 100%;
-}
-
-.model-new {
-  padding: var(--space-5);
-}
-
 .settings-hint {
   font-size: var(--fs-secondary);
   color: var(--text-secondary);
@@ -2907,81 +2866,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   color: var(--text-secondary);
 }
 
-.settings-readonly-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: var(--fs-body);
-  padding: var(--space-2) 0;
-}
-
-.settings-radio {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--fs-body);
-  margin-bottom: var(--space-2);
-}
-
-.settings-keys {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-node);
-  padding: 10px 12px;
-  margin: 0 0 12px;
-}
-
-.settings-keys legend {
-  font-size: var(--fs-secondary);
-  font-weight: 600;
-  color: var(--text-secondary);
-  padding: 0 var(--space-2);
-}
-
-.model-form-actions,
-.model-form-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  margin-top: var(--space-4);
-}
-
-.model-form-row > .settings-field {
-  flex: 1;
-}
-
-.model-form {
-  border-top: 1px solid var(--hairline);
-  margin-top: 12px;
-  padding-top: 12px;
-}
-
-.test-result {
-  margin-top: var(--space-4);
-  font-size: var(--fs-secondary);
-  color: var(--text-primary);
-  background: var(--surface-2);
-  border-radius: var(--radius-control);
-  padding: 6px var(--space-4);
-  word-break: break-word;
-}
-
-.settings-inuse {
-  margin-top: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--hairline);
-  border-left: 3px solid var(--status-danger);
-  border-radius: var(--radius-control);
-  padding: 10px 12px;
-  font-size: var(--fs-body);
-}
-
-/* The list of agents, secondary to the sentence above it. */
-.settings-inuse-who {
-  color: var(--text-secondary);
-  font-size: var(--fs-secondary);
-  word-break: break-word;
-}
-
 /* -- Console (SPEC §4, Console.md) ----------------------------------------- */
 .wc-console-panel { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
 .wc-console-bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
@@ -2992,7 +2876,7 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 .wc-line { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: var(--space-4); padding: 0 var(--space-5); white-space: pre-wrap; overflow-wrap: anywhere; }
 .wc-line .t { color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wc-line.stage { color: var(--text-primary); font-weight: 600; margin-top: var(--space-2); }
-.wc-line.tool .m { color: var(--accent-text); }
+.wc-line.tool .m { color: var(--text-secondary); }
 .wc-line.out .m { color: var(--text-secondary); }
 .wc-line.err { background: var(--surface-3); }
 .wc-line.err .m { color: var(--status-danger); }
@@ -3070,39 +2954,12 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   border-color: var(--status-danger);
 }
 
-.run-spend,
-.cache-rate {
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-}
-
 /* Agent settings pane inside the inspector */
 .agent-settings {
   padding: 12px var(--space-6);
   overflow-y: auto;
   flex: 1;
   min-height: 0;
-}
-
-.agent-settings-budgets {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--space-4);
-}
-
-.agent-settings-budgets > .settings-field {
-  /* Side by side while each gets ~110 px, stacked below that. */
-  flex: 1 1 110px;
-  /* A flex item's default min-width is `auto`, which is its CONTENT width —
-     so these two refused to shrink below "Max loop iterations" plus an
-     input's intrinsic size and pushed the pair past the inspector's column,
-     clipping the second label. */
-  min-width: 0;
-}
-
-.agent-settings-budgets input {
-  width: 100%;
-  min-width: 0;
 }
 
 .agent-settings-run {
@@ -3221,7 +3078,7 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   margin-top: var(--space-4);
 }
 
-/* Stage timeline: one row per stage (SPEC §4, §8, §11, TASK-045). The
+/* Stage timeline: one row per stage (SPEC §4, §11, TASK-045). The
    glyph and the folder name carry the state; colour only repeats it. */
 .stage-timeline {
   list-style: none;
@@ -3281,13 +3138,18 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 }
 
 .stage-attempt,
-.stage-iterations,
-.stage-spend,
-.stage-masking,
-.stage-compaction,
+.stage-ended,
 .stage-duration {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.stage-row-failed .stage-ended {
+  color: var(--status-danger);
+}
+
+.stage-row > .stage-session {
+  flex: 0 0 auto;
 }
 
 .stage-reason {
@@ -3328,44 +3190,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   min-width: 0;
   min-height: 0;
   background: var(--surface-1);
-}
-
-.memory-drawer {
-  border-bottom: 1px solid var(--hairline);
-  padding: var(--space-4) 12px 10px;
-  font-size: var(--fs-secondary);
-  background: var(--surface-2);
-}
-
-.memory-tabs {
-  display: flex;
-  gap: var(--space-2);
-  margin-bottom: var(--space-4);
-}
-
-.memory-tabs button {
-  font-size: var(--fs-secondary);
-  border-color: transparent;
-}
-
-.memory-hint {
-  margin: 0 0 6px;
-  color: var(--text-secondary);
-}
-
-.memory-text {
-  width: 100%;
-  min-height: 120px;
-  font: var(--fs-secondary) var(--font-mono);
-  resize: vertical;
-  background: var(--surface-0);
-}
-
-.memory-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  margin-top: 6px;
 }
 
 .assistant-turns {
@@ -3494,7 +3318,7 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   color: var(--text-tertiary);
 }
 
-/* A tool call that failed, and a step that failed (a failed compaction). */
+/* A tool call that failed, and a step that failed (a Copilot error). */
 .tool-card-error,
 .turn-step-error {
   border-left: 2px solid var(--status-danger);
@@ -3525,10 +3349,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   margin: 0;
 }
 
-.assistant-greeting-hint {
-  color: var(--text-tertiary);
-}
-
 .assistant-load-older {
   align-self: center;
   margin: var(--space-4) 0 0;
@@ -3537,19 +3357,6 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
 
 /* -- The message box, the spark, the turn footer (SPEC §6, Composer.md,
       WorkingIndicator.md) ---------------------------------------------------- */
-
-.assistant-memory {
-  background: var(--surface-2);
-}
-
-.assistant-memory-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--fs-secondary);
-  font-weight: 600;
-  padding: var(--space-3) var(--space-5) 0;
-}
 
 .wc-composer-wrap {
   position: relative;
@@ -3676,40 +3483,6 @@ button.wc-capsule-name:hover {
   color: inherit;
 }
 
-.wc-model-btn {
-  font: inherit;
-  font-size: var(--fs-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: var(--size-control);
-  max-width: 160px;
-  padding: 0 var(--space-3) 0 var(--space-4);
-  border: 0;
-  border-radius: var(--radius-capsule);
-  background: transparent;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-standard);
-}
-
-.wc-model-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.wc-model-btn .wc-icon {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
-.wc-model-btn:hover,
-.wc-model-btn[aria-expanded='true'] {
-  background: var(--surface-3);
-  color: var(--text-primary);
-}
-
 .wc-menu-item .wc-sub {
   margin-left: auto;
   font-size: var(--fs-caption);
@@ -3741,45 +3514,6 @@ button.wc-capsule-name:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.wc-ctx {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: var(--size-control);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-capsule);
-  font-size: var(--fs-caption);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.wc-ctx svg {
-  width: 14px;
-  height: 14px;
-  transform: rotate(-90deg);
-}
-
-.wc-ctx .track {
-  fill: none;
-  stroke: var(--hairline-strong);
-  stroke-width: 2.5;
-}
-
-.wc-ctx .value {
-  fill: none;
-  stroke: var(--text-secondary);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-}
-
-.wc-ctx.high {
-  color: var(--status-warning);
-}
-
-.wc-ctx.high .value {
-  stroke: var(--status-warning);
 }
 
 .wc-send {
@@ -4110,7 +3844,24 @@ button.wc-capsule-name:hover {
   gap: var(--space-4);
 }
 
-.setup-models {
+.setup-summary {
+  margin: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+/* What the Copilot check found: what is wrong, in the danger colour. */
+.setup-message {
+  margin: 0;
+  color: var(--status-danger);
+}
+
+.setup-message[role='status'] {
+  color: var(--text-secondary);
+}
+
+/* The install commands: one per line, to copy into a terminal. */
+.setup-commands {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -4119,26 +3870,8 @@ button.wc-capsule-name:hover {
   list-style: none;
 }
 
-.setup-models li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
-.setup-model-name {
-  font-weight: 600;
-}
-
-.setup-model-detail {
-  flex: 1;
-  color: var(--text-secondary);
-}
-
-.setup-test,
-.setup-summary {
-  margin: 0;
-  font-size: var(--fs-secondary);
-  color: var(--text-secondary);
+.setup-commands code {
+  user-select: all;
 }
 
 .setup-field {
@@ -4187,8 +3920,8 @@ button.wc-capsule-name:hover {
   text-decoration: underline;
 }
 
-/* Nothing to open: a placeholder Output, or the app does not run in Docker
-   (Phase 8A). The label, quiet. */
+/* Nothing to open: a placeholder Output, or the app has not read where the
+   projects are yet. The label, quiet. */
 .vscode-link-disabled {
   color: var(--text-tertiary);
   text-decoration: none;
@@ -4863,125 +4596,6 @@ button.wc-capsule-name:hover {
   .minimized-file-close {
     opacity: 1;
   }
-}
-
-/* -- Environment panel (Phase 8C) ------------------------------------------ */
-
-.env-panel {
-  height: 100%;
-  overflow-y: auto;
-  padding: 10px 12px;
-  box-sizing: border-box;
-  font-size: var(--fs-secondary);
-  background: var(--surface-1);
-}
-
-.env-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-/* The state: the word, in its state colour, in a hairline frame (the run
-   status style). */
-.env-badge {
-  text-transform: uppercase;
-  font-size: var(--fs-caption);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  border-radius: var(--radius-control);
-  padding: 1px 6px;
-  border: 1px solid var(--hairline);
-  color: var(--text-secondary);
-}
-
-.env-badge-ready {
-  color: var(--status-success);
-  border-color: var(--status-success);
-}
-
-.env-badge-syncing {
-  color: var(--accent-text);
-  border-color: var(--accent-ring);
-}
-
-.env-badge-failed {
-  color: var(--status-danger);
-  border-color: var(--status-danger);
-}
-
-.env-badge-stale,
-.env-badge-not_built,
-.env-badge-missing {
-  color: var(--status-warning);
-  border-color: var(--status-warning);
-}
-
-.env-hint {
-  margin: var(--space-4) 0;
-}
-
-.env-failed {
-  margin: 0 0 var(--space-4);
-}
-
-.env-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.env-heading {
-  font-size: var(--fs-secondary);
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin: 12px 0 var(--space-2);
-}
-
-.env-live-log {
-  max-height: 220px;
-  overflow: auto;
-  margin: 0;
-  padding: var(--space-4);
-  font-family: var(--font-mono);
-  font-size: var(--fs-caption);
-  line-height: 1.4;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--text-secondary);
-  background: var(--surface-0);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-}
-
-.env-logs {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.env-log {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: 3px 6px;
-  border-radius: var(--radius-control);
-}
-
-.env-log:hover {
-  background: var(--surface-3);
-}
-
-.env-log-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
 }
 
 /* -- Script runs (Phase 8C) ------------------------------------------------ */

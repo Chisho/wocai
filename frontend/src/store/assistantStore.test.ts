@@ -17,12 +17,6 @@ const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => (
   messages: ['done'],
   changes: [],
   changelog: 'no changes',
-  usage: { prompt_tokens: 100, completion_tokens: 10, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  compactions: [],
-  context_tokens: null,
-  iterations: 2,
   reason: null,
   steps: [],
   ...overrides,
@@ -60,7 +54,7 @@ describe('assistantStore', () => {
 
   it('applies a newer frame, replacing the whole turn', () => {
     seedTurns([turn({ turn_id: 't1', status: 'running' })], 5)
-    const later = turn({ turn_id: 't1', steps: [{ kind: 'reply', iteration: 1, text: 'hi', tool: null, is_error: false }] })
+    const later = turn({ turn_id: 't1', steps: [{ kind: 'reply', text: 'hi', tool: null, is_error: false }] })
     useAssistantStore.getState().applyAssistantEvent(frame(later, 6))
     expect(useAssistantStore.getState().turns.t1.status).toBe('finished')
     expect(useAssistantStore.getState().turns.t1.steps).toHaveLength(1)
@@ -92,47 +86,33 @@ describe('assistantStore', () => {
     expect(useAssistantStore.getState().turns.t1.messages).toEqual(['first', 'second'])
   })
 
-  it('keptSteps keeps the client copy when a turn has not moved on', () => {
-    const previous = turn({ turn_id: 't1', status: 'running', iterations: 3, steps: [
-      { kind: 'tool_call', iteration: 3, text: 'read_file', tool: 'read_file', is_error: false },
-    ] })
-    const resynced = turn({ turn_id: 't1', status: 'running', iterations: 3, steps: [] })
-    expect(keptSteps(previous, resynced)).toEqual(previous.steps)
+  const step = { kind: 'reply', text: 'working on it', tool: null, is_error: false } as const
+
+  it('keptSteps keeps the client copy of a turn that it saw end', () => {
+    const previous = turn({ turn_id: 't1', status: 'finished', steps: [step] })
+    expect(keptSteps(previous, turn({ turn_id: 't1', status: 'finished', steps: [] }))).toEqual([step])
   })
 
-  it('keptSteps drops the client copy once a turn has moved on', () => {
-    const previous = turn({ turn_id: 't1', status: 'running', iterations: 3, steps: [
-      { kind: 'tool_call', iteration: 3, text: 'read_file', tool: 'read_file', is_error: false },
-    ] })
-    const resynced = turn({ turn_id: 't1', status: 'finished', iterations: 5, steps: [] })
-    expect(keptSteps(previous, resynced)).toEqual([])
+  it('keptSteps drops the client copy of a turn that ended while the client was away', () => {
+    const previous = turn({ turn_id: 't1', status: 'running', steps: [step] })
+    expect(keptSteps(previous, turn({ turn_id: 't1', status: 'finished', steps: [] }))).toEqual([])
   })
 
-  it('a resync keeps a running turn\'s live steps when its iterations have not moved', () => {
-    seedTurns(
-      [turn({ turn_id: 't1', status: 'running', iterations: 3, steps: [
-        { kind: 'reply', iteration: 3, text: 'working on it', tool: null, is_error: false },
-      ] })],
-      7,
-    )
-    useAssistantStore.getState().resyncTurns(
-      [turn({ turn_id: 't1', status: 'running', iterations: 3, steps: [] })],
-      false,
-    )
+  it('keptSteps takes the live steps of the server for a running turn', () => {
+    const previous = turn({ turn_id: 't1', status: 'running', steps: [step] })
+    const live = { ...step, text: 'still working' }
+    expect(keptSteps(previous, turn({ turn_id: 't1', status: 'running', steps: [step, live] }))).toEqual([step, live])
+  })
+
+  it('a resync keeps the steps of a turn the client saw end', () => {
+    seedTurns([turn({ turn_id: 't1', status: 'failed', steps: [step] })], 7)
+    useAssistantStore.getState().resyncTurns([turn({ turn_id: 't1', status: 'failed', steps: [] })], false)
     expect(useAssistantStore.getState().turns.t1.steps).toHaveLength(1)
   })
 
-  it('a resync drops a turn\'s stale steps once its iterations have moved on without it', () => {
-    seedTurns(
-      [turn({ turn_id: 't1', status: 'running', iterations: 3, steps: [
-        { kind: 'reply', iteration: 3, text: 'working on it', tool: null, is_error: false },
-      ] })],
-      7,
-    )
-    useAssistantStore.getState().resyncTurns(
-      [turn({ turn_id: 't1', status: 'finished', iterations: 5, steps: [] })],
-      false,
-    )
+  it('a resync drops the stale steps of a turn that ended without the client', () => {
+    seedTurns([turn({ turn_id: 't1', status: 'running', steps: [step] })], 7)
+    useAssistantStore.getState().resyncTurns([turn({ turn_id: 't1', status: 'finished', steps: [] })], false)
     expect(useAssistantStore.getState().turns.t1.steps).toEqual([])
   })
 
@@ -164,20 +144,14 @@ describe('assistantStore', () => {
   })
 
   it('a resync overwrites a shared turn\'s persisted fields with the fresh copy, keeping steps per keptSteps', () => {
-    seedTurns(
-      [turn({ turn_id: 't1', status: 'running', iterations: 3, changelog: 'stale', steps: [
-        { kind: 'reply', iteration: 3, text: 'working on it', tool: null, is_error: false },
-      ] })],
-      7,
-    )
+    seedTurns([turn({ turn_id: 't1', status: 'finished', changelog: 'stale', steps: [step] })], 7)
     useAssistantStore.getState().resyncTurns(
-      [turn({ turn_id: 't1', status: 'finished', iterations: 3, changelog: 'wrote files/a.md', steps: [] })],
+      [turn({ turn_id: 't1', status: 'finished', changelog: 'wrote files/a.md', steps: [] })],
       false,
     )
     const t1 = useAssistantStore.getState().turns.t1
-    expect(t1.status).toBe('finished')
     expect(t1.changelog).toBe('wrote files/a.md')
-    // iterations unchanged — keptSteps keeps the client's fuller list.
+    // The client saw the turn end: keptSteps keeps the client's fuller list.
     expect(t1.steps).toHaveLength(1)
   })
 

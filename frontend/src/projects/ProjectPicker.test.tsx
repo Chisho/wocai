@@ -17,9 +17,9 @@ const pin = vi.fn().mockResolvedValue(undefined)
 const unpin = vi.fn().mockResolvedValue(undefined)
 const loadUser = vi.fn().mockResolvedValue(undefined)
 
-function setUser(pins: string[], assistant_model: string | null = 'glm') {
+function setUser(pins: string[]) {
   useUserStore.setState({
-    settings: { version: 1, appearance: { theme: 'auto', accent: 'blue', text_size: 'default' }, assistant_model, pins },
+    settings: { version: 1, appearance: { theme: 'auto', accent: 'blue', text_size: 'default' }, pins },
     pin,
     unpin,
     load: loadUser,
@@ -104,11 +104,5 @@ describe('ProjectPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(onOpenSettings).toHaveBeenCalled()
     expect(container.querySelector('[data-slot="account"]')).toBeTruthy()
-  })
-
-  it('says when no Assistant model is chosen', () => {
-    setUser([], null)
-    render(<ProjectPicker onOpen={() => {}} onOpenSettings={() => {}} />)
-    expect(screen.getByText(/No Assistant model is chosen yet/)).toBeTruthy()
   })
 })

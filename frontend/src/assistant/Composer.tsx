@@ -22,31 +22,25 @@ import { useToastStore } from '../store/toastStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
 import { splitPath } from '../windows/paths'
 import { AttachmentChip } from './AttachmentChip'
-import { ContextMeter } from './ContextMeter'
 import { ATTACHMENTS_CAP, attachmentCapMessage, newlyImportedPaths, uploadCapMessage } from './format'
 import { matchFiles, mentionAt, withoutMention, type Mention } from './mention'
-import { ModelPicker } from './ModelPicker'
 
 export interface ComposerProps {
   projectId: string
-  /** False while the user has no Assistant model: the user can type, not send. */
-  canSend: boolean
   /** A turn runs: Send becomes Stop, and Esc stops it. */
   busy: boolean
   onSend: (text: string, attachments: string[]) => Promise<void>
   onCancel: () => void
-  onOpenMemory: () => void
-  onManageModels: () => void
 }
 
 /**
  * The message box of the Assistant (SPEC §6, Composer.md): the attachments
  * as capsules, the text field (Enter sends, Shift+Enter adds a line, `@`
- * lists the project files), the + menu, the model picker, the context
- * meter, and Send, which becomes Stop during a turn. During a turn the user
- * can type the next message but not send it.
+ * lists the project files), the + menu, and Send, which becomes Stop during
+ * a turn. During a turn the user can type the next message but not send it.
+ * The Assistant's Copilot model is in Settings → Copilot.
  */
-export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMemory, onManageModels }: ComposerProps) {
+export function Composer({ projectId, busy, onSend, onCancel }: ComposerProps) {
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const pushToast = useToastStore((s) => s.push)
   const [text, setText] = useState('')
@@ -182,7 +176,7 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
 
   const send = () => {
     const trimmed = text.trim()
-    if (!trimmed || !canSend || busy || sending) return
+    if (!trimmed || busy || sending) return
     setSending(true)
     onSend(trimmed, attachments)
       .then(() => {
@@ -372,7 +366,7 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
               type="button"
               className="wc-icon-btn"
               aria-label="Add"
-              title="Attach a file, upload one, or open the memory"
+              title="Attach a file, or upload one"
               aria-haspopup="menu"
               aria-expanded={plusOpen}
               onClick={() => setPlusOpen((value) => !value)}
@@ -407,16 +401,11 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
                 >
                   Upload from this computer…
                 </button>
-                <button type="button" role="menuitem" className="wc-menu-item" onClick={() => choose(onOpenMemory)}>
-                  Open memory
-                </button>
               </div>
             )}
           </div>
           <input ref={fileInputRef} type="file" multiple hidden onChange={onFilePicked} aria-label="Upload a file" />
-          <ModelPicker onManageModels={onManageModels} />
           <span className="wc-spacer" />
-          <ContextMeter />
           {busy ? (
             <button type="button" className="wc-send stop" aria-label="Stop" title="Stop the turn (Esc)" onClick={onCancel}>
               <Square className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
@@ -426,8 +415,8 @@ export function Composer({ projectId, canSend, busy, onSend, onCancel, onOpenMem
               type="submit"
               className="wc-send"
               aria-label="Send"
-              title={canSend ? 'Send (Enter)' : 'Choose a model first'}
-              disabled={!canSend || sending || !text.trim()}
+              title="Send (Enter)"
+              disabled={sending || !text.trim()}
             >
               <ArrowUp className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
             </button>

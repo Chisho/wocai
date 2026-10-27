@@ -1,8 +1,5 @@
 import type { NodeView } from '../api/types'
 import type { Step, TurnView } from '../api/assistantTypes'
-import type { CompactionRecord, Prices } from '../api/runTypes'
-import { costLabel } from '../money'
-import { hitRateLabel } from '../store/runStore'
 import { formatDuration } from '../time'
 
 /** One line per step, as the panel lists them while a turn works. */
@@ -19,45 +16,25 @@ export function toolCardSummary(step: Step): string {
   return step.kind === 'tool_result' ? `${name} — ${step.is_error ? 'error' : 'ok'}` : name
 }
 
-/** "950", "2.1k", "18k". */
-export function formatTokens(count: number): string {
-  if (count < 1_000) return String(count)
-  if (count < 10_000) return `${(count / 1_000).toFixed(1)}k`
-  return `${Math.round(count / 1_000)}k`
-}
-
-/** The meter's line for a turn that compacted: the done compactions only,
- *  `null` at 0 (a failed one changed nothing in the request). */
-export function compactedLabel(compactions: CompactionRecord[]): string | null {
-  const done = compactions.filter((record) => record.outcome === 'done').length
-  return done > 0 ? `Compacted ${done}× in this turn` : null
-}
-
 export type FooterTone = 'done' | 'failed' | 'stopped'
 
 /**
- * The one line of a turn that ended (WorkingIndicator.md "Done"): the time,
- * the tokens, the cache hit rate (only when it is known, R13 of Phase 8D)
- * and the cost. A failed or stopped turn says so first.
+ * The one line of a turn that ended (WorkingIndicator.md "Done"): the time
+ * only — Copilot reports no tokens and no cost (copilot-local design §9.1).
+ * A failed or stopped turn says so first.
  */
-export function footerLine(turn: TurnView, prices: Prices | null): { tone: FooterTone; text: string } {
+export function footerLine(turn: TurnView): { tone: FooterTone; text: string } {
   const took = turn.finished_at ? formatDuration(Date.parse(turn.finished_at) - Date.parse(turn.created_at)) : null
-  const total = turn.usage.prompt_tokens + turn.usage.completion_tokens
-  const facts = [
-    turn.usage_known ? `${total.toLocaleString('en-US')} tokens` : 'tokens unknown',
-    hitRateLabel(turn.usage, turn.usage_known, turn.cache_reported),
-    costLabel(turn.usage, turn.usage_known, prices),
-  ].filter((fact): fact is string => fact !== null)
   const after = took ? ` after ${took}` : ''
   switch (turn.status) {
     case 'failed':
-      return { tone: 'failed', text: [`Failed${after}: ${turn.reason ?? 'no reason recorded'}`, ...facts].join(' · ') }
+      return { tone: 'failed', text: `Failed${after}: ${turn.reason ?? 'no reason recorded'}` }
     case 'cancelled':
-      return { tone: 'stopped', text: [`Stopped${after}`, ...facts].join(' · ') }
+      return { tone: 'stopped', text: `Stopped${after}` }
     case 'interrupted':
-      return { tone: 'stopped', text: [`Interrupted${after}: the backend stopped`, ...facts].join(' · ') }
+      return { tone: 'stopped', text: `Interrupted${after}: the backend stopped` }
     default:
-      return { tone: 'done', text: [...(took ? [took] : []), ...facts].join(' · ') }
+      return { tone: 'done', text: took ?? '' }
   }
 }
 

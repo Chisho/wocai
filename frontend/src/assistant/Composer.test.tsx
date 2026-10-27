@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
 import { INDEX_TRUNCATED_NOTE } from '../files/useScopeIndex'
-import { useAppStore } from '../store/appStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useUserStore } from '../store/userStore'
 import { Composer, type ComposerProps } from './Composer'
@@ -12,13 +11,11 @@ function renderComposer(props: Partial<ComposerProps> = {}) {
   const handlers = {
     onSend: vi.fn().mockResolvedValue(undefined),
     onCancel: vi.fn(),
-    onOpenMemory: vi.fn(),
-    onManageModels: vi.fn(),
   }
   render(
     <>
       <section data-assistant-panel>
-        <Composer projectId="demo" canSend busy={false} {...handlers} {...props} />
+        <Composer projectId="demo" busy={false} {...handlers} {...props} />
       </section>
       <button type="button">Outside</button>
     </>,
@@ -27,10 +24,9 @@ function renderComposer(props: Partial<ComposerProps> = {}) {
 }
 
 beforeEach(() => {
-  useAppStore.setState({ models: [] })
   useAssistantStore.getState().resetTurns()
   useUserStore.setState({
-    settings: { version: 1, appearance: { theme: 'auto', accent: 'blue', text_size: 'default' }, assistant_model: 'glm', pins: [] },
+    settings: { version: 1, appearance: { theme: 'auto', accent: 'blue', text_size: 'default' }, pins: [] },
   })
   vi.spyOn(api, 'fileIndex').mockImplementation(async (_p, root) => ({
     root,
@@ -141,14 +137,16 @@ describe('Composer', () => {
     expect(screen.queryByRole('option')).toBeNull()
   })
 
-  it('the + menu opens the same file list, and the memory', async () => {
-    const { onOpenMemory } = renderComposer()
+  it('the + menu opens the same file list, and has no memory and no model picker', async () => {
+    renderComposer()
+    expect(screen.queryByRole('button', { name: /Assistant model/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Attach a project file…',
+      'Upload from this computer…',
+    ])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Attach a project file…' }))
     expect(await screen.findByRole('listbox', { name: 'Project files' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Open memory' }))
-    expect(onOpenMemory).toHaveBeenCalled()
   })
 
   it('Esc stops the turn only when focus is in the Assistant panel (R19)', () => {
@@ -198,11 +196,12 @@ describe('Composer', () => {
     expect(textarea.value).toBe('next')
   })
 
-  it('Send is disabled while no model is chosen', () => {
-    const { textarea } = renderComposer({ canSend: false })
-    fireEvent.change(textarea, { target: { value: 'hi' } })
+  it('Send needs no model: it is on as soon as there is text', () => {
+    const { textarea } = renderComposer()
     const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement
     expect(send.disabled).toBe(true)
-    expect(send.title).toBe('Choose a model first')
+    fireEvent.change(textarea, { target: { value: 'hi' } })
+    expect(send.disabled).toBe(false)
+    expect(send.title).toBe('Send (Enter)')
   })
 })

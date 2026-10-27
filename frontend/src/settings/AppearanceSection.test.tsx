@@ -10,7 +10,6 @@ import { AppearanceSection } from './AppearanceSection'
 const USER: UserSettings = {
   version: 1,
   appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
-  assistant_model: 'zai',
   pins: [],
 }
 

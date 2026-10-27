@@ -22,53 +22,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/config/models": {
+    "/api/copilot/check": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Models */
-        get: operations["list_models_api_config_models_get"];
-        put?: never;
-        /** Create Model */
-        post: operations["create_model_api_config_models_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/config/models/{label}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
+        /**
+         * Check The Copilot
+         * @description Settings' "Check Copilot" (copilot-local design §9.1): the Copilot
+         *     that the next stage or turn starts, asked for its version only. A call
+         *     that comes while a check runs gets the result of that check.
+         */
+        get: operations["check_the_copilot_api_copilot_check_get"];
         put?: never;
         post?: never;
-        /** Delete Model */
-        delete: operations["delete_model_api_config_models__label__delete"];
-        options?: never;
-        head?: never;
-        /** Update Model */
-        patch: operations["update_model_api_config_models__label__patch"];
-        trace?: never;
-    };
-    "/api/config/models/{label}/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Test Model */
-        post: operations["test_model_api_config_models__label__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -139,24 +108,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/me/memory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read My Memory */
-        get: operations["read_my_memory_api_me_memory_get"];
-        /** Write My Memory */
-        put: operations["write_my_memory_api_me_memory_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/me/pins/{project_id}": {
         parameters: {
             query?: never;
@@ -211,8 +162,7 @@ export interface paths {
         /**
          * Import Project
          * @description Import an export zip as a new project, and name each agent's model.
-         *     The import writes no history entry and starts no Sync (H1): the user
-         *     reads the requirements files, then presses Sync.
+         *     The import writes no history entry (H1).
          */
         post: operations["import_project_api_project_imports_post"];
         delete?: never;
@@ -234,13 +184,7 @@ export interface paths {
          */
         get: operations["list_projects_api_projects_get"];
         put?: never;
-        /**
-         * Create Project
-         * @description The new project's first Sync starts in the background, by the
-         *     creator (R2). The answer does not wait for it: its progress comes as
-         *     `environment.*` events, and a failure is a failed log, never an error
-         *     here.
-         */
+        /** Create Project */
         post: operations["create_project_api_projects_post"];
         delete?: never;
         options?: never;
@@ -261,19 +205,17 @@ export interface paths {
         post?: never;
         /**
          * Delete Project
-         * @description The project's venv is removed too (R9), best effort. The users' pins
-         *     and layouts of the project follow it (R1), best effort as well.
+         * @description The users' pins and layouts of the project follow it (R1), best
+         *     effort.
          */
         delete: operations["delete_project_api_projects__project_id__delete"];
         options?: never;
         head?: never;
         /**
          * Rename Project
-         * @description The venv of the old name is removed (R9): the venv is not state, and
-         *     the renamed project builds its own at its next Sync or run start. The
-         *     users' pins and layouts of the project follow it (R1), best effort: the
-         *     rename has happened, so a config file that cannot be written is logged
-         *     and is not an error.
+         * @description The users' pins and layouts of the project follow it (R1), best
+         *     effort: the rename has happened, so a config file that cannot be
+         *     written is logged and is not an error.
          */
         patch: operations["rename_project_api_projects__project_id__patch"];
         trace?: never;
@@ -614,62 +556,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/projects/{project_id}/environment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Environment */
-        get: operations["get_environment_api_projects__project_id__environment_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/environment/logs/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Environment Log */
-        delete: operations["delete_environment_log_api_projects__project_id__environment_logs__name__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/environment/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sync Environment
-         * @description Start a Sync or an Update and answer at once: the view says
-         *     `syncing`. The log lines and the end state come as
-         *     `environment.line` and `environment.changed` events.
-         */
-        post: operations["sync_environment_api_projects__project_id__environment_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/projects/{project_id}/export": {
         parameters: {
             query?: never;
@@ -682,8 +568,8 @@ export interface paths {
         /**
          * Export Project
          * @description Write one snapshot of the project and give its facts and the token
-         *     of its download. Nothing may work in the project during it: a run, a
-         *     sync or an Assistant turn refuses the export (409).
+         *     of its download. Nothing may work in the project during it: a run or
+         *     an Assistant turn refuses the export (409).
          */
         post: operations["export_project_api_projects__project_id__export_post"];
         delete?: never;
@@ -876,7 +762,7 @@ export interface paths {
         };
         /**
          * File Index
-         * @description Every file below `root` (files, agents or environment), sorted and
+         * @description Every file below `root` (files or agents), sorted and
          *     capped — the `@` list and the Files panel's search.
          */
         get: operations["file_index_api_projects__project_id__index_get"];
@@ -897,9 +783,8 @@ export interface paths {
         };
         /**
          * List Folder
-         * @description One folder of the Files panel (SPEC §4). Only folders under files/,
-         *     agents/ and environment/; links, store-owned and temp names are not
-         *     listed. Plain `def`: the scan runs in the thread pool.
+         * @description One folder of the Files panel (SPEC §4). Only folders under files/
+         *     and agents/; links, store-owned and temp names are not listed. Plain `def`: the scan runs in the thread pool.
          */
         get: operations["list_folder_api_projects__project_id__listing_get"];
         put?: never;
@@ -1063,12 +948,13 @@ export interface components {
          * @description `agent.json` as the settings route reads and patches it. A PATCH sets
          *     only the fields it carries; the rest of the file is left as it is.
          *     `append_output` (R11) adds one entry at the end of the output template;
-         *     it is never sent with `outputs`, and a read gives it as null.
+         *     it is never sent with `outputs`, and a read gives it as null. `model`
+         *     is the Copilot model of the agent's stages (free text) and
+         *     `time_limit_minutes` the time limit of one stage attempt; null is the
+         *     app default for both.
          */
         AgentSettingsBody: {
             append_output?: components["schemas"]["OutputEntry"] | null;
-            /** @default {} */
-            budgets: components["schemas"]["Budgets"];
             /** Model */
             model?: string | null;
             /**
@@ -1076,11 +962,13 @@ export interface components {
              * @default []
              */
             outputs: components["schemas"]["OutputEntry"][];
+            /** Time Limit Minutes */
+            time_limit_minutes?: number | null;
         };
         /**
          * AppSettings
-         * @description Settings shared by all users (SPEC §9). The Assistant's model is a
-         *     setting of each user (`UserSettings.assistant_model`, R2).
+         * @description Settings shared by all users (SPEC §9), the Copilot settings
+         *     included (copilot-local design §9.1).
          */
         AppSettings: {
             defaults?: components["schemas"]["Defaults"];
@@ -1151,29 +1039,6 @@ export interface components {
             /** Upload */
             upload: string;
         };
-        /**
-         * Budget
-         * @description SPEC §11's two rails. App defaults, overridable per agent; `None` is
-         *     "no limit" and the loop does not check that rail. Lives with the run
-         *     record: run.json says what its stages ran under.
-         */
-        Budget: {
-            /** Max Iterations */
-            max_iterations: number | null;
-            /** Stage Token Budget */
-            stage_token_budget: number | null;
-        };
-        /**
-         * Budgets
-         * @description Bounded like `Defaults` (security M-5): null is "use the app
-         *     default" (itself "no limit" unless set); a number must be a real rail.
-         */
-        Budgets: {
-            /** Max Iterations */
-            max_iterations?: number | null;
-            /** Stage Token Budget */
-            stage_token_budget?: number | null;
-        };
         /** CanvasOp */
         CanvasOp: {
             /** After */
@@ -1214,78 +1079,6 @@ export interface components {
             summary: string;
         };
         /**
-         * Compaction
-         * @description The compaction rails (Pass 7). The tool loop reads these to find out when
-         *     to replace old messages of a request with a model-written summary.
-         *
-         *     An `app.json` with no `compaction` key gets these values through the
-         *     pydantic default on `Defaults.compaction`. The rule that `trigger_ratio`
-         *     is at least the masking trigger is a check at save
-         *     (`Defaults.compaction_conflict`), not a rule at load: Settings must open
-         *     on a file that breaks it, to fix it.
-         */
-        Compaction: {
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled: boolean;
-            /**
-             * Keep Recent
-             * @default 4
-             */
-            keep_recent: number;
-            /**
-             * Max Per Attempt
-             * @default 3
-             */
-            max_per_attempt: number;
-            /**
-             * Trigger Ratio
-             * @default 0.8
-             */
-            trigger_ratio: number;
-        };
-        /**
-         * CompactionRecord
-         * @description One compaction attempt: the summary call that replaced a span of old
-         *     messages (Pass 7). Numbers and short codes only. The summary text is in
-         *     the log, never here.
-         */
-        CompactionRecord: {
-            /**
-             * Cache Reported
-             * @default false
-             */
-            cache_reported: boolean;
-            /** Failure */
-            failure?: string | null;
-            /** Iteration */
-            iteration: number;
-            /** Messages */
-            messages: number;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "done" | "failed";
-            /** Span Tokens */
-            span_tokens: number;
-            /** Summary Tokens */
-            summary_tokens: number;
-            /**
-             * Trigger
-             * @enum {string}
-             */
-            trigger: "estimate" | "provider";
-            usage?: components["schemas"]["Usage"];
-            /**
-             * Usage Reported
-             * @default true
-             */
-            usage_reported: boolean;
-        };
-        /**
          * CopiedStage
          * @description The results of one earlier stage, copied into a stage run (Pass 8).
          */
@@ -1299,6 +1092,17 @@ export interface components {
             /** Outputs */
             outputs: string[];
         };
+        /** CopilotCheck */
+        CopilotCheck: {
+            /** Found */
+            found: boolean;
+            /** Message */
+            message: string;
+            /** Path */
+            path: string | null;
+            /** Version */
+            version: string | null;
+        };
         /** CopyBody */
         CopyBody: {
             /** Path */
@@ -1308,19 +1112,29 @@ export interface components {
         };
         /**
          * Defaults
-         * @description App-level rails (SPEC §11). `agent.json` may override the first two.
+         * @description App-level rails (SPEC §11) and the Copilot settings (copilot-local
+         *     design §9.1). `agent.json` may override the model and the stage time
+         *     limit of its agent.
          *
-         *     The two loop rails are off by default: `None` is "no limit", so a stage
-         *     ends only through finish_stage, fail_stage, a model error or a cancel.
-         *     A number is a real cap. Every set rail is bounded (security M-5): a
-         *     zero or negative rail is a rail that lies — a timeout of 0 kills every
-         *     script "after the time limit", a negative budget ends every stage at
-         *     its first check — so the API refuses it with the field named. The
-         *     memory cap alone accepts 0, which `_memory_cap_hook` documents as
-         *     "no cap".
+         *     `copilot_path` is the program that starts Copilot CLI (None: `copilot`
+         *     on PATH); `WOCAI_COPILOT_COMMAND` comes before it (ruling R5).
+         *     `agent_model` is the Copilot model of a stage whose agent names none,
+         *     and `assistant_model` the Copilot model of an Assistant turn (free
+         *     text; None: Copilot's own default). `stage_time_limit_minutes` is the
+         *     time limit of one stage attempt (§8.2), `turn_time_limit_minutes` the
+         *     time limit of one turn (§8.3). Every set rail is bounded (security
+         *     M-5): a zero or negative rail is a rail that lies — a timeout of 0
+         *     kills every script "after the time limit" — so the API refuses it with
+         *     the field named. There is no memory cap: Windows has no `setrlimit`
+         *     (§8.2). A key that is not a field here is refused (`extra="forbid"`).
          */
         Defaults: {
-            compaction?: components["schemas"]["Compaction"];
+            /** Agent Model */
+            agent_model?: string | null;
+            /** Assistant Model */
+            assistant_model?: string | null;
+            /** Copilot Path */
+            copilot_path?: string | null;
             /**
              * History Blob Cap Bytes
              * @default 8388608
@@ -1341,14 +1155,6 @@ export interface components {
              * @default 1048576
              */
             history_mirror_cap_bytes: number;
-            masking?: components["schemas"]["Masking"];
-            /** Max Iterations */
-            max_iterations?: number | null;
-            /**
-             * Script Memory Cap Mb
-             * @default 1024
-             */
-            script_memory_cap_mb: number;
             /**
              * Script Output Cap Bytes
              * @default 65536
@@ -1359,8 +1165,16 @@ export interface components {
              * @default 120
              */
             script_timeout_s: number;
-            /** Stage Token Budget */
-            stage_token_budget?: number | null;
+            /**
+             * Stage Time Limit Minutes
+             * @default 20
+             */
+            stage_time_limit_minutes: number;
+            /**
+             * Turn Time Limit Minutes
+             * @default 15
+             */
+            turn_time_limit_minutes: number;
         };
         /**
          * EdgeView
@@ -1428,49 +1242,6 @@ export interface components {
             summary: string;
             /** Undo Of */
             undo_of: string[];
-        };
-        /** EnvLogInfo */
-        EnvLogInfo: {
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "sync" | "update" | "install";
-            /** Name */
-            name: string;
-            /** Ok */
-            ok: boolean;
-            /** Path */
-            path: string;
-        };
-        /**
-         * EnvironmentLinePayload
-         * @description The `environment.line` event's payload: one line of a live sync's
-         *     log, redacted, as it comes.
-         */
-        EnvironmentLinePayload: {
-            /** Line */
-            line: string;
-        };
-        /** EnvironmentView */
-        EnvironmentView: {
-            /** In Path */
-            in_path: string;
-            /** Last Failed Log */
-            last_failed_log: string | null;
-            /** Live */
-            live: ("sync" | "update" | "install") | null;
-            /** Logs */
-            logs: components["schemas"]["EnvLogInfo"][];
-            /** Project */
-            project: string;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "missing" | "stale" | "not_built" | "failed" | "syncing" | "ready";
-            /** Txt Path */
-            txt_path: string;
         };
         /**
          * FileChangedPayload
@@ -1597,8 +1368,6 @@ export interface components {
         ImportedAgentView: {
             /** Agent */
             agent: string;
-            /** Configured */
-            configured: boolean;
             /** Model */
             model: string | null;
         };
@@ -1623,130 +1392,6 @@ export interface components {
             path: string;
             /** Size */
             size: number | null;
-        };
-        /**
-         * MaskRecord
-         * @description One clearing of old tool results in a stage (Phase 8D): the attempt
-         *     and the iteration of that attempt whose model call it came before, how
-         *     many results it cleared, and the estimate of the tokens it removed.
-         */
-        MaskRecord: {
-            /** Attempt */
-            attempt: number;
-            /** Count */
-            count: number;
-            /** Estimated Tokens */
-            estimated_tokens: number;
-            /** Iteration */
-            iteration: number;
-        };
-        /**
-         * Masking
-         * @description The masking rails (R12). The tool loop reads these to find out when to
-         *     clear old tool results from a request sent to the model.
-         *
-         *     An `app.json` written before this field existed loads these values
-         *     through the pydantic default below — not through a legacy path.
-         */
-        Masking: {
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled: boolean;
-            /**
-             * Keep Recent
-             * @default 5
-             */
-            keep_recent: number;
-            /**
-             * Min Clear Tokens
-             * @default 20000
-             */
-            min_clear_tokens: number;
-            /**
-             * Trigger Ratio
-             * @default 0.6
-             */
-            trigger_ratio: number;
-        };
-        /** MemoryText */
-        MemoryText: {
-            /** Text */
-            text: string;
-        };
-        /** ModelListView */
-        ModelListView: {
-            /** Models */
-            models: components["schemas"]["ModelView"][];
-        };
-        /**
-         * ModelRequest
-         * @description What a client may send. `api_key` is write-only: it exists here and in
-         *     no response model anywhere in the app.
-         *
-         *     On PATCH, an ABSENT `api_key` means "keep the stored one" — distinguished
-         *     from an explicit null by `model_fields_set`, because a UI that renders the
-         *     masked view and submits the form back must not blank the key it was never
-         *     shown. `context_window` (R12), `prices` (Phase 9, R3) and
-         *     `reasoning_effort` (CR-014) follow the same rule: absent keeps the stored
-         *     value, an explicit null clears it. `send_reasoning` is a plain flag:
-         *     absent keeps it (null is the same as absent).
-         */
-        ModelRequest: {
-            /** Api Key */
-            api_key?: string | null;
-            /** Api Key File */
-            api_key_file?: string | null;
-            /** Base Url */
-            base_url?: string | null;
-            /** Context Window */
-            context_window?: number | null;
-            /** Label */
-            label?: string | null;
-            /** Max Tokens */
-            max_tokens?: number | null;
-            /** Model */
-            model?: string | null;
-            prices?: components["schemas"]["Prices"] | null;
-            /** Reasoning Effort */
-            reasoning_effort?: string | null;
-            /** Send Reasoning */
-            send_reasoning?: boolean | null;
-            /** Temperature */
-            temperature?: number | null;
-        };
-        /**
-         * ModelView
-         * @description What the frontend may see: everything except the key, and no fragment of it.
-         *
-         *     SPEC §8 says keys are "masked in the UI and never sent to the frontend".
-         *     A conventional last-4 hint would still put four real characters on the
-         *     wire for no functional gain — the UI only needs to know whether a key is
-         *     set and where it came from, so that is all this carries.
-         */
-        ModelView: {
-            /** Base Url */
-            base_url: string;
-            /** Context Window */
-            context_window: number | null;
-            /** Key File */
-            key_file: string | null;
-            /** Key Set */
-            key_set: boolean;
-            /** Label */
-            label: string;
-            /** Max Tokens */
-            max_tokens: number;
-            /** Model */
-            model: string;
-            prices: components["schemas"]["Prices"] | null;
-            /** Reasoning Effort */
-            reasoning_effort: string | null;
-            /** Send Reasoning */
-            send_reasoning: boolean;
-            /** Temperature */
-            temperature: number;
         };
         /** MoveBody */
         MoveBody: {
@@ -1892,21 +1537,6 @@ export interface components {
             x: number;
             /** Y */
             y: number;
-        };
-        /**
-         * Prices
-         * @description What a model costs, in US dollars per million tokens (Phase 9, R3).
-         *     The frontend calculates the cost of a run or a turn from its token
-         *     counts and these prices when it shows the cost. No cost is stored, and a
-         *     budget stays in tokens.
-         */
-        Prices: {
-            /** Cached Input */
-            cached_input?: number | null;
-            /** Input */
-            input: number;
-            /** Output */
-            output: number;
         };
         /**
          * ProjectDeletedPayload
@@ -2078,15 +1708,6 @@ export interface components {
             agent: string;
             /** Agent Path */
             agent_path: string;
-            budget?: components["schemas"]["Budget"] | null;
-            /**
-             * Cache Reported
-             * @default false
-             */
-            cache_reported: boolean;
-            compaction_settings?: components["schemas"]["Compaction"] | null;
-            /** Compaction Trigger Tokens */
-            compaction_trigger_tokens?: number | null;
             /** Created At */
             created_at: string;
             /** Finished At */
@@ -2098,13 +1719,8 @@ export interface components {
              * @enum {string}
              */
             kind: "agent" | "script" | "stage";
-            masking_settings?: components["schemas"]["Masking"] | null;
-            /** Masking Trigger Tokens */
-            masking_trigger_tokens?: number | null;
             /** Model */
-            model?: {
-                [key: string]: string;
-            };
+            model?: string | null;
             /** Project */
             project: string;
             /** Reason */
@@ -2126,22 +1742,14 @@ export interface components {
             status: "pending" | "running" | "finished" | "failed" | "cancelled" | "interrupted";
             /** Upstream */
             upstream?: string[];
-            usage?: components["schemas"]["Usage"];
-            /**
-             * Usage Known
-             * @default true
-             */
-            usage_known: boolean;
         };
         /**
          * RuntimeView
-         * @description What the frontend needs for "Open in VS Code" (Phase 8A, SPEC §4):
-         *     the container to attach to, and the projects root as the container sees
-         *     it. `container_name` is None when the app does not run in Docker.
+         * @description What the frontend needs for "Open in VS Code" (SPEC §4,
+         *     copilot-local design §6): the absolute path of the projects root on
+         *     this machine, for the `vscode://file/` links.
          */
         RuntimeView: {
-            /** Container Name */
-            container_name: string | null;
             /** Projects Root */
             projects_root: string;
         };
@@ -2161,11 +1769,9 @@ export interface components {
         };
         /**
          * ScriptLimits
-         * @description SPEC §11's script rails, resolved at every stage's start (BUG-006).
+         * @description SPEC §11's script rails, read at each stage's start (BUG-006).
          */
         ScriptLimits: {
-            /** Memory Cap Mb */
-            memory_cap_mb: number;
             /** Output Cap Bytes */
             output_cap_bytes: number;
             /** Timeout S */
@@ -2208,45 +1814,6 @@ export interface components {
             args: string[];
             /** Path */
             path: string;
-        };
-        /**
-         * StageCompaction
-         * @description A compaction of a stage: the attempt it happened in (Pass 7).
-         */
-        StageCompaction: {
-            /** Attempt */
-            attempt: number;
-            /**
-             * Cache Reported
-             * @default false
-             */
-            cache_reported: boolean;
-            /** Failure */
-            failure?: string | null;
-            /** Iteration */
-            iteration: number;
-            /** Messages */
-            messages: number;
-            /**
-             * Outcome
-             * @enum {string}
-             */
-            outcome: "done" | "failed";
-            /** Span Tokens */
-            span_tokens: number;
-            /** Summary Tokens */
-            summary_tokens: number;
-            /**
-             * Trigger
-             * @enum {string}
-             */
-            trigger: "estimate" | "provider";
-            usage?: components["schemas"]["Usage"];
-            /**
-             * Usage Reported
-             * @default true
-             */
-            usage_reported: boolean;
         };
         /** StageOrder */
         StageOrder: {
@@ -2317,45 +1884,22 @@ export interface components {
         /** StageState */
         StageState: {
             /**
-             * Attempt Cache Reported
-             * @default false
-             */
-            attempt_cache_reported: boolean;
-            /**
-             * Attempt Iterations
-             * @default 0
-             */
-            attempt_iterations: number;
-            attempt_usage?: components["schemas"]["Usage"];
-            /**
              * Attempts
              * @default 0
              */
             attempts: number;
-            /**
-             * Cache Reported
-             * @default false
-             */
-            cache_reported: boolean;
-            /** Compactions */
-            compactions?: components["schemas"]["StageCompaction"][];
             /** Ended By */
-            ended_by?: ("finish_stage" | "fail_stage" | "budget" | "iterations" | "model_error" | "internal_error" | "infrastructure" | "cancelled") | null;
+            ended_by?: ("finish_stage" | "fail_stage" | "no_result" | "copilot_error" | "time_limit" | "internal_error" | "cancelled") | null;
             /** Finished At */
             finished_at?: string | null;
             /** Folder */
             folder: string;
-            /**
-             * Iterations
-             * @default 0
-             */
-            iterations: number;
-            /** Masking */
-            masking?: components["schemas"]["MaskRecord"][];
             /** Outputs */
             outputs?: string[];
             /** Reason */
             reason?: string | null;
+            /** Session File */
+            session_file?: string | null;
             /** Started At */
             started_at?: string | null;
             /**
@@ -2364,12 +1908,8 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "running" | "finished" | "failed" | "skipped" | "cancelled" | "interrupted";
-            usage?: components["schemas"]["Usage"];
-            /**
-             * Usage Known
-             * @default true
-             */
-            usage_known: boolean;
+            /** Time Limit S */
+            time_limit_s?: number | null;
         };
         /**
          * StaleNote
@@ -2393,7 +1933,7 @@ export interface components {
         };
         /**
          * Step
-         * @description One loop event as the panel renders it. Live only, never persisted.
+         * @description One Copilot event as the panel renders it. Live only, never persisted.
          */
         Step: {
             /**
@@ -2401,38 +1941,15 @@ export interface components {
              * @default false
              */
             is_error: boolean;
-            /** Iteration */
-            iteration: number;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "reply" | "tool_call" | "tool_result" | "end" | "compact";
+            kind: "reply" | "tool_call" | "tool_result" | "error";
             /** Text */
             text: string;
             /** Tool */
             tool?: string | null;
-        };
-        /** SyncBody */
-        SyncBody: {
-            /**
-             * Update
-             * @default false
-             */
-            update: boolean;
-        };
-        /** TestConnectionResult */
-        TestConnectionResult: {
-            /** Latency Ms */
-            latency_ms: number;
-            /** Message */
-            message?: string | null;
-            /** Model */
-            model: string;
-            /** Ok */
-            ok: boolean;
-            /** Sample */
-            sample: string;
         };
         /** TurnPage */
         TurnPage: {
@@ -2467,30 +1984,16 @@ export interface components {
             /** Attachments */
             attachments?: string[];
             /**
-             * Cache Reported
-             * @default false
-             */
-            cache_reported: boolean;
-            /**
              * Changelog
              * @default
              */
             changelog: string;
             /** Changes */
             changes?: components["schemas"]["Change"][];
-            /** Compactions */
-            compactions?: components["schemas"]["CompactionRecord"][];
-            /** Context Tokens */
-            context_tokens?: number | null;
             /** Created At */
             created_at: string;
             /** Finished At */
             finished_at?: string | null;
-            /**
-             * Iterations
-             * @default 0
-             */
-            iterations: number;
             /** Messages */
             messages?: string[];
             /** Model */
@@ -2512,12 +2015,6 @@ export interface components {
             steps?: components["schemas"]["Step"][];
             /** Turn Id */
             turn_id: string;
-            usage?: components["schemas"]["Usage"];
-            /**
-             * Usage Known
-             * @default true
-             */
-            usage_known: boolean;
             /** User Text */
             user_text: string;
         };
@@ -2531,29 +2028,9 @@ export interface components {
             /** Turn Id */
             turn_id: string;
         };
-        /** Usage */
-        Usage: {
-            /**
-             * Cached Tokens
-             * @default 0
-             */
-            cached_tokens: number;
-            /**
-             * Completion Tokens
-             * @default 0
-             */
-            completion_tokens: number;
-            /**
-             * Prompt Tokens
-             * @default 0
-             */
-            prompt_tokens: number;
-        };
         /** UserSettings */
         UserSettings: {
             appearance?: components["schemas"]["Appearance"];
-            /** Assistant Model */
-            assistant_model?: string | null;
             /** Pins */
             pins?: string[];
             /**
@@ -2565,13 +2042,10 @@ export interface components {
         /**
          * UserSettingsPatch
          * @description An absent field keeps the stored value. `appearance` is replaced
-         *     whole. `assistant_model` sent as null clears it (`model_fields_set`,
-         *     the `context_window` rule).
+         *     whole.
          */
         UserSettingsPatch: {
             appearance?: components["schemas"]["Appearance"] | null;
-            /** Assistant Model */
-            assistant_model?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2662,7 +2136,7 @@ export interface operations {
             };
         };
     };
-    list_models_api_config_models_get: {
+    check_the_copilot_api_copilot_check_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2677,137 +2151,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ModelListView"];
-                };
-            };
-        };
-    };
-    create_model_api_config_models_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ModelRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ModelView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_model_api_config_models__label__delete: {
-        parameters: {
-            query?: {
-                replacement?: string | null;
-            };
-            header?: never;
-            path: {
-                label: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_model_api_config_models__label__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                label: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ModelRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ModelView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    test_model_api_config_models__label__test_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                label: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TestConnectionResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["CopilotCheck"];
                 };
             };
         };
@@ -2973,59 +2317,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_my_memory_api_me_memory_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryText"];
-                };
-            };
-        };
-    };
-    write_my_memory_api_me_memory_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemoryText"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryText"];
-                };
             };
             /** @description Validation Error */
             422: {
@@ -4139,104 +3430,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MutationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_environment_api_projects__project_id__environment_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvironmentView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_environment_log_api_projects__project_id__environment_logs__name__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvironmentView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    sync_environment_api_projects__project_id__environment_sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SyncBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvironmentView"];
                 };
             };
             /** @description Validation Error */

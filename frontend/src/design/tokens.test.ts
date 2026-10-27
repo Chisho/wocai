@@ -8,7 +8,7 @@ import { ACCENTS, TEXT_SIZES } from './appearance'
 
 /**
  * `src/design/tokens.css` is generated from `.docs/design-system/tokens.json`
- * and committed (R17: `.docs` is not in the Docker build context). This
+ * and committed (R17: the build of the frontend does not read `.docs`). This
  * fails when someone edits tokens.json and does not run `npm run gen:tokens`,
  * or edits the generated file by hand. Paths resolve from `process.cwd()`
  * (`frontend/`), the same as `api/generated.test.ts`.

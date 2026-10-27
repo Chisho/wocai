@@ -18,19 +18,13 @@ const turn = (steps: Step[], overrides: Partial<TurnView> = {}): TurnView => ({
   messages: [],
   changes: [],
   changelog: '',
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  compactions: [],
-  iterations: 0,
   reason: null,
-  model: 'glm',
-  context_tokens: null,
+  model: null,
   steps,
   ...overrides,
 })
 
-const call = (text: string, tool: string): Step => ({ kind: 'tool_call', iteration: 1, text, tool, is_error: false })
+const call = (text: string, tool: string): Step => ({ kind: 'tool_call', text, tool, is_error: false })
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -44,43 +38,34 @@ afterEach(() => {
 })
 
 describe('WorkingIndicator (R7)', () => {
-  it('says Thinking… while it waits for the model', () => {
+  it('says Thinking… while it waits for Copilot', () => {
     expect(workingState(turn([]))).toBe('waiting')
     expect(stepWords(turn([]))).toEqual({ lead: 'Thinking', target: null })
   })
 
-  it('names the tool and the file of a call', () => {
-    const reading = turn([call('read_file {"path": "agents/a/runs/r1/stderr.txt"}', 'read_file')])
-    expect(workingState(reading)).toBe('working')
-    expect(stepWords(reading)).toEqual({ lead: 'Reading', target: 'stderr.txt' })
-    // The text of a step is cut at 200 characters: the JSON may not parse.
-    const cut = turn([call('run_script {"path": "agents/a/workspace/check_totals.py", "args": ["--very-lo', 'run_script')])
-    expect(stepWords(cut)).toEqual({ lead: 'Running', target: 'check_totals.py' })
-    expect(stepWords(turn([call('add_node {"type": "agent"}', 'add_node')]))).toEqual({ lead: 'Calling', target: 'add_node' })
+  it('names the tool of a call, as Copilot names it', () => {
+    const viewing = turn([call('view {"path": "D:\\p\\files\\a.csv"}', 'view')])
+    expect(workingState(viewing)).toBe('working')
+    expect(stepWords(viewing)).toEqual({ lead: 'Calling', target: 'view' })
+    expect(stepWords(turn([{ kind: 'tool_call', text: 'powershell wocai add-node', tool: null, is_error: false }]))).toEqual({
+      lead: 'Calling',
+      target: 'powershell',
+    })
   })
 
   it('goes back to Thinking… after a result, and is done when the turn ends', () => {
-    const result: Step = { kind: 'tool_result', iteration: 1, text: 'read_file: ok — x', tool: 'read_file', is_error: false }
-    expect(stepWords(turn([call('read_file {}', 'read_file'), result]))).toEqual({ lead: 'Thinking', target: null })
+    const result: Step = { kind: 'tool_result', text: 'ok', tool: 'view', is_error: false }
+    expect(stepWords(turn([call('view {}', 'view'), result]))).toEqual({ lead: 'Thinking', target: null })
     expect(workingState(turn([], { status: 'finished' }))).toBe('done')
   })
 
-  it('shows Thinking after a compact step', () => {
-    const compact: Step = { kind: 'compact', iteration: 2, text: 'Context compacted: 42 messages → summary of about 1,800 tokens', tool: null, is_error: false }
-    const after = turn([call('read_file {}', 'read_file'), compact])
-    expect(workingState(after)).toBe('waiting')
-    expect(stepWords(after)).toEqual({ lead: 'Thinking', target: null })
-  })
-
-  it('shows the elapsed time, then the tokens; before the first tokens it says Esc to stop', () => {
-    const { rerender } = render(<WorkingIndicator turn={turn([])} />)
+  it('shows the elapsed time and Esc to stop, and no tokens', () => {
+    render(<WorkingIndicator turn={turn([])} />)
     expect(screen.getByText('18 s · Esc to stop')).toBeTruthy()
-    rerender(<WorkingIndicator turn={turn([], { usage: { prompt_tokens: 2_000, completion_tokens: 100, cached_tokens: 0 } })} />)
-    expect(screen.getByText('18 s · 2.1k tokens')).toBeTruthy()
     act(() => {
       vi.advanceTimersByTime(2_000)
     })
-    expect(screen.getByText('20 s · 2.1k tokens')).toBeTruthy()
+    expect(screen.getByText('20 s · Esc to stop')).toBeTruthy()
   })
 
   it('never shows a negative time when the clock is behind the start of the turn', () => {
@@ -94,8 +79,8 @@ describe('WorkingIndicator (R7)', () => {
     const status = screen.getByRole('status')
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(status.textContent).toBe('Thinking…')
-    rerender(<WorkingIndicator turn={turn([call('read_file {"path": "files/a.csv"}', 'read_file')])} />)
-    expect(screen.getByRole('status').textContent).toBe('Reading a.csv…')
+    rerender(<WorkingIndicator turn={turn([call('view {"path": "files/a.csv"}', 'view')])} />)
+    expect(screen.getByRole('status').textContent).toBe('Calling view…')
     expect(screen.getByRole('status').textContent).not.toContain(' s')
   })
 })

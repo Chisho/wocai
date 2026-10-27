@@ -1,5 +1,4 @@
 import type { NodeType } from '../api/types'
-import type { PathKind } from '../vscode'
 
 /**
  * The path the inspector header shows, and the one it opens in VS Code
@@ -38,11 +37,4 @@ export function primaryFilePath(node: {
     default:
       return node.path
   }
-}
-
-/** Whether `displayPathFor(node)` names a folder or a file, for "Open in VS
- *  Code" (Phase 8A): an agent and a stage name their folder; an input, a
- *  script and an Output name a file. */
-export function vscodeKindFor(type: NodeType): PathKind {
-  return type === 'agent' || type === 'stage' ? 'folder' : 'file'
 }

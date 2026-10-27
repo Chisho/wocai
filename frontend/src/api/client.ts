@@ -1,6 +1,5 @@
 import type {
   EdgeType,
-  EnvironmentView,
   FileContent,
   FileIndex,
   FileRange,
@@ -19,16 +18,13 @@ import type {
 import type {
   AgentSettingsView,
   AppSettings,
-  ModelListView,
-  ModelPayload,
-  ModelView,
+  CopilotCheckResult,
   RunListView,
   RunView,
   RuntimeView,
   StageRunPlan,
-  TestConnectionResult,
 } from './runTypes'
-import type { MemoryText, TurnPage, TurnRangeView, TurnView } from './assistantTypes'
+import type { TurnPage, TurnRangeView, TurnView } from './assistantTypes'
 import type { HistoryPage, RevertResponse } from './historyTypes'
 import type { LayoutView, ProjectLayout, UserSettings, UserSettingsPatch } from './userTypes'
 
@@ -37,8 +33,8 @@ import type { LayoutView, ProjectLayout, UserSettings, UserSettingsPatch } from 
  * response, a body that will not parse, and a dropped connection all become
  * this, never a raw `Response` or a `SyntaxError`. `toastStore` is the one
  * place that renders `message`; a screen that still needs the code (a 409
- * `model_in_use` names the agents still referencing the model, SPEC §8) or
- * the detail reads those fields itself instead of showing its own string.
+ * `history_conflict` carries the conflicts in its detail) or the detail
+ * reads those fields itself instead of showing its own string.
  */
 export class ApiError extends Error {
   /** 0 for a network failure — there was no response to carry a status. */
@@ -82,10 +78,9 @@ function toError(status: number, statusText: string, body: unknown): ApiError {
   return new ApiError(status, `http_${status}`, validationMessage(body) ?? statusText)
 }
 
-/** The `msg` of the first error in FastAPI's validation shape, or null. A
- *  rule that the server checks across fields (the compaction trigger against
- *  the masking trigger) names the fields in this text, so a screen shows the
- *  rule and not "Unprocessable Entity". */
+/** The `msg` of the first error in FastAPI's validation shape, or null, so
+ *  a screen shows the rule that the server applied and not "Unprocessable
+ *  Entity". */
 function validationMessage(body: unknown): string | null {
   const detail = (body as { detail?: unknown } | null)?.detail
   if (!Array.isArray(detail)) return null
@@ -131,7 +126,7 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
 
 /**
  * One URL path segment: a project, agent, stage folder, run, turn, node or
- * edge id, or a model label. Every one is encoded — an id is a slug today,
+ * edge id. Every one is encoded — an id is a slug today,
  * but a `#` or `?` left raw would cut the URL short and a `%` would be read
  * as an escape. A value that can hold a `/` never goes in a segment at all
  * (Starlette decodes `%2F` before it routes): a file path travels in the
@@ -193,30 +188,13 @@ export const api = {
     return request<ProjectImportView>('/api/project-imports', { method: 'POST', body: form, signal })
   },
 
-  listModels: () => request<ModelListView>('/api/config/models'),
-  createModel: (payload: ModelPayload) => request<ModelView>('/api/config/models', json(payload)),
-  updateModel: (label: string, payload: ModelPayload) =>
-    request<ModelView>(`/api/config/models/${seg(label)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
-  // `replacement` is what SPEC §8's "deleting a model in use prompts for a
-  // replacement" resolves to: the same DELETE, retried once the user has
-  // chosen which model the affected agents get instead.
-  deleteModel: (label: string, replacement?: string) =>
-    request<void>(
-      `/api/config/models/${seg(label)}` +
-        (replacement ? `?replacement=${encodeURIComponent(replacement)}` : ''),
-      { method: 'DELETE' },
-    ),
-  testModel: (label: string) =>
-    request<TestConnectionResult>(`/api/config/models/${seg(label)}/test`, {
-      method: 'POST',
-    }),
   getAppSettings: () => request<AppSettings>('/api/config/app'),
   getRuntime: () => request<RuntimeView>('/api/runtime'),
   saveAppSettings: (settings: AppSettings) =>
     request<AppSettings>('/api/config/app', { method: 'PUT', body: JSON.stringify(settings) }),
+  // Runs `copilot --version` on the server and nothing else: no prompt, so
+  // no Copilot request is spent. It can take up to 20 s.
+  checkCopilot: () => request<CopilotCheckResult>('/api/copilot/check'),
 
   createAgent: (p: string, name: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents`, json({ name, position })),
@@ -257,7 +235,7 @@ export const api = {
     `/api/projects/${seg(p)}/raw?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`,
   listFolder: (p: string, path: string) =>
     request<FolderListing>(`/api/projects/${seg(p)}/listing?path=${encodeURIComponent(path)}`),
-  /** `root` is `files`, `agents` or `environment`. */
+  /** `root` is `files` or `agents`. */
   fileIndex: (p: string, root: string) => request<FileIndex>(`/api/projects/${seg(p)}/index?root=${encodeURIComponent(root)}`),
   /** A negative `offset` reads the last `-offset` bytes. */
   readRange: (p: string, path: string, offset: number, length: number = RANGE_MAX_BYTES) =>
@@ -361,16 +339,6 @@ export const api = {
   cancelTurn: (p: string, turnId: string) =>
     request<TurnView>(`/api/projects/${seg(p)}/assistant/turns/${seg(turnId)}/cancel`, { method: 'POST' }),
 
-  // The project environment (Phase 8C). A sync answers at once with the
-  // `syncing` view; its log lines and its end come as `environment.line`
-  // and `environment.changed` frames. `update` moves every pin to the
-  // newest allowed version.
-  getEnvironment: (p: string) => request<EnvironmentView>(`/api/projects/${seg(p)}/environment`),
-  syncEnvironment: (p: string, update: boolean) =>
-    request<EnvironmentView>(`/api/projects/${seg(p)}/environment/sync`, json({ update })),
-  deleteEnvironmentLog: (p: string, name: string) =>
-    request<EnvironmentView>(`/api/projects/${seg(p)}/environment/logs/${seg(name)}`, { method: 'DELETE' }),
-
   getHistory: (p: string) =>
     request<HistoryPage>(`/api/projects/${seg(p)}/history`),
   undo: (p: string, body: { expect?: string; force?: boolean }) =>
@@ -401,10 +369,4 @@ export const api = {
   putLayout: (project: string, layout: ProjectLayout) =>
     request<void>(`/api/me/layouts/${seg(project)}`, { method: 'PUT', body: JSON.stringify(layout) }),
   deleteLayout: (project: string) => request<void>(`/api/me/layouts/${seg(project)}`, { method: 'DELETE' }),
-  // The user's app-wide Assistant memory: one Markdown file in the user's
-  // config folder, not undoable. A project's own memory is an ordinary
-  // project file (`assistant/memory.md`), read and written with readFile/writeFile.
-  getMyMemory: () => request<MemoryText>('/api/me/memory'),
-  putMyMemory: (text: string) =>
-    request<MemoryText>('/api/me/memory', { method: 'PUT', body: JSON.stringify({ text }) }),
 }

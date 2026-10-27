@@ -38,19 +38,16 @@ describe('transferText', () => {
     ])
   })
 
-  it('names the new project and each agent model', () => {
+  it('names the new project and the Copilot model of each agent', () => {
     expect(
       importedMessage({
         id: 'demo-2',
         agents: [
-          { agent: 'extractor', model: 'glm', configured: true },
-          { agent: 'writer', model: 'gpt', configured: false },
-          { agent: 'reviewer', model: null, configured: false },
+          { agent: 'extractor', model: 'claude-sonnet-4.5' },
+          { agent: 'reviewer', model: null },
         ],
       }),
-    ).toBe(
-      'Imported as "demo-2". extractor uses glm. writer: model "gpt" is not configured; choose a model in its settings. reviewer: no model is chosen.',
-    )
+    ).toBe('Imported as "demo-2". extractor uses claude-sonnet-4.5. reviewer uses the default Copilot model.')
   })
 
   it('names only the project when it has no agent', () => {

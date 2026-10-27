@@ -1,52 +1,47 @@
 import { describe, expect, it } from 'vitest'
 
-import { vscodeUrl, type VscodeTarget } from './vscode'
+import { projectPath, vscodeFileLink } from './vscode'
 
-const target: VscodeTarget = { containerName: 'wocai', projectsRoot: '/data/projects' }
-const PREFIX = 'vscode://vscode-remote/attached-container+776f636169'
+describe('vscodeFileLink', () => {
+  it('makes a vscode://file/ link with forward slashes, the drive kept and each segment encoded', () => {
+    expect(vscodeFileLink('D:\\Ana Maria\\p\\x.md')).toBe('vscode://file/D:/Ana%20Maria/p/x.md')
+  })
 
-describe('vscodeUrl', () => {
-  it('encodes the container name as lowercase UTF-8 hex', () => {
-    expect(vscodeUrl({ ...target, containerName: 'wocai-probe' }, 'demo', '', 'folder')).toBe(
-      'vscode://vscode-remote/attached-container+776f6361692d70726f6265/data/projects/demo',
+  it('takes forward slashes too, and a folder gets no suffix', () => {
+    expect(vscodeFileLink('D:/Wocai/projects/demo/agents/extractor')).toBe(
+      'vscode://file/D:/Wocai/projects/demo/agents/extractor',
     )
-  })
-
-  it('adds :1 to a file, so VS Code opens it as a file', () => {
-    expect(vscodeUrl(target, 'demo', 'agents/extractor/soul.md', 'file')).toBe(
-      `${PREFIX}/data/projects/demo/agents/extractor/soul.md:1`,
-    )
-  })
-
-  it('adds nothing to a folder, so VS Code opens it as a folder', () => {
-    expect(vscodeUrl(target, 'demo', 'agents/extractor', 'folder')).toBe(`${PREFIX}/data/projects/demo/agents/extractor`)
-  })
-
-  it('links the project root when there is no relpath', () => {
-    expect(vscodeUrl(target, 'demo', '', 'folder')).toBe(`${PREFIX}/data/projects/demo`)
   })
 
   it('percent-encodes space, #, ? and % in a segment', () => {
-    expect(vscodeUrl(target, 'demo', 'files/a b#1?x%2.csv', 'file')).toBe(
-      `${PREFIX}/data/projects/demo/files/a%20b%231%3Fx%252.csv:1`,
+    expect(vscodeFileLink('D:\\p\\files\\a b#1?x%2.csv')).toBe('vscode://file/D:/p/files/a%20b%231%3Fx%252.csv')
+  })
+
+  it('encodes a non-ASCII name as UTF-8', () => {
+    expect(vscodeFileLink('D:\\Users\\Ana Maria\\Wocai\\raport ştiinţific.pdf')).toBe(
+      'vscode://file/D:/Users/Ana%20Maria/Wocai/raport%20%C5%9Ftiin%C5%A3ific.pdf',
     )
   })
 
-  it('encodes a non-ASCII project name and file name', () => {
-    expect(vscodeUrl(target, 'Café', 'files/naïve.md', 'file')).toBe(
-      `${PREFIX}/data/projects/Caf%C3%A9/files/na%C3%AFve.md:1`,
+  it('drops ., .. and empty segments', () => {
+    expect(vscodeFileLink('D:\\\\p\\.\\..\\a\\\\b.md')).toBe('vscode://file/D:/p/a/b.md')
+  })
+})
+
+describe('projectPath', () => {
+  it('joins the projects root, the project and the relative path', () => {
+    expect(projectPath('D:\\Wocai\\projects', 'demo', 'agents/extractor/soul.md')).toBe(
+      'D:\\Wocai\\projects/demo/agents/extractor/soul.md',
     )
   })
 
-  it('drops ., .. and empty segments from every part', () => {
-    expect(vscodeUrl({ ...target, projectsRoot: '/data//projects/' }, 'demo', '../a/./b//c.md', 'file')).toBe(
-      `${PREFIX}/data/projects/demo/a/b/c.md:1`,
-    )
+  it('names the project folder when there is no relative path', () => {
+    expect(projectPath('D:\\Wocai\\projects', 'demo', '')).toBe('D:\\Wocai\\projects/demo')
   })
 
-  it('hex-encodes a non-ASCII container name as UTF-8 bytes', () => {
-    expect(vscodeUrl({ ...target, containerName: 'é' }, 'demo', '', 'folder')).toBe(
-      'vscode://vscode-remote/attached-container+c3a9/data/projects/demo',
+  it('gives a link that opens the file on this computer', () => {
+    expect(vscodeFileLink(projectPath('D:\\Wocai\\projects', 'Café', 'files/naïve.md'))).toBe(
+      'vscode://file/D:/Wocai/projects/Caf%C3%A9/files/na%C3%AFve.md',
     )
   })
 })

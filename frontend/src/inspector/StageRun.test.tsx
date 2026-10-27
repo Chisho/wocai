@@ -46,19 +46,11 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   created_at: '2026-10-25T10:00:00Z',
   finished_at: null,
   resumed_at: null,
-  model: { label: 'm', name: 'm' },
+  model: 'm',
   inputs: [],
   upstream: [],
   stages: [],
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  masking_settings: null,
-  masking_trigger_tokens: null,
-  compaction_settings: null,
-  compaction_trigger_tokens: null,
   reason: null,
-  budget: null,
   script_limits: null,
   script: null,
   stage_run: null,
@@ -100,7 +92,7 @@ describe('StageRun', () => {
     await act(async () => {})
     expect(getPlan).toHaveBeenCalledTimes(2)
     // A frame that changes no status, and a run of another agent, do not.
-    act(() => changed(run({ run_id: 'r2', usage: { prompt_tokens: 5, completion_tokens: 1, cached_tokens: 0 } }), 2))
+    act(() => changed(run({ run_id: 'r2', reason: 'a new reason, no new status' }), 2))
     act(() => changed(run({ run_id: 'b1', agent: 'b', agent_path: 'agents/b' }), 3))
     await act(async () => {})
     expect(getPlan).toHaveBeenCalledTimes(2)
@@ -138,35 +130,6 @@ describe('StageRun', () => {
     render(<StageRun projectId="demo" stage={stage} />)
     expect(await screen.findByText(refusal)).toBeTruthy()
     expect(screen.queryByText(/^Uses the results/)).toBeNull()
-  })
-
-  it('reads the plan again when agent.json changes (the plan checks the model)', async () => {
-    const getPlan = vi.spyOn(api, 'getStageRunPlan').mockResolvedValue(plan({}))
-    render(<StageRun projectId="demo" stage={stage} />)
-    await screen.findByText(/^Uses the results of 10-extract/)
-    expect(getPlan).toHaveBeenCalledTimes(1)
-
-    act(() =>
-      useCanvasStore.getState().applyEvent({
-        type: 'file.changed',
-        seq: 1,
-        payload: { path: 'agents/a/agent.json' },
-        author: { kind: 'user', id: 'local' },
-      }),
-    )
-    await act(async () => {})
-    expect(getPlan).toHaveBeenCalledTimes(2)
-    // A change of another file does not.
-    act(() =>
-      useCanvasStore.getState().applyEvent({
-        type: 'file.changed',
-        seq: 2,
-        payload: { path: 'agents/a/soul.md' },
-        author: { kind: 'user', id: 'local' },
-      }),
-    )
-    await act(async () => {})
-    expect(getPlan).toHaveBeenCalledTimes(2)
   })
 
   it('sends one start at a time: a second press while the first is pending does nothing', async () => {

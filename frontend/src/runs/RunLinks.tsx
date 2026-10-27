@@ -34,7 +34,7 @@ export function RunLinks({ projectId, run }: { projectId: string; run: RunView }
       >
         Show in Files
       </button>
-      <OpenInVsCode projectId={projectId} relpath={folder} kind="folder" label="Open run folder in VS Code" />
+      <OpenInVsCode projectId={projectId} relpath={folder} label="Open run folder in VS Code" />
     </div>
   )
 }

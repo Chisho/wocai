@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { budgetsPatch, modelPatch } from './agentSettingsForm'
+import { modelPatch, parseTimeLimit, timeLimitPatch } from './agentSettingsForm'
 
 describe('modelPatch', () => {
   it('sends only the model', () => {
-    const patch = modelPatch('glm')
-    expect(patch).toEqual({ model: 'glm' })
+    const patch = modelPatch('claude-sonnet-4.5')
+    expect(patch).toEqual({ model: 'claude-sonnet-4.5' })
     expect(Object.keys(patch)).toEqual(['model'])
   })
 
@@ -14,28 +14,22 @@ describe('modelPatch', () => {
   })
 })
 
-describe('budgetsPatch', () => {
-  const current = { stage_token_budget: 4000, max_iterations: 10 }
+describe('timeLimitPatch', () => {
+  it('sends only the time limit', () => {
+    expect(timeLimitPatch(30)).toEqual({ time_limit_minutes: 30 })
+    expect(Object.keys(timeLimitPatch(null))).toEqual(['time_limit_minutes'])
+  })
+})
 
-  it('replaces the whole budgets object, keeping the field it does not touch at its current value', () => {
-    expect(budgetsPatch(current, 'max_iterations', 20)).toEqual({
-      budgets: { stage_token_budget: 4000, max_iterations: 20 },
-    })
+describe('parseTimeLimit', () => {
+  it('takes a whole number from 1 to 600, and a blank field as the app default', () => {
+    expect(parseTimeLimit(' 45 ')).toBe(45)
+    expect(parseTimeLimit('1')).toBe(1)
+    expect(parseTimeLimit('600')).toBe(600)
+    expect(parseTimeLimit('  ')).toBeNull()
   })
 
-  it('never sends model or outputs alongside a budget change', () => {
-    const patch = budgetsPatch(current, 'max_iterations', 20)
-    expect(Object.keys(patch)).toEqual(['budgets'])
-  })
-
-  it('clears one field to the app default (null) without touching the other', () => {
-    expect(budgetsPatch(current, 'stage_token_budget', null)).toEqual({
-      budgets: { stage_token_budget: null, max_iterations: 10 },
-    })
-  })
-
-  it('does not mutate the current budgets object it was given', () => {
-    budgetsPatch(current, 'max_iterations', 99)
-    expect(current).toEqual({ stage_token_budget: 4000, max_iterations: 10 })
+  it('refuses 0, 601, a fraction and text', () => {
+    for (const raw of ['0', '601', '2.5', 'ten', '-3']) expect(parseTimeLimit(raw)).toBe('invalid')
   })
 })

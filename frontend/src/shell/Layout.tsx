@@ -6,7 +6,6 @@ import { AssistantPanel } from '../assistant/AssistantPanel'
 import { Canvas } from '../canvas/Canvas'
 import { Palette } from '../canvas/Palette'
 import { Console } from '../console/Console'
-import { EnvironmentPanel } from '../environment/EnvironmentPanel'
 import { FileManager } from '../files/FileManager'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { Inspector } from '../inspector/Inspector'
@@ -78,11 +77,10 @@ export const Layout = forwardRef<LayoutHandle, LayoutProps>(function Layout({ pr
       [CANVAS_PANEL_ID]: () => <Canvas projectId={projectId} />,
       palette: () => <Palette projectId={projectId} />,
       inspector: () => <Inspector projectId={projectId} onOpenSettings={onOpenSettings} />,
-      assistant: () => <AssistantPanel projectId={projectId} onOpenSettings={onOpenSettings} />,
+      assistant: () => <AssistantPanel projectId={projectId} />,
       files: () => <FileManager projectId={projectId} />,
       console: () => <Console projectId={projectId} />,
       runs: () => <RunsPanel projectId={projectId} />,
-      environment: () => <EnvironmentPanel projectId={projectId} />,
       history: () => <HistoryPanel />,
     }),
     [projectId, onOpenSettings],

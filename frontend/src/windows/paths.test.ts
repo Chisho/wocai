@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
+import { isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
 
 describe('isImagePath', () => {
   it('recognizes the four raster extensions, case-insensitively', () => {
@@ -22,19 +22,6 @@ describe('splitPath', () => {
 
   it('has an empty folder for a file at the project root', () => {
     expect(splitPath('canvas.json')).toEqual({ folder: '', name: 'canvas.json' })
-  })
-})
-
-describe('isEnvironmentLog', () => {
-  it('is true for a sync log, a record', () => {
-    expect(isEnvironmentLog('environment/logs/20260927-100000-sync.log')).toBe(true)
-  })
-
-  it('is false for the requirements files, which a human may edit', () => {
-    expect(isEnvironmentLog('environment/requirements.in')).toBe(false)
-    expect(isEnvironmentLog('environment/requirements.txt')).toBe(false)
-    expect(isEnvironmentLog('environment/logs')).toBe(false)
-    expect(isEnvironmentLog('files/environment/logs/x.log')).toBe(false)
   })
 })
 

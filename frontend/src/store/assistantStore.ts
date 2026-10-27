@@ -19,17 +19,17 @@ export function liveTurn(turns: TurnsById): TurnView | undefined {
   return Object.values(turns).find((turn) => turn.status === 'running')
 }
 
-/** Whether to keep a turn's already-held `steps` across a resync, rather
- *  than the step-less copy the HTTP list always returns (`Step` is never
- *  persisted — transcript.py). `iterations` is the closest thing a turn has
- *  to its own sequence number: it is on disk, and every loop event —
- *  including a reply — only ever moves it forward. When it matches what the
- *  client already saw, nothing happened that the client missed, so its own
- *  (fuller) steps are kept; once it has moved on, the client's copy is
- *  stale and would undercount, so the fresh — empty — list is used instead
- *  (D10 cause 4). */
+/** Whether to keep a turn's already-held `steps` across a resync. `Step` is
+ *  never persisted (transcript.py): the HTTP list gives the steps of the
+ *  live turn only — its live view, the newest 50 — and none for a turn
+ *  that ended. So a fresh copy with steps wins, and the client keeps its own
+ *  steps only for a turn that had already ended, with the same status, in
+ *  its copy: then it saw every step of the turn. A turn that ended while
+ *  the client was away gets the fresh — empty — list: the client's copy is
+ *  stale and would undercount (D10 cause 4). */
 export function keptSteps(previous: TurnView | undefined, next: TurnView): Step[] {
-  return previous && previous.iterations === next.iterations ? previous.steps : next.steps
+  if (next.steps.length > 0 || !previous) return next.steps
+  return previous.status !== 'running' && previous.status === next.status ? previous.steps : next.steps
 }
 
 /** Whether `a` sorts before `b` — the same order `orderedTurns` produces. */

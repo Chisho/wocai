@@ -7,10 +7,10 @@ import { useToastStore } from '../store/toastStore'
 import { scopeRoots, type Scope } from './fileScopes'
 import { LISTING_DEBOUNCE_MS } from './useFolderListing'
 
-/** The server cuts the index of each root folder (`files`, `agents`,
- *  `environment`) at 5,000 paths (`INDEX_MAX_ENTRIES`). */
+/** The server cuts the index of each root folder (`files`, `agents`) at
+ *  5,000 paths (`INDEX_MAX_ENTRIES`). */
 export const INDEX_TRUNCATED_NOTE =
-  'The list holds only the first 5,000 files of each root folder (files, agents, environment). Open the folder in VS Code to see all files.'
+  'The list holds only the first 5,000 files of each root folder (files, agents). Open the folder in VS Code to see all files.'
 
 export interface RootsIndex {
   paths: string[]

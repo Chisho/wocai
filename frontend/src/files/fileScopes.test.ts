@@ -3,19 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { canImportInto, crumbs, isImportSource, isRecord, isScopeRoot, scopeOf } from './fileScopes'
 
 describe('scopeOf', () => {
-  it('puts files/ in Inputs, agents/ and environment/ in Workflow, and nothing else in a scope', () => {
+  it('puts files/ in Inputs, agents/ in Workflow, and nothing else in a scope', () => {
     expect(scopeOf('files')).toBe('inputs')
     expect(scopeOf('files/notes/a.md')).toBe('inputs')
     expect(scopeOf('agents/a/workspace/x.py')).toBe('workflow')
-    expect(scopeOf('environment/requirements.in')).toBe('workflow')
     expect(scopeOf('canvas.json')).toBeNull()
     expect(scopeOf('stray/x.txt')).toBeNull()
   })
 
-  it('knows the three scope roots', () => {
+  it('knows the two scope roots', () => {
     expect(isScopeRoot('files')).toBe(true)
     expect(isScopeRoot('agents')).toBe(true)
-    expect(isScopeRoot('environment')).toBe(true)
     expect(isScopeRoot('agents/a')).toBe(false)
   })
 })
@@ -33,7 +31,6 @@ describe('canImportInto (R9)', () => {
     expect(canImportInto('agents')).toBe(false)
     expect(canImportInto('agents/a')).toBe(false)
     expect(canImportInto('agents/a/runs/r1')).toBe(false)
-    expect(canImportInto('environment')).toBe(false)
     expect(canImportInto('')).toBe(false)
     expect(canImportInto('files//x')).toBe(false)
   })
@@ -47,11 +44,10 @@ describe('isImportSource (R9)', () => {
     expect(isImportSource('agents/a/runs/r1/out/table.csv')).toBe(true)
   })
 
-  it('refuses run.json, a soul, a stage rule, the environment and the store-owned files', () => {
+  it('refuses run.json, a soul, a stage rule and the store-owned files', () => {
     expect(isImportSource('agents/a/runs/r1/run.json')).toBe(false)
     expect(isImportSource('agents/a/soul.md')).toBe(false)
     expect(isImportSource('agents/a/workflow/10-x/rules.md')).toBe(false)
-    expect(isImportSource('environment/requirements.in')).toBe(false)
     expect(isImportSource('canvas.json')).toBe(false)
     expect(isImportSource('history/log.jsonl')).toBe(false)
   })

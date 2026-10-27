@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Writes src/design/tokens.css from .docs/design-system/tokens.json (Phase 9, R17).
- * The output is committed: the Docker build context has no .docs/. Run it after
+ * The output is committed: the build of the frontend does not read .docs/. Run it after
  * every change to tokens.json (`npm run gen:tokens`); src/design/tokens.test.ts
  * fails while the committed file is stale.
  *

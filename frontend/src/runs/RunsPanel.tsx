@@ -4,12 +4,9 @@ import { useMemo, useState, type KeyboardEvent } from 'react'
 import { api } from '../api/client'
 import type { RunView } from '../api/runTypes'
 import { ROVING_ATTR, useRovingList } from '../design/useRovingList'
-import { costLabel, pricesFor } from '../money'
-import { useAppStore } from '../store/appStore'
-import { spendLabel, stageSummary, useRunStore } from '../store/runStore'
+import { stageSummary, useRunStore } from '../store/runStore'
 import { formatDuration, formatWhen } from '../time'
 import { splitPath } from '../windows/paths'
-import { CacheRate } from './CacheRate'
 import { RunLinks } from './RunLinks'
 import { canResume, deleteRun, isLiveRun, runCall } from './runActions'
 import { runTone, runWord, stageRunBadge, stageRunSource } from './runStatus'
@@ -19,8 +16,9 @@ import { StageTimeline } from './StageTimelineView'
 const newestFirst = (a: RunView, b: RunView) => (a.created_at < b.created_at ? 1 : -1)
 
 /**
- * The runs of the project (SPEC §4): newest first, each with its state,
- * cost and time; under the list, the selected run (the newest one at first):
+ * The runs of the project (SPEC §4): newest first, each with its state
+ * and time (no tokens and no cost: Copilot does not report them); under
+ * the list, the selected run (the newest one at first):
  * its stage timeline or its script, Cancel and Resume (agent and stage
  * runs); a stage run also names its source run. Delete
  * is on each run: in its row and in its detail.
@@ -29,7 +27,6 @@ const newestFirst = (a: RunView, b: RunView) => (a.created_at < b.created_at ? 1
  */
 export function RunsPanel({ projectId }: { projectId: string }) {
   const runs = useRunStore((s) => s.runs)
-  const models = useAppStore((s) => s.models)
   const ordered = useMemo(() => Object.values(runs).sort(newestFirst), [runs])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = (selectedId !== null ? runs[selectedId] : undefined) ?? ordered[0]
@@ -84,9 +81,6 @@ export function RunsPanel({ projectId }: { projectId: string }) {
               {run.stage_run && <span className="wc-badge">{stageRunBadge(run.stage_run)}</span>}
               <span className={`wc-run-word ${run.status}`}>{runWord(run.status)}</span>
               <span className="wc-meta wc-run-where">{run.script ? splitPath(run.script.path).name : stageSummary(run)}</span>
-              <span className="wc-meta" title="The cost, from the prices of the model">
-                {costLabel(run.usage, run.usage_known, pricesFor(models, run.model.label))}
-              </span>
               <span className="wc-meta">{formatWhen(run.created_at, new Date(now))}</span>
             </button>
             <span className="wc-row-actions">
@@ -118,9 +112,11 @@ function RunDetail({ projectId, run, now }: { projectId: string; run: RunView; n
       <div className="wc-run-detail-head">
         <code>{run.run_id}</code>
         <span className="wc-meta">{formatDuration(end - Date.parse(run.created_at))}</span>
-        {/* A budget is per stage (SPEC §11): the run total has no denominator. */}
-        <span className="run-spend">{spendLabel(run.usage, run.usage_known)}</span>
-        <CacheRate usage={run.usage} usageKnown={run.usage_known} cacheReported={run.cache_reported} />
+        {run.kind !== 'script' && (
+          <span className="wc-meta" title="The Copilot model of the run">
+            {run.model ?? 'Copilot default model'}
+          </span>
+        )}
         <span className="wc-spacer" />
         {live && (
           <button type="button" className="wc-btn" onClick={() => runCall(api.cancelRun(projectId, run.agent, run.run_id))}>

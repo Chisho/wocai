@@ -1,13 +1,13 @@
 import { create } from 'zustand'
 
-import type { RunView, Usage } from '../api/runTypes'
+import type { RunView } from '../api/runTypes'
 import type { WsEvent } from '../api/types'
 
 export type RunsById = Record<string, RunView>
 
 /**
  * Which runs a query counts. A workflow run (kind `agent` or `stage`, Pass 8)
- * runs the agent's stages with its model; one live workflow run per agent
+ * runs the agent's stages with Copilot; one live workflow run per agent
  * is the rule of the server. A script run (Phase 8C) is a run of the
  * agent's folder, but not of its workflow: it has no stages and no outputs.
  * So the agent card, its stage rows and the edge animation count the
@@ -80,36 +80,6 @@ export function liveAgentKey(runs: RunsById, filter?: RunFilter): string {
 
 export function latestRun(runs: RunsById, agentPath: string, filter?: RunFilter): RunView | undefined {
   return runsForAgent(runs, agentPath, filter)[0]
-}
-
-/**
- * What to print for a run's or a stage's token spend.
- *
- * A provider that reports no usage sets `usage_known: false`. Printing `0`
- * there would be a spend counter that lies — the same defect class as a canvas
- * that lies — so this says "unknown" instead. SPEC §8 meters spend; it does
- * not license inventing it. `budget` is optional: a stage total has no single
- * budget of its own to show against, only the run's `RunView.budget` does.
- */
-export function spendLabel(usage: Usage, usageKnown: boolean, budget?: number | null): string {
-  if (!usageKnown) return 'unknown'
-  const spent = (usage.prompt_tokens + usage.completion_tokens).toLocaleString()
-  return budget ? `${spent} / ${budget.toLocaleString()} tok` : `${spent} tok`
-}
-
-/**
- * What share of the prompt tokens the provider's cache served, as one
- * percent rounded down ("82% cached") — or `null`, and nothing is shown.
- *
- * Shown only when the usage is known AND some call reported a cache field
- * (`cache_reported`). A provider that never reports the cache is not a 0%
- * hit rate; it is an unknown one, and "0%" would lie the same way a spend
- * of 0 would. A call with no cache field still counts its prompt tokens, so
- * the percent is a lower bound; rounded down, it claims no more than that.
- */
-export function hitRateLabel(usage: Usage, usageKnown: boolean, cacheReported: boolean): string | null {
-  if (!usageKnown || !cacheReported || usage.prompt_tokens <= 0) return null
-  return `${Math.floor((usage.cached_tokens * 100) / usage.prompt_tokens)}% cached`
 }
 
 /** "20-classify · 1/2" — where a run stands, in one line. A stage run runs

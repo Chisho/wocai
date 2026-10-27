@@ -23,14 +23,13 @@ const folders: Record<string, ListingEntry[]> = {}
 
 const r1: RunView = {
   project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status: 'finished', created_at: T,
-  finished_at: T, resumed_at: null, model: { label: 'm', name: 'm' }, inputs: [], upstream: [], stages: [],
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_known: true, cache_reported: false,
-  masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null, reason: null, budget: null, script_limits: null, script: null, stage_run: null,
+  finished_at: T, resumed_at: null, model: 'm', inputs: [], upstream: [], stages: [],
+  reason: null, script_limits: null, script: null, stage_run: null,
   run_id: 'r1',
 }
 
 beforeEach(() => {
-  Object.assign(disk, { [LOG]: `${T} [tool_call] 10-x #1 read_file {"path": "files/a.csv"}\n` })
+  Object.assign(disk, { [LOG]: `${T} [tool] 10-x view {"path": "files/a.csv"}\n` })
   Object.assign(folders, {
     files: [],
     environment: [],
@@ -71,7 +70,7 @@ it('a run deleted while the Console and the Files panel show it: the Console kee
       <FileManager projectId="demo" />
     </>,
   )
-  expect(await screen.findByText('› read_file {"path": "files/a.csv"}')).toBeTruthy()
+  expect(await screen.findByText('› view {"path": "files/a.csv"}')).toBeTruthy()
   expect(await screen.findByRole('option', { name: /run\.log/ })).toBeTruthy()
 
   // The server deletes the folder, then sends file.changed for it; the
@@ -90,7 +89,7 @@ it('a run deleted while the Console and the Files panel show it: the Console kee
   })
 
   expect(await screen.findByText('This run was deleted. The lines below are what the Console showed.')).toBeTruthy()
-  expect(screen.getByText('› read_file {"path": "files/a.csv"}')).toBeTruthy()
+  expect(screen.getByText('› view {"path": "files/a.csv"}')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Open run.log' })).toHaveProperty('disabled', true)
   await waitFor(() => expect(useFilesStore.getState().folder).toBe('agents/a/runs'))
   expect(await screen.findByText('This folder is empty.')).toBeTruthy()

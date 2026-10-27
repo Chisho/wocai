@@ -18,7 +18,7 @@ import { ConflictBar } from './ConflictBar'
 import { localStamp } from './copyStamp'
 import { FileEditor } from './FileEditor'
 import { focusWindow, forgetWindowFocus, windowPaneReady } from './focusWindow'
-import { isEnvironmentLog, isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
+import { isImagePath, isMarkdownPath, scriptAgent, splitPath } from './paths'
 import { shellArea } from './placement'
 
 /**
@@ -276,7 +276,7 @@ function FileWindowBody({
     )
   }
 
-  const readOnly = isRecord(path) || isEnvironmentLog(path)
+  const readOnly = isRecord(path)
   return (
     <>
       {conflict && (
@@ -554,7 +554,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
           >
             <CopyPlus aria-hidden="true" strokeWidth={1.5} />
           </button>
-          <OpenInVsCode projectId={projectId} relpath={path} kind="file" label="VS Code" />
+          <OpenInVsCode projectId={projectId} relpath={path} label="VS Code" />
           {canToggle && (
             <button
               type="button"

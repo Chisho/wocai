@@ -1,14 +1,4 @@
 /**
- * A sync log (`environment/logs/<name>`, Phase 8C) is a record of a sync,
- * as a run file is of a run: its window opens read-only, and the
- * Environment panel deletes it. `requirements.in` and `requirements.txt`
- * stay editable: a human may edit the pins by hand.
- */
-export function isEnvironmentLog(path: string): boolean {
-  return /^environment\/logs\/[^/]+/.test(path)
-}
-
-/**
  * The agent a `.py` file belongs to when it is under `agents/<agent>/` —
  * the scripts a script run can start (Phase 8C). Null for any other path.
  */

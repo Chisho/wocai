@@ -1,93 +1,71 @@
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { RunView, StageState } from '../api/runTypes'
+import { useWindowStore } from '../store/windowStore'
 import { StageTimeline } from './StageTimelineView'
 
 const stage = (over: Partial<StageState>): StageState => ({
   folder: '10-extract',
   status: 'finished',
   attempts: 1,
-  started_at: null,
-  finished_at: null,
-  iterations: 4,
-  usage: { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 },
-  usage_known: true,
-  cache_reported: true,
-  attempt_cache_reported: false,
-  masking: [],
-  compactions: [],
-  attempt_iterations: 4,
-  attempt_usage: { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 },
+  started_at: '2026-10-27T10:00:00Z',
+  finished_at: '2026-10-27T10:01:05Z',
+  time_limit_s: 1_200,
+  session_file: null,
   outputs: [],
   reason: null,
   ended_by: 'finish_stage',
   ...over,
 })
 
-const run = (stages: StageState[]): RunView => ({ budget: null, stages }) as unknown as RunView
+const run = (stages: StageState[]): RunView =>
+  ({ agent: 'a', agent_path: 'agents/a', run_id: 'r1', stages }) as unknown as RunView
 
+beforeEach(() => useWindowStore.getState().reset())
 afterEach(() => cleanup())
 
 const row = (folder: string) => screen.getByText(folder).closest('li')!
 
 describe('StageTimeline', () => {
-  it('shows the hit rate only for a stage whose usage is known and whose cache was reported', () => {
-    render(
-      <StageTimeline
-        run={run([
-          stage({ folder: '10-reported' }),
-          stage({ folder: '20-silent', cache_reported: false }),
-          stage({ folder: '30-unknown', usage_known: false }),
-        ])}
-      />,
-    )
-    expect(row('10-reported').textContent).toContain('82% cached')
-    expect(row('20-silent').textContent).not.toContain('cached')
-    expect(row('30-unknown').textContent).not.toContain('cached')
+  it('shows the time of each stage, and nothing about tokens', () => {
+    render(<StageTimeline run={run([stage({})])} />)
+    expect(row('10-extract').textContent).toContain('1m 05s')
+    expect(row('10-extract').textContent).not.toMatch(/tok|cached|calls/)
   })
 
-  it('counts the masking clearings of a stage, and says nothing when there were none', () => {
+  it('names how a stage ended when it did not end with finish-stage', () => {
     render(
       <StageTimeline
         run={run([
-          stage({
-            folder: '10-masked',
-            masking: [
-              { attempt: 1, iteration: 6, count: 3, estimated_tokens: 21_000 },
-              { attempt: 1, iteration: 9, count: 2, estimated_tokens: 12_500 },
-            ],
-          }),
-          stage({ folder: '20-once', masking: [{ attempt: 1, iteration: 4, count: 1, estimated_tokens: 20_000 }] }),
-          stage({ folder: '30-plain' }),
+          stage({ folder: '10-done' }),
+          stage({ folder: '20-prose', status: 'failed', ended_by: 'no_result', reason: 'Copilot ended without `wocai finish-stage`.' }),
+          stage({ folder: '30-broken', status: 'failed', ended_by: 'copilot_error', reason: 'not logged in' }),
+          stage({ folder: '40-slow', status: 'failed', ended_by: 'time_limit', reason: 'The stage passed its time limit of 20 min.' }),
         ])}
       />,
     )
-    const masked = screen.getByText('Masking: 2 clearings')
-    expect(masked.getAttribute('title')).toBe('Cleared 5 old tool results, about 33,500 tokens.')
-    expect(row('20-once').textContent).toContain('Masking: 1 clearing')
-    expect(row('30-plain').textContent).not.toContain('Masking')
+    expect(row('10-done').querySelector('.stage-ended')).toBeNull()
+    expect(within(row('20-prose')).getByText('Ended without finish-stage')).toBeTruthy()
+    expect(within(row('30-broken')).getByText('Copilot error')).toBeTruthy()
+    expect(row('30-broken').textContent).toContain('not logged in')
+    expect(within(row('40-slow')).getByText('Time limit')).toBeTruthy()
+    expect(within(row('40-slow')).getByRole('alert').textContent).toBe(
+      'Hard stop — this stage passed its time limit of 20 min. Raise the time limit in the agent’s settings, then resume.',
+    )
   })
 
-  it('shows the chip beside the masking chip', () => {
-    const done = {
-      attempt: 1, iteration: 6, trigger: 'estimate', messages: 42, span_tokens: 9_000, summary_tokens: 1_800,
-      usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_reported: true, cache_reported: false,
-      outcome: 'done', failure: null,
-    } as const
+  it('has a Copilot session link when the stage has a session file; the link opens it', () => {
     render(
       <StageTimeline
         run={run([
-          stage({ folder: '10-both', masking: [{ attempt: 1, iteration: 4, count: 1, estimated_tokens: 20_000 }], compactions: [done, done] }),
-          stage({ folder: '20-failed', compactions: [{ ...done, outcome: 'failed', failure: 'empty' }] }),
-          stage({ folder: '30-plain' }),
+          stage({ folder: '10-shared', session_file: '10-shared/copilot-session.md' }),
+          stage({ folder: '20-none' }),
         ])}
       />,
     )
-    const chip = screen.getByText('Compacted 2×')
-    expect(chip.getAttribute('title')).toBe('2 summaries replaced 84 messages, about 3,600 summary tokens in all.')
-    expect(chip.previousElementSibling?.textContent).toBe('Masking: 1 clearing')
-    expect(row('20-failed').textContent).toContain('Compaction failed')
-    expect(row('30-plain').textContent).not.toContain('Compact')
+    expect(within(row('20-none')).queryByRole('button', { name: 'Copilot session' })).toBeNull()
+    fireEvent.click(within(row('10-shared')).getByRole('button', { name: 'Copilot session' }))
+    expect(useWindowStore.getState().windows['agents/a/runs/r1/10-shared/copilot-session.md']).toBeDefined()
   })
 })

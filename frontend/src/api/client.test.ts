@@ -113,11 +113,19 @@ function recordFetch(body: unknown, status = 200) {
 
 it('PATCHes the user settings with only the fields given', async () => {
   const fetchMock = recordFetch({})
-  await api.patchMySettings({ assistant_model: null })
+  const appearance = { theme: 'dark', accent: 'green', text_size: 'large' } as const
+  await api.patchMySettings({ appearance })
   expect(fetchMock).toHaveBeenCalledWith(
     '/api/me/settings',
-    expect.objectContaining({ method: 'PATCH', body: '{"assistant_model":null}', keepalive: true }),
+    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ appearance }), keepalive: true }),
   )
+})
+
+it('checks Copilot with GET /api/copilot/check', async () => {
+  const fetchMock = recordFetch({ found: true, path: 'C:\\npm\\copilot.cmd', version: '1.2.3', message: 'ok' })
+  expect((await api.checkCopilot()).version).toBe('1.2.3')
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/copilot/check')
+  expect(fetchMock.mock.calls[0][1]?.method).toBeUndefined()
 })
 
 it('pins and unpins under /api/me/pins, with the project id encoded', async () => {
@@ -144,15 +152,6 @@ it('reads, writes and deletes the layout of a project under /api/me/layouts', as
   await api.deleteLayout('demo')
   expect(del.mock.calls[0][0]).toBe('/api/me/layouts/demo')
   expect(del.mock.calls[0][1]).toMatchObject({ method: 'DELETE' })
-})
-
-it('reads and writes the user app-wide memory under /api/me/memory', async () => {
-  const fetchMock = recordFetch({ text: '- a fact' })
-  await api.putMyMemory('- a fact')
-  expect(fetchMock).toHaveBeenCalledWith(
-    '/api/me/memory',
-    expect.objectContaining({ method: 'PUT', body: '{"text":"- a fact"}' }),
-  )
 })
 
 it('sends an import with its target folder, the drop point and each relative path', async () => {
@@ -203,8 +202,8 @@ it('sends the import as the form field upload, with the signal that can stop it'
 })
 
 it('uses the message of the first validation error of a 422 as the message', async () => {
-  const msg = 'compaction.trigger_ratio must be at least masking.trigger_ratio'
-  respondWith(JSON.stringify({ detail: [{ loc: ['body', 'defaults', 'compaction'], msg, type: 'value_error' }] }), 422)
+  const msg = 'Input should be less than or equal to 600'
+  respondWith(JSON.stringify({ detail: [{ loc: ['body', 'defaults', 'stage_time_limit_minutes'], msg, type: 'less_than_equal' }] }), 422)
   const failure = await api.createProject('x').catch((e) => e)
   expect(failure).toMatchObject({ status: 422, code: 'http_422', message: msg })
 })

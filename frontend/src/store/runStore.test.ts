@@ -2,11 +2,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
   activeRun,
-  hitRateLabel,
   latestRun,
   liveAgentKey,
   runsForAgent,
-  spendLabel,
   stageSummary,
   useRunStore,
 } from './runStore'
@@ -19,15 +17,8 @@ const stage = (folder: string, status: StageStatus = 'pending'): StageState => (
   attempts: status === 'pending' ? 0 : 1,
   started_at: null,
   finished_at: null,
-  iterations: 0,
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  attempt_cache_reported: false,
-  masking: [],
-  compactions: [],
-  attempt_iterations: 0,
-  attempt_usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+  time_limit_s: null,
+  session_file: null,
   outputs: [],
   reason: null,
   ended_by: null,
@@ -42,16 +33,11 @@ const run = (overrides: Partial<RunView> & { run_id: string }): RunView => ({
   created_at: '2026-09-02T10:00:00Z',
   finished_at: null,
   resumed_at: null,
-  model: { label: 'glm', name: 'GLM-5.3-Flash' },
+  model: 'claude-sonnet-4.5',
   inputs: [],
   upstream: [],
   stages: [stage('10-extract', 'running'), stage('20-classify')],
-  usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null,
   reason: null,
-  budget: null,
   script_limits: null,
   script: null, stage_run: null,
   ...overrides,
@@ -223,55 +209,6 @@ describe('liveAgentKey', () => {
       d: run({ run_id: 'd', agent_path: 'agents/idle', status: 'failed' }),
     })
     expect(key).toBe('agents/extractor\nagents/writer')
-  })
-})
-
-describe('spendLabel', () => {
-  it('sums prompt and completion tokens when usage is known', () => {
-    expect(spendLabel({ prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 }, true)).toContain('1,000')
-  })
-
-  it('says unknown, never 0, when the provider reported no usage', () => {
-    const label = spendLabel({ prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, false)
-    expect(label).toBe('unknown')
-    expect(label).not.toContain('0')
-  })
-})
-
-describe('spendLabel with a budget', () => {
-  it('shows spend over budget when a budget is given', () => {
-    expect(spendLabel({ prompt_tokens: 12_000, completion_tokens: 340, cached_tokens: 0 }, true, 200_000)).toBe(
-      '12,340 / 200,000 tok',
-    )
-  })
-  it('still says unknown when usage is not known', () => {
-    expect(spendLabel({ prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, false, 200_000)).toBe('unknown')
-  })
-})
-
-describe('hitRateLabel', () => {
-  const usage = { prompt_tokens: 1_000, completion_tokens: 50, cached_tokens: 820 }
-
-  it('gives the share of prompt tokens the cache served, rounded down (a lower bound)', () => {
-    expect(hitRateLabel(usage, true, true)).toBe('82% cached')
-    expect(hitRateLabel({ ...usage, cached_tokens: 829 }, true, true)).toBe('82% cached')
-    expect(hitRateLabel({ ...usage, cached_tokens: 999 }, true, true)).toBe('99% cached')
-  })
-
-  it('shows nothing when the usage is unknown', () => {
-    expect(hitRateLabel(usage, false, true)).toBeNull()
-  })
-
-  it('shows nothing, never 0%, when no call reported a cache field', () => {
-    expect(hitRateLabel({ ...usage, cached_tokens: 0 }, true, false)).toBeNull()
-  })
-
-  it('shows nothing when no prompt token was spent', () => {
-    expect(hitRateLabel({ prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, true, true)).toBeNull()
-  })
-
-  it('shows a reported zero as 0%', () => {
-    expect(hitRateLabel({ ...usage, cached_tokens: 0 }, true, true)).toBe('0% cached')
   })
 })
 

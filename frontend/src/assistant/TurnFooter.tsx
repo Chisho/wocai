@@ -5,8 +5,6 @@ import { ApiError, api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
 import type { HistoryConflict } from '../api/historyTypes'
 import { ConflictDialog } from '../history/ConflictDialog'
-import { pricesFor } from '../money'
-import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
 import { useToastStore } from '../store/toastStore'
@@ -16,12 +14,10 @@ import { Spark } from './WorkingIndicator'
 type TurnRange = { undoable: boolean; count: number; later: number; undone: boolean }
 
 /**
- * The footer of a turn that ended (SPEC §6): the time, the tokens, the cache
- * hit rate, the cost, Copy and "Undo this turn". A failed or stopped turn
- * says so.
+ * The footer of a turn that ended (SPEC §6, copilot-local design §9.1): the
+ * time, Copy and "Undo this turn". A failed or stopped turn says so.
  */
 export function TurnFooter({ turn, projectId }: { turn: TurnView; projectId: string }) {
-  const models = useAppStore((s) => s.models)
   const cursor = useHistoryStore((s) => s.cursor)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const pushToast = useToastStore((s) => s.push)
@@ -76,7 +72,7 @@ export function TurnFooter({ turn, projectId }: { turn: TurnView; projectId: str
     )
   }
 
-  const line = footerLine(turn, pricesFor(models, turn.model))
+  const line = footerLine(turn)
   return (
     <div className={`wc-turn-meta ${line.tone}`} data-testid="turn-footer">
       {line.tone === 'done' && <Spark done />}

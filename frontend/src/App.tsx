@@ -3,7 +3,6 @@ import { ChevronLeft, Settings as SettingsIcon } from 'lucide-react'
 
 import { api } from './api/client'
 import { connectCanvasSocket, connectUserSocket } from './api/ws'
-import { useEnvironmentStore } from './environment/environmentStore'
 import { useFilesStore } from './files/filesStore'
 import { HistoryControls } from './history/HistoryControls'
 import { ExportProjectButton } from './projects/ExportProject'
@@ -15,13 +14,7 @@ import { ConnectionState } from './shell/ConnectionState'
 import { Layout, type LayoutHandle } from './shell/Layout.tsx'
 import { Toasts } from './shell/Toasts'
 import { ViewMenu } from './shell/ViewMenu'
-// Explicit extension, the same reason `ModelsSection.tsx` imports `ModelForm.tsx`
-// with one: this folder holds both `Setup.tsx` (the component) and
-// `setup.ts` (the pure logic), names differing only in casing. Extensionless
-// resolution tries `.ts` before `.tsx`, so on a case-insensitive filesystem
-// `./setup/Setup` would silently resolve to the logic module.
-import { Setup } from './setup/Setup.tsx'
-import { decideSetup, type SetupPhase } from './setup/setup'
+import { CopilotCheck } from './setup/CopilotCheck'
 import { useAppStore } from './store/appStore'
 import { useAssistantStore } from './store/assistantStore'
 import { useCanvasStore } from './store/canvasStore'
@@ -44,7 +37,9 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SectionId>('appearance')
-  const [setupPhase, setSetupPhase] = useState<SetupPhase>('pending')
+  // The first-run check (SPEC §14): shown until the first check of Copilot
+  // finds it, or until the user creates a project or skips. Once per session.
+  const [setupDone, setSetupDone] = useState(false)
   const connection = useCanvasStore((s) => s.connection)
   const reset = useCanvasStore((s) => s.reset)
   const resyncFromServer = useCanvasStore((s) => s.resync)
@@ -54,18 +49,16 @@ export function App() {
   const resetWindows = useWindowStore((s) => s.reset)
   const resetFiles = useFilesStore((s) => s.reset)
   const closeRunScript = useShellStore((s) => s.closeRunScript)
-  const forgetEnvironment = useEnvironmentStore((s) => s.forget)
   const scriptDialogOpen = useShellStore((s) => s.runScript !== null)
   const loadApp = useAppStore((s) => s.load)
-  const models = useAppStore((s) => s.models)
-  const appLoaded = useAppStore((s) => s.loaded)
   const loadUser = useUserStore((s) => s.load)
-  const userSettings = useUserStore((s) => s.settings)
   const userLoaded = useUserStore((s) => s.loaded)
   const layoutRef = useRef<LayoutHandle>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   // Where focus was when Settings opened, so closing it can put focus back.
   const settingsOpener = useRef<HTMLElement | null>(null)
+  // Stable: `CopilotCheck` starts its first check once, with this callback.
+  const markSetupDone = useCallback(() => setSetupDone(true), [])
   // Stable across renders (`setShowSettings` itself is, per React's own
   // guarantee) so `Layout`'s `components` map — memoized on this — is not
   // rebuilt, and every dockview panel's content remounted, on every render
@@ -94,21 +87,6 @@ export function App() {
     void loadUser()
   }, [loadApp, loadUser])
 
-  // BUG-029: a latch, not a derivation. Derived from `needsSetup` alone,
-  // the screen vanished the moment step 2 saved the Assistant's model and
-  // the picker took its place before step 3, "Create your first project".
-  // `decideSetup` moves `pending` → `active`/`done` once the store has
-  // loaded and never moves `active` on its own; `onOpen` and `onSkip` do.
-  // Adjusted during render (React's pattern for state that follows a
-  // store value), not in an effect: no extra commit, no lint warning.
-  const decided = decideSetup(
-    setupPhase,
-    appLoaded && userSettings !== null,
-    models,
-    userSettings?.assistant_model ?? null,
-  )
-  if (decided !== setupPhase) setSetupPhase(decided)
-
   // `resync`, not `replaceFromServer`: this runs on every fresh socket, and a
   // fresh socket may be talking to a restarted backend whose sequence has gone
   // back to 1. Only resync clears the old high-water mark.
@@ -133,12 +111,9 @@ export function App() {
     resetFiles()
     // A Run dialog is for a script of the project it was opened in.
     closeRunScript()
-    // The environment view and lines of an earlier visit are old: the
-    // panel and the socket load the view again.
-    forgetEnvironment(projectId)
     const dispose = connectCanvasSocket(projectId, () => { void resync() })
     return dispose
-  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resetFiles, closeRunScript, forgetEnvironment, resync])
+  }, [projectId, reset, resetRuns, resetTurns, resetHistory, resetWindows, resetFiles, closeRunScript, resync])
 
   // The project status of the picker and the switcher (R14): one socket for
   // the user, open on the picker and in a project.
@@ -198,18 +173,18 @@ export function App() {
   )
 
   if (!projectId) {
-    // SPEC §14: a config reset on a used install re-shows setup even with
-    // projects on disk; "Open an existing project instead" (`onSkip`) covers
-    // that case for the rest of the session.
-    if (setupPhase === 'active') {
+    // SPEC §14, copilot-local design §9.1: the check page shows when Copilot
+    // CLI is not found; when the first check finds it, the projects show.
+    if (!setupDone) {
       return (
         <>
-          <Setup
+          <CopilotCheck
+            onFound={markSetupDone}
             onOpen={(id) => {
-              setSetupPhase('done')
+              setSetupDone(true)
               setProjectId(id)
             }}
-            onSkip={() => setSetupPhase('done')}
+            onSkip={markSetupDone}
           />
           {settingsOverlay}
           <Toasts />
@@ -253,7 +228,7 @@ export function App() {
           <ProjectSwitcher projectId={projectId} onOpen={switchProject} onAllProjects={leaveProject} />
           <span className="toolbar-spacer" />
           <ConnectionState connection={connection} />
-          <OpenInVsCode projectId={projectId} kind="folder" label="Open in VS Code" />
+          <OpenInVsCode projectId={projectId} label="Open in VS Code" />
           <ExportProjectButton projectId={projectId} variant="toolbar" onOpenChange={setExportOpen} />
           <span className="toolbar-sep" aria-hidden="true" />
           <HistoryControls

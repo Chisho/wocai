@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../api/client', () => ({
   api: {
     getAppSettings: vi.fn(),
-    listModels: vi.fn(),
     getRuntime: vi.fn(),
   },
 }))
@@ -11,41 +10,36 @@ vi.mock('../api/client', () => ({
 import { api } from '../api/client'
 import { useAppStore } from './appStore'
 
+const RUNTIME = { projects_root: 'D:\\Wocai\\projects' }
+
 describe('appStore', () => {
   beforeEach(() => {
-    useAppStore.setState({ settings: null, models: [], runtime: null, loaded: false })
+    useAppStore.setState({ settings: null, runtime: null })
     vi.mocked(api.getAppSettings).mockResolvedValue({ version: 1, defaults: {} as never })
-    vi.mocked(api.listModels).mockResolvedValue({ models: [] })
-    vi.mocked(api.getRuntime).mockResolvedValue({ container_name: 'wocai', projects_root: '/data/projects' })
+    vi.mocked(api.getRuntime).mockResolvedValue(RUNTIME)
   })
 
-  it('loads settings and models together and marks itself loaded', async () => {
+  it('loads the settings', async () => {
     await useAppStore.getState().load()
-    expect(useAppStore.getState().loaded).toBe(true)
     expect(useAppStore.getState().settings?.version).toBe(1)
   })
 
-  it('stays loaded with the last known state when a reload fails', async () => {
+  it('keeps the last known settings when a reload fails', async () => {
     await useAppStore.getState().load()
     vi.mocked(api.getAppSettings).mockRejectedValue(new Error('down'))
     await useAppStore.getState().load()
-    expect(useAppStore.getState().loaded).toBe(true)
     expect(useAppStore.getState().settings).not.toBeNull()
   })
 
   it('loads the runtime beside the settings', async () => {
     await useAppStore.getState().load()
-    await vi.waitFor(() =>
-      expect(useAppStore.getState().runtime).toEqual({ container_name: 'wocai', projects_root: '/data/projects' }),
-    )
+    await vi.waitFor(() => expect(useAppStore.getState().runtime).toEqual(RUNTIME))
   })
 
-  it('still loads settings and models when the runtime call fails', async () => {
-    vi.mocked(api.getAppSettings).mockResolvedValue({ version: 1, defaults: {} as never })
+  it('still loads the settings when the runtime call fails', async () => {
     vi.mocked(api.getRuntime).mockRejectedValue(new Error('down'))
     await useAppStore.getState().load()
     expect(useAppStore.getState().settings?.version).toBe(1)
-    expect(useAppStore.getState().loaded).toBe(true)
     await vi.waitFor(() => expect(vi.mocked(api.getRuntime)).toHaveBeenCalled())
     expect(useAppStore.getState().runtime).toBeNull()
   })
@@ -58,7 +52,7 @@ describe('appStore', () => {
     await useAppStore.getState().load()
     await vi.waitFor(() => expect(vi.mocked(api.getRuntime)).toHaveBeenCalledTimes(2))
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(useAppStore.getState().runtime).toEqual({ container_name: 'wocai', projects_root: '/data/projects' })
+    expect(useAppStore.getState().runtime).toEqual(RUNTIME)
   })
 
   it('still loads when the api has no getRuntime at all (a test double elsewhere)', async () => {
@@ -66,7 +60,7 @@ describe('appStore', () => {
     ;(api as { getRuntime?: unknown }).getRuntime = undefined
     try {
       await useAppStore.getState().load()
-      expect(useAppStore.getState().loaded).toBe(true)
+      expect(useAppStore.getState().settings?.version).toBe(1)
     } finally {
       ;(api as { getRuntime?: unknown }).getRuntime = saved
     }

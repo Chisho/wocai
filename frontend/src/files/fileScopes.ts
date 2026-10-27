@@ -2,15 +2,15 @@ import { parseRunPath } from '../runPath'
 
 /**
  * The two scopes of the Files panel (SPEC §4). Inputs: the files that the
- * user brought into the project. Workflow: what the agents and the app use —
- * rules, scripts, scratch files, run records and the environment. A file in
+ * user brought into the project. Workflow: what the agents use — rules,
+ * scripts, scratch files and run records. A file in
  * another top-level folder does not show (R13).
  */
 export type Scope = 'inputs' | 'workflow'
 
 export const scopeRoots: Record<Scope, string[]> = {
   inputs: ['files'],
-  workflow: ['agents', 'environment'],
+  workflow: ['agents'],
 }
 
 export const SCOPE_LABELS: Record<Scope, string> = { inputs: 'Inputs', workflow: 'Workflow' }

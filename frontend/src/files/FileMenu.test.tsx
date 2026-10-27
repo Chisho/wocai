@@ -117,7 +117,7 @@ describe('FileMenu', () => {
     }
     expect(rename('agents/a/workspace/tool.py').disabled).toBeNull()
     expect(rename('agents/a/workflow/10-x/scripts/helper.py').disabled).toBeNull()
-    for (const path of ['agents/a/soul.md', 'agents/a/agent.json', 'environment/requirements.in']) {
+    for (const path of ['agents/a/soul.md', 'agents/a/agent.json']) {
       const state = rename(path)
       expect(state.disabled).toBe('true')
       expect(state.reason).toBe('A file can be renamed only in files/, or in the workspace or workflow folder of an agent.')
@@ -127,7 +127,7 @@ describe('FileMenu', () => {
     expect(rules.reason).toBe('The rules.md of a stage has a fixed name.')
   })
 
-  it('turns Delete off, with its reason, for the fixed names and the environment files', () => {
+  it('turns Delete off, with its reason, for the fixed names', () => {
     const remove = (path: string) => {
       const view = render(<FileMenu projectId="demo" target={target(path)} onClose={() => {}} onDeleted={() => {}} />)
       const item = screen.getByRole('menuitem', { name: 'Delete' })
@@ -142,9 +142,6 @@ describe('FileMenu', () => {
       disabled: 'true',
       reason: 'The rules.md of a stage cannot be deleted here. Delete the stage instead.',
     })
-    const environment = 'The Environment panel manages the files of the environment.'
-    expect(remove('environment/requirements.in')).toEqual({ disabled: 'true', reason: environment })
-    expect(remove('environment/logs/sync-1.log')).toEqual({ disabled: 'true', reason: environment })
   })
 
   it('keeps Delete for an ordinary file under files/ and under workspace/', () => {

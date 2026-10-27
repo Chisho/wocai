@@ -181,13 +181,11 @@ const SCRIPT_DRAG_MARKER = 'application/wocai-object-kind:script'
 
 /**
  * Why a stage run cannot start from a stage row now, or null when it can
- * (the server checks again and says why it refuses). `model` is undefined
- * while the agent's settings load: then the server decides.
+ * (the server checks again and says why it refuses). An agent with no model
+ * runs with the default Copilot model, so only a live run blocks it.
  */
-function stageRunBlocked(model: string | null | undefined, live: boolean): string | null {
-  if (model === null) return 'Choose a model for this agent first.'
-  if (live) return 'A run of this agent is in progress.'
-  return null
+function stageRunBlocked(live: boolean): string | null {
+  return live ? 'A run of this agent is in progress.' : null
 }
 
 /**
@@ -202,13 +200,10 @@ function AgentStages({
   agent,
   stages,
   outputs,
-  model,
 }: {
   agent: NodeView
   stages: NodeView[]
   outputs: NodeView[]
-  /** The agent's model: null for none, undefined while it loads. */
-  model: string | null | undefined
 }) {
   const projectId = useCanvasStore((s) => s.projectId)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
@@ -233,7 +228,7 @@ function AgentStages({
   const slug = agent.path.split('/')[1]
   const live = runs.find(isLiveRun)
   const runningFolder = live?.stages.find((s) => s.status === 'running')?.folder ?? null
-  const runBlocked = stageRunBlocked(model, live !== undefined)
+  const runBlocked = stageRunBlocked(live !== undefined)
   const templateNames = new Set(outputs.map((output) => output.label.toLowerCase()))
 
   const submit = (promise: Promise<MutationResponse>) => {
@@ -369,7 +364,7 @@ function AgentStages({
                     click on the link from also selecting the stage row, the
                     way every other embedded control here already does. */}
                 <span onClick={(event) => event.stopPropagation()}>
-                  <OpenInVsCode projectId={projectId} relpath={stage.path} kind="folder" label="VS Code" />
+                  <OpenInVsCode projectId={projectId} relpath={stage.path} label="VS Code" />
                 </span>
                 <button
                   type="button"
@@ -439,7 +434,7 @@ function AgentStages({
 }
 
 /**
- * The agent's configured model (`agent.json`'s `model`, SPEC §2) for the
+ * The agent's Copilot model (`agent.json`'s `model`, SPEC §2) for the
  * header. Fetched at mount, independently of the inspector's own
  * `AgentSettings` (the same "each pane fetches its own slice" pattern
  * `AgentSettings` uses), and again whenever a `file.changed` names this
@@ -499,11 +494,11 @@ export function AgentNode({ data }: NodeProps<AgentNodeData>) {
         <div className="wocai-node-label" title={node.path}>
           {node.label}
         </div>
-        <span className="wf-agent-model" title="the model configured for this agent">
-          {model === undefined ? '' : model === null ? 'no model' : model}
+        <span className="wf-agent-model" title="the Copilot model of this agent">
+          {model === undefined ? '' : model === null ? 'default model' : model}
         </span>
         <span className="wf-row-actions">
-          <OpenInVsCode projectId={projectId ?? ''} relpath={node.path} kind="folder" label="VS Code" />
+          <OpenInVsCode projectId={projectId ?? ''} relpath={node.path} label="VS Code" />
         </span>
       </div>
       {missing && <MissingBadge />}
@@ -514,14 +509,14 @@ export function AgentNode({ data }: NodeProps<AgentNodeData>) {
       )}
       {run && failed && (
         // SPEC §5/§12: a failed run turns the node red *with the cause*. The
-        // cause is the run's `reason` — the agent's fail_stage message, a
-        // budget breach or an infrastructure error. It can be long, so the
+        // cause is the run's `reason` — the agent's fail-stage message, a
+        // time limit, a Copilot error or an infrastructure error. It can be long, so the
         // card shows the headline and the full text is the hover title.
         <div className="wocai-node-flag" title={run.reason ?? 'no cause recorded'}>
           run failed
         </div>
       )}
-      <AgentStages agent={node} stages={stages} outputs={outputs} model={model} />
+      <AgentStages agent={node} stages={stages} outputs={outputs} />
       {node.template_error ? (
         // The agent's `agent.json` does not parse or validate, so the server
         // derived no Outputs from it (SPEC §12: the canvas never lies). Said

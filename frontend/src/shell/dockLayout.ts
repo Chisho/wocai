@@ -21,8 +21,7 @@ export function presentIds(dock: DockviewApi): Set<string> {
 /**
  * Adds one placement, docked where `resolvePosition` says. `inactive` matters
  * for a group placement: dockview makes a new panel its group's visible tab,
- * so the Console stays the tab that shows when Runs, Environment and History
- * join it.
+ * so the Console stays the tab that shows when Runs and History join it.
  */
 export function addPlacement(
   dock: DockviewApi,

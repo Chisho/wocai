@@ -16,8 +16,8 @@
  * type immediately.
  *
  * Never applied to a schema that is genuinely a request body only
- * (`ModelRequest`/`ModelPayload`), where an absent field is a real "leave
- * this alone" instruction, not a generator artifact.
+ * (`UserSettingsPatch`), where an absent field is a real "leave this alone"
+ * instruction, not a generator artifact.
  */
 type NonUndefined<T> = T extends undefined ? never : T
 

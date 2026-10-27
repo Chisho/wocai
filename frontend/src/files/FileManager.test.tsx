@@ -28,7 +28,6 @@ const listings: Record<string, ListingEntry[]> = {
   'agents/a': [entry('agents/a/runs', 'dir')],
   'agents/a/runs': [entry('agents/a/runs/r1', 'dir')],
   'agents/a/runs/r1': [entry('agents/a/runs/r1/report.md'), entry('agents/a/runs/r1/scratch.py')],
-  environment: [],
 }
 
 const mutation = (renamed: Record<string, string> = {}): MutationResponse => ({

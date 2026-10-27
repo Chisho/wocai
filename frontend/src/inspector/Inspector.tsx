@@ -9,7 +9,7 @@ import { useToastStore } from '../store/toastStore'
 import { OpenInVsCode } from '../vscode/OpenInVsCode'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { AgentSettings } from './AgentSettings'
-import { displayPathFor, primaryFilePath, vscodeKindFor } from './displayPath'
+import { displayPathFor, primaryFilePath } from './displayPath'
 import { OutputInfo } from './OutputInfo'
 import { StageRun } from './StageRun'
 
@@ -135,7 +135,7 @@ function ObjectHeader({ projectId, node }: { projectId: string; node: NodeView }
           </span>
         )}
         {headerPath ? (
-          <OpenInVsCode projectId={projectId} relpath={headerPath} kind={vscodeKindFor(node.type)} label="VS Code" />
+          <OpenInVsCode projectId={projectId} relpath={headerPath} label="VS Code" />
         ) : (
           <span className="vscode-link vscode-link-disabled" title="Not produced yet — there is nothing to open">
             VS Code
@@ -184,7 +184,7 @@ export function Inspector({
       ) : node.status === 'missing' ? (
         <MissingReconcile projectId={projectId} node={node} />
       ) : node.type === 'agent' ? (
-        // An agent's settings — model, budgets, output template — are what a
+        // An agent's settings — Copilot model, time limit, output template — are what a
         // user comes to this pane for; its `soul.md` opens in a window
         // instead (the header's Open button). Its stages (D1) render on the
         // canvas card itself, not here.

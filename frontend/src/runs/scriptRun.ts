@@ -22,6 +22,6 @@ export function scriptEnd(script: NonNullable<RunView['script']>): string {
     case 'cancelled':
       return `cancelled${took}`
     case 'infrastructure':
-      return 'the worker did not answer'
+      return 'Python did not start'
   }
 }

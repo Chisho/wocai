@@ -3,8 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
-import type { ModelView } from '../api/runTypes'
-import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { TurnFooter } from './TurnFooter'
 
@@ -21,23 +19,13 @@ const turn = (overrides: Partial<TurnView> = {}): TurnView => ({
   messages: ['First part.', '', 'Second part.'],
   changes: [],
   changelog: 'added Agent "a"',
-  usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  compactions: [],
-  iterations: 3,
   reason: null,
-  model: 'glm',
-  context_tokens: 900,
+  model: 'claude-sonnet-4.5',
   steps: [],
   ...overrides,
 })
 
-const glm = (prices: ModelView['prices']): ModelView =>
-  ({ label: 'glm', base_url: 'https://x', model: 'glm', key_set: true, key_file: null, temperature: 0, max_tokens: 1, context_window: null, prices }) as ModelView
-
 beforeEach(() => {
-  useAppStore.setState({ models: [glm({ input: 2, cached_input: null, output: 10 })] })
   useCanvasStore.getState().reset()
   vi.spyOn(api, 'turnRange').mockResolvedValue({ undoable: true, count: 1, later: 0, undone: false })
 })
@@ -48,24 +36,17 @@ afterEach(() => {
 })
 
 describe('TurnFooter', () => {
-  it('gives the time, the tokens and the cost of the turn', () => {
+  it('gives the time of the turn only', () => {
     render(<TurnFooter turn={turn()} projectId="demo" />)
-    // 900 × $2 + 100 × $10 per million tokens.
-    expect(screen.getByText('30 s · 1,000 tokens · $0.003')).toBeTruthy()
+    expect(screen.getByTestId('turn-footer').querySelector('.wc-turn-summary')?.textContent).toBe('30 s')
   })
 
-  it('adds the cache hit rate when the provider reported it, and a dash without prices', () => {
-    useAppStore.setState({ models: [glm(null)] })
-    render(<TurnFooter turn={turn({ cache_reported: true, usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 450 } })} projectId="demo" />)
-    expect(screen.getByText('30 s · 1,000 tokens · 50% cached · —')).toBeTruthy()
-  })
-
-  it('says that a turn failed, or that the user stopped it', () => {
-    const { unmount } = render(<TurnFooter turn={turn({ status: 'failed', reason: 'budget used up' })} projectId="demo" />)
-    expect(screen.getByText('Failed after 30 s: budget used up · 1,000 tokens · $0.003')).toBeTruthy()
+  it('says that a turn failed, or that the user stopped it, with the time only', () => {
+    const { unmount } = render(<TurnFooter turn={turn({ status: 'failed', reason: 'Copilot CLI is not logged in.' })} projectId="demo" />)
+    expect(screen.getByText('Failed after 30 s: Copilot CLI is not logged in.')).toBeTruthy()
     unmount()
     render(<TurnFooter turn={turn({ status: 'cancelled' })} projectId="demo" />)
-    expect(screen.getByText('Stopped after 30 s · 1,000 tokens · $0.003')).toBeTruthy()
+    expect(screen.getByText('Stopped after 30 s')).toBeTruthy()
   })
 
   it('Undo this turn reverts the turn', async () => {

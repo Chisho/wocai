@@ -9,7 +9,6 @@ import { useUserStore } from './userStore'
 const USER: UserSettings = {
   version: 1,
   appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
-  assistant_model: 'zai',
   pins: [],
 }
 const root = document.documentElement
@@ -31,7 +30,7 @@ describe('userStore', () => {
       appearance: { theme: 'dark', accent: 'purple', text_size: 'large' },
     })
     await useUserStore.getState().load()
-    expect(useUserStore.getState().settings?.assistant_model).toBe('zai')
+    expect(useUserStore.getState().settings?.pins).toEqual([])
     expect(useUserStore.getState().loaded).toBe(true)
     expect(root.getAttribute('data-theme')).toBe('dark')
     expect(root.getAttribute('data-accent')).toBe('purple')
@@ -184,21 +183,14 @@ describe('userStore', () => {
     const wait = () => new Promise<UserSettings>((resolve) => answers.push(resolve))
     vi.spyOn(api, 'patchMySettings').mockImplementation(wait)
     vi.spyOn(api, 'pinProject').mockImplementation(wait)
-    const patch = useUserStore.getState().patch({ assistant_model: null })
+    const dark = { ...USER.appearance, theme: 'dark' } as const
+    const patch = useUserStore.getState().patch({ appearance: dark })
     const pin = useUserStore.getState().pin('demo')
     answers[1]({ ...USER, pins: ['demo'] })
     await pin
-    answers[0]({ ...USER, assistant_model: null })
+    answers[0]({ ...USER, appearance: dark })
     await patch
     expect(useUserStore.getState().settings?.pins).toEqual(['demo'])
-  })
-
-  it('sends only the Assistant model when that is what changes, and keeps the answer', async () => {
-    useUserStore.setState({ settings: USER, confirmed: USER })
-    const patch = vi.spyOn(api, 'patchMySettings').mockResolvedValue({ ...USER, assistant_model: null })
-    await useUserStore.getState().patch({ assistant_model: null })
-    expect(patch).toHaveBeenCalledWith({ assistant_model: null })
-    expect(useUserStore.getState().settings?.assistant_model).toBeNull()
   })
 
   it('pins and unpins through the server, and keeps its answer', async () => {

@@ -5,8 +5,9 @@ import { isImagePath } from '../windows/paths'
 /**
  * One attachment as a capsule (D11, Composer.md): the draft of the message
  * box (`onRemove`) and the record of a sent turn (`onOpen` opens the file in
- * a window). The adapter is text-only, so the capsule of an image says that
- * the model sees the name, not the image.
+ * a window). The Assistant's prompt names each attachment by its path
+ * (`assistant/prompt.py`), so the capsule of an image says that the model
+ * sees the name, not the image.
  */
 export function AttachmentChip({ path, onOpen, onRemove }: { path: string; onOpen?: () => void; onRemove?: () => void }) {
   const name = path.split('/').pop() || path

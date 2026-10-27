@@ -56,15 +56,8 @@ const stageState = (folder: string, status: StageState['status'], outputs: strin
   attempts: status === 'pending' ? 0 : 1,
   started_at: null,
   finished_at: null,
-  iterations: 0,
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  attempt_cache_reported: false,
-  masking: [],
-  compactions: [],
-  attempt_iterations: 0,
-  attempt_usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
+  time_limit_s: null,
+  session_file: null,
   outputs,
   reason: null,
   ended_by: status === 'finished' ? 'finish_stage' : null,
@@ -80,19 +73,14 @@ const run: RunView = {
   created_at: '2026-09-02T10:00:00Z',
   finished_at: null,
   resumed_at: null,
-  model: { label: 'glm', name: 'GLM' },
+  model: 'glm',
   inputs: [],
   upstream: [],
   stages: [
     stageState('10-x', 'finished', ['agents/a/runs/r1/report.md']),
     stageState('20-y', 'running'),
   ],
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null,
   reason: null,
-  budget: null,
   script_limits: null,
   script: null, stage_run: null,
 }
@@ -122,7 +110,7 @@ function renderNode(data: AgentNodeData) {
 
 const noModel = {
   model: null,
-  budgets: { stage_token_budget: null, max_iterations: null },
+  time_limit_minutes: null,
   outputs: [],
   append_output: null,
 }
@@ -170,11 +158,14 @@ describe('AgentNode', () => {
     expect(row.textContent).not.toContain('📌')
   })
 
-  it("shows the agent's configured model once its settings load", async () => {
-    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
-    renderNode({ node: agent, stages: [], outputs: [] })
-
+  it("shows the agent's Copilot model once its settings load, and 'default model' for none", async () => {
+    const settings = vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...noModel, model: 'glm' })
+    const { unmount } = renderNode({ node: agent, stages: [], outputs: [] })
     expect(await screen.findByText('glm')).toBeTruthy()
+    unmount()
+    settings.mockResolvedValue(noModel)
+    renderNode({ node: agent, stages: [], outputs: [] })
+    expect(await screen.findByText('default model')).toBeTruthy()
   })
 
   it("lists a stage's declared outputs from the latest run and promotes one with name and description only", async () => {
@@ -272,24 +263,13 @@ describe('AgentNode', () => {
     expect(useRunStore.getState().runs.t1?.kind).toBe('stage')
   })
 
-  it('disables the Run icon with the reason: no model, or a live workflow run', async () => {
-    const settings = vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
-    const start = vi.spyOn(api, 'startStageRun')
-    const { unmount } = renderNode({ node: agent, stages: [stages[0]], outputs: [] })
-    await screen.findByText('no model')
-    let icon = screen.getByRole('button', { name: 'Run stage 10-x alone' }) as HTMLButtonElement
-    expect(icon.disabled).toBe(true)
-    expect(icon.title).toBe('Choose a model for this agent first.')
-    fireEvent.click(icon)
-    expect(start).not.toHaveBeenCalled()
-    unmount()
-
+  it('disables the Run icon with the reason when a workflow run is live; an agent with no model can run', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     // A live stage run of the agent blocks it; a live script run does not.
-    settings.mockResolvedValue({ ...noModel, model: 'glm' })
     useRunStore.getState().upsertRun({ ...run, run_id: 's1', kind: 'script', stages: [] })
     renderNode({ node: agent, stages: [stages[0]], outputs: [] })
-    await screen.findByText('glm')
-    icon = screen.getByRole('button', { name: 'Run stage 10-x alone' }) as HTMLButtonElement
+    await screen.findByText('default model')
+    const icon = screen.getByRole('button', { name: 'Run stage 10-x alone' }) as HTMLButtonElement
     expect(icon.disabled).toBe(false)
     act(() =>
       useRunStore.getState().upsertRun({

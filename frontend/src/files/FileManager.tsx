@@ -300,7 +300,7 @@ export function FileManager({ projectId }: { projectId: string }) {
             onChange={setView}
           />
           <ImportButton buttonRef={importButton} disabled={!importable} onComputer={() => fileInputRef.current?.click()} onProject={() => setSheetOpen(true)} />
-          <OpenInVsCode projectId={projectId} relpath={folder} kind="folder" label="Open in VS Code" />
+          <OpenInVsCode projectId={projectId} relpath={folder} label="Open in VS Code" />
           <input ref={fileInputRef} type="file" multiple hidden aria-label="Import files from this computer" onChange={onPicked} />
         </div>
         {entries === null ? (

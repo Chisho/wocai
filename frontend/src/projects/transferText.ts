@@ -31,14 +31,12 @@ export function importWarning(scripts: number | null): string {
   return `An imported project is code from its sender. When it runs, its scripts can read and change your other projects and reach the internet. ${count} Import it only from a person you trust.`
 }
 
-/** The toast after an import: the name of the new project, then what each
- *  agent has for a model. The names are the sender's: plain text only. */
+/** The toast after an import: the name of the new project, then the
+ *  Copilot model of each agent. The names are the sender's: plain text only. */
 export function importedMessage(view: ProjectImportView): string {
   const parts = [`Imported as "${view.id}".`]
-  for (const { agent, model, configured } of view.agents) {
-    if (model === null) parts.push(`${agent}: no model is chosen.`)
-    else if (configured) parts.push(`${agent} uses ${model}.`)
-    else parts.push(`${agent}: model "${model}" is not configured; choose a model in its settings.`)
+  for (const { agent, model } of view.agents) {
+    parts.push(model === null ? `${agent} uses the default Copilot model.` : `${agent} uses ${model}.`)
   }
   return parts.join(' ')
 }

@@ -22,7 +22,7 @@ export type FileContent = components['schemas']['FileContent']
 export type ProjectExportView = components['schemas']['ProjectExportView']
 
 /** `POST /project-imports` (Pass 5): the id of the new project, and the
- *  model of each agent in it. The names come from the sender's zip. */
+ *  Copilot model of each agent in it. The names come from the sender's zip. */
 export type ProjectImportView = components['schemas']['ProjectImportView']
 export type ImportedAgentView = components['schemas']['ImportedAgentView']
 
@@ -63,15 +63,6 @@ export type FileChangedPayload = components['schemas']['FileChangedPayload']
  *  every wire view that carries one, and `history/format.ts`'s label. */
 export type Author = components['schemas']['Author']
 
-/** The project's Python environment (Phase 8C): its state, the live sync's
- *  mode, the two requirements files and the sync logs, newest first. */
-export type EnvironmentView = Wire<components['schemas']['EnvironmentView']>
-export type EnvState = EnvironmentView['state']
-export type EnvLogInfo = Wire<components['schemas']['EnvLogInfo']>
-
-/** An `environment.line` frame's payload: one line of a live sync's log. */
-export type EnvironmentLinePayload = components['schemas']['EnvironmentLinePayload']
-
 /** A `project.status` frame (Phase 9, R14): the status and the last change
  *  of one project of the user. */
 export interface ProjectStatusPayload {
@@ -99,8 +90,6 @@ export interface WsEvent {
     | 'run.changed'
     | 'assistant.changed'
     | 'history.changed'
-    | 'environment.changed'
-    | 'environment.line'
     | 'project.status'
   seq: number
   payload: unknown

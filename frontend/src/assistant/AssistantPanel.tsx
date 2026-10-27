@@ -1,14 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { X } from 'lucide-react'
 
 import { api } from '../api/client'
-import type { SectionId } from '../settings/SettingsSheet'
 import { liveTurn, orderedTurns, useAssistantStore } from '../store/assistantStore'
 import { useToastStore } from '../store/toastStore'
-import { useUserStore } from '../store/userStore'
 import { Composer } from './Composer'
 import { Greeting } from './Greeting'
-import { MemoryDrawer } from './MemoryDrawer'
 import { isNearTop, isPinnedToBottom, scrollTopAfterPrepend } from './scroll'
 import { TurnItem } from './TurnItem'
 
@@ -21,17 +17,12 @@ import { TurnItem } from './TurnItem'
  * Docked, resized and closed by the shell (`shell/Layout.tsx`, D7) like
  * every other panel — this component no longer tracks its own position.
  */
-export function AssistantPanel({ projectId, onOpenSettings }: {
-  projectId: string
-  onOpenSettings: (section?: SectionId) => void
-}) {
+export function AssistantPanel({ projectId }: { projectId: string }) {
   const turns = useAssistantStore((s) => s.turns)
   const hasMore = useAssistantStore((s) => s.hasMore)
   const loadOlder = useAssistantStore((s) => s.loadOlder)
   const upsertTurn = useAssistantStore((s) => s.upsertTurn)
-  const modelConfigured = useUserStore((s) => s.settings?.assistant_model != null)
   const pushToast = useToastStore((s) => s.push)
-  const [memoryOpen, setMemoryOpen] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
 
   const ordered = useMemo(() => orderedTurns(turns), [turns])
@@ -104,25 +95,8 @@ export function AssistantPanel({ projectId, onOpenSettings }: {
 
   return (
     <section className="assistant" aria-label="Assistant" data-assistant-panel>
-      {memoryOpen && (
-        <div className="assistant-memory">
-          <div className="assistant-memory-head">
-            <span>Memory</span>
-            <button
-              type="button"
-              className="wc-icon-btn"
-              aria-label="Close the memory"
-              title="Close the memory"
-              onClick={() => setMemoryOpen(false)}
-            >
-              <X className="wc-icon" aria-hidden="true" strokeWidth={1.5} />
-            </button>
-          </div>
-          <MemoryDrawer projectId={projectId} />
-        </div>
-      )}
       {ordered.length === 0 ? (
-        <Greeting modelConfigured={modelConfigured} onOpenSettings={onOpenSettings} />
+        <Greeting />
       ) : (
         <>
           {/* Scrolling to the top loads an older page, but a list too short
@@ -140,12 +114,9 @@ export function AssistantPanel({ projectId, onOpenSettings }: {
       )}
       <Composer
         projectId={projectId}
-        canSend={modelConfigured}
         busy={live !== undefined}
         onSend={send}
         onCancel={cancel}
-        onOpenMemory={() => setMemoryOpen(true)}
-        onManageModels={() => onOpenSettings('models')}
       />
     </section>
   )

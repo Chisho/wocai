@@ -20,6 +20,3 @@ export type TurnPage = Wire<components['schemas']['TurnPage']>
 
 /** `GET /history/turns/{turn}`: what undoing one Assistant turn would take. */
 export type TurnRangeView = Wire<components['schemas']['TurnRangeView']>
-
-/** The app-wide memory file's body, read and written whole (TASK-048). */
-export type MemoryText = components['schemas']['MemoryText']

@@ -1,7 +1,6 @@
 import type { TurnView } from '../api/assistantTypes'
 import { formatDuration } from '../time'
 import { useNow } from '../useNow'
-import { formatTokens } from './format'
 import { stepWords, workingState } from './working'
 
 const RAYS = [0, 1, 2, 3, 4, 5].map((index) => {
@@ -25,14 +24,13 @@ export function Spark({ done = false }: { done?: boolean }) {
 /**
  * The working indicator at the end of a running turn (SPEC §6,
  * WorkingIndicator.md): the spark, the line of the current step, and the
- * elapsed time with the tokens (never below 0: a clock that is behind the
- * server's would give a negative time). Screen readers hear the line when the step
- * changes, not the timer.
+ * elapsed time (never below 0: a clock that is behind the server's would
+ * give a negative time). Screen readers hear the line when the step changes,
+ * not the timer.
  */
 export function WorkingIndicator({ turn }: { turn: TurnView }) {
   const now = useNow(1_000)
   const { lead, target } = stepWords(turn)
-  const tokens = turn.usage_known ? turn.usage.prompt_tokens + turn.usage.completion_tokens : 0
   return (
     <div className="wc-thinking" data-testid="working-indicator" data-state={workingState(turn)}>
       <Spark />
@@ -46,7 +44,7 @@ export function WorkingIndicator({ turn }: { turn: TurnView }) {
         )}
       </span>
       <span className="wc-elapsed">
-        {`${formatDuration(Math.max(0, now - Date.parse(turn.created_at)))} · ${tokens > 0 ? `${formatTokens(tokens)} tokens` : 'Esc to stop'}`}
+        {`${formatDuration(Math.max(0, now - Date.parse(turn.created_at)))} · Esc to stop`}
       </span>
     </div>
   )

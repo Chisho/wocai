@@ -9,7 +9,7 @@ import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
 import { focusFirstItem, onMenuKeyDown, useDismiss } from '../ui/menu'
-import { vscodeUrl } from '../vscode'
+import { projectPath, vscodeFileLink } from '../vscode'
 import { splitPath } from '../windows/paths'
 import { useOpenWindow } from '../windows/useOpenWindow'
 import { fileNodeFor, nodeForPath } from './canvasLinks'
@@ -30,7 +30,6 @@ const RENAME_SCOPE = 'A file can be renamed only in files/, or in the workspace 
 const RENAME_RULES = 'The rules.md of a stage has a fixed name.'
 const DELETE_AGENT_FILE = 'The agent.json and the soul.md of an agent cannot be deleted here. Delete the agent instead.'
 const DELETE_RULES = 'The rules.md of a stage cannot be deleted here. Delete the stage instead.'
-const DELETE_ENVIRONMENT = 'The Environment panel manages the files of the environment.'
 const MENU_WIDTH = 240
 const MENU_HEIGHT = 260
 
@@ -50,7 +49,6 @@ function isAgentFile(path: string): boolean {
 function deleteBlockReason(path: string): string | null {
   if (isAgentFile(path)) return DELETE_AGENT_FILE
   if (isStageRules(path)) return DELETE_RULES
-  if (path.startsWith('environment/')) return DELETE_ENVIRONMENT
   return null
 }
 
@@ -96,9 +94,7 @@ export function FileMenu({
   const editBlocked = kind === 'dir' ? FOLDER : record ? RECORD : null
   const deleteBlocked = editBlocked ?? deleteBlockReason(path)
   const renameBlocked = editBlocked ?? (isStageRules(path) ? RENAME_RULES : canImportInto(folder) ? null : RENAME_SCOPE)
-  const vscode = runtime?.container_name
-    ? vscodeUrl({ containerName: runtime.container_name, projectsRoot: runtime.projects_root }, projectId, path, kind === 'dir' ? 'folder' : 'file')
-    : null
+  const vscode = runtime ? vscodeFileLink(projectPath(runtime.projects_root, projectId, path)) : null
 
   const submit = (call: Promise<MutationResponse>, onDone?: () => void) => {
     onClose(false)
@@ -168,7 +164,7 @@ export function FileMenu({
         <Item
           icon={<ExternalLink className="wc-icon" aria-hidden="true" strokeWidth={1.5} />}
           label="Open in VS Code"
-          disabled="Open in VS Code needs the app to run in Docker"
+          disabled="Open in VS Code is not ready: the app has not read where the projects are"
           onSelect={() => undefined}
         />
       )}

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   attachmentCapMessage,
-  formatTokens,
   newlyImportedPaths,
   stepLabel,
   toolCardSummary,
@@ -12,7 +11,7 @@ import type { Step } from '../api/assistantTypes'
 import type { NodeView } from '../api/types'
 
 const step = (overrides: Partial<Step>): Step => ({
-  kind: 'tool_call', iteration: 1, text: '', tool: null, is_error: false, ...overrides,
+  kind: 'tool_call', text: '', tool: null, is_error: false, ...overrides,
 })
 
 describe('stepLabel', () => {
@@ -28,14 +27,6 @@ describe('stepLabel', () => {
   })
   it('passes a reply through', () => {
     expect(stepLabel(step({ kind: 'reply', text: 'I will read the report first.' }))).toBe('I will read the report first.')
-  })
-})
-
-describe('formatTokens', () => {
-  it('gives small counts whole and large ones in thousands', () => {
-    expect(formatTokens(950)).toBe('950')
-    expect(formatTokens(2_100)).toBe('2.1k')
-    expect(formatTokens(18_400)).toBe('18k')
   })
 })
 

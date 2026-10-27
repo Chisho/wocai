@@ -8,7 +8,7 @@ import { ViewMenu } from './ViewMenu'
 
 afterEach(cleanup)
 
-function renderMenu(open: PanelId[] = ['inspector', 'assistant', 'files', 'console', 'runs', 'environment', 'history']) {
+function renderMenu(open: PanelId[] = ['inspector', 'assistant', 'files', 'console', 'runs', 'history']) {
   const layout = createRef<LayoutHandle>()
   const handle: LayoutHandle = {
     openPanel: vi.fn(),
@@ -38,7 +38,6 @@ describe('ViewMenu', () => {
       ['Files', 'true'],
       ['Console', 'true'],
       ['Runs', 'true'],
-      ['Environment', 'true'],
       ['History', 'true'],
     ])
     expect(screen.getByRole('menuitem', { name: 'Reset layout' })).toBeTruthy()

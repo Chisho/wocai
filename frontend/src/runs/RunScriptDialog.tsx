@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import { useRunStore } from '../store/runStore'
 import { useShellStore } from '../store/shellStore'
@@ -9,9 +9,8 @@ import { splitArgs } from './splitArgs'
 /**
  * Starts one script of an agent as a script run (Phase 8C): the user types
  * the arguments on one line, split the way a shell splits them
- * (`splitArgs`). The run then shows in the Runs panel and the Console. A refusal shows
- * here; when the environment is not ready, the Environment panel opens
- * too, because the cause and the fix are there.
+ * (`splitArgs`). The run then shows in the Runs panel and the Console. A
+ * refusal shows here.
  */
 export function RunScriptDialog({
   project,
@@ -62,7 +61,6 @@ export function RunScriptDialog({
       .catch((failure: unknown) => {
         setBusy(false)
         setProblem(errorMessage(failure))
-        if (failure instanceof ApiError && failure.code === 'environment_not_ready') openPanel('environment')
       })
   }
 
@@ -89,7 +87,7 @@ export function RunScriptDialog({
             <code>{path}</code>
           </p>
           <p className="settings-hint">
-            The script runs in the project environment, in a new run folder of agent {agent}.
+            The script runs on this computer with the Python of Wocai, in a new run folder of agent {agent}.
           </p>
           <label className="settings-field">
             <span>Arguments</span>
@@ -104,7 +102,7 @@ export function RunScriptDialog({
           </label>
           {busy && (
             <p className="settings-hint" role="status">
-              Starting… The environment can install first.
+              Starting…
             </p>
           )}
           {problem && (

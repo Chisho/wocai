@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from './App'
 import { api } from './api/client'
-import type { AppSettings, ModelView } from './api/runTypes'
+import type { AppSettings } from './api/runTypes'
 import type { UserSettings } from './api/userTypes'
 import { useHistoryStore } from './store/historyStore'
 import { useShellStore } from './store/shellStore'
@@ -46,41 +46,28 @@ vi.mock('./api/ws', () => ({
   connectUserSocket: vi.fn(() => () => {}),
 }))
 
-const model: ModelView = {
-  label: 'zai',
-  base_url: 'https://x',
-  model: 'glm',
-  key_set: true,
-  key_file: null,
-  temperature: 0.2,
-  max_tokens: 4096,
-  context_window: null,
-  prices: null,
-  send_reasoning: false,
-  reasoning_effort: null,
-}
-
 const settings: AppSettings = {
   version: 1,
   defaults: {
-    stage_token_budget: 1,
-    max_iterations: 1,
+    copilot_path: null,
+    agent_model: null,
+    assistant_model: null,
+    stage_time_limit_minutes: 20,
+    turn_time_limit_minutes: 15,
     script_timeout_s: 1,
-    script_memory_cap_mb: 1,
     script_output_cap_bytes: 1,
     history_max_entries: 1,
     history_max_bytes: 1,
     history_blob_cap_bytes: 1,
     history_mirror_cap_bytes: 1,
-    masking: { enabled: true, trigger_ratio: 0.6, keep_recent: 5, min_clear_tokens: 20000 },
-    compaction: { enabled: true, trigger_ratio: 0.8, keep_recent: 4, max_per_attempt: 3 },
   },
 }
+
+const FOUND = { found: true, path: 'C:\\npm\\copilot.cmd', version: '1.2.3', message: 'Copilot CLI 1.2.3 is at C:\\npm\\copilot.cmd.' }
 
 const user: UserSettings = {
   version: 1,
   appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
-  assistant_model: 'zai',
   pins: [],
 }
 
@@ -93,7 +80,7 @@ function mockLayout() {
 function mockAppLoad() {
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
   vi.spyOn(api, 'getMySettings').mockResolvedValue(user)
-  vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+  vi.spyOn(api, 'checkCopilot').mockResolvedValue(FOUND)
   vi.spyOn(api, 'listProjects').mockResolvedValue({ projects: [] })
   mockLayout()
 }
@@ -105,11 +92,22 @@ afterEach(() => {
 })
 
 describe('App', () => {
+  it('shows the Copilot check page, not the projects, when the first check finds no Copilot', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'checkCopilot').mockResolvedValue({ found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.' })
+    render(<App />)
+    expect(await screen.findByText('Copilot CLI is not on the PATH.')).toBeTruthy()
+    expect(screen.queryByTestId('canvas')).toBeNull()
+    // "Skip setup" goes to the projects; the mocked picker opens "demo".
+    fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
+    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+  })
+
   it('waits for the user settings before the canvas mounts, so its first fit reads the saved text size', async () => {
     useUserStore.setState({ settings: null, loaded: false })
     document.documentElement.removeAttribute('data-text-size')
     vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
-    vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    vi.spyOn(api, 'checkCopilot').mockResolvedValue(FOUND)
     mockLayout()
     let answer: (value: UserSettings) => void = () => {}
     vi.spyOn(api, 'getMySettings').mockImplementation(() => new Promise<UserSettings>((resolve) => (answer = resolve)))
@@ -129,7 +127,7 @@ describe('App', () => {
   it('opens the canvas after a failed load of the user settings, with the defaults', async () => {
     useUserStore.setState({ settings: null, loaded: false })
     vi.spyOn(api, 'getAppSettings').mockResolvedValue(settings)
-    vi.spyOn(api, 'listModels').mockResolvedValue({ models: [model] })
+    vi.spyOn(api, 'checkCopilot').mockResolvedValue(FOUND)
     vi.spyOn(api, 'getMySettings').mockRejectedValue(new Error('down'))
     mockLayout()
 
@@ -148,7 +146,7 @@ describe('App', () => {
 
     await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
     expect(screen.getByRole('toolbar', { name: 'Palette' })).toBeTruthy()
-    for (const name of ['Inspector', 'Assistant', 'Files', 'Console', 'Runs', 'Environment', 'History']) {
+    for (const name of ['Inspector', 'Assistant', 'Files', 'Console', 'Runs', 'History']) {
       expect(screen.getByRole('tab', { name })).toBeTruthy()
     }
     // The Palette is collapsed, and the canvas card has no tab of its own.

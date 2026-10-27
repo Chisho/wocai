@@ -31,7 +31,6 @@ describe('the default layout (SPEC §4, Workspace.md)', () => {
       'inspector',
       'console',
       'runs',
-      'environment',
       'history',
     ])
   })
@@ -43,9 +42,9 @@ describe('the default layout (SPEC §4, Workspace.md)', () => {
     expect(placementOf('inspector')).toMatchObject({ direction: 'left', referencePanel: CANVAS_PANEL_ID, initialWidth: 248 })
   })
 
-  it('puts the Console right of Files, and Runs, Environment and History in its group', () => {
+  it('puts the Console right of Files, and Runs and History in its group', () => {
     expect(placementOf('console')).toMatchObject({ kind: 'split', direction: 'right', referencePanel: 'files' })
-    for (const id of ['runs', 'environment', 'history'] as const) {
+    for (const id of ['runs', 'history'] as const) {
       expect(placementOf(id)).toMatchObject({ kind: 'group', referencePanel: 'console' })
     }
   })
@@ -56,7 +55,7 @@ describe('the default layout (SPEC §4, Workspace.md)', () => {
   })
 
   it('names every panel for the View menu, and knows a placement for each', () => {
-    expect(PANEL_IDS).toEqual(['palette', 'inspector', 'assistant', 'files', 'console', 'runs', 'environment', 'history'])
+    expect(PANEL_IDS).toEqual(['palette', 'inspector', 'assistant', 'files', 'console', 'runs', 'history'])
     for (const id of PANEL_IDS) {
       expect(PANEL_LABELS[id]).toBeTruthy()
       expect(placementOf(id).id).toBe(id)
@@ -126,6 +125,10 @@ describe('isCompatibleLayout', () => {
 
   it('refuses a layout that names a panel this build does not know', () => {
     expect(isCompatibleLayout(layout([CANVAS_PANEL_ID, 'tray']))).toBe(false)
+  })
+
+  it('refuses a layout saved with the Environment panel, which this build does not have', () => {
+    expect(isCompatibleLayout(layout([CANVAS_PANEL_ID, 'console', 'runs', 'environment', 'history']))).toBe(false)
   })
 
   it('refuses a layout with no canvas, and anything that is not a dockview layout', () => {

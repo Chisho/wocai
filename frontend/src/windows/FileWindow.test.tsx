@@ -407,21 +407,6 @@ describe('FileWindow', () => {
     expect(screen.queryByText('Save')).toBeNull()
   })
 
-  it('a sync log opens read-only; requirements.txt stays editable', async () => {
-    const log = 'environment/logs/20260927-100000-sync.log'
-    vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: `text of ${path}` }))
-    useWindowStore.getState().open(log, openArea())
-    render(<FileWindow projectId="demo" path={log} />)
-    expect(await screen.findByDisplayValue(`text of ${log}`)).toBeTruthy()
-    expect((screen.getByTestId('editor-textarea') as HTMLTextAreaElement).readOnly).toBe(true)
-    cleanup()
-
-    useWindowStore.getState().open('environment/requirements.txt', openArea())
-    render(<FileWindow projectId="demo" path="environment/requirements.txt" />)
-    expect(await screen.findByDisplayValue('text of environment/requirements.txt')).toBeTruthy()
-    expect((screen.getByTestId('editor-textarea') as HTMLTextAreaElement).readOnly).toBe(false)
-  })
-
   it('a .py file of an agent has a Run button that opens the Run dialog; other files have none', async () => {
     useShellStore.setState({ runScript: null })
     vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))

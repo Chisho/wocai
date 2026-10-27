@@ -2,9 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
-import type { ModelView, RunView } from '../api/runTypes'
+import type { RunView } from '../api/runTypes'
 import type { MutationResponse } from '../api/types'
-import { useAppStore } from '../store/appStore'
 import { useRunStore } from '../store/runStore'
 import { RunsPanel } from './RunsPanel'
 
@@ -17,19 +16,11 @@ const base: RunView = {
   created_at: '2026-09-27T10:00:00Z',
   finished_at: '2026-09-27T10:00:05Z',
   resumed_at: null,
-  model: { label: 'm', name: 'm' },
+  model: 'claude-sonnet-4.5',
   inputs: [],
   upstream: [],
   stages: [],
-  usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  masking_settings: null,
-  masking_trigger_tokens: null,
-  compaction_settings: null,
-  compaction_trigger_tokens: null,
   reason: null,
-  budget: null,
   script_limits: null,
   script: null, stage_run: null,
   run_id: 'r1',
@@ -45,9 +36,6 @@ const scriptRun: RunView = {
   script: { path: 'agents/a/workspace/tool.py', args: ['--fast'], exit_code: null, ended: null, duration_s: null, made: [], made_truncated: false, made_hidden: 0 },
 }
 
-const model = (prices: ModelView['prices']): ModelView =>
-  ({ label: 'm', base_url: 'https://x', model: 'm', key_set: true, key_file: null, temperature: 0, max_tokens: 1, context_window: null, prices }) as ModelView
-
 const rows = () => within(screen.getByRole('list', { name: 'Runs' })).getAllByRole('listitem')
 const row = (name: string) => rows().find((item) => item.textContent?.includes(name)) as HTMLElement
 /** The button that selects the run of a row. */
@@ -55,7 +43,6 @@ const pick = (item: HTMLElement) => item.querySelector('button[data-roving]') as
 
 beforeEach(() => {
   useRunStore.getState().resetRuns()
-  useAppStore.setState({ models: [] })
 })
 
 afterEach(() => {
@@ -73,16 +60,15 @@ describe('RunsPanel', () => {
     expect(items[1].textContent).not.toContain('script')
   })
 
-  it('shows the cost from the prices of the model, and a dash without prices', () => {
-    const usage = { prompt_tokens: 1_000_000, completion_tokens: 100_000, cached_tokens: 500_000 }
-    useRunStore.getState().replaceRuns([{ ...base, usage }])
-    useAppStore.setState({ models: [model({ input: 1, cached_input: 0.1, output: 2 })] })
+  it('shows no tokens and no cost; the detail names the Copilot model, or the default', () => {
+    useRunStore.getState().replaceRuns([base])
     const { unmount } = render(<RunsPanel projectId="demo" />)
-    expect(row('a').textContent).toContain('$0.750')
+    expect(row('a').textContent).not.toMatch(/\$|tok|cached/)
+    expect(screen.getByLabelText('Run r1').textContent).toContain('claude-sonnet-4.5')
     unmount()
-    useAppStore.setState({ models: [model(null)] })
+    useRunStore.getState().replaceRuns([{ ...base, model: null }])
     render(<RunsPanel projectId="demo" />)
-    expect(row('a').textContent).toContain('—')
+    expect(screen.getByLabelText('Run r1').textContent).toContain('Copilot default model')
   })
 
   it('shows the script path and the exit code of the selected script run', () => {
@@ -104,11 +90,8 @@ describe('RunsPanel', () => {
         created_at: '2026-09-27T09:00:00Z',
         stages: [
           {
-            folder: '10-extract', status: 'finished', attempts: 1, iterations: 2, attempt_iterations: 2,
-            usage: { prompt_tokens: 10, completion_tokens: 1, cached_tokens: 0 },
-            attempt_usage: { prompt_tokens: 10, completion_tokens: 1, cached_tokens: 0 },
-            usage_known: true, cache_reported: false, attempt_cache_reported: false, ended_by: 'finish_stage',
-            reason: null, started_at: null, finished_at: null, outputs: [], masking: [], compactions: [],
+            folder: '10-extract', status: 'finished', attempts: 1, ended_by: 'finish_stage', time_limit_s: 1_200,
+            session_file: null, reason: null, started_at: null, finished_at: null, outputs: [],
           },
         ],
       },
@@ -116,17 +99,6 @@ describe('RunsPanel', () => {
     render(<RunsPanel projectId="demo" />)
     fireEvent.click(pick(rows()[1]))
     expect(within(screen.getByTestId('stage-timeline')).getByText('10-extract')).toBeTruthy()
-  })
-
-  it('shows the cache hit rate only when the provider reported the cache', () => {
-    const usage = { prompt_tokens: 1_000, completion_tokens: 20, cached_tokens: 820 }
-    useRunStore.getState().replaceRuns([{ ...base, usage, cache_reported: true }])
-    const { unmount } = render(<RunsPanel projectId="demo" />)
-    expect(screen.getByText('82% cached')).toBeTruthy()
-    unmount()
-    useRunStore.getState().replaceRuns([{ ...base, usage, cache_reported: false }])
-    render(<RunsPanel projectId="demo" />)
-    expect(screen.queryByText(/cached/)).toBeNull()
   })
 
   it('offers Resume on a failed agent run only', () => {

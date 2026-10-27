@@ -60,11 +60,11 @@ describe('ExportProjectButton', () => {
 
   it('shows a refusal inline and offers no Download', async () => {
     vi.spyOn(api, 'exportProject').mockRejectedValue(
-      new ApiError(409, 'export_refused', 'The export is refused: files/notes.md holds a configured API key.', 'line 3'),
+      new ApiError(409, 'export_refused', 'The export is refused: files/big.bin is larger than 256 MiB.', 'line 3'),
     )
     render(<ExportProjectButton projectId="demo" variant="toolbar" />)
     open()
-    expect(await screen.findByText('The export is refused: files/notes.md holds a configured API key.')).toBeTruthy()
+    expect(await screen.findByText('The export is refused: files/big.bin is larger than 256 MiB.')).toBeTruthy()
     expect(screen.getByText('line 3')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()

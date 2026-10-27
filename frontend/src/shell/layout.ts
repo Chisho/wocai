@@ -6,7 +6,7 @@ import type { SerializedDockview } from 'dockview-react'
  * Palette is a panel only while it is expanded; collapsed, it is the capsule
  * on the canvas (`canvas/PaletteCapsule.tsx`).
  */
-export type PanelId = 'palette' | 'inspector' | 'assistant' | 'files' | 'console' | 'runs' | 'environment' | 'history'
+export type PanelId = 'palette' | 'inspector' | 'assistant' | 'files' | 'console' | 'runs' | 'history'
 
 export const CANVAS_PANEL_ID = 'canvas'
 
@@ -31,7 +31,6 @@ export const PANEL_IDS: readonly PanelId[] = [
   'files',
   'console',
   'runs',
-  'environment',
   'history',
 ]
 
@@ -42,7 +41,6 @@ export const PANEL_LABELS: Readonly<Record<PanelId, string>> = {
   files: 'Files',
   console: 'Console',
   runs: 'Runs',
-  environment: 'Environment',
   history: 'History',
 }
 
@@ -81,7 +79,7 @@ export type DefaultPlacement =
  * after the canvas, the Assistant at the right edge (full height); Files
  * below the canvas (so it spans the canvas column); the Inspector left of
  * the canvas (so Files spans under the Inspector too); the Console right of
- * Files; Runs, Environment and History in the Console's group. The Palette
+ * Files; Runs and History in the Console's group. The Palette
  * is collapsed by default, so it is not here (`PALETTE_PLACEMENT`).
  */
 export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
@@ -107,7 +105,6 @@ export const DEFAULT_PLACEMENTS: readonly DefaultPlacement[] = [
   },
   { id: 'console', title: 'Console', kind: 'split', direction: 'right', referencePanel: 'files', minimumWidth: 240 },
   { id: 'runs', title: 'Runs', kind: 'group', referencePanel: 'console' },
-  { id: 'environment', title: 'Environment', kind: 'group', referencePanel: 'console' },
   { id: 'history', title: 'History', kind: 'group', referencePanel: 'console' },
 ]
 
@@ -219,7 +216,9 @@ function hasContentComponent(value: unknown): value is { contentComponent?: unkn
  * Whether a saved value is a `SerializedDockview` this build can open: the
  * two fields dockview's `fromJSON` needs, the canvas panel present (a
  * layout with no canvas leaves no way to get one back), and no panel this
- * build does not register. Anything else opens the default layout (RF4).
+ * build does not register (a layout saved by another build can name a
+ * panel that this build does not have). Anything else opens the default
+ * layout (RF4).
  */
 export function isCompatibleLayout(data: unknown): data is SerializedDockview {
   if (typeof data !== 'object' || data === null) return false

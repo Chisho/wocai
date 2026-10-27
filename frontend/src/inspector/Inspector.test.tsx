@@ -1,13 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, api } from '../api/client'
+import { api } from '../api/client'
 import type { RunView } from '../api/runTypes'
 import type { NodeView } from '../api/types'
-import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useRunStore } from '../store/runStore'
-import { useShellStore } from '../store/shellStore'
 import { useWindowStore } from '../store/windowStore'
 import { AgentSettings } from './AgentSettings'
 import { Inspector } from './Inspector'
@@ -28,7 +26,7 @@ const agent: NodeView = {
 
 const settings = {
   model: null,
-  budgets: { stage_token_budget: null, max_iterations: null },
+  time_limit_minutes: null,
   outputs: [],
   append_output: null,
 }
@@ -65,7 +63,7 @@ describe('Inspector', () => {
 
     // Fixed in VS Code: the next project view carries no template_error.
     act(() => select(agent))
-    expect(await screen.findByTestId('agent-model-select')).toBeTruthy()
+    expect(await screen.findByTestId('agent-model')).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Settings file error' })).toBeNull()
   })
 
@@ -75,7 +73,7 @@ describe('Inspector', () => {
     select(agent)
     render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
 
-    expect(await screen.findByTestId('agent-model-select')).toBeTruthy()
+    expect(await screen.findByTestId('agent-model')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open agent.json' })).toBeNull()
   })
 
@@ -113,16 +111,13 @@ describe('Inspector', () => {
   })
 
   it('a stage run in the run list has its stage badge, its source line and Resume, and a live one blocks Run', async () => {
-    useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }],
-    })
     const record = { stage: '20-y', position: 2, total: 2, source: 'r0', copied: [], copy_done: true, copied_files: 1, copied_bytes: 5, warnings: [] }
     const failed: RunView = {
       project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'stage', status: 'failed',
       created_at: '2026-09-27T10:00:00Z', finished_at: '2026-09-27T10:00:05Z', resumed_at: null,
-      model: { label: 'm', name: 'm' }, inputs: [], upstream: [], stages: [],
-      usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_known: true, cache_reported: false, masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null, reason: null,
-      budget: null, script_limits: null, script: null, stage_run: record, run_id: 'stage-failed',
+      model: 'm', inputs: [], upstream: [], stages: [],
+      reason: null,
+      script_limits: null, script: null, stage_run: record, run_id: 'stage-failed',
     }
     const live: RunView = { ...failed, status: 'running', finished_at: null, run_id: 'stage-live', created_at: '2026-09-27T11:00:00Z', stage_run: { ...record, source: null } }
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
@@ -152,38 +147,17 @@ describe('Inspector', () => {
     expect(await screen.findByText("Couldn't load this agent's settings.")).toBeTruthy()
 
     rerender(<AgentSettings projectId="demo" agent={agent} onOpenSettings={() => {}} />)
-    expect(await screen.findByTestId('agent-model-select')).toBeTruthy()
+    expect(await screen.findByTestId('agent-model')).toBeTruthy()
     expect(getSettings).toHaveBeenCalledTimes(2)
   })
 
-  it('a run start refused because the environment is not ready opens the Environment panel', async () => {
-    const openPanel = vi.fn()
-    useShellStore.setState({ opener: openPanel })
-    useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }],
-    })
-    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ ...settings, model: 'm' })
-    vi.spyOn(api, 'listAgentRuns').mockResolvedValue({ runs: [] })
-    vi.spyOn(api, 'startRun').mockRejectedValue(
-      new ApiError(409, 'environment_not_ready', 'Installing the environment failed.'),
-    )
-    select(agent)
-    render(<Inspector projectId="demo" onOpenSettings={() => {}} />)
-    fireEvent.click(await screen.findByTestId('run-button'))
-    await act(async () => {})
-    expect(openPanel).toHaveBeenCalledWith('environment')
-  })
-
   it('lists script runs too, with a script badge, Delete and no Resume; a live one does not block Run', async () => {
-    useAppStore.setState({
-      models: [{ label: 'm', base_url: 'http://x', model: 'm', key_set: true, key_file: null, temperature: 0.2, max_tokens: 100, context_window: null, prices: null, send_reasoning: false, reasoning_effort: null }],
-    })
     const base: RunView = {
       project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status: 'failed',
       created_at: '2026-09-27T10:00:00Z', finished_at: '2026-09-27T10:00:05Z', resumed_at: null,
-      model: { label: 'm', name: 'm' }, inputs: [], upstream: [], stages: [],
-      usage: { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 }, usage_known: true, cache_reported: false, masking_settings: null, masking_trigger_tokens: null, compaction_settings: null, compaction_trigger_tokens: null, reason: null,
-      budget: null, script_limits: null, script: null, stage_run: null, run_id: 'agent-run',
+      model: 'm', inputs: [], upstream: [], stages: [],
+      reason: null,
+      script_limits: null, script: null, stage_run: null, run_id: 'agent-run',
     }
     const script = {
       path: 'agents/a/workspace/tool.py', args: [], exit_code: 1, ended: 'exit' as const,

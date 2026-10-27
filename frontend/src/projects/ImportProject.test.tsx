@@ -52,8 +52,8 @@ const choose = (file: File) => {
 const imported: ProjectImportView = {
   id: 'demo-2',
   agents: [
-    { agent: 'extractor', model: 'glm', configured: true },
-    { agent: 'writer', model: 'gpt', configured: false },
+    { agent: 'extractor', model: 'glm' },
+    { agent: 'writer', model: null },
   ],
 }
 
@@ -122,7 +122,7 @@ describe('ImportProjectButton', () => {
     expect(useToastStore.getState().toasts).toEqual([
       expect.objectContaining({
         kind: 'info',
-        message: 'Imported as "demo-2". extractor uses glm. writer: model "gpt" is not configured; choose a model in its settings.',
+        message: 'Imported as "demo-2". extractor uses glm. writer uses the default Copilot model.',
       }),
     ])
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -161,7 +161,7 @@ describe('ImportProjectButton', () => {
   it('shows names of the sender as plain text', async () => {
     vi.spyOn(api, 'importProject').mockResolvedValue({
       id: 'demo',
-      agents: [{ agent: '<img src=x onerror=alert(1)>', model: '**bold**', configured: true }],
+      agents: [{ agent: '<img src=x onerror=alert(1)>', model: '**bold**' }],
     })
     useProjectsStore.setState({ load: vi.fn().mockResolvedValue(undefined) })
     render(<ImportProjectButton onImported={() => {}} />)

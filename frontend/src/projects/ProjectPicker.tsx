@@ -25,8 +25,6 @@ export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string)
   const loaded = useProjectsStore((s) => s.loaded)
   const load = useProjectsStore((s) => s.load)
   const pins = useUserStore((s) => s.settings?.pins)
-  const userLoaded = useUserStore((s) => s.settings !== null)
-  const assistantModel = useUserStore((s) => s.settings?.assistant_model ?? null)
   const pin = useUserStore((s) => s.pin)
   const unpin = useUserStore((s) => s.unpin)
   const reloadUser = useUserStore((s) => s.load)
@@ -100,14 +98,6 @@ export function ProjectPicker({ onOpen, onOpenSettings }: { onOpen: (id: string)
       </header>
       <main className="wc-picker-column">
         <h1>Wocai</h1>
-        {userLoaded && assistantModel === null && (
-          <p className="wc-picker-hint">
-            No Assistant model is chosen yet.{' '}
-            <button type="button" className="link" onClick={() => onOpenSettings()}>
-              Choose one in Settings
-            </button>
-          </p>
-        )}
         <form
           className="wc-picker-new"
           onSubmit={(event) => {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
@@ -15,15 +15,11 @@ import { LoadFailed } from '../shell/LoadFailed'
 import { useLoad } from '../shell/useLoad'
 import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
-import { isWorkflowRun, runsForAgent, spendLabel, stageSummary, useRunStore } from '../store/runStore'
+import { isWorkflowRun, runsForAgent, stageSummary, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
-import { budgetsPatch, modelPatch } from './agentSettingsForm'
+import { COPILOT_MODEL_MAX_CHARS } from '../settings/sharedSettings'
+import { modelPatch, parseTimeLimit, timeLimitPatch } from './agentSettingsForm'
 import { OutputsEditor } from './OutputsEditor'
-
-const BUDGET_FIELDS = [
-  { key: 'stage_token_budget', label: 'Stage token budget' },
-  { key: 'max_iterations', label: 'Max loop iterations' },
-] as const
 
 export function AgentSettings({
   projectId,
@@ -41,10 +37,9 @@ export function AgentSettings({
   const upsertRun = useRunStore((s) => s.upsertRun)
   const nodes = useCanvasStore((s) => s.nodes)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
-  const models = useAppStore((s) => s.models)
   const defaults = useAppStore((s) => s.settings?.defaults ?? null)
   const pushToast = useToastStore((s) => s.push)
-  // Inline form validation only (D13a) — a budget typed below zero never
+  // Inline form validation only (D13a) — a time limit out of range never
   // reaches the server, so it has no ApiError to show through the toast.
   const [validation, setValidation] = useState<string | null>(null)
 
@@ -74,6 +69,23 @@ export function AgentSettings({
   })
   const settings = state.status === 'ready' ? state.value : null
 
+  // The text of the two fields. Each one follows its saved value when that
+  // changes (a save, a refused save, an edit in VS Code or by the Assistant
+  // when the pane loads again) — adjusted during render, React's pattern
+  // for state that follows a prop — and keeps what the user types otherwise.
+  const [modelSeen, setModelSeen] = useState<string | null | undefined>(undefined)
+  const [modelText, setModelText] = useState('')
+  if (settings && settings.model !== modelSeen) {
+    setModelSeen(settings.model)
+    setModelText(settings.model ?? '')
+  }
+  const [limitSeen, setLimitSeen] = useState<number | null | undefined>(undefined)
+  const [limitText, setLimitText] = useState('')
+  if (settings && settings.time_limit_minutes !== limitSeen) {
+    setLimitSeen(settings.time_limit_minutes)
+    setLimitText(settings.time_limit_minutes === null ? '' : String(settings.time_limit_minutes))
+  }
+
   // Each kind: this list is where a run is deleted (SPEC §7), a script run
   // and a stage run too.
   const mine = useMemo(() => runsForAgent(runs, agent.path, { kind: 'any' }), [runs, agent.path])
@@ -89,11 +101,11 @@ export function AgentSettings({
   const live = mine.find((run) => isWorkflowRun(run) && (run.status === 'running' || run.status === 'pending'))
 
   // A narrow PATCH only (D2's partial-merge design): `patch` carries exactly
-  // the field(s) this one edit changed — `modelPatch`/`budgetsPatch` below
+  // the field(s) this one edit changed — `modelPatch`/`timeLimitPatch` below
   // build it — never the whole `AgentSettingsView`, and in particular never
   // `outputs`, which `OutputsEditor` owns entirely on its own. Sending the
   // whole object here would silently overwrite an output-template (or
-  // model/budget) change made elsewhere — the Assistant, VS Code, the
+  // model or time limit) change made elsewhere — the Assistant, VS Code, the
   // watcher, or another pane — since this pane last loaded.
   const saveField = (patch: Partial<AgentSettingsView>) => {
     setSettings((current) => ({ ...current, ...patch }))
@@ -116,16 +128,27 @@ export function AgentSettings({
       })
   }
 
-  const commitBudget = (key: (typeof BUDGET_FIELDS)[number]['key'], raw: string) => {
+  // A field saves when it loses the focus (or on Enter), and only when its
+  // value changed: a Tab through the pane writes nothing.
+  const commitModel = (raw: string) => {
     if (!settings) return
-    const trimmed = raw.trim()
-    const value = trimmed === '' ? null : Number(trimmed)
-    if (value !== null && (!Number.isInteger(value) || value <= 0)) {
-      setValidation('A budget must be a whole number above zero, or blank to use the app default (no limit unless set).')
+    const model = raw.trim() === '' ? null : raw.trim()
+    if (model !== settings.model) saveField(modelPatch(model))
+  }
+
+  const commitTimeLimit = (raw: string) => {
+    if (!settings) return
+    const minutes = parseTimeLimit(raw)
+    if (minutes === 'invalid') {
+      setValidation('The time limit must be a whole number of minutes from 1 to 600. Leave it blank to use the app default.')
       return
     }
     setValidation(null)
-    saveField(budgetsPatch(settings.budgets, key, value))
+    if (minutes !== settings.time_limit_minutes) saveField(timeLimitPatch(minutes))
+  }
+
+  const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') event.currentTarget.blur()
   }
 
   if (state.status === 'failed') return <LoadFailed what="this agent's settings" onRetry={retry} />
@@ -140,38 +163,43 @@ export function AgentSettings({
       )}
 
       <label className="settings-field">
-        <span>Model</span>
-        <select
-          data-testid="agent-model-select"
-          value={settings.model ?? ''}
-          onChange={(event) => saveField(modelPatch(event.target.value || null))}
-        >
-          <option value="">Not set</option>
-          {models.map((model) => (
-            <option key={model.label} value={model.label}>
-              {model.label}
-            </option>
-          ))}
-        </select>
+        <span>Copilot model</span>
+        <input
+          type="text"
+          data-testid="agent-model"
+          spellCheck={false}
+          maxLength={COPILOT_MODEL_MAX_CHARS}
+          value={modelText}
+          onChange={(event) => setModelText(event.target.value)}
+          // Blank means null means "use the app default", and the
+          // placeholder shows what that default actually is — a blank box
+          // with no value is a setting the user cannot reason about.
+          placeholder={defaults?.agent_model ?? 'Copilot default'}
+          onBlur={(event) => commitModel(event.target.value)}
+          onKeyDown={blurOnEnter}
+        />
       </label>
 
-      <div className="agent-settings-budgets">
-        {BUDGET_FIELDS.map((field) => (
-          <label className="settings-field" key={field.key}>
-            <span>{field.label}</span>
-            <input
-              type="number"
-              min={1}
-              defaultValue={settings.budgets[field.key] ?? ''}
-              // Blank means null means "use the app default", and the
-              // placeholder shows what that default actually is — a blank box
-              // with no number is a setting the user cannot reason about.
-              placeholder={defaults ? String(defaults[field.key] ?? 'no limit') : 'app default'}
-              onBlur={(event) => commitBudget(field.key, event.target.value)}
-            />
-          </label>
-        ))}
-      </div>
+      <label className="settings-field">
+        <span>Time limit (minutes)</span>
+        <input
+          type="number"
+          min={1}
+          max={600}
+          step={1}
+          value={limitText}
+          onChange={(event) => setLimitText(event.target.value)}
+          placeholder={defaults ? String(defaults.stage_time_limit_minutes) : 'app default'}
+          onBlur={(event) => commitTimeLimit(event.target.value)}
+          onKeyDown={blurOnEnter}
+        />
+      </label>
+      <p className="settings-hint">
+        A blank field uses the app default.{' '}
+        <button type="button" className="link" onClick={() => onOpenSettings('copilot')}>
+          Change the defaults in Settings
+        </button>
+      </p>
 
       <OutputsEditor projectId={projectId} slug={slug} outputs={liveOutputs} />
 
@@ -181,19 +209,10 @@ export function AgentSettings({
           className="primary"
           data-testid="run-button"
           onClick={() => runCall(api.startRun(projectId, slug))}
-          disabled={!settings.model || live !== undefined}
+          disabled={live !== undefined}
         >
           Run
         </button>
-        {!settings.model && (
-          <p className="settings-problem">
-            This agent has no model, so it cannot run. Pick one above, or{' '}
-            <button type="button" className="link" onClick={() => onOpenSettings('models')}>
-              add a model in Settings
-            </button>
-            .
-          </p>
-        )}
         {live && <p className="settings-hint">A run is in progress: {stageSummary(live)}</p>}
       </div>
 
@@ -207,13 +226,12 @@ export function AgentSettings({
               {run.kind === 'script' && <span className="run-kind-badge">script</span>}
               {run.stage_run && <span className="run-kind-badge">{stageRunBadge(run.stage_run)}</span>}
               <span className={`run-status run-status-${run.status}`}>{run.status}</span>
-              <span className="run-spend">{spendLabel(run.usage, run.usage_known)}</span>
             </div>
             {run.script ? (
               <ScriptDetail script={run.script} />
             ) : (
               <div className="run-item-detail">
-                {stageSummary(run)} · {run.model.label}
+                {stageSummary(run)} · {run.model ?? 'Copilot default model'}
                 {run.stage_run && ` · ${stageRunSource(run.stage_run)}`}
               </div>
             )}

@@ -5,7 +5,6 @@ import { ApiError, api } from '../api/client'
 import type { TurnView } from '../api/assistantTypes'
 import type { UserSettings } from '../api/userTypes'
 import type { MutationResponse } from '../api/types'
-import { useAppStore } from '../store/appStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useToastStore } from '../store/toastStore'
@@ -16,7 +15,6 @@ import { AssistantPanel } from './AssistantPanel'
 const user: UserSettings = {
   version: 1,
   appearance: { theme: 'auto', accent: 'blue', text_size: 'default' },
-  assistant_model: 'zai',
   pins: [],
 }
 
@@ -33,12 +31,6 @@ const turn = (overrides: Partial<TurnView> & { turn_id: string }): TurnView => (
   messages: [],
   changes: [],
   changelog: 'no changes',
-  usage: { prompt_tokens: 900, completion_tokens: 100, cached_tokens: 0 },
-  usage_known: true,
-  cache_reported: false,
-  compactions: [],
-  context_tokens: null,
-  iterations: 3,
   reason: null,
   steps: [],
   ...overrides,
@@ -69,7 +61,7 @@ describe('AssistantPanel', () => {
       [turn({ turn_id: 't1', messages: ['', 'I wrote **report.md** for you.'] })],
       1,
     )
-    const { container } = render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    const { container } = render(<AssistantPanel projectId="demo" />)
 
     expect(container.querySelector('strong')?.textContent).toBe('report.md')
     // The blank entry rendered nothing — exactly one reply div exists.
@@ -78,7 +70,7 @@ describe('AssistantPanel', () => {
 
   it('opens a web link of a reply in a new tab', () => {
     seedTurns([turn({ turn_id: 't1', messages: ['See [the docs](https://example.com/docs).'] })], 1)
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
     const link = screen.getByRole('link', { name: 'the docs' })
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
@@ -87,7 +79,7 @@ describe('AssistantPanel', () => {
   it('opens a project file a reply links to in a file window', async () => {
     vi.spyOn(api, 'listFolder').mockRejectedValue(new ApiError(404, 'not_found', 'not a folder'))
     seedTurns([turn({ turn_id: 't1', messages: ['See [the report](files/report.md).'] })], 1)
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
     fireEvent.click(screen.getByRole('button', { name: 'the report' }))
     await vi.waitFor(() => expect(useWindowStore.getState().windows['files/report.md']).toBeDefined())
   })
@@ -100,7 +92,7 @@ describe('AssistantPanel', () => {
       [turn({ turn_id: 't1', messages: ['![diagram](http://attacker.example/x.png?leak=1)'] })],
       1,
     )
-    const { container } = render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    const { container } = render(<AssistantPanel projectId="demo" />)
 
     expect(container.querySelector('img')).toBeNull()
     const link = screen.getByRole('link', { name: 'image: diagram ↗' })
@@ -109,16 +101,10 @@ describe('AssistantPanel', () => {
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
-  it('shows the footer of a finished turn: time, tokens, cost', () => {
+  it('shows the footer of a finished turn: the time only', () => {
     seedTurns([turn({ turn_id: 't1' })], 1)
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
-    expect(screen.getByText('30 s · 1,000 tokens · —')).toBeTruthy()
-  })
-
-  it('says the tokens are not known when the provider reported none', () => {
-    seedTurns([turn({ turn_id: 't1', usage_known: false })], 1)
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
-    expect(screen.getByText('30 s · tokens unknown · —')).toBeTruthy()
+    render(<AssistantPanel projectId="demo" />)
+    expect(screen.getByTestId('turn-footer').querySelector('.wc-turn-summary')?.textContent).toBe('30 s')
   })
 
   it('renders a tool call/result as a card, collapsed by default', () => {
@@ -127,14 +113,14 @@ describe('AssistantPanel', () => {
         turn({
           turn_id: 't1',
           steps: [
-            { kind: 'tool_call', iteration: 1, text: 'add_node {"type": "agent"}', tool: 'add_node', is_error: false },
-            { kind: 'tool_result', iteration: 1, text: 'add_node: ok — created n1', tool: 'add_node', is_error: false },
+            { kind: 'tool_call', text: 'add_node {"type": "agent"}', tool: 'add_node', is_error: false },
+            { kind: 'tool_result', text: 'add_node: ok — created n1', tool: 'add_node', is_error: false },
           ],
         }),
       ],
       1,
     )
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     // The outer steps disclosure is itself collapsed for a finished turn.
     fireEvent.click(screen.getByRole('button', { name: '▸ 2 steps' }))
@@ -152,7 +138,7 @@ describe('AssistantPanel', () => {
       [turn({ turn_id: 't1', attachments: ['files/report.md', 'files/photo.png'] })],
       1,
     )
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     expect(screen.getByRole('button', { name: 'report.md' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'photo.png' })).toBeTruthy()
@@ -164,7 +150,7 @@ describe('AssistantPanel', () => {
 
   it('Enter sends; Shift+Enter does not', () => {
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1', user_text: 'hello' }))
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     const textarea = screen.getByPlaceholderText('Ask the Assistant')
     fireEvent.change(textarea, { target: { value: 'hello' } })
@@ -180,7 +166,7 @@ describe('AssistantPanel', () => {
   // submit the turn — `isComposing` is still true on that keydown.
   it('a composing Enter (IME) does not send', () => {
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     const textarea = screen.getByPlaceholderText('Ask the Assistant')
     fireEvent.change(textarea, { target: { value: 'こんにちは' } })
@@ -190,7 +176,7 @@ describe('AssistantPanel', () => {
 
   it('keeps the draft when sending fails', async () => {
     vi.spyOn(api, 'startTurn').mockRejectedValue(new Error('offline'))
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     const textarea = screen.getByPlaceholderText('Ask the Assistant') as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: 'hello' } })
@@ -207,7 +193,7 @@ describe('AssistantPanel', () => {
       paths: root === 'files' ? ['files/plan.md'] : [],
     }))
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Attach a project file…' }))
@@ -227,7 +213,7 @@ describe('AssistantPanel', () => {
   // that for a file the turn was never going to carry.
   it('refuses the whole upload when it would cross the attachment cap, before any import', async () => {
     const importSpy = vi.spyOn(api, 'importFiles')
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     const fileInput = screen.getByLabelText('Upload a file') as HTMLInputElement
     const files = Array.from({ length: 21 }, (_, i) => new File(['x'], `f${i}.txt`))
@@ -240,18 +226,9 @@ describe('AssistantPanel', () => {
     expect(importSpy).not.toHaveBeenCalled()
   })
 
-  it('Manage models… opens Settings at Models', () => {
-    const onOpenSettings = vi.fn()
-    useAppStore.setState({ models: [] })
-    render(<AssistantPanel projectId="demo" onOpenSettings={onOpenSettings} />)
-    fireEvent.click(screen.getByRole('button', { name: /Assistant model/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Manage models…' }))
-    expect(onOpenSettings).toHaveBeenCalledWith('models')
-  })
-
   it('shows the working spark at the end of a running turn', () => {
     seedTurns([turn({ turn_id: 't1', status: 'running', finished_at: null })], 1)
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
     expect(screen.getByTestId('working-indicator')).toBeTruthy()
     expect(screen.queryByTestId('turn-footer')).toBeNull()
   })
@@ -262,7 +239,7 @@ describe('AssistantPanel', () => {
       turns: [turn({ turn_id: 't0', created_at: '2026-09-16T09:00:00Z' })],
       has_more: false,
     })
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     const button = screen.getByRole('button', { name: 'Load older' })
     fireEvent.click(button)
@@ -286,7 +263,7 @@ describe('AssistantPanel', () => {
     }
     vi.spyOn(api, 'importFiles').mockResolvedValue(mutation)
     const startSpy = vi.spyOn(api, 'startTurn').mockResolvedValue(turn({ turn_id: 't1' }))
-    render(<AssistantPanel projectId="demo" onOpenSettings={() => {}} />)
+    render(<AssistantPanel projectId="demo" />)
 
     const fileInput = screen.getByLabelText('Upload a file') as HTMLInputElement
     const file = new File(['x'], 'photo.png', { type: 'image/png' })

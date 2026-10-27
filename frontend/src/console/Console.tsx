@@ -18,10 +18,12 @@ const FOLLOW_SLACK_PX = 8
 const ROW_CLASS: Record<ConsoleKind, string> = {
   stage: 'stage',
   event: '',
+  message: '',
   tool: 'tool',
+  output: 'out',
+  raw: 'note',
   stdout: 'out',
   stderr: 'err',
-  summary: 'out',
   error: 'err',
   end: 'ok',
 }
@@ -51,7 +53,7 @@ function runLabel(run: RunView, now: Date): string {
 }
 
 /** A script run that ended by itself or was stopped by a rail wrote the
- *  whole streams (`runs.py`); one that was cancelled, or that the worker
+ *  whole streams (`runs.py`); one that was cancelled, or that Wocai
  *  could not run, wrote none. */
 const STREAMS_WRITTEN: ReadonlySet<string> = new Set(['exit', 'timeout', 'killed'])
 
@@ -59,8 +61,9 @@ const isErrorLine = (line: ConsoleLine) =>
   line.kind === 'stage' || line.kind === 'error' || (line.kind === 'stderr' && !isStreamNote(line))
 
 /**
- * The live log of a run (SPEC §4, Console.md): stage headings, tool calls,
- * script output, errors. It reads `run.log` of the run and adds no state.
+ * The live log of a run (SPEC §4, Console.md): stage headings, what Copilot
+ * said, its tool calls and what they gave back, script output, errors. It
+ * reads `run.log` of the run and adds no state.
  */
 export function Console({ projectId }: { projectId: string }) {
   const runs = useRunStore((s) => s.runs)
