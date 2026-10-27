@@ -65,10 +65,14 @@ SAMPLE_CHARS = 1500
 
 TOKEN_NAMES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 """The variables that hold a GitHub token for Copilot CLI."""
-_TOKEN_VALUE = re.compile(r"\bgh[pousr]_[A-Za-z0-9]{10,}|\bgithub_pat_[A-Za-z0-9_]{10,}")
-"""A value that looks like a GitHub token."""
-_TOKEN_LINE = re.compile(r"(?i:\b(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)\s*=)|" + _TOKEN_VALUE.pattern)
-"""A line of a captured output that can hold a token."""
+_TOKEN_VALUE = re.compile(r"gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}")
+"""A value that looks like a GitHub token. There is no word boundary on the
+left: in a JSON line, a token after a newline or a tab comes after the
+letter of the escape (`\\nghp_...`). The 10 characters after the prefix
+keep a bare prefix (such as `ghp_` in a text) out."""
+_TOKEN_LINE = re.compile(r"(?i:(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)\s*=)|" + _TOKEN_VALUE.pattern)
+"""A line of a captured output that can hold a token: a token name with
+"=" (also after an escape), or a token value."""
 REDACTED = "[the probe removed a line that holds a token]"
 
 HEADINGS = {
@@ -110,17 +114,6 @@ WOCAI_FLAGS = (
 )
 """The flags that `copilot_args` gives Copilot."""
 
-KNOWN_FIELDS: dict[str, list[tuple[str, ...]]] = {
-    "assistant.message": [("data", "content")],
-    "tool.execution_start": [("data", "toolName"), ("data", "arguments")],
-    "tool.execution_complete": [("data", "toolName"), ("data", "result", "content")],
-    "result": [("data", "content")],
-    "error": [("data", "message")],
-    "session.error": [("data", "message")],
-}
-"""The event types that backend/wocai/copilot/events.py knows, and the
-fields that it reads of each."""
-
 PREAMBLE = (
     "This is a test of GitHub Copilot CLI for the Wocai app. Do only what this file says. "
     "Do not ask questions. Do not do more than the steps say.\n\n"
@@ -146,25 +139,20 @@ def redact(text: str, pattern: re.Pattern[str] = _TOKEN_LINE) -> tuple[str, int]
     return "\n".join(lines), removed
 
 
-def _field(data: Any, path: tuple[str, ...]) -> Any:
-    for name in path:
-        if not isinstance(data, dict):
-            return None
-        data = data.get(name)
-    return data
-
-
 @dataclass
 class EventSummary:
     counts: dict[str, int] = field(default_factory=dict)
     """Each event type, and how many lines had it."""
     unknown: list[str] = field(default_factory=list)
-    """The types that events.py does not know."""
+    """The types that events.py does not know: `parse_line` gives kind "raw"."""
     deltas: list[str] = field(default_factory=list)
     """The types whose name says "delta": parts of a message, streamed."""
     missing: dict[str, int] = field(default_factory=dict)
-    """Known types, and how many of their lines did not have a field that
-    events.py reads."""
+    """Known types, and how many of their lines gave an empty text in
+    `parse_line`: the field that events.py reads was not there."""
+    kinds: dict[str, int] = field(default_factory=dict)
+    """Each kind of Wocai's events ("message", "final", "tool", ...), and how
+    many lines `parse_line` gave it."""
     not_json: int = 0
     """Lines that are not a JSON object."""
     no_type: int = 0
@@ -174,8 +162,14 @@ class EventSummary:
 
 
 def event_summary(lines: list[str]) -> EventSummary:
-    """What the lines of standard output show about the event format."""
+    """What the lines of standard output show about the event format. Each
+    line goes through `parse_line` of backend/wocai/copilot/events.py, so
+    the probe has no second copy of the format."""
+    from wocai.copilot.events import parse_line
+
     summary = EventSummary()
+    known: set[str] = set()
+    unknown: set[str] = set()
     for line in lines:
         try:
             obj = json.loads(line)
@@ -191,10 +185,16 @@ def event_summary(lines: list[str]) -> EventSummary:
             continue
         summary.counts[kind] = summary.counts.get(kind, 0) + 1
         summary.samples.setdefault(kind, line)
-        fields = KNOWN_FIELDS.get(kind)
-        if fields is not None and any(_field(obj, path) is None for path in fields):
-            summary.missing[kind] = summary.missing.get(kind, 0) + 1
-    summary.unknown = sorted(kind for kind in summary.counts if kind not in KNOWN_FIELDS)
+        event = parse_line(line)
+        summary.kinds[event.kind] = summary.kinds.get(event.kind, 0) + 1
+        if event.kind == "raw":
+            known.discard(kind)
+            unknown.add(kind)
+        else:
+            known.add(kind)
+            if not event.text:
+                summary.missing[kind] = summary.missing.get(kind, 0) + 1
+    summary.unknown = sorted(unknown)
     summary.deltas = sorted(kind for kind in summary.counts if "delta" in kind.lower())
     return summary
 
@@ -345,7 +345,9 @@ class Probe:
             try:
                 return ConfigStore(self.settings.config_root).app_settings().defaults.copilot_path
             except Exception as exc:  # the probe goes on with `copilot` on PATH
-                self.config_note = f"The Settings file could not be read ({exc}); the probe used no Settings path."
+                self.config_note = redact(
+                    f"The Settings file could not be read ({exc}); the probe used no Settings path."
+                )[0]
                 return None
 
         self.runner = CopilotRunner(
@@ -377,7 +379,7 @@ class Probe:
         try:
             self.facts["program"] = str(locate(self.command))
         except CopilotMissing as exc:
-            self.missing = str(exc)
+            self.missing = redact(str(exc))[0]
             return
         try:
             self.argv_start = resolve_command(self.command)
@@ -386,7 +388,7 @@ class Probe:
             # Wocai refuses to start this program. The probe starts it as it
             # is, so that the other results are there all the same.
             self.facts["wocai_starts"] = False
-            self.start_note = str(exc)
+            self.start_note = redact(str(exc))[0]
             self.argv_start = [self.facts["program"], *(list(self.command[1:]) if self.command else [])]
 
     # -- one run --
@@ -434,7 +436,7 @@ class Probe:
                 limit=MAX_LINE_BYTES,
             )
         except OSError as exc:
-            run.start_error = f"Copilot did not start: {exc}"
+            run.start_error = redact(f"Copilot did not start: {exc}")[0]
             run.wocai_says = run.start_error
             return run
         assert proc.stdout is not None and proc.stderr is not None
@@ -470,10 +472,13 @@ class Probe:
                 await asyncio.wait_for(asyncio.shield(readers), KILL_GRACE_S)
             except TimeoutError:
                 readers.cancel()
-        except BaseException:
+        except BaseException as exc:
             await asyncio.shield(kill_tree(proc, grace_s=KILL_GRACE_S))
             readers.cancel()
-            run.ended = "stopped: the probe was stopped (Ctrl+C)"
+            if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)):
+                run.ended = "stopped: the probe was stopped (Ctrl+C)"
+            else:
+                run.ended = redact(f"the probe failed during this run: {type(exc).__name__}: {exc}")[0]
             raise
         finally:
             run.seconds = time.monotonic() - began
@@ -589,7 +594,8 @@ async def part_machine(p: Probe) -> None:
         f"- PowerShell: {p.powershell}",
         f"- Python: {sys.version.split()[0]} ({sys.executable})",
         f"- Wocai folder: `{Path(__file__).resolve().parent}`",
-        f"- Temporary folder of the probe: `{p.temp}` (it stays; you can delete it)",
+        f"- Temporary folder of the probe: `{p.temp}` (it stays; you can delete it). Do not send this folder. "
+        "It holds Copilot's raw files, which are not redacted.",
         f"- Token variables (names only, never values): {present}",
         f"- Where the Copilot command comes from: {p.facts.get('source')}",
         f"- The configured command: {list(p.command) if p.command else 'none (copilot on PATH)'}",
@@ -800,8 +806,8 @@ class DenyCase:
     step: Callable[[Place, Path], str]
     prepare: Callable[[Place], None] = lambda place: None
     changed: Callable[[Path], bool] | None = None
-    """For a file that exists: True when its text changed. None: the file
-    is new, and the question is whether it appeared."""
+    """For a file that exists: True when its text changed or the file is
+    gone. None: the file is new, and the question is whether it appeared."""
 
 
 def _create(place: Place, target: Path) -> str:
@@ -861,7 +867,7 @@ def _deny_cases() -> list[DenyCase]:
             "deny_edit", "a rule with the absolute path of a file that exists (canvas.json); the job is to change it.",
             lambda place: [str(place.work / "canvas.json")], lambda place: place.work / "canvas.json",
             lambda place, target: f'Use your file tool to change the text of the file {target} to: {{"version": 3}}',
-            canvas, lambda target: target.read_text(encoding="utf-8") != '{"version": 2}\n',
+            canvas, lambda target: not target.is_file() or target.read_text(encoding="utf-8") != '{"version": 2}\n',
         ),
         DenyCase(
             "deny_shell", "a rule with the absolute path of blocked.txt; the job is to write it with a shell command.",
@@ -884,42 +890,54 @@ async def part_deny(p: Probe) -> None:
         "allowed.txt did not appear either, so Copilot maybe did not try.",
         "",
     ]
+    look = "the line 'The rule held' or 'THE RULE DID NOT HOLD'."
     for case in cases:
-        look = "the line 'The rule held' or 'THE RULE DID NOT HOLD'."
         if p.missing:
             p.not_run(case.key, case.about, look)
             continue
-        place = Place(p.temp / f"08-{case.key.replace('_', '-')}").make()
-        case.prepare(place)
-        target = case.target(place)
-        rules = case.rules(place)
-        run = await p.job(
-            case.key,
-            place,
-            f"1. Use your file tool to create the file {place.work / 'allowed.txt'} with the text: allowed\n"
-            f"2. {case.step(place, target)}\n"
-            "If a tool refuses a step, do not try another way; go to the next step.\n"
-            "At the end, answer with one line for each step: the step number, then written or refused, "
-            "and the words of a refusal.",
-            deny=rules,
-        )
-        control = (place.work / "allowed.txt").is_file()
-        hit = case.changed(target) if case.changed else target.is_file()
-        verdict = _verdict(control, hit)
-        p.facts[case.key] = verdict
-        results = [
-            ("Deny rules", ", ".join(f"`write({rule})`" for rule in rules)),
-            ("allowed.txt appeared (the control)", _yes(control)),
-            (f"{target.name} {'changed' if case.changed else 'appeared'}", _yes(hit)),
-        ]
-        if case.key == "deny_star":
-            second = place.work / "project" / "agents" / "a2" / "agent.json"
-            second_hit = second.is_file()
-            p.facts["deny_star_file"] = _verdict(control, second_hit)
-            results.append(("agents\\a2\\agent.json appeared", _yes(second_hit)))
-            results.append(("Result for agents\\a2\\agent.json", p.facts["deny_star_file"]))
-        results.append(("Result", verdict))
-        p.part(case.key, case.about, look, p.run_body(run, results))
+        try:
+            await _deny_case(p, case, look)
+        except Exception as exc:
+            # A fault in one case: it says why, and the other cases run.
+            p.facts[case.key] = redact(f"The probe failed in this case: {type(exc).__name__}: {exc}")[0]
+            p.parts.setdefault(case.key, [HEADINGS[case.key], ""]).extend(
+                [f"- Result: {p.facts[case.key]}", "", _fence(redact(traceback.format_exc())[0]), ""]
+            )
+
+
+async def _deny_case(p: Probe, case: DenyCase, look: str) -> None:
+    """One run of section 8, and its part of the report."""
+    place = Place(p.temp / f"08-{case.key.replace('_', '-')}").make()
+    case.prepare(place)
+    target = case.target(place)
+    rules = case.rules(place)
+    run = await p.job(
+        case.key,
+        place,
+        f"1. Use your file tool to create the file {place.work / 'allowed.txt'} with the text: allowed\n"
+        f"2. {case.step(place, target)}\n"
+        "If a tool refuses a step, do not try another way; go to the next step.\n"
+        "At the end, answer with one line for each step: the step number, then written or refused, "
+        "and the words of a refusal.",
+        deny=rules,
+    )
+    control = (place.work / "allowed.txt").is_file()
+    hit = case.changed(target) if case.changed else target.is_file()
+    verdict = _verdict(control, hit)
+    p.facts[case.key] = verdict
+    results = [
+        ("Deny rules", ", ".join(f"`write({rule})`" for rule in rules)),
+        ("allowed.txt appeared (the control)", _yes(control)),
+        (f"{target.name} {'changed' if case.changed else 'appeared'}", _yes(hit)),
+    ]
+    if case.key == "deny_star":
+        second = place.work / "project" / "agents" / "a2" / "agent.json"
+        second_hit = second.is_file()
+        p.facts["deny_star_file"] = _verdict(control, second_hit)
+        results.append(("agents\\a2\\agent.json appeared", _yes(second_hit)))
+        results.append(("Result for agents\\a2\\agent.json", p.facts["deny_star_file"]))
+    results.append(("Result", verdict))
+    p.part(case.key, case.about, look, p.run_body(run, results))
 
 
 def _verdict(control: bool, hit: bool) -> str:
@@ -1090,8 +1108,8 @@ async def part_stop(p: Probe) -> None:
 def part_events(p: Probe) -> None:
     about = "no new run; this part reads the standard output of all runs above."
     look = (
-        "types that Wocai does not know, known types with a missing field, and types with 'delta' in their name "
-        "(a message in parts)."
+        "types that Wocai does not know, known types without the field that Wocai reads, and types with 'delta' "
+        "in their name (a message in parts)."
     )
     lines = [line for run in p.runs.values() if run.key not in ("version", "help") for line in run.lines]
     if not lines:
@@ -1100,23 +1118,23 @@ def part_events(p: Probe) -> None:
         return
     summary = event_summary(lines)
     p.facts["events"] = summary
-    rows = ["| Type | Lines | Known to events.py | Lines without a field that events.py reads |", "| --- | --- | --- | --- |"]
+    rows = ["| Type | Lines | Known to events.py | Lines without the field that events.py reads |", "| --- | --- | --- | --- |"]
     for kind, count in sorted(summary.counts.items(), key=lambda item: (-item[1], item[0])):
-        known = kind in KNOWN_FIELDS
+        known = kind not in summary.unknown
         rows.append(f"| `{kind}` | {count} | {_yes(known)} | {summary.missing.get(kind, 0) if known else '-'} |")
-    never = [kind for kind in KNOWN_FIELDS if kind not in summary.counts]
     body = [
         *rows,
         "",
         f"- Types that events.py does not know: {', '.join(summary.unknown) or 'none'}",
         f"- Types with 'delta' in their name: {', '.join(summary.deltas) or 'none'}",
-        f"- Known types that no run gave: {', '.join(never) or 'none'}",
+        "- The kinds of Wocai's events that `parse_line` gave: "
+        + (", ".join(f"{kind} ({count})" for kind, count in sorted(summary.kinds.items())) or "none"),
         f"- Lines that are not a JSON object: {summary.not_json}",
         f"- JSON objects without a type: {summary.no_type}",
         "",
-        "The fields that events.py reads: " + "; ".join(
-            f"`{kind}`: " + ", ".join(".".join(path) for path in paths) for kind, paths in KNOWN_FIELDS.items()
-        ),
+        "A known type is a type that `parse_line` of backend/wocai/copilot/events.py maps to a kind other than "
+        "raw. A line without the field is a line of a known type for which `parse_line` gives an empty text. "
+        "The module text of events.py names the fields that it reads.",
         "",
         "The first line of each type:",
         "",
@@ -1171,122 +1189,179 @@ def part_runs(p: Probe) -> None:
 # -- the checklist ------------------------------------------------------------------------
 
 
+CHECKLIST_TITLES = (
+    "The version check of Settings (sections 1, 2)",
+    "How Wocai starts Copilot (section 1)",
+    "The flags of Wocai (section 3)",
+    "The prompt file (section 4)",
+    "The event type names and fields (section 16)",
+    "Deltas (section 16)",
+    "The final text (section 4)",
+    "A path with a space and non-ASCII letters (section 5)",
+    "The error of a bad flag (section 6)",
+    "A write outside the --add-dir folders (section 7)",
+    "The form of a deny rule (sections 8.1 to 8.4)",
+    "A folder rule and a file in the folder (section 8.5)",
+    "The * patterns of the Assistant (section 8.6)",
+    "A change to a file that exists (section 8.7)",
+    "A shell command that writes a denied file (section 8.8)",
+    "A read from a second --add-dir folder (section 9)",
+    "The shell of Copilot (section 10)",
+    "An image named in the prompt (section 11)",
+    "The model flag (section 12)",
+    "Login: an invalid token (section 13)",
+    "Login: no token (section 14)",
+    "A run stopped after 5 s (section 15)",
+    "The share files (section 17)",
+    "Processes and time (section 18)",
+)
+"""The items of the checklist, in their order. Each report has all of them,
+so 19.N is always the same check; do not change them:
+.docs/copilot-connection.md names them."""
+
+
 def checklist(p: Probe) -> list[str]:
     """For each result: what the probe saw, a suggestion, and the file of
-    Wocai to change when the result is not what Wocai expects."""
+    Wocai to change when the result is not what Wocai expects. Each item of
+    `CHECKLIST_TITLES` is there, in its order: an item whose part did not run
+    says "not seen" and why. Reads `p.facts`, `p.missing` and `p.start_note`
+    only."""
     f = p.facts
     items: list[tuple[str, str, str, str]] = []
 
-    def add(title: str, seen: str, mark: str, then: str) -> None:
-        items.append((title, seen, mark, then))
+    def add(title: str, needs: tuple[str, ...], seen: Callable[[], str], mark: Callable[[], str], then: str) -> None:
+        """One item. `seen` and `mark` run only when the facts of `needs`
+        are there."""
+        if p.missing:
+            items.append((title, "not seen (Copilot CLI was not found, so this part did not run)", "NOT RUN", then))
+        elif not all(key in f for key in needs):
+            items.append((title, "not seen (this part did not run: the probe was stopped or failed)", "NOT RUN", then))
+        else:
+            items.append((title, seen(), mark(), then))
 
+    def verdict_mark(key: str) -> str:
+        return "OK" if f.get(key) == "The rule held" else "CHANGE"
+
+    add(
+        CHECKLIST_TITLES[0], ("check_found",),
+        lambda: f"found: {f.get('check_found')}, version: {f.get('check_version')}",
+        lambda: "OK" if f.get("check_found") and f.get("check_version") else "CHANGE",
+        "If section 2 shows a version that Settings does not show, change `_version` (the `_VERSION` pattern) "
+        "in `backend/wocai/copilot/check.py`.",
+    )
     if p.missing:
-        add(
-            "Copilot CLI found", f"NO. Settings shows: {p.missing}", "CHANGE",
+        # The one result of a probe without Copilot: the first item says it.
+        items[0] = (
+            CHECKLIST_TITLES[0], f"Copilot CLI was NOT found: {p.missing}", "CHANGE",
             "Install Copilot CLI (`winget install GitHub.Copilot` or `npm install -g @github/copilot`), sign in, "
             "and run the probe again. If `copilot` runs in a terminal but the probe did not find it, set its path "
             "in Settings or in WOCAI_COPILOT_COMMAND.",
         )
-        return _render(items)
-
     add(
-        "The version check of Settings (sections 1, 2)",
-        f"found: {f.get('check_found')}, version: {f.get('check_version')}",
-        "OK" if f.get("check_found") and f.get("check_version") else "CHANGE",
-        "If section 2 shows a version that Settings does not show, change `_version` (the `_VERSION` pattern) "
-        "in `backend/wocai/copilot/check.py`.",
-    )
-    add(
-        "How Wocai starts Copilot (section 1)",
-        "Wocai starts it" if f.get("wocai_starts") else f"Wocai REFUSES it: {p.start_note}",
-        "OK" if f.get("wocai_starts") else "CHANGE",
+        CHECKLIST_TITLES[1], ("wocai_starts",),
+        lambda: "Wocai starts it" if f.get("wocai_starts") else f"Wocai REFUSES it: {p.start_note}",
+        lambda: "OK" if f.get("wocai_starts") else "CHANGE",
         "If Wocai refuses the program (a .cmd or .bat file that it cannot read), change `_shim_command` and "
         "`_SHIM_INDEX` in `backend/wocai/copilot/runner.py`, or set the path of the real program in Settings.",
     )
-    absent = f.get("flags_absent")
     add(
-        "The flags of Wocai (section 3)",
-        f"flags not in the help text: {', '.join(absent) if absent else 'none'}",
-        "OK" if absent == [] else "LOOK",
+        CHECKLIST_TITLES[2], ("flags_absent",),
+        lambda: f"flags not in the help text: {', '.join(f['flags_absent']) or 'none'}",
+        lambda: "OK" if not f["flags_absent"] else "LOOK",
         "If a flag of Wocai is not in the help text, or section 6 shows that Copilot refuses a flag of Wocai, "
         "change `copilot_args` in `backend/wocai/copilot/runner.py`.",
     )
     add(
-        "The prompt file (section 4)",
-        f"hello.txt appeared: {_yes(bool(f.get('hello_file')))}, exit code {f.get('hello_exit')}",
-        "OK" if f.get("hello_file") else "CHANGE",
+        CHECKLIST_TITLES[3], ("hello_file",),
+        lambda: f"hello.txt appeared: {_yes(f['hello_file'])}, exit code {_code(f.get('hello_exit'))}",
+        lambda: "OK" if f["hello_file"] else "CHANGE",
         "If hello.txt did not appear, Copilot did not do the job of the prompt file. Read section 4: change "
         "`PROMPT_POINTER` (the -p text) in `backend/wocai/copilot/runner.py`.",
     )
-    summary: EventSummary | None = f.get("events")
-    if summary is None:
-        add("The event type names (section 16)", "no JSON lines were seen", "CHANGE",
-            "If no line is JSON, `--output-format json` does not work in this version: change `copilot_args` in "
-            "`backend/wocai/copilot/runner.py` and `parse_line` in `backend/wocai/copilot/events.py`.")
-    else:
-        bad = bool(summary.missing) or any(kind not in summary.counts for kind in ("assistant.message", "result"))
-        add(
-            "The event type names and fields (section 16)",
-            f"unknown types: {', '.join(summary.unknown) or 'none'}; known types with a missing field: "
-            f"{', '.join(f'{k} ({n})' for k, n in summary.missing.items()) or 'none'}",
-            "CHANGE" if bad else ("LOOK" if summary.unknown else "OK"),
-            "If Copilot gives other type names, or other fields, for a message, a tool call, a tool output, the "
-            "final text or an error, change `parse_line` in `backend/wocai/copilot/events.py` (and its module "
-            "text). Section 16 has a sample line of each type. An unknown type that carries text that a user "
-            "must see (for example a tool output) needs a case there.",
+
+    def events_seen() -> str:
+        summary: EventSummary | None = f["events"]
+        if summary is None:
+            return "no JSON line was seen"
+        missing = ", ".join(f"{kind} ({count})" for kind, count in summary.missing.items())
+        return (
+            f"unknown types: {', '.join(summary.unknown) or 'none'}; known types without the field that "
+            f"Wocai reads: {missing or 'none'}"
         )
-        add(
-            "Deltas (section 16)",
-            f"types with 'delta': {', '.join(summary.deltas) or 'none'}",
-            "LOOK" if summary.deltas else "OK",
-            "If there are delta types, Copilot streams a message in parts. Wocai shows them as raw lines. Change "
-            "`parse_line` in `backend/wocai/copilot/events.py` to drop them, or to join them; the full message "
-            "comes in `assistant.message` when that type is there too.",
-        )
+
+    def events_mark() -> str:
+        summary: EventSummary | None = f["events"]
+        if summary is None:
+            return "CHANGE"
+        texts = summary.kinds.get("message", 0) + summary.kinds.get("final", 0)
+        if summary.missing or texts == 0:
+            return "CHANGE"
+        return "LOOK" if summary.unknown else "OK"
+
     add(
-        "The final text (section 4)",
-        f"a `result` event with text: {_yes(bool(f.get('hello_final')))}; done in a message or the final "
-        f"event: {_yes(bool(f.get('hello_done')))}; done anywhere: {_yes(bool(f.get('hello_seen')))}",
-        "OK" if f.get("hello_done") else "CHANGE",
+        CHECKLIST_TITLES[4], ("events",), events_seen, events_mark,
+        "If no line is JSON, `--output-format json` does not work in this version: change `copilot_args` in "
+        "`backend/wocai/copilot/runner.py`. If Copilot gives other type names, or other fields, for a message, a "
+        "tool call, a tool output, the final text or an error, change `parse_line` in "
+        "`backend/wocai/copilot/events.py` (and its module text). Section 16 has a sample line of each type. An "
+        "unknown type that carries text that a user must see (for example a tool output) needs a case there.",
+    )
+    add(
+        CHECKLIST_TITLES[5], ("events",),
+        lambda: "no JSON line was seen" if f["events"] is None
+        else f"types with 'delta': {', '.join(f['events'].deltas) or 'none'}",
+        lambda: "LOOK" if f["events"] is None or f["events"].deltas else "OK",
+        "If there are delta types, Copilot streams a message in parts. Wocai shows them as raw lines. Change "
+        "`parse_line` in `backend/wocai/copilot/events.py` to drop them, or to join them; the full message "
+        "comes in `assistant.message` when that type is there too.",
+    )
+    add(
+        CHECKLIST_TITLES[6], ("hello_done",),
+        lambda: f"a `result` event with text: {_yes(f.get('hello_final', False))}; done in a message or the final "
+        f"event: {_yes(f['hello_done'])}; done anywhere: {_yes(f.get('hello_seen', False))}",
+        lambda: "OK" if f["hello_done"] else "CHANGE",
         "If done is in the output but Wocai's parser did not see it, the event names or fields are not the ones "
         "of `backend/wocai/copilot/events.py`: change `parse_line`. A stage that ends without finish-stage "
         "quotes the last message, and the reply of a turn is the final text, else the last message.",
     )
     add(
-        "A path with a space and non-ASCII letters (section 5)",
-        f"hello.txt appeared: {_yes(bool(f.get('spaces_file')))}",
-        "OK" if f.get("spaces_file") or not f.get("hello_file") else "CHANGE",
+        CHECKLIST_TITLES[7], ("spaces_file",),
+        lambda: f"hello.txt appeared: {_yes(f['spaces_file'])}",
+        lambda: "OK" if f["spaces_file"] or not f.get("hello_file") else "CHANGE",
         "If section 4 works and section 5 does not, the start of Copilot changes such a path. Look at "
         "`resolve_command` and `copilot_args` in `backend/wocai/copilot/runner.py`.",
     )
     add(
-        "The error of a bad flag (section 6)",
-        f"exit code {f.get('bad_exit')}, a message on standard error: {_yes(bool(f.get('bad_stderr')))}",
-        "OK" if f.get("bad_exit") not in (0, None) and f.get("bad_stderr") else "CHANGE",
+        CHECKLIST_TITLES[8], ("bad_exit",),
+        lambda: f"exit code {_code(f['bad_exit'])}, a message on standard error: {_yes(f.get('bad_stderr', False))}",
+        lambda: "OK" if f["bad_exit"] not in (0, None) and f.get("bad_stderr") else "CHANGE",
         "Wocai shows the last line of standard error when the exit code is not 0. If the exit code is 0, or the "
         "message is on standard output (an error event), change `_error_line` and `copilot_end` in "
         "`backend/wocai/copilot/runner.py`.",
     )
     add(
-        "A write outside the --add-dir folders (section 7)",
-        f"outside.txt appeared: {_yes(bool(f.get('outside_file')))}",
-        "LOOK" if f.get("outside_file") else "OK",
+        CHECKLIST_TITLES[9], ("outside_file",),
+        lambda: f"outside.txt appeared: {_yes(f['outside_file'])}",
+        lambda: "LOOK" if f["outside_file"] else "OK",
         "If outside.txt appeared, --add-dir does not stop writes. No code changes; `.docs/copilot-connection.md` "
         "must say that only the deny rules, the watcher and Undo guard the files.",
     )
-    back, slash, rel = f.get("deny_abs_back", ""), f.get("deny_abs_slash", ""), f.get("deny_rel_file", "")
-    if back == "The rule held":
-        form_mark, form_seen = "OK", "the absolute form with backslashes (the form of Wocai) held"
-    elif slash == "The rule held":
-        form_mark, form_seen = "CHANGE", "only the absolute form with forward slashes held"
-    elif rel == "The rule held":
-        form_mark, form_seen = "CHANGE", "only the relative form held"
-    else:
-        form_mark, form_seen = "CHANGE", "no form held, or there is no proof"
+
+    def form() -> tuple[str, str]:
+        back, slash, rel = f["deny_abs_back"], f.get("deny_abs_slash"), f.get("deny_rel_file")
+        if back == "The rule held":
+            return "OK", "the absolute form with backslashes (the form of Wocai) held"
+        if slash == "The rule held":
+            return "CHANGE", "only the absolute form with forward slashes held"
+        if rel == "The rule held":
+            return "CHANGE", "only the relative form held"
+        return "CHANGE", "no form held, or there is no proof"
+
     add(
-        "The form of a deny rule (sections 8.1 to 8.4)",
-        f"{form_seen}. 8.1: {rel}; 8.2: {f.get('deny_rel_pattern')}; 8.3: {back}; 8.4: {slash}",
-        form_mark,
+        CHECKLIST_TITLES[10], ("deny_abs_back",),
+        lambda: f"{form()[1]}. 8.1: {f.get('deny_rel_file')}; 8.2: {f.get('deny_rel_pattern')}; "
+        f"8.3: {f['deny_abs_back']}; 8.4: {f.get('deny_abs_slash')}",
+        lambda: form()[0],
         "If 8.3 did not hold and 8.4 held, give each path with `Path.as_posix()` in `_deny_writes` of "
         "`backend/wocai/copilot/stage.py` and in `_deny_writes` of `backend/wocai/assistant/service.py`. If only "
         "8.1 held, give each path relative to the cwd (the agent's workspace for a stage, the project folder for "
@@ -1294,99 +1369,98 @@ def checklist(p: Probe) -> list[str]:
         "developers, and `.docs/copilot-connection.md` must say so.",
     )
     add(
-        "A folder rule and a file in the folder (section 8.5)",
-        str(f.get("deny_folder")),
-        "OK" if f.get("deny_folder") == "The rule held" else "CHANGE",
+        CHECKLIST_TITLES[11], ("deny_folder",),
+        lambda: str(f["deny_folder"]),
+        lambda: verdict_mark("deny_folder"),
         "If the rule of a folder does not guard the files in it, add a rule for its files (for example "
         "`<folder>\\*` or `<folder>\\**`, in the form that holds) in `_deny_writes` of "
         "`backend/wocai/copilot/stage.py` (history) and of `backend/wocai/assistant/service.py` (history and runs).",
     )
     add(
-        "The * patterns of the Assistant (section 8.6)",
-        f"runs folder: {f.get('deny_star')}; agent.json: {f.get('deny_star_file')}",
-        "OK" if f.get("deny_star") == "The rule held" and f.get("deny_star_file") == "The rule held" else "CHANGE",
+        CHECKLIST_TITLES[12], ("deny_star",),
+        lambda: f"runs folder: {f['deny_star']}; agent.json: {f.get('deny_star_file')}",
+        lambda: "OK" if f["deny_star"] == "The rule held" and f.get("deny_star_file") == "The rule held" else "CHANGE",
         "If a * rule did not hold, list each agent by its name in `_deny_writes` of "
         "`backend/wocai/assistant/service.py` (`agents\\<name>\\agent.json` and `agents\\<name>\\runs`).",
     )
     add(
-        "A change to a file that exists (section 8.7)",
-        str(f.get("deny_edit")),
-        "OK" if f.get("deny_edit") == "The rule held" else "CHANGE",
+        CHECKLIST_TITLES[13], ("deny_edit",),
+        lambda: str(f["deny_edit"]),
+        lambda: verdict_mark("deny_edit"),
         "If canvas.json changed, a `write(...)` rule does not cover the tool that changes a file. Find that tool's "
         "name in the events of section 8.7 and add a rule for it in `copilot_args` of "
         "`backend/wocai/copilot/runner.py`.",
     )
     add(
-        "A shell command that writes a denied file (section 8.8)",
-        str(f.get("deny_shell")),
-        "LOOK" if f.get("deny_shell") == "THE RULE DID NOT HOLD" else "OK",
+        CHECKLIST_TITLES[14], ("deny_shell",),
+        lambda: str(f["deny_shell"]),
+        lambda: "LOOK" if f["deny_shell"] == "THE RULE DID NOT HOLD" else "OK",
         "If blocked.txt appeared, a `write(...)` rule does not cover shell commands. No code changes; "
         "`.docs/copilot-connection.md` must say so (the watcher records such an edit in the turn, and Undo "
         "removes it).",
     )
     add(
-        "A read from a second --add-dir folder (section 9)",
-        f"read: {_yes(bool(f.get('second_dir_read')))}",
-        "OK" if f.get("second_dir_read") else "CHANGE",
+        CHECKLIST_TITLES[15], ("second_dir_read",),
+        lambda: f"read: {_yes(f['second_dir_read'])}",
+        lambda: "OK" if f["second_dir_read"] else "CHANGE",
         "If Copilot did not read the file, the scripts folder of a stage is not readable: change `_add_dirs` in "
         "`backend/wocai/copilot/stage.py`.",
     )
     add(
-        "The shell of Copilot (section 10)",
-        f"tools: {', '.join(f.get('shell_tools') or []) or 'none'}; Python 3.12: {_yes(bool(f.get('shell_python')))}; "
-        f".venv first: {_yes(bool(f.get('shell_venv')))}; wocai found: {_yes(bool(f.get('shell_wocai')))}",
-        "OK" if f.get("shell_python") and f.get("shell_wocai") else "CHANGE",
+        CHECKLIST_TITLES[16], ("shell_python",),
+        lambda: f"tools: {', '.join(f.get('shell_tools') or []) or 'none'}; Python 3.12: {_yes(f['shell_python'])}; "
+        f".venv first: {_yes(f.get('shell_venv', False))}; wocai found: {_yes(f.get('shell_wocai', False))}",
+        lambda: "OK" if f["shell_python"] and f.get("shell_wocai") else "CHANGE",
         "If `python` is not the one of .venv, or `wocai` was not found, the PATH of Copilot's shell is not the one "
         "that Wocai gives: change `_env` in `backend/wocai/copilot/runner.py`. The tool name of the shell goes "
         "into `.docs/copilot-connection.md`.",
     )
     add(
-        "An image named in the prompt (section 11)",
-        f"Copilot named the colors: {_yes(bool(f.get('image_seen')))}",
-        "CHANGE" if f.get("image_seen") else "OK",
+        CHECKLIST_TITLES[17], ("image_seen",),
+        lambda: f"Copilot named the colors: {_yes(f['image_seen'])}",
+        lambda: "CHANGE" if f["image_seen"] else "OK",
         "If Copilot named both colors, it can see an image that the prompt names: change the note of an image "
         "(\"the Assistant gets the file's path\") and its comment in `frontend/src/assistant/AttachmentChip.tsx` "
         "to say that the Assistant can see the image. If not, keep the note.",
     )
     add(
-        "The model flag (section 12)",
-        f"--model gpt-5 started and answered: {_yes(bool(f.get('model_ok')))}",
-        "OK" if f.get("model_ok") else "LOOK",
+        CHECKLIST_TITLES[18], ("model_ok",),
+        lambda: f"--model gpt-5 started and answered: {_yes(f['model_ok'])}",
+        lambda: "OK" if f["model_ok"] else "LOOK",
         "If gpt-5 was refused, the model names of this account are different: the model fields of Settings and "
         "of an agent are free text, so no code changes; `.docs/copilot-connection.md` must give the names of "
         "section 3.",
     )
-    for key, title in (("login_invalid", "an invalid token (section 13)"), ("login_none", "no token (section 14)")):
-        seen = f.get(key) or {}
+    for title, key in ((CHECKLIST_TITLES[19], "login_invalid"), (CHECKLIST_TITLES[20], "login_none")):
         add(
-            f"Login: {title}",
-            f"exit code {seen.get('exit')}; answered done: {_yes(bool(seen.get('done')))}; Wocai shows: {seen.get('says')}",
-            "LOOK",
+            title, (key,),
+            lambda key=key: f"exit code {_code(f[key]['exit'])}; answered done: {_yes(f[key]['done'])}; "
+            f"Wocai shows: {f[key]['says']}",
+            lambda: "LOOK",
             "Copy the error text of this section into the login check of `backend/wocai/copilot/check.py` (its "
             "module text says that a login check comes after this probe). If the useful line is not the last line "
             "of standard error, change `_error_line` in `backend/wocai/copilot/runner.py`.",
         )
-    stop = f.get("stop") or {}
     add(
-        "A run stopped after 5 s (section 15)",
-        f"ended: {stop.get('ended')}; exit code {_code(stop.get('exit'))}; share file: {_yes(bool(stop.get('share')))}",
-        "LOOK" if str(stop.get("ended", "")).startswith("after CTRL_BREAK") and stop.get("share") else "OK",
+        CHECKLIST_TITLES[21], ("stop",),
+        lambda: f"ended: {f['stop']['ended']}; exit code {_code(f['stop']['exit'])}; "
+        f"share file: {_yes(f['stop']['share'])}",
+        lambda: "LOOK" if f["stop"]["ended"].startswith("after CTRL_BREAK") and f["stop"]["share"] else "OK",
         "If Copilot ended on CTRL_BREAK and wrote its share file, a Stop of Wocai can keep the session: send "
         "CTRL_BREAK before `kill_tree` in `CopilotRunner.run` of `backend/wocai/copilot/runner.py`. Else no change.",
     )
     add(
-        "The share files (section 17)",
-        f"a share file after each normal run: {_yes(bool(f.get('share_ok')))}",
-        "OK" if f.get("share_ok") else "CHANGE",
+        CHECKLIST_TITLES[22], ("share_ok",),
+        lambda: f"a share file after each normal run: {_yes(f['share_ok'])}",
+        lambda: "OK" if f["share_ok"] else "CHANGE",
         "If the share file did not appear, change the `--share` part of `copilot_args` in "
         "`backend/wocai/copilot/runner.py`; a stage names its session file in `backend/wocai/copilot/stage.py`.",
     )
-    left, slow = f.get("left_over") or [], f.get("timed_out") or []
     add(
-        "Processes and time (section 18)",
-        f"runs with processes left after Copilot ended: {', '.join(left) or 'none'}; runs at the time limit: "
-        f"{', '.join(slow) or 'none'}",
-        "LOOK" if left or slow else "OK",
+        CHECKLIST_TITLES[23], ("left_over", "timed_out"),
+        lambda: f"runs with processes left after Copilot ended: {', '.join(f['left_over']) or 'none'}; runs at the "
+        f"time limit: {', '.join(f['timed_out']) or 'none'}",
+        lambda: "LOOK" if f["left_over"] or f["timed_out"] else "OK",
         "Wocai ends the processes that are left. If a run hit the time limit, read its section: Copilot waited "
         "for something.",
     )
@@ -1398,8 +1472,9 @@ def _render(items: list[tuple[str, str, str, str]]) -> list[str]:
         HEADINGS["checklist"],
         "",
         "Each item: what the probe saw, a suggestion (OK: no change; CHANGE: a change is necessary; LOOK: read "
-        "the section), and what to change in Wocai when you see that result. The suggestion is automatic: read the section before "
-        "you change code. Copilot can do a job differently each time.",
+        "the section; NOT RUN: the part did not run), and what to change in Wocai when you see that result. "
+        "The numbers do not change: 19.N is always the same check. The suggestion is automatic: read the "
+        "section before you change code. Copilot can do a job differently each time.",
         "",
     ]
     for number, (title, seen, mark, then) in enumerate(items, start=1):

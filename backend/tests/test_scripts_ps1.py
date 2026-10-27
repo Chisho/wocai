@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,6 +66,41 @@ they do not change."""
 
 GH_TOKEN_VALUE = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 PAT_VALUE = "github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnop"
+NEWLINE_TOKEN = "gho_" + "N3wl1n3T0k3nV4lu3xxxxxxxxxxxxxxxxxxx"
+TAB_TOKEN = "ghs_" + "T4bT0k3nV4lu3yyyyyyyyyyyyyyyyyyyyyyy"
+"""Tokens that come after a JSON escape: in a JSON line, the letter n of
+\\n (or t of \\t) is just before them."""
+
+FAKE_WOCAI = """\
+import os
+import sys
+
+
+def main():
+    sys.stderr.write("INFO: a log line on stderr\\n")
+    sys.stderr.flush()
+    print("fake wocai ran")
+    sys.exit(int(os.environ.get("FAKE_WOCAI_EXIT", "0")))
+
+
+if __name__ == "__main__":
+    main()
+"""
+"""A `wocai` package whose `python -m wocai` writes to stderr, as uvicorn does."""
+
+FAKE_PIP = """\
+import sys
+
+sys.stderr.write("[notice] a pip notice on stderr\\n")
+"""
+"""A `pip` package that writes a notice to stderr and exits 0, as pip does."""
+
+FAKE_NODE = "@echo v22.12.0\r\n"
+FAKE_NPM = (
+    "@echo npm warn: a warning on stderr 1>&2\r\n"
+    '@if "%1"=="run" if defined FAKE_NPM_FAIL exit /b 3\r\n'
+    "@exit /b 0\r\n"
+)
 
 
 def _env(**changes: str | None) -> dict[str, str]:
@@ -107,6 +143,36 @@ def _link_venv(root: Path) -> None:
     """`root/.venv` becomes a junction to the repo's .venv: a Python 3.12
     with Wocai installed, and nothing is copied."""
     make_junction(root / ".venv", REPO / ".venv")
+
+
+def _fake_venv(root: Path, packages: dict[str, str]) -> None:
+    """`root/.venv`: the launcher and pyvenv.cfg of the repo's .venv (so the
+    same Python 3.12), with only `packages` (name -> text of __main__.py) in
+    its site-packages."""
+    venv = root / ".venv"
+    (venv / "Scripts").mkdir(parents=True)
+    shutil.copy2(REPO / ".venv" / "pyvenv.cfg", venv / "pyvenv.cfg")
+    shutil.copy2(REPO / ".venv" / "Scripts" / "python.exe", venv / "Scripts" / "python.exe")
+    for name, main in packages.items():
+        package = venv / "Lib" / "site-packages" / name
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "__main__.py").write_text(main, encoding="utf-8")
+
+
+def _redirected(script: Path, log: Path, env: dict[str, str]) -> tuple[int, str]:
+    """Run `script` as `& script *> log`, the way a user keeps its output in a
+    file. Gives the exit code and the log (Windows PowerShell writes it in
+    UTF-16)."""
+    command = f"& '{script}' *> '{log}'; exit $LASTEXITCODE"
+    done = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    return done.returncode, log.read_text(encoding="utf-16", errors="replace")
 
 
 def _system_path() -> str:
@@ -184,6 +250,32 @@ def test_dev_refuses_without_the_venv(tmp_path: Path) -> None:
     assert "setup.ps1" in _said(done)
 
 
+def _start_layout(tmp_path: Path, name: str) -> Path:
+    root = _layout(tmp_path, name)
+    (root / "frontend" / "dist").mkdir(parents=True)
+    (root / "frontend" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    _fake_venv(root, {"wocai": FAKE_WOCAI})
+    return root
+
+
+@pytest.mark.parametrize("name", ["start.ps1", "dev.ps1"])
+def test_start_and_dev_go_on_after_stderr_lines_when_the_output_is_redirected(tmp_path: Path, name: str) -> None:
+    root = _start_layout(tmp_path, name)
+    code, log = _redirected(root / name, tmp_path / "out.log", _env(FAKE_WOCAI_EXIT=None))
+    assert "a log line on stderr" in log
+    assert "fake wocai ran" in log
+    assert "Wocai stopped." in log, log
+    assert code == 0, log
+
+
+@pytest.mark.parametrize("name", ["start.ps1", "dev.ps1"])
+def test_start_and_dev_give_the_exit_code_of_the_app(tmp_path: Path, name: str) -> None:
+    root = _start_layout(tmp_path, name)
+    code, log = _redirected(root / name, tmp_path / "out.log", _env(FAKE_WOCAI_EXIT="3"))
+    assert "Wocai stopped with exit code 3." in log, log
+    assert code == 3, log
+
+
 # -- setup.ps1 ------------------------------------------------------------------
 
 
@@ -207,6 +299,36 @@ def test_setup_stops_when_the_venv_is_not_python_3_12(tmp_path: Path) -> None:
     assert "Python 3.12" in said
     assert "Remove-Item" in said
     assert (scripts / "python.exe").is_file()
+
+
+def _setup_layout(tmp_path: Path) -> tuple[Path, str]:
+    """A repo copy with setup.ps1, a 3.12 .venv whose pip writes a notice to
+    stderr, and a PATH whose node and npm are fakes (npm warns on stderr)."""
+    root = _layout(tmp_path, "setup.ps1")
+    (root / "frontend").mkdir()
+    _fake_venv(root, {"pip": FAKE_PIP})
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "node.cmd").write_text(FAKE_NODE, encoding="ascii", newline="")
+    (bin_dir / "npm.cmd").write_text(FAKE_NPM, encoding="ascii", newline="")
+    return root, os.pathsep.join([str(bin_dir), _system_path()])
+
+
+def test_setup_goes_on_after_stderr_lines_when_the_output_is_redirected(tmp_path: Path) -> None:
+    root, path = _setup_layout(tmp_path)
+    code, log = _redirected(root / "setup.ps1", tmp_path / "setup.log", _env(PATH=path, FAKE_NPM_FAIL=None))
+    assert "a pip notice on stderr" in log
+    assert "a warning on stderr" in log
+    assert "Setup is complete" in log, log
+    assert code == 0, log
+
+
+def test_setup_stops_with_its_message_when_a_step_fails(tmp_path: Path) -> None:
+    root, path = _setup_layout(tmp_path)
+    code, log = _redirected(root / "setup.ps1", tmp_path / "setup.log", _env(PATH=path, FAKE_NPM_FAIL="1"))
+    assert "This step failed (exit code 3): npm run build" in log, log
+    assert "Setup is complete" not in log
+    assert code != 0
 
 
 def test_setup_stops_when_node_is_missing(tmp_path: Path) -> None:
@@ -268,6 +390,9 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
     hello = [
         {"emit": {"type": "assistant.message", "data": {"content": f"GH_TOKEN={GH_TOKEN_VALUE}"}}},
         {"emit": {"type": "assistant.message", "data": {"content": f"a value {GH_TOKEN_VALUE} in a line"}}},
+        {"emit": {"type": "tool.execution_complete",
+                  "data": {"toolName": "shell", "result": {"content": f"output:\n{NEWLINE_TOKEN}"}}}},
+        {"emit": {"type": "assistant.message", "data": {"content": f"a\t{TAB_TOKEN}"}}},
         {"stderr": f"the token is {PAT_VALUE}"},
         {"write": "hello.txt", "text": "hello"},
         {"emit": {"type": "result", "data": {"content": "done"}}},
@@ -287,8 +412,8 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
     assert -1 not in places, [h for h, at in zip(HEADINGS, places) if at == -1]
     assert places == sorted(places)
 
-    assert "ghp_" not in report
-    assert "github_pat_" not in report
+    for value in ("ghp_", "github_pat_", NEWLINE_TOKEN, TAB_TOKEN):
+        assert value not in report, value
     assert "[the probe removed a line that holds a token]" in report
 
     assert "1.2.3" in report
@@ -305,6 +430,7 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
     assert "COPILOT_GITHUB_TOKEN=invalid" in report
 
     checklist = report[places[-1]:]
+    assert _checklist_items(checklist.splitlines()) == _expected_items()
     assert "backend/wocai/copilot/events.py" in checklist
     assert "backend/wocai/copilot/stage.py" in checklist
     assert "backend/wocai/assistant/service.py" in checklist
@@ -336,10 +462,59 @@ def test_redact_removes_each_line_with_a_token(line: str) -> None:
     assert removed == 1
 
 
+@pytest.mark.parametrize("before", ["\n", "\t", "\r"])
+def test_redact_removes_a_token_after_a_json_escape(before: str) -> None:
+    probe = _probe_module()
+    line = json.dumps({"type": "tool.execution_complete", "data": {"result": {"content": f"output:{before}{NEWLINE_TOKEN}"}}})
+    assert probe.redact(line) == (probe.REDACTED, 1)
+    assert probe.redact(json.dumps({"x": f"name:{before}GH_TOKEN=abc"})) == (probe.REDACTED, 1)
+
+
 def test_redact_keeps_lines_without_a_token() -> None:
     probe = _probe_module()
     text = "GH_TOKEN is not set\nghp_ is a prefix\nThe token names: COPILOT_GITHUB_TOKEN, GH_TOKEN"
     assert probe.redact(text) == (text, 0)
+
+
+def _checklist_items(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.startswith("### 19.")]
+
+
+def _expected_items() -> list[str]:
+    probe = _probe_module()
+    return [f"### 19.{number} {title}" for number, title in enumerate(probe.CHECKLIST_TITLES, start=1)]
+
+
+@pytest.mark.parametrize(
+    "probe_state",
+    [
+        {"facts": {}, "missing": "", "start_note": ""},
+        {"facts": {"events": None}, "missing": "", "start_note": ""},
+        {"facts": {}, "missing": "Copilot CLI was not found (copilot).", "start_note": ""},
+    ],
+    ids=["nothing seen", "no JSON line", "Copilot missing"],
+)
+def test_the_checklist_has_the_same_numbered_items_in_each_case(probe_state: dict) -> None:
+    probe = _probe_module()
+    assert _checklist_items(probe.checklist(SimpleNamespace(**probe_state))) == _expected_items()
+
+
+def test_the_report_without_copilot_has_every_heading_and_item(tmp_path: Path) -> None:
+    report = tmp_path / REPORT
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    done = subprocess.run(
+        [str(REPO / ".venv" / "Scripts" / "python.exe"), "-I", str(REPO / PROBE_HELPER), "--report", str(report)],
+        capture_output=True,
+        text=True,
+        env=_env(WOCAI_COPILOT_COMMAND=json.dumps(["wocai-probe-no-such-program"]), TEMP=str(temp), TMP=str(temp)),
+        timeout=120,
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    text = report.read_text(encoding="utf-8")
+    assert all(heading + "\n" in text for heading in HEADINGS)
+    assert _checklist_items(text.splitlines()) == _expected_items()
+    assert "winget install GitHub.Copilot" in text
 
 
 def test_event_summary_names_unknown_types_deltas_and_missing_fields() -> None:

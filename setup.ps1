@@ -30,10 +30,20 @@ function Stop-Setup([string[]] $lines) {
     exit 1
 }
 
+# Run one native step. Under "Stop", Windows PowerShell 5.1 ends the script at
+# the first line that a native program writes to stderr when the output is
+# redirected (.\setup.ps1 *> setup.log), and pip and npm write notices there.
+# So "Continue" applies during the step, and the exit code decides.
 function Invoke-Step([string] $name, [scriptblock] $command) {
     Write-Host ""
     Write-Host "== $name"
-    & $command
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $command
+    } finally {
+        $ErrorActionPreference = $old
+    }
     if ($LASTEXITCODE -ne 0) {
         Stop-Setup @("This step failed (exit code $LASTEXITCODE): $name", "Read the messages above, correct the problem, and run setup.ps1 again.")
     }
@@ -115,14 +125,22 @@ if (-not $node -or -not $npm) {
         "Then open a new PowerShell window and run setup.ps1 again."
     )
 }
-$nodeVersion = [string](& node --version)
-$parts = $nodeVersion.TrimStart("v").Split(".")
-$major = [int]$parts[0]
-$minor = [int]$parts[1]
-$nodeOk = ($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or ($major -ge 23)
+$old = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $nodeVersion = [string](& node --version 2>$null | Select-Object -First 1)
+} finally {
+    $ErrorActionPreference = $old
+}
+$nodeOk = $false
+if ($nodeVersion -match '^\s*v(\d+)\.(\d+)') {
+    $major = [int]$Matches[1]
+    $minor = [int]$Matches[2]
+    $nodeOk = ($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or ($major -ge 23)
+}
 if (-not $nodeOk) {
     Stop-Setup @(
-        "Node.js $nodeVersion is too old. The UI build needs Node.js 20.19 or later, or 22.12 or later.",
+        "Node.js '$nodeVersion' cannot build the UI. The UI build needs Node.js 20.19 or later, or 22.12 or later.",
         "Install Node.js 22 LTS from https://nodejs.org/ (or ask your IT team).",
         "Then open a new PowerShell window and run setup.ps1 again."
     )

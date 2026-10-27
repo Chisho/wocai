@@ -43,11 +43,22 @@ Write-Host "Push Ctrl+C to stop the backend."
 # WOCAI_STATIC_ROOT must be an empty text: then the backend serves no UI.
 # PowerShell cannot give an empty variable to a program ($env:X = "" removes
 # X), so Python sets it before Wocai reads its settings.
+# Wocai writes its log to stderr. Under "Stop", Windows PowerShell 5.1 ends
+# this script at the first stderr line when the output is redirected
+# (.\dev.ps1 *> wocai.log). So "Continue" applies while Wocai runs, and the
+# exit code decides.
 Push-Location -LiteralPath $repo
+$ErrorActionPreference = "Continue"
 try {
     & $python -c "import os; os.environ['WOCAI_STATIC_ROOT'] = ''; from wocai.__main__ import main; main()"
     $code = $LASTEXITCODE
 } finally {
+    $ErrorActionPreference = "Stop"
     Pop-Location
+}
+if ($code -eq 0) {
+    Write-Host "Wocai stopped."
+} else {
+    Write-Host "Wocai stopped with exit code $code."
 }
 exit $code

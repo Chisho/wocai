@@ -50,5 +50,15 @@ if ($answer -notmatch '^\s*(y|yes)\s*$') {
 }
 
 $powershellVersion = $PSVersionTable.PSVersion.ToString()
-& $python -I $helper --report $report --powershell $powershellVersion
-exit $LASTEXITCODE
+# Under "Stop", Windows PowerShell 5.1 ends this script at the first line that
+# the probe writes to stderr when the output is redirected
+# (.\probe-copilot.ps1 *> probe.log). So "Continue" applies while the probe
+# runs, and its exit code decides.
+$ErrorActionPreference = "Continue"
+try {
+    & $python -I $helper --report $report --powershell $powershellVersion
+    $code = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = "Stop"
+}
+exit $code

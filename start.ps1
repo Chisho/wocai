@@ -33,11 +33,22 @@ if ($env:WOCAI_PORT) {
 
 Write-Host "Wocai starts. Open http://localhost:$port"
 Write-Host "Push Ctrl+C to stop Wocai."
+# Wocai writes its log to stderr. Under "Stop", Windows PowerShell 5.1 ends
+# this script at the first stderr line when the output is redirected
+# (.\start.ps1 *> wocai.log). So "Continue" applies while Wocai runs, and the
+# exit code decides.
 Push-Location -LiteralPath $repo
+$ErrorActionPreference = "Continue"
 try {
     & $python -m wocai
     $code = $LASTEXITCODE
 } finally {
+    $ErrorActionPreference = "Stop"
     Pop-Location
+}
+if ($code -eq 0) {
+    Write-Host "Wocai stopped."
+} else {
+    Write-Host "Wocai stopped with exit code $code."
 }
 exit $code
