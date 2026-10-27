@@ -123,7 +123,7 @@ def test_an_attempt_the_backend_stop_ended_says_so_and_has_no_time():
     """An attempt that a stop ended has no end time: the time is said to be
     missing, never shown as a zero."""
     assert footer(ended_by=None, duration_s=None, status="interrupted") == (
-        "outputs: 10-items.csv; ended: the backend stopped during this attempt; "
+        "outputs: 10-items.csv; ended: the backend stopped during the attempt; "
         "time: not measured (limit 20 min)"
     )
 

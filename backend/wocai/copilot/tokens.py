@@ -41,6 +41,11 @@ class TokenRegistry:
         self._grants[token] = grant
         return token
 
+    def live_count(self) -> int:
+        """How many tokens are live: each one is a stage attempt or a turn
+        that has not ended."""
+        return len(self._grants)
+
     def revoke(self, token: str) -> None:
         """Kill a token. A token that is already dead stays dead."""
         self._grants.pop(token, None)

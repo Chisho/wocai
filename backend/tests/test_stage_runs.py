@@ -43,7 +43,6 @@ from wocai.store.commands import (
     WriteFile,
     WriteRunState,
 )
-from wocai.store.runstate import StageState
 from wocai.store.outputs import stale_sentence
 from wocai.store.paths import PathError
 from wocai.store.runstate import RunState, run_dir
@@ -903,31 +902,13 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
     assert_nothing_held(world)
 
 
-async def declared_nothing_in_10(w: World) -> RunState:
-    """A finished full run whose stage 10 declared no file. `finish_stage`
-    takes at least one output now, so such a run is a record from before,
-    or a run.json edited by hand: written here as the run itself writes it."""
-    run_id = "20261025-090000"
-    author = Author(kind="agent_run", id=run_id)
-    folder = run_dir(A, run_id)
-    await w.store.apply(CreateRunFolder(project=P, agent=A, run_id=run_id), author)
-    stages = [StageState(folder="10-extract", status="finished", finished_at="2026-10-25T09:00:10Z")]
-    for n, stage in enumerate(("20-classify", "30-report"), start=2):
-        path = f"{folder}/{MADE_BY[stage]}"
-        await w.store.apply(WriteFile(project=P, path=path, text=f"{stage} of {run_id}\n"), author)
-        stages.append(
-            StageState(folder=stage, status="finished", finished_at=f"2026-10-25T09:00:{n}0Z", outputs=[path])
-        )
-    state = RunState(
-        run_id=run_id, project=P, agent=A, kind="agent", status="finished",
-        created_at="2026-10-25T09:00:00Z", finished_at="2026-10-25T09:00:40Z", stages=stages,
-    )
-    await w.store.apply(WriteRunState(project=P, agent=A, run_id=run_id, state=state), author)
-    return state
+def declared_nothing_in_10() -> list[list[dict]]:
+    """A full run whose stage 10 finishes and declares no file."""
+    return [finish_stage(report="Nothing to declare."), work("20-classify"), work("30-report")]
 
 
 async def test_a_source_stage_that_declared_no_file_warns_and_copies_nothing(world):
-    full = await declared_nothing_in_10(world)
+    full = await full_run(world, declared_nothing_in_10())
     R = full.run_id
     warning = (
         f"Stage 10-extract declared no result in run {R}, so nothing of it was copied. If "
@@ -955,7 +936,7 @@ async def test_a_source_stage_that_declared_no_file_warns_and_copies_nothing(wor
 async def test_the_warnings_of_a_stage_run_are_logged_one_time_also_after_a_resume(world):
     """SPEC §3: one `[warn]` line for each warning of the start. A stale
     upstream Output is said again at each start and resume (`_drive`)."""
-    full = await declared_nothing_in_10(world)
+    full = await full_run(world, declared_nothing_in_10())
     t = await stage_run(world, "20-classify", [failing()])
     assert t.status == "failed"
     agent_stages(world.tmp_path, work("20-classify"))

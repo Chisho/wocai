@@ -55,7 +55,7 @@ from wocai.store.commands import (
     WriteFile,
     WriteRunState,
 )
-from wocai.store.config import ConfigStore
+from wocai.store.config import ConfigStore, Defaults
 from wocai.store.outputs import stale_sentence
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 from wocai.store.runstate import (
@@ -89,6 +89,12 @@ RUN_FILES_CAP = 50
 """Entries of the run folder named in a stage's prompt. A run folder can hold
 hundreds of extracted files; the prompt names the first ones, breadth
 first, and says the list was cut (BUG-033)."""
+
+
+def _copilot_model(settings: AgentSettings, defaults: Defaults) -> str | None:
+    """The Copilot model of an agent's stages: agent.json, else the app
+    default; None is Copilot's own default. The one place that decides it."""
+    return settings.model or defaults.agent_model
 
 
 def _runtime_author(run_id: str) -> Author:
@@ -896,10 +902,10 @@ class RunManager:
         return wiring
 
     def _model(self, project: str, agent: str) -> str | None:
-        """The Copilot model of the agent's stages now: agent.json, else the
-        app default; None is Copilot's own default."""
-        settings = self._store.agent_settings(project, agent)
-        return settings.model or self._config.app_settings().defaults.agent_model
+        """The Copilot model of the agent's stages now (`_copilot_model`)."""
+        return _copilot_model(
+            self._store.agent_settings(project, agent), self._config.app_settings().defaults
+        )
 
     def _mint_run_id(self, project: str, agent: str, kind: RunKind) -> str:
         """A new run id, held in `_kinds` from now on. Held ids count as
@@ -1094,7 +1100,7 @@ class RunManager:
             defaults = self._config.app_settings().defaults
             settings = self._store.agent_settings(state.project, state.agent)
             minutes = settings.time_limit_minutes or defaults.stage_time_limit_minutes
-            model = settings.model or defaults.agent_model
+            model = _copilot_model(settings, defaults)
             # Read before the reset below: what a resumed stage is told about
             # the attempt before it (BUG-033).
             previous = (

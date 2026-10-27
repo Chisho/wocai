@@ -57,3 +57,15 @@ def test_two_tokens_differ_and_each_one_is_revoked_alone():
 
 def test_the_toolset_is_not_in_a_dump():
     assert "toolset" not in grant().model_dump()
+
+
+def test_the_live_count_follows_issue_and_revoke():
+    registry = TokenRegistry()
+    assert registry.live_count() == 0
+    first, second = registry.issue(grant()), registry.issue(grant(kind="turn"))
+    assert registry.live_count() == 2
+    registry.revoke(first)
+    registry.revoke(first)
+    assert registry.live_count() == 1
+    registry.revoke(second)
+    assert registry.live_count() == 0

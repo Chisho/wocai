@@ -2,9 +2,14 @@
 (copilot-local design §8.2; the Phase 2 exit criterion, with the fake
 Copilot in place of the model).
 
-Everything is the real thing except Copilot: the API, the store, the run
-manager, the stage prompt, the Copilot runner and its Job Object, the
-`wocai` command against a real socket, real subprocesses and real files.
+Real: the API, the store, the run manager, the stage prompt, the Copilot
+runner and its Job Object, the `wocai` command, real subprocesses and real
+files. Not real: Copilot (the fake Copilot), and in most tests the server
+that the `wocai` command calls: the app runs on the test's event loop (an
+ASGI transport), and the command calls a call server, a small app of the
+tests with the two `wocai` routes and the app's tokens. The last test runs
+one stage through the real app under uvicorn (`live_app`), so the command
+calls the app's own routes and its own error mapping.
 The projects root has a space and non-ASCII letters in its name, and so has
 the wired input (Review Focus 3).
 """
@@ -13,17 +18,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import httpx
 import pytest
 
 from tests.copilot_helpers import (
+    WOCAI_EXE,
     fail_stage,
     finish_stage,
     queue_runs,
     say,
     shell,
+    live_app,
     use_fake_copilot,
     wocai_calls,
     write,
@@ -301,3 +310,58 @@ async def test_a_stage_run_copies_the_earlier_results_and_runs_one_stage(world):
     assert "This is a stage run" in prompt
     assert f"copied from run {source}" in prompt
     assert str(run_folder / "10-items.csv") in prompt
+
+
+async def test_one_stage_through_the_real_app_under_uvicorn(tmp_path: Path, monkeypatch):
+    """The `wocai` command calls the app's own routes: a refusal of the
+    toolset is exit 1 with its message, a good call finishes the stage, and
+    a call with the stage's token after the stage ended is the app's 401
+    (exit 3)."""
+    projects = tmp_path / "Ana Maria" / "Wocai ş"
+    projects.mkdir(parents=True)
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    keep = (
+        "import json, os; json.dump({k: os.environ[k] for k in ('WOCAI_URL', 'WOCAI_TOKEN'"
+        ", 'WOCAI_PROJECT')}, open('wocai-env.json', 'w'))"
+    )
+    use_fake_copilot(
+        monkeypatch,
+        tmp_path,
+        [[
+            shell("python", "-c", keep),
+            *finish_stage("{run_dir}/out.md", report="First try."),
+            write("{run_dir}/out.md", "# Out\n"),
+            *finish_stage("{run_dir}/out.md", report="Wrote out.md."),
+        ]],
+    )
+    app = create_app()
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=30) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            await http.post("/api/projects/demo/agents", json={"name": "x", "position": {"x": 0, "y": 0}})
+            await http.post("/api/projects/demo/agents/x/stages", json={"name": "only"})
+            run_id = (await http.post("/api/projects/demo/agents/x/runs")).json()["run_id"]
+            final: dict = {}
+            for _ in range(1200):
+                final = (await http.get(f"/api/projects/demo/agents/x/runs/{run_id}")).json()
+                if final["status"] not in ("running", "pending"):
+                    break
+                await asyncio.sleep(0.05)
+            kept = json.loads((projects / "demo/agents/x/workspace/wocai-env.json").read_text(encoding="utf-8"))
+            late = subprocess.run(
+                [str(WOCAI_EXE), "finish-stage", "--report", "Late."],
+                env={**os.environ, **kept},
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+    assert final["status"] == "finished", final["reason"]
+    assert final["stages"][0]["outputs"] == [f"agents/x/runs/{run_id}/out.md"]
+    assert kept["WOCAI_URL"] == url
+    log = (projects / "demo/agents/x/runs" / run_id / "run.log").read_text(encoding="utf-8")
+    assert "is not on disk" in log
+    assert "Wrote out.md." in (projects / "demo/agents/x/runs" / run_id / "run-report.md").read_text(encoding="utf-8")
+    assert late.returncode == 3, late.stderr
+    assert "ended" in late.stderr

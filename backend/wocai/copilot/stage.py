@@ -104,7 +104,7 @@ _ENDED: dict[str, str] = {
 
 def ended_words(ended_by: EndedBy | None) -> str:
     """How a stage attempt ended, in words, for the prompt and the report."""
-    return _ENDED[ended_by] if ended_by else "the backend stopped during it"
+    return _ENDED[ended_by] if ended_by else "the backend stopped during the attempt"
 
 
 # -- the toolset of a stage -------------------------------------------------
@@ -114,7 +114,8 @@ STAGE_TOOL_SPECS: list[ToolSpec] = [
         name="finish_stage",
         description=(
             "End this stage as done. 'outputs' names the files that this stage made, each in "
-            "this run's folder; each file must be on disk already. Give at least one. "
+            "this run's folder; each file must be on disk already. A stage that made no file "
+            "gives none. "
             "'report' is your account of what you did and why: it becomes this stage's "
             "section of the run report, so write what actually happened, also what went "
             "wrong on the way."
@@ -129,7 +130,7 @@ STAGE_TOOL_SPECS: list[ToolSpec] = [
                 },
                 "report": {"type": "string", "description": "What you did and why."},
             },
-            "required": ["outputs", "report"],
+            "required": ["report"],
         },
     ),
     ToolSpec(
@@ -202,15 +203,12 @@ class StageToolset:
             return _error(exc.message)
 
     def _finish(self, arguments: dict) -> ToolResult:
-        outputs = arguments.get("outputs")
+        # No `outputs` is no file: the command sends nothing for an option
+        # that is not given.
+        outputs = arguments.get("outputs", [])
         report = arguments.get("report")
         if not isinstance(outputs, list) or not all(isinstance(item, str) for item in outputs):
             return _error("finish_stage's 'outputs' must be a list of file paths.")
-        if not outputs:
-            return _error(
-                f"finish_stage needs at least one output: a file of this stage in {self._run_folder()}. "
-                "Write the file, then run wocai finish-stage again."
-            )
         if not isinstance(report, str) or not report.strip():
             return _error(
                 "finish_stage needs a 'report': what you did and why. It becomes this stage's "
@@ -307,8 +305,8 @@ the cause and run it again.
 
        wocai finish-stage --outputs "<path>" --outputs "<path>" --report "@{report_file}"
 
-   Give one --outputs for each file that this stage made. Each file must be
-   in the run folder. The report becomes this stage's section of the run
+   Give one --outputs for each file that this stage made; give none when the
+   stage made no file. Each file must be in the run folder. The report becomes this stage's section of the run
    report, which a person reads.
 
 2. You cannot continue. Run:
@@ -532,18 +530,36 @@ def _outcome(
     return _failed("no_result", f"Copilot ended without `wocai finish-stage`. {said}", session_file)
 
 
-def _add_dirs(root: Path, agent: str, run_rel: str, reach: list[str]) -> list[Path]:
-    """The folders Copilot may use: the workspace, the run folder, and the
-    folder of each input and upstream output, each one time. Copilot cannot
-    tell read from write per folder (U7)."""
-    folders = [f"agents/{agent}/workspace", run_rel]
+def _scripts_folder(store: ProjectStore, project: str, agent: str, stage: str) -> str | None:
+    """`agents/<agent>/workflow/<stage>/scripts` when that folder exists."""
+    folder = f"agents/{agent}/workflow/{stage}/scripts"
+    try:
+        store.list_dir(project, folder)
+    except PathError:
+        return None
+    return folder
+
+
+def _add_dirs(root: Path, folders: list[str], reach: list[str]) -> list[Path]:
+    """The folders Copilot may use: `folders` (the workspace, the run folder
+    and, when it exists, the stage's scripts folder), then the folder of
+    each input and upstream output, each one time, as each one resolves:
+    a path that leaves the project fails closed. Copilot cannot tell read
+    from write per folder (U7)."""
+    folders = list(folders)
     for path in reach:
         parent = PurePosixPath(path).parent.as_posix()
         if parent not in folders:
             folders.append(parent)
-    for folder in folders:
-        resolve_in_project(root, folder)  # fails closed for a path that leaves the project
-    return [root / folder for folder in folders]
+    return [resolve_in_project(root, folder) for folder in folders]
+
+
+def _deny_writes(root: Path, agent: str, scripts: str | None) -> list[str]:
+    """The paths that Copilot may not write, absolute as they resolve: the
+    files of the project store (canvas.json, history), the agent's settings,
+    and the stage's attached scripts, which are read-only to the agent."""
+    names = [CANVAS_FILE, "history", f"agents/{agent}/agent.json", *([scripts] if scripts else [])]
+    return [str(resolve_in_project(root, name)) for name in names]
 
 
 async def run_copilot_stage(
@@ -580,6 +596,7 @@ async def run_copilot_stage(
     prompt_rel = f"{run_rel}/{stage}/prompt{suffix}.md"
     session_rel = f"{stage}/copilot-session{suffix}.md"
     await store.apply(WriteFile(project=project, path=prompt_rel, text=prompt), author)
+    scripts = _scripts_folder(store, project, agent, stage)
     toolset = StageToolset(store=store, project=project, agent=agent, run_id=run_id)
     token = tokens.issue(Grant(project=project, author=author, kind="stage", toolset=toolset))
     ran: CopilotRun | None = None
@@ -588,8 +605,10 @@ async def run_copilot_stage(
         args = copilot_args(
             prompt_file=root / prompt_rel,
             model=model,
-            add_dirs=_add_dirs(root, agent, run_rel, reach),
-            deny_writes=[CANVAS_FILE, f"agents/{agent}/agent.json", "history"],
+            add_dirs=_add_dirs(
+                root, [f"agents/{agent}/workspace", run_rel, *([scripts] if scripts else [])], reach
+            ),
+            deny_writes=_deny_writes(root, agent, scripts),
             share_file=root / run_rel / session_rel,
         )
         try:

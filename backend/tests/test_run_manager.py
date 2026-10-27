@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.copilot_helpers import (
+    VENV_SCRIPTS,
     call_server,
     fail_stage,
     finish_stage,
@@ -20,6 +21,7 @@ from tests.copilot_helpers import (
     write,
 )
 from tests.local_runs import run_manager
+from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.stage import StageOutcome
 from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime import runs as runs_module
@@ -69,14 +71,14 @@ class World:
     def queue(self, *runs: list[dict]) -> None:
         queue_runs(self.script, list(runs))
 
-    def manager(self, events: list | None = None, emit=None) -> RunManager:
+    def manager(self, events: list | None = None, emit=None, runner: CopilotRunner | None = None) -> RunManager:
         async def record(project: str, state) -> None:
             if events is not None:
                 events.append((project, state.run_id, state.status))
 
         return run_manager(
             store=self.store, config=self.config, tokens=self.tokens, base_url=self.url,
-            emit=emit or record,
+            emit=emit or record, runner=runner,
         )
 
     def folder(self, run_id: str) -> str:
@@ -240,15 +242,16 @@ async def test_a_stage_that_passed_its_time_limit_fails_the_run_and_says_so(worl
 
 
 async def test_copilot_that_is_not_installed_fails_the_run_as_a_copilot_error(world):
-    runner = world.manager()
-    runner._runner.command = ("wocai-no-such-copilot",)
+    runner = world.manager(
+        runner=CopilotRunner(command=("wocai-no-such-copilot",), venv_scripts=VENV_SCRIPTS)
+    )
     state = await runner.start("demo", "extractor", USER)
     await settle(runner)
     final = world.read(state.run_id)
     assert final.status == "failed"
     assert final.stages[0].ended_by == "copilot_error"
     assert "was not found" in final.reason
-    assert world.tokens._grants == {}
+    assert world.tokens.live_count() == 0
 
 
 async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log_line(world):
@@ -273,11 +276,11 @@ async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log
     report = world.text(run_id, "run-report.md")
     assert "## Stage 10 — " in report and "(INTERRUPTED) — attempt 2" in report
     assert "The backend stopped during this attempt." in report
-    assert "ended: the backend stopped during this attempt; time: not measured (limit 20 min)" in report
+    assert "ended: the backend stopped during the attempt; time: not measured (limit 20 min)" in report
     log = world.text(run_id, "run.log")
     assert "[resume] 10-extract attempt 3 after interrupted:" in log
     # The resumed stage is told that a backend stop ended the attempt before.
-    assert "Attempt 2 ended because the backend stopped during it" in world.text(run_id, "10-extract/prompt-3.md")
+    assert "Attempt 2 ended because the backend stopped during the attempt" in world.text(run_id, "10-extract/prompt-3.md")
     final = world.read(run_id)
     assert final.status == "finished"
     assert final.stages[0].attempts == 3
@@ -440,7 +443,7 @@ async def test_cancelling_a_run_records_it_as_cancelled(world):
     assert final.status == "cancelled"
     assert final.stages[0].ended_by == "cancelled"
     assert runner.active_run_for("demo", "extractor") is None
-    assert world.tokens._grants == {}
+    assert world.tokens.live_count() == 0
     assert "(CANCELLED)" in world.text(state.run_id, "run-report.md")
 
 
@@ -735,7 +738,7 @@ async def test_stopping_the_backend_cancels_a_live_run_and_leaves_it_interrupted
     assert on_disk.stages[0].status == "running"
     assert "(CANCELLED)" not in world.text(state.run_id, "run-report.md")
     assert world.read(state.run_id).status == "interrupted"
-    assert world.tokens._grants == {}
+    assert world.tokens.live_count() == 0
 
 
 async def test_stopping_waits_a_bounded_time_for_a_run_that_does_not_end(world, monkeypatch):

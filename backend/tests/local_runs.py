@@ -38,11 +38,13 @@ def run_manager(
     base_url: str = NO_APP_URL,
     executor: LocalScriptExecutor | None = None,
     emit=None,
+    runner: CopilotRunner | None = None,
 ) -> RunManager:
+    """`runner` is the fake Copilot unless a test gives its own."""
     return RunManager(
         store=store,
         config=config,
-        runner=fake_runner(),
+        runner=runner or fake_runner(),
         tokens=tokens or TokenRegistry(),
         base_url=base_url,
         executor=executor or local_executor(),

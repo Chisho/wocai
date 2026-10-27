@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -218,7 +219,7 @@ async def test_copilot_not_installed_is_a_copilot_error(world, monkeypatch):
     assert outcome.status == "failed"
     assert outcome.ended_by == "copilot_error"
     assert "was not found" in outcome.reason
-    assert world.tokens._grants == {}
+    assert world.tokens.live_count() == 0
 
 
 async def test_time_limit(world, monkeypatch):
@@ -254,7 +255,7 @@ async def test_token_dead_after(world, monkeypatch):
     )
     assert late.returncode == 3, late.stderr
     assert "ended" in late.stderr
-    assert world.tokens._grants == {}
+    assert world.tokens.live_count() == 0
 
 
 async def test_prompt_file_saved(world, monkeypatch):
@@ -285,16 +286,43 @@ async def test_a_later_attempt_keeps_the_files_of_the_first(world, monkeypatch):
     assert outcome.session_file == "10-x/copilot-session-2.md"
 
 
+def flags(world: World, flag: str) -> list[str]:
+    """The values of `flag` in the command line that the fake Copilot got."""
+    argv = json.loads((world.run_folder / "10-x" / "argv.json").read_text(encoding="utf-8"))
+    return [value for name, value in zip(argv, argv[1:]) if name == flag]
+
+
 async def test_args_add_dirs(world, monkeypatch):
     await run(world, monkeypatch, [], model="gpt-test")
-    argv = json.loads((world.run_folder / "10-x" / "argv.json").read_text(encoding="utf-8"))
-    pairs = list(zip(argv, argv[1:]))
-    added = [value for flag, value in pairs if flag == "--add-dir"]
-    assert added == [str(world.workspace), str(world.run_folder), str(world.root / "files")]
-    denied = [value for flag, value in pairs if flag == "--deny-tool"]
-    assert denied == ["write(canvas.json)", "write(agents/x/agent.json)", "write(history)"]
-    assert ("--share", str(world.run_folder / "10-x/copilot-session.md")) in pairs
-    assert ("--model", "gpt-test") in pairs
+    scripts = world.root / "agents/x/workflow/10-x/scripts"
+    assert flags(world, "--add-dir") == [
+        str(world.workspace), str(world.run_folder), str(scripts), str(world.root / "files")
+    ]
+    assert flags(world, "--share") == [str(world.run_folder / "10-x/copilot-session.md")]
+    assert flags(world, "--model") == ["gpt-test"]
+
+
+async def test_the_deny_rules_are_absolute_and_hold_the_attached_scripts(world, monkeypatch):
+    await run(world, monkeypatch, [])
+    denied = flags(world, "--deny-tool")
+    assert denied == [
+        f"write({world.root / 'canvas.json'})",
+        f"write({world.root / 'history'})",
+        f"write({world.root / 'agents/x/agent.json'})",
+        f"write({world.root / 'agents/x/workflow/10-x/scripts'})",
+    ]
+    assert all(Path(rule[len("write("):-1]).is_absolute() for rule in denied)
+
+
+async def test_a_stage_with_no_scripts_folder_gets_no_scripts_dir_and_no_rule_for_it(world, monkeypatch):
+    shutil.rmtree(world.root / "agents/x/workflow/10-x/scripts")
+    await run(world, monkeypatch, [])
+    assert flags(world, "--add-dir") == [str(world.workspace), str(world.run_folder), str(world.root / "files")]
+    assert flags(world, "--deny-tool") == [
+        f"write({world.root / 'canvas.json'})",
+        f"write({world.root / 'history'})",
+        f"write({world.root / 'agents/x/agent.json'})",
+    ]
 
 
 async def test_the_events_reach_the_caller(world, monkeypatch):
@@ -318,13 +346,13 @@ def test_the_toolset_has_the_two_stage_tools(world):
     specs = {spec.name: spec for spec in toolset(world).specs()}
     assert set(specs) == {"finish_stage", "fail_stage"}
     assert specs["finish_stage"].parameters["properties"]["outputs"]["type"] == "array"
+    assert specs["finish_stage"].parameters["required"] == ["report"]
     assert set(specs["fail_stage"].parameters["required"]) == {"tried", "needed"}
 
 
 @pytest.mark.parametrize(
     "outputs, refusal",
     [
-        ([], "at least one"),
         ([INPUT], "is not in this run's folder"),
         ([f"{RUN_REL}/../other/out.md"], "is not in this run's folder"),
         ([f"{RUN_REL}/missing.md"], "is not on disk"),
@@ -336,6 +364,22 @@ async def test_finish_stage_refuses_outputs(world, outputs, refusal):
     assert result.is_error
     assert refusal in result.content
     assert tools.result is None
+
+
+async def test_finish_stage_with_no_outputs_finishes(world):
+    """As the agents' finish_stage before (design §7): a stage may make no
+    file. An empty list and no `outputs` at all are the same."""
+    for arguments in ({"outputs": []}, {}):
+        tools = toolset(world)
+        result = await call(tools, "finish_stage", report="Nothing to write.", **arguments)
+        assert not result.is_error, result.content
+        assert tools.result.status == "finished" and tools.result.outputs == []
+
+
+async def test_finish_stage_with_no_outputs_through_the_command(world, monkeypatch):
+    outcome, _ = await run(world, monkeypatch, finish_stage(report="Checked; no file to make."))
+    assert outcome.status == "finished", outcome.reason
+    assert outcome.outputs == [] and outcome.report == "Checked; no file to make."
 
 
 async def test_finish_stage_needs_a_report(world):

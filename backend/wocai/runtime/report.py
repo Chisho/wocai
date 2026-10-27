@@ -125,7 +125,7 @@ def stage_section(
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
     listed = ", ".join(path.rsplit("/", 1)[-1] for path in outputs) or "none"
-    ended = ended_words(ended_by) if ended_by else "the backend stopped during this attempt"
+    ended = ended_words(ended_by)
     time = "not measured" if duration_s is None else _duration(duration_s)
     limit = "" if time_limit_s is None else f" (limit {limit_text(time_limit_s)})"
     session = f"\nCopilot session: {session_file}\n" if session_file else ""
