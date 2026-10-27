@@ -85,7 +85,7 @@ SHAPE_PARAMETERS = {
 
 class EchoToolset:
     """A small toolset for the tests of the `wocai` command. `echo` gives its
-    text back. `refuse` says "No." as an error. `shape` gives its arguments
+    text back. `say_twice` gives it two times (a name with an underscore). `refuse` says "No." as an error. `shape` gives its arguments
     back as JSON, so a test sees how the command typed each one. Each call is
     in `calls`, so a test can see that a refused call ran nothing."""
 
@@ -105,6 +105,15 @@ class EchoToolset:
             ),
             ToolSpec(name="refuse", description="Always say no.", parameters={"type": "object"}),
             ToolSpec(
+                name="say_twice",
+                description="Give the text two times.",
+                parameters={
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                },
+            ),
+            ToolSpec(
                 name="shape",
                 description="Give the arguments back as JSON.",
                 parameters=SHAPE_PARAMETERS,
@@ -116,6 +125,8 @@ class EchoToolset:
         arguments = json.loads(call.arguments)
         if call.name == "echo":
             return ToolResult(content=arguments["text"])
+        if call.name == "say_twice":
+            return ToolResult(content=arguments["text"] * 2)
         if call.name == "shape":
             return ToolResult(content=json.dumps(arguments, sort_keys=True))
         return ToolResult(content="No.", is_error=True)

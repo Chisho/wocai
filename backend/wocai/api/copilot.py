@@ -22,7 +22,7 @@ from wocai.tooltypes import ToolCall
 
 router = APIRouter(prefix="/copilot", include_in_schema=False)
 
-TOKEN_HEADER = "X-Wocai-Token"
+TOKEN_HEADER = "X-Wocai-Token"  # Keep equal to TOKEN_HEADER in wocai/cli.py: the command must not import FastAPI.
 
 
 class ToolView(BaseModel):

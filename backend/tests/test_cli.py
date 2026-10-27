@@ -1,6 +1,7 @@
 """The `wocai` command, run as a real subprocess against a real server
 (copilot-local design §7)."""
 
+import codecs
 import json
 import os
 import subprocess
@@ -186,3 +187,45 @@ def test_wocai_help_needs_no_app(world):
     done = world.run("--help", env={"WOCAI_URL": "", "WOCAI_TOKEN": ""})
     assert done.returncode == 0
     assert "wocai tools" in done.stdout
+
+
+def test_a_file_with_a_byte_order_mark_is_read_without_it(world, tmp_path):
+    # PowerShell 5.1 writes a BOM with -Encoding UTF8.
+    text = tmp_path / "report.md"
+    text.write_bytes(codecs.BOM_UTF8 + "report ş".encode("utf-8"))
+    data = tmp_path / "data.json"
+    data.write_bytes(codecs.BOM_UTF8 + '{"k": "ş"}'.encode("utf-8"))
+    done = world.run("shape", "--note-text", f"@{text}", "--data", f"@{data}")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"note_text": "report ş", "data": {"k": "ş"}}
+
+
+def test_args_file_with_a_byte_order_mark_is_read(world, tmp_path):
+    arguments = tmp_path / "args.json"
+    arguments.write_bytes(codecs.BOM_UTF8 + json.dumps({"text": "bom ş"}).encode("utf-8"))
+    done = world.run("echo", "--args-file", str(arguments))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "bom ş"
+
+
+def test_a_trailing_slash_in_the_address_is_fine(world):
+    done = world.run("echo", "--text", "hi", env={"WOCAI_URL": world.url + "/"})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "hi"
+
+
+def test_a_command_may_be_written_with_underscores(world):
+    done = world.run("say_twice", "--text", "ab")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "abab"
+    helped = world.run("help", "say_twice")
+    assert helped.returncode == 0, helped.stderr
+    assert "Give the text two times." in helped.stdout
+
+
+def test_the_help_names_the_address_and_says_json_comes_from_a_file(world):
+    done = world.run("--help", env={"WOCAI_URL": "", "WOCAI_TOKEN": ""})
+    assert "without /api" in done.stdout
+    assert "--position @pos.json" in done.stdout
+    helped = world.run("help", "shape")
+    assert "--position @pos.json" in helped.stdout

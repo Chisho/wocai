@@ -9,6 +9,10 @@ for each parameter in the JSON schema of the tool.
 This module uses the Python standard library only, and it never uses the
 proxy of the environment: the app is on this computer.
 
+`WOCAI_URL` is the base address of the app, without `/api` (for example
+`http://127.0.0.1:8700`). A file that the command reads can have a byte order
+mark (PowerShell 5.1 writes one with `-Encoding UTF8`): the command ignores it.
+
 Exit codes: 0 the tool did its work; 1 the tool said no; 2 a usage error;
 3 the app cannot be reached, or it refused the call (for example a token that
 has ended).
@@ -26,7 +30,7 @@ from typing import Any, Callable
 
 URL_VARIABLE = "WOCAI_URL"
 TOKEN_VARIABLE = "WOCAI_TOKEN"
-TOKEN_HEADER = "X-Wocai-Token"
+TOKEN_HEADER = "X-Wocai-Token"  # Keep equal to TOKEN_HEADER in wocai/api/copilot.py: this module must not import FastAPI.
 LIST_TIMEOUT_S = 30
 # A call has no time limit here: the stage or the turn that runs this command
 # has one, and it ends the command.
@@ -38,7 +42,8 @@ usage: wocai tools
        wocai help <tool>
        wocai <tool> [--option value ...] [--args-file file.json]
 
-Change a Wocai project. Wocai starts this command with WOCAI_URL and
+Change a Wocai project. Wocai starts this command with WOCAI_URL (the base
+address of the app, without /api, for example http://127.0.0.1:8700) and
 WOCAI_TOKEN in the environment.
 
   wocai tools            list the tools you may use
@@ -47,6 +52,9 @@ WOCAI_TOKEN in the environment.
 
 A value that starts with @ is the name of a UTF-8 file to read the value
 from: --report @report.md. Use this for long text.
+Give a JSON value (an object or a list) from a file too: --position @pos.json.
+PowerShell 5.1 removes the double quotes inside an argument that it passes to
+a program, so JSON on the command line does not work there.
 To give a value that starts with -, write --option=value.
 
 Exit codes: 0 done; 1 the tool said no (read the message); 2 wrong usage;
@@ -121,8 +129,9 @@ def _fetch_specs() -> list[dict]:
 
 def _find_spec(command: str) -> dict:
     specs = _fetch_specs()
+    wanted = _command_name(command)
     for spec in specs:
-        if _command_name(spec["name"]) == command:
+        if _command_name(spec["name"]) == wanted:
             return spec
     names = ", ".join(_command_name(spec["name"]) for spec in specs)
     raise Failure(2, f"There is no command named {command}. The commands are: {names}.")
@@ -178,6 +187,8 @@ def _parser_for(spec: dict) -> argparse.ArgumentParser:
         prog=f"wocai {_command_name(spec['name'])}",
         description=spec["description"],
         epilog="A value that starts with @ is read from that UTF-8 file. "
+        "Give a JSON value from a file: --position @pos.json "
+        "(PowerShell 5.1 removes the double quotes inside an argument). "
         "To give a value that starts with -, write --option=value.",
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -220,7 +231,7 @@ def _text(value: str) -> str:
 
 def _read_file(name: str) -> str:
     try:
-        with open(name, encoding="utf-8") as handle:
+        with open(name, encoding="utf-8-sig") as handle:
             return handle.read()
     except (OSError, UnicodeDecodeError) as error:
         raise argparse.ArgumentTypeError(f"cannot read the file {name}: {error}") from None
