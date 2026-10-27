@@ -6,35 +6,52 @@ caller gives (a run folder or a workspace), under a time limit and an
 output cap. Windows has no `setrlimit`, so there is no memory cap. It is not
 a sandbox: the script runs as the user who started Wocai.
 
+Each process starts in a Windows Job Object of its own (`start_contained`),
+and every process it starts is in that job too, also a grandchild whose
+parent has ended. `kill_tree` ends the whole job and never waits without a
+limit. The Copilot runner (Task 3) uses the same two functions. A job is
+made with "kill on close", so a job that the app does not close ends with
+the app.
+
 This module is the script executor's sanctioned disk use
 (.claude/rules/rules.md): it starts a child whose cwd is a folder the store
 made, and every byte that lands there is written by the script itself.
-`kill_tree` is also the stop of the Copilot runner (Task 3): on Windows a
-child is not killed with its parent, so the whole tree is ended.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import os
 import subprocess
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from pydantic import BaseModel
 
 _CHUNK_BYTES = 8192
 _STOP_GRACE_S = 10.0
-"""How long the kill of the tree and the close of the pipes can take."""
+"""How long the end of the job and the close of the pipes can take."""
+_POLL_S = 0.05
+"""How often the executor looks whether the script has ended."""
+_SETTLE_S = 0.5
+"""How long the processes of a job get to end by themselves after the
+script ended (a child that exits at the same time, a console host)."""
 
 TRUNCATION_NOTE_START = "\n[wocai: output truncated — "
 """How the note starts that the executor adds at the end of a stream that
 the output cap cut. The app splits the note off before it redacts the
 stream: a key that the cap cut is at the end of the stream's own text."""
-ORPHAN_NOTE = "\n[wocai: a process that the script started still held its output after the script ended]\n"
-"""The note the executor adds to stderr when a process that the script
-started kept the output open: after the script itself ended, or out of the
-reach of the tree kill."""
+LEFT_OVER_NOTE = (
+    "\n[wocai: a process that the script started was still running after the script ended; "
+    "Wocai killed it]\n"
+)
+"""The note the executor adds to stderr when it killed the processes that
+a script left behind."""
+
+_ENV_DROPPED = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "WOCAI_TOKEN")
+"""The tokens of the app's environment that a script never gets."""
 
 
 class ScriptLimits(BaseModel):
@@ -49,14 +66,15 @@ class ScriptResult(BaseModel):
     """What happened. Every field is an observation, never a setting."""
 
     exit_code: int | None
-    """None when Wocai killed the script: there was no exit of its own."""
+    """None when the time limit stopped the script: there was no exit of
+    its own."""
     stdout: str
     stderr: str
     duration_s: float
     timed_out: bool
     killed: bool
-    """Wocai cut the script short: it killed the process tree at the time
-    limit, or it stopped reading output that a left-over process held."""
+    """Wocai killed processes of the script: all of them at the time limit,
+    or the ones it left running after it ended."""
     stdout_truncated: bool
     stderr_truncated: bool
 
@@ -66,17 +84,222 @@ class ScriptStartError(Exception):
     script's mistake: the run ends with `ended = "infrastructure"`."""
 
 
-async def kill_tree(proc: asyncio.subprocess.Process) -> None:
-    """End `proc` and every process below it (`taskkill /T /F`), then wait
-    for it. A process that has already ended is not an error."""
-    killer = await asyncio.create_subprocess_exec(
-        "taskkill", "/PID", str(proc.pid), "/T", "/F",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    await killer.wait()
-    await proc.wait()
+# -- Windows Job Objects (ctypes, kernel32) -----------------------------------
+
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+_CREATE_SUSPENDED = 0x00000004
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOB_BASIC_ACCOUNTING = 1
+_JOB_EXTENDED_LIMITS = 9
+_PROCESS_TERMINATE = 0x0001
+_PROCESS_SET_QUOTA = 0x0100
+_THREAD_SUSPEND_RESUME = 0x0002
+_TH32CS_SNAPTHREAD = 0x00000004
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [
+        (name, ctypes.c_ulonglong)
+        for name in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount",
+        )
+    ]
+
+
+class _BasicLimits(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_longlong),
+        ("PerJobUserTimeLimit", ctypes.c_longlong),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class _ExtendedLimits(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _BasicLimits),
+        ("IoInfo", _IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+class _BasicAccounting(ctypes.Structure):
+    _fields_ = [
+        ("TotalUserTime", ctypes.c_longlong),
+        ("TotalKernelTime", ctypes.c_longlong),
+        ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+        ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+        ("TotalPageFaultCount", wintypes.DWORD),
+        ("TotalProcesses", wintypes.DWORD),
+        ("ActiveProcesses", wintypes.DWORD),
+        ("TotalTerminatedProcesses", wintypes.DWORD),
+    ]
+
+
+class _ThreadEntry(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ThreadID", wintypes.DWORD),
+        ("th32OwnerProcessID", wintypes.DWORD),
+        ("tpBasePri", wintypes.LONG),
+        ("tpDeltaPri", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+def _proto(name: str, restype, *argtypes):
+    function = getattr(_k32, name)
+    function.restype = restype
+    function.argtypes = argtypes
+    return function
+
+
+_CreateJobObjectW = _proto("CreateJobObjectW", wintypes.HANDLE, wintypes.LPVOID, wintypes.LPCWSTR)
+_SetInformationJobObject = _proto(
+    "SetInformationJobObject", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD
+)
+_QueryInformationJobObject = _proto(
+    "QueryInformationJobObject", wintypes.BOOL,
+    wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD,
+)
+_AssignProcessToJobObject = _proto("AssignProcessToJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.HANDLE)
+_TerminateJobObject = _proto("TerminateJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+_OpenProcess = _proto("OpenProcess", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+_OpenThread = _proto("OpenThread", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+_ResumeThread = _proto("ResumeThread", wintypes.DWORD, wintypes.HANDLE)
+_CreateToolhelp32Snapshot = _proto("CreateToolhelp32Snapshot", wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD)
+_Thread32First = _proto("Thread32First", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(_ThreadEntry))
+_Thread32Next = _proto("Thread32Next", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(_ThreadEntry))
+_CloseHandle = _proto("CloseHandle", wintypes.BOOL, wintypes.HANDLE)
+
+_JOBS: dict[asyncio.subprocess.Process, int] = {}
+"""The job of each process that `start_contained` started and `kill_tree`
+has not ended yet."""
+
+
+def _failed(call: str) -> OSError:
+    code = ctypes.get_last_error()
+    return OSError(code, f"{call} failed: {ctypes.FormatError(code)}")
+
+
+def _new_job() -> int:
+    job = _CreateJobObjectW(None, None)
+    if not job:
+        raise _failed("CreateJobObjectW")
+    limits = _ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not _SetInformationJobObject(job, _JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)):
+        error = _failed("SetInformationJobObject")
+        _CloseHandle(job)
+        raise error
+    return job
+
+
+def _assign(job: int, pid: int) -> None:
+    process = _OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
+    if not process:
+        raise _failed("OpenProcess")
+    try:
+        if not _AssignProcessToJobObject(job, process):
+            raise _failed("AssignProcessToJobObject")
+    finally:
+        _CloseHandle(process)
+
+
+def _resume(pid: int) -> None:
+    """Resume the threads of a process that was made suspended."""
+    snapshot = _CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
+    if snapshot == _INVALID_HANDLE:
+        raise _failed("CreateToolhelp32Snapshot")
+    try:
+        entry = _ThreadEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        found = _Thread32First(snapshot, ctypes.byref(entry))
+        while found:
+            if entry.th32OwnerProcessID == pid:
+                thread = _OpenThread(_THREAD_SUSPEND_RESUME, False, entry.th32ThreadID)
+                if not thread:
+                    raise _failed("OpenThread")
+                try:
+                    if _ResumeThread(thread) == 0xFFFFFFFF:
+                        raise _failed("ResumeThread")
+                finally:
+                    _CloseHandle(thread)
+            found = _Thread32Next(snapshot, ctypes.byref(entry))
+    finally:
+        _CloseHandle(snapshot)
+
+
+def _active_processes(proc: asyncio.subprocess.Process) -> int:
+    """The processes of `proc`'s job that are still running."""
+    job = _JOBS.get(proc)
+    if job is None:
+        return 0
+    info = _BasicAccounting()
+    if not _QueryInformationJobObject(job, _JOB_BASIC_ACCOUNTING, ctypes.byref(info), ctypes.sizeof(info), None):
+        raise _failed("QueryInformationJobObject")
+    return info.ActiveProcesses
+
+
+async def start_contained(*args, **kwargs) -> asyncio.subprocess.Process:
+    """`asyncio.create_subprocess_exec(*args, **kwargs)`, with the process
+    in a new job before it runs a single instruction: it is made suspended,
+    put in the job, then resumed. So every process it starts is in the job.
+    Each call must end with `kill_tree`, which releases the job. Raises
+    OSError when the process or the job cannot be made."""
+    kwargs["creationflags"] = kwargs.get("creationflags", 0) | _CREATE_SUSPENDED
+    job = _new_job()
+    try:
+        proc = await asyncio.create_subprocess_exec(*args, **kwargs)
+    except BaseException:
+        _CloseHandle(job)
+        raise
+    try:
+        _assign(job, proc.pid)
+        _resume(proc.pid)
+    except OSError:
+        # Closing a job with "kill on close" ends the process if it is in it;
+        # if the assignment failed, the process is ended directly.
+        _CloseHandle(job)
+        proc.kill()
+        await proc.wait()
+        raise
+    _JOBS[proc] = job
+    return proc
+
+
+async def kill_tree(proc: asyncio.subprocess.Process, *, grace_s: float = 10.0) -> None:
+    """End every process of `proc`'s job — `proc`, its children, and
+    children whose parent has ended — then wait at most `grace_s` for
+    `proc` to end and its pipes to close, and release the job. Never waits
+    longer. A process that has ended already is not an error, and a second
+    call only waits."""
+    job = _JOBS.pop(proc, None)
+    try:
+        if job is not None:
+            _TerminateJobObject(job, 1)
+        try:
+            await asyncio.wait_for(proc.wait(), grace_s)
+        except TimeoutError:
+            pass
+    finally:
+        if job is not None:
+            _CloseHandle(job)
+
+
+# -- the executor --------------------------------------------------------------
 
 
 class _Capture:
@@ -120,10 +343,11 @@ async def _pump(stream: asyncio.StreamReader, capture: _Capture) -> None:
 
 
 def _child_env(venv_scripts: Path) -> dict[str, str]:
-    """The environment of the app, with the venv's Scripts folder first on
-    PATH, so `python` and `pip` in a script are the venv's. SYSTEMROOT and
-    the other Windows variables stay: Python cannot start without them."""
-    env = dict(os.environ)
+    """The environment of the app less its tokens, with the venv's Scripts
+    folder first on PATH, so `python` and `pip` in a script are the venv's.
+    SYSTEMROOT and the other Windows variables stay: Python cannot start
+    without them."""
+    env = {name: value for name, value in os.environ.items() if name.upper() not in _ENV_DROPPED}
     env["PATH"] = os.pathsep.join([str(venv_scripts), env.get("PATH", "")])
     env["VIRTUAL_ENV"] = str(venv_scripts.parent)
     # Unbuffered, so a script that dies part way shows what it printed.
@@ -133,6 +357,28 @@ def _child_env(venv_scripts: Path) -> dict[str, str]:
     # No .pyc files in the workspace or the run folder: they are a trail.
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
+
+
+async def _ended_in_time(proc: asyncio.subprocess.Process, timeout_s: float) -> bool:
+    """True when the script ended within `timeout_s`. It looks at the exit
+    of the process only: its pipes can stay open in a process it started."""
+    deadline = time.monotonic() + timeout_s
+    while proc.returncode is None:
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(_POLL_S)
+    return True
+
+
+async def _left_over(proc: asyncio.subprocess.Process) -> bool:
+    """True when processes of the job still run `_SETTLE_S` after the
+    script ended."""
+    deadline = time.monotonic() + _SETTLE_S
+    while _active_processes(proc) > 0:
+        if time.monotonic() >= deadline:
+            return True
+        await asyncio.sleep(_POLL_S)
+    return False
 
 
 class LocalScriptExecutor:
@@ -155,13 +401,14 @@ class LocalScriptExecutor:
         the executor does not check them again. Never raises for what the
         script did: a crash, an exit code, a missing script file and the
         time limit are each a `ScriptResult`. It raises `ScriptStartError`
-        when the venv's Python does not start. A cancel kills the tree
-        first, then goes on.
+        when the venv's Python does not start. No process of the script
+        runs after this returns or is cancelled: at the time limit, at the
+        end of the script and at a cancel, the job ends.
 
         `limits` is required and never defaulted (BUG-006)."""
         started = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await start_contained(
                 str(self.python),
                 str(script),
                 *args,
@@ -181,72 +428,56 @@ class LocalScriptExecutor:
         out = _Capture(limits.output_cap_bytes)
         err = _Capture(limits.output_cap_bytes)
         pumps = asyncio.gather(_pump(proc.stdout, out), _pump(proc.stderr, err), return_exceptions=True)
+        pumps.add_done_callback(_ignore_result)
 
-        timed_out = killed = orphan = False
+        timed_out = left_over = False
         try:
+            if await _ended_in_time(proc, limits.timeout_s):
+                left_over = await _left_over(proc)
+            else:
+                timed_out = True
+            # Ends what is left (nothing, when the script and all it started
+            # ended), and releases the job.
+            await kill_tree(proc, grace_s=_STOP_GRACE_S)
             try:
-                await asyncio.wait_for(_ended(proc, pumps), limits.timeout_s)
+                await asyncio.wait_for(asyncio.shield(pumps), _STOP_GRACE_S)
             except TimeoutError:
-                killed = True
-                # `proc.wait()` ends only when the process has ended AND both
-                # pipes are closed. A return code here means the script ended
-                # and a process that it started holds its output.
-                orphan = proc.returncode is not None
-                timed_out = not orphan
-                try:
-                    await asyncio.wait_for(_stop(proc, pumps, kill=timed_out), _STOP_GRACE_S)
-                except TimeoutError:
-                    # A process outside the tree holds the pipes: a child of
-                    # a child that ended. taskkill cannot find it. Stop reading.
-                    orphan = True
-                    pumps.cancel()
-        except asyncio.CancelledError:
-            # A run cancel, or the app that stops. Kill first, then go on
-            # with the cancel; a second cancel does not stop the kill.
-            if proc.returncode is None:
-                stop = asyncio.ensure_future(asyncio.wait_for(kill_tree(proc), _STOP_GRACE_S))
-                stop.add_done_callback(_ignore_result)
-                try:
-                    await asyncio.shield(stop)
-                except (asyncio.CancelledError, TimeoutError):
-                    pass
+                # No process of the job can hold the pipes now; the limit
+                # keeps the promise that the executor never hangs.
+                pumps.cancel()
+        except BaseException:
+            # A run cancel, the app that stops, or a failure here. Kill first,
+            # then go on with it; a second cancel does not stop the kill.
+            stop = asyncio.ensure_future(kill_tree(proc, grace_s=_STOP_GRACE_S))
+            stop.add_done_callback(_ignore_result)
+            try:
+                await asyncio.shield(stop)
+            except asyncio.CancelledError:
+                pass
             pumps.cancel()
             raise
 
         stderr = err.text()
-        if orphan:
-            stderr += ORPHAN_NOTE
+        if left_over:
+            stderr += LEFT_OVER_NOTE
         return ScriptResult(
-            # A killed script has the exit code that taskkill gave it, which
-            # reads like the script's own and is not. When only a left-over
-            # process held the output, the script ended by itself, and its
-            # own code is the true record.
+            # At the time limit the exit code is the one the kill gave, which
+            # reads like the script's own and is not. When the script ended
+            # by itself, its own code is the true record.
             exit_code=None if timed_out else proc.returncode,
             stdout=out.text(),
             stderr=stderr,
             duration_s=round(time.monotonic() - started, 3),
             timed_out=timed_out,
-            killed=killed,
+            killed=timed_out or left_over,
             stdout_truncated=out.truncated,
             stderr_truncated=err.truncated,
         )
 
 
-async def _ended(proc: asyncio.subprocess.Process, pumps: asyncio.Future) -> None:
-    """The script ended and both streams were read to their end."""
-    await proc.wait()
-    await asyncio.shield(pumps)
-
-
-async def _stop(proc: asyncio.subprocess.Process, pumps: asyncio.Future, *, kill: bool) -> None:
-    """Kill the tree (when `kill`), then read the streams to their end."""
-    if kill:
-        await kill_tree(proc)
-    await asyncio.shield(pumps)
-
-
-def _ignore_result(task: asyncio.Future) -> None:
-    """A kill that did not end in time is reported by the caller's result,
-    not by a warning about an exception that nobody read."""
-    if not task.cancelled():
-        task.exception()
+def _ignore_result(future: asyncio.Future) -> None:
+    """Read the end of a future that nobody awaits (the pumps after a
+    cancel, a kill that runs on after a second cancel): the result is in
+    the executor's record, not in a warning about an exception nobody read."""
+    if not future.cancelled():
+        future.exception()

@@ -215,6 +215,49 @@ async def test_a_key_cut_by_the_output_cap_is_redacted_and_the_note_kept(world):
     assert "[wocai: output truncated" in out
 
 
+async def test_a_helper_left_running_is_killed_and_the_record_says_so(world):
+    """The script ends at once and leaves a helper that would sleep 60 s.
+    The run ends when the script ends, the helper is dead, and run.json and
+    the report say what occurred."""
+    import subprocess
+    import time
+
+    store, _, runs, _ = world
+    helper = (
+        "import os, pathlib, time; "
+        "pathlib.Path('helper.pid').write_text(str(os.getpid())); time.sleep(60)"
+    )
+    await write(
+        store, HELLO,
+        "import pathlib, subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {helper!r}])\n"
+        "while not pathlib.Path('helper.pid').exists():\n"
+        "    time.sleep(0.05)\n",
+    )
+    started = time.monotonic()
+    state = await run_script(runs, HELLO)
+    assert time.monotonic() - started < 15
+    assert state.status == "failed" and state.script.ended == "killed"
+    assert state.script.exit_code == 0
+    assert state.reason == (
+        "exit code 0, but a process the script started was still running after the script "
+        "ended and was killed"
+    )
+    folder = f"agents/a/runs/{state.run_id}"
+    report = store.read_file(PROJECT, f"{folder}/run-report.md").text
+    assert "- Ended: the script exited, and Wocai killed a process it started that was still running" in report
+    pid = store.read_file(PROJECT, f"{folder}/helper.pid").text
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        listing = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True
+        ).stdout
+        if f'"{pid}"' not in listing:
+            break
+        time.sleep(0.1)
+    assert f'"{pid}"' not in listing, f"the helper {pid} is still running"
+
+
 async def test_a_script_run_and_an_agent_run_of_one_agent_run_together(world):
     store, _, runs, model = world
     await write(store, HELLO, "print('hi')\n")
@@ -462,6 +505,16 @@ async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
         await runs.start_script(PROJECT, "a", HELLO, args, USER)
     assert refused.value.code == "arguments_too_large"
     assert store.list_runs(PROJECT, "a") == []
+
+
+async def test_a_nul_character_in_an_argument_refuses_the_script_run(world):
+    store, _, runs, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    with pytest.raises(PathError, match="NUL character") as refused:
+        await runs.start_script(PROJECT, "a", HELLO, ["a\x00b"], USER)
+    assert refused.value.code == "invalid_name"
+    assert store.list_runs(PROJECT, "a") == []
+    assert runs.busy(PROJECT) is None
 
 
 def test_the_report_line_for_made_files_says_how_many_names_are_hidden():

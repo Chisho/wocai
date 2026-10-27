@@ -198,7 +198,7 @@ def script_header(*, run_id: str, agent: str, path: str, created_at: str) -> str
 _ENDED = {
     "exit": "the script exited",
     "timeout": "the time limit stopped it",
-    "killed": "a process the script started was still running and was killed",
+    "killed": "the script exited, and Wocai killed a process it started that was still running",
     "cancelled": "cancelled by the user",
     "infrastructure": "the script did not start",
 }

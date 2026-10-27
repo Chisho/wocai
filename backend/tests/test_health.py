@@ -9,3 +9,40 @@ async def test_health_reports_ok():
         response = await client.get("/api/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_the_app_refuses_to_start_on_the_selector_loop(tmp_path, monkeypatch):
+    """`uvicorn --reload` or `--workers` chooses the selector loop on
+    Windows, which cannot start subprocesses: the start stops and says so."""
+    import asyncio
+
+    import pytest
+
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    (tmp_path / "projects").mkdir()
+    app = create_app()
+
+    async def start() -> None:
+        async with app.router.lifespan_context(app):
+            pass
+
+    loop = asyncio.SelectorEventLoop()
+    try:
+        with pytest.raises(RuntimeError, match="python -m wocai") as refused:
+            loop.run_until_complete(start())
+    finally:
+        loop.close()
+    assert "--reload" in str(refused.value) and "--workers" in str(refused.value)
+
+
+async def test_the_app_starts_on_the_proactor_loop(tmp_path, monkeypatch):
+    import asyncio
+
+    assert isinstance(asyncio.get_running_loop(), asyncio.ProactorEventLoop)
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    (tmp_path / "projects").mkdir()
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        pass

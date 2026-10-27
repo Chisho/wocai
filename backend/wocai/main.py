@@ -245,6 +245,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        _require_proactor_loop()
         log.info(
             "file watcher: polling every %d ms" % settings.watch_poll_ms
             if settings.watch_force_polling
@@ -384,6 +385,19 @@ async def notify_project_status(app: FastAPI, project_id: str) -> None:
         )
     except Exception:  # noqa: BLE001
         log.exception("project.status for %s failed", project_id)
+
+
+def _require_proactor_loop() -> None:
+    """Stop the start on an event loop that cannot start subprocesses
+    (copilot-local design §6): scripts and Copilot would fail later, at
+    their first run, with an error that names nothing."""
+    loop = asyncio.get_running_loop()
+    if not isinstance(loop, asyncio.ProactorEventLoop):
+        raise RuntimeError(
+            f"Wocai cannot run on {type(loop).__name__}: on Windows it cannot start "
+            "scripts or Copilot. Start the app with `python -m wocai`. "
+            "Never use uvicorn --reload or --workers: they choose this loop."
+        )
 
 
 def _report_watcher_end(task: asyncio.Task) -> None:

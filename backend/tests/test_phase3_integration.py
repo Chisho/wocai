@@ -126,8 +126,7 @@ async def test_add_an_extractor_agent_wired_to_this_pdf_and_run_it(world):
     assert assistant_frames[-1]["payload"]["status"] == "finished"
     assert any(s["kind"] == "tool_call" for s in assistant_frames[-1]["payload"]["steps"])
 
-    # 6. The agent never saw add_node, nor the Assistant's sync_environment.
-    assert all("sync_environment" not in {t.name for t in offered} for offered in agent.tools_offered)
+    # 6. The agent never saw the Assistant's add_node.
     assert all("add_node" not in {t.name for t in offered} for offered in agent.tools_offered)
 
     # 7. No secret anywhere in the project folder.

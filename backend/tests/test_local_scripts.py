@@ -166,17 +166,114 @@ async def test_a_cancel_kills_the_tree_then_goes_on(executor, project):
     assert not _alive(pid), f"the child {pid} is still running"
 
 
-async def test_a_child_that_holds_the_output_after_the_script_ended_is_reported(executor, project):
-    """The script ends at once; its child keeps the pipes open for 4 s. At
-    the time limit the executor stops reading and says why. The script's
-    own exit code stays."""
-    path = script(
-        project,
-        "import subprocess, sys\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])\n"
-        "print('started')\n",
+def _pid(project: Path, name: str = "child.pid") -> int:
+    return int((project / "run" / name).read_text(encoding="utf-8"))
+
+
+def _dead_soon(pid: int) -> bool:
+    """True when the process is gone within 5 s (TerminateJobObject is
+    asynchronous)."""
+    deadline = time.monotonic() + 5
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return not _alive(pid)
+
+
+def _left_over(extra: str = "") -> str:
+    """A script that starts a child that sleeps 60 s, waits for its pid
+    file, then ends at once with exit code 0."""
+    return (
+        "import pathlib, subprocess, sys, time\n"
+        "child = (\n"
+        "    \"import os, pathlib, time; \"\n"
+        "    \"pathlib.Path('child.pid').write_text(str(os.getpid())); time.sleep(60)\"\n"
+        ")\n"
+        f"subprocess.Popen([sys.executable, '-c', child]{extra})\n"
+        "while not pathlib.Path('child.pid').exists():\n"
+        "    time.sleep(0.05)\n"
+        "print('started', flush=True)\n"
     )
-    result = await run(executor, project, path, limits=ScriptLimits(timeout_s=1, output_cap_bytes=4096))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["", ", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"],
+    ids=["holds-the-pipes", "no-pipes"],
+)
+async def test_a_child_left_after_the_script_ended_is_killed_and_reported(executor, project, extra):
+    """The script ends at once; its child would sleep 60 s. The executor
+    kills it when the script ends — not at the time limit — and the record
+    says so. The script's own exit code stays."""
+    started = time.monotonic()
+    result = await run(executor, project, script(project, _left_over(extra)))
+    assert time.monotonic() - started < 15
     assert result.exit_code == 0 and result.killed is True and result.timed_out is False
     assert result.stdout.startswith("started")
-    assert "still held its output after the script ended" in result.stderr
+    assert "was still running after the script ended; Wocai killed it" in result.stderr
+    assert _dead_soon(_pid(project)), "the left-over child is still running"
+
+
+async def test_a_grandchild_whose_parent_ended_dies_at_the_time_limit(executor, project):
+    """The script starts a child, the child starts a grandchild and ends.
+    The grandchild has no parent in the tree, so only the job reaches it."""
+    path = script(
+        project,
+        "import pathlib, subprocess, sys, time\n"
+        "grandchild = (\n"
+        "    \"import os, pathlib, time; \"\n"
+        "    \"pathlib.Path('grandchild.pid').write_text(str(os.getpid())); time.sleep(60)\"\n"
+        ")\n"
+        "child = f'import subprocess, sys; subprocess.Popen([sys.executable, \"-c\", {grandchild!r}])'\n"
+        "subprocess.run([sys.executable, '-c', child])\n"
+        "while not pathlib.Path('grandchild.pid').exists():\n"
+        "    time.sleep(0.05)\n"
+        "time.sleep(60)\n",
+    )
+    started = time.monotonic()
+    result = await run(executor, project, path, limits=ScriptLimits(timeout_s=3, output_cap_bytes=4096))
+    assert time.monotonic() - started < 20
+    assert result.timed_out is True and result.killed is True and result.exit_code is None
+    assert _dead_soon(_pid(project, "grandchild.pid")), "the grandchild is still running"
+
+
+async def test_kill_tree_ends_the_job_and_never_hangs(project):
+    """A grandchild whose parent ended holds the pipes: `proc.wait()` alone
+    would wait for it. kill_tree ends it with the job, and returns."""
+    import asyncio
+
+    from wocai.runtime.scripts import kill_tree, start_contained
+
+    code = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', "
+        "'import os, pathlib, time; pathlib.Path(\"gc.pid\").write_text(str(os.getpid())); time.sleep(60)']); "
+        "time.sleep(60)"
+    )
+    proc = await start_contained(
+        str(VENV_SCRIPTS / "python.exe"), "-c", code, cwd=str(project / "run"),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    async with asyncio.timeout(20):
+        while not (project / "run" / "gc.pid").is_file() or not (project / "run" / "gc.pid").read_text():
+            await asyncio.sleep(0.05)
+    started = time.monotonic()
+    await kill_tree(proc, grace_s=5)
+    assert time.monotonic() - started < 7
+    assert proc.returncode is not None
+    assert _dead_soon(_pid(project, "gc.pid"))
+    await kill_tree(proc, grace_s=1)  # a second call is harmless
+
+
+async def test_the_tokens_of_the_app_do_not_reach_a_script(executor, project, monkeypatch):
+    names = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "WOCAI_TOKEN")
+    for name in names:
+        monkeypatch.setenv(name, "secret-value")
+    monkeypatch.setenv("WOCAI_SOMETHING_ELSE", "kept")
+    path = script(
+        project,
+        "import os\n"
+        f"print([name for name in {names!r} if name in os.environ])\n"
+        "print(os.environ.get('WOCAI_SOMETHING_ELSE'))\n",
+    )
+    result = await run(executor, project, path)
+    assert result.stdout.splitlines() == ["[]", "kept"]

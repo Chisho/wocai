@@ -295,23 +295,45 @@ async def test_running_a_script_returns_its_output(toolset):
 
 async def test_a_script_that_leaves_a_helper_behind_is_told_so_not_that_it_was_slow(toolset):
     """Security I-2: the agent must not "fix" the speed of a script that
-    finished at once."""
-    toolset._limits = ScriptLimits(timeout_s=2, output_cap_bytes=8192)
+    finished at once. The helper is killed when the script ends."""
+    import subprocess
+    import time
+
+    toolset._limits = ScriptLimits(timeout_s=30, output_cap_bytes=8192)
+    helper = (
+        "import os, pathlib, time; "
+        "pathlib.Path('helper.pid').write_text(str(os.getpid())); time.sleep(60)"
+    )
     await toolset.dispatch(
         call(
             "write_file",
             {
                 "path": f"{RUN}/leaver.py",
-                "text": "import subprocess, sys\n"
-                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])\n",
+                "text": "import pathlib, subprocess, sys, time\n"
+                f"subprocess.Popen([sys.executable, '-c', {helper!r}])\n"
+                "while not pathlib.Path('helper.pid').exists():\n"
+                "    time.sleep(0.05)\n",
             },
         )
     )
+    started = time.monotonic()
     result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/leaver.py"}))
+    assert time.monotonic() - started < 15
     assert result.is_error is True and result.terminal is None
     assert "time limit" not in result.content
     assert "exit code 0" in result.content
+    assert "was still running after the script ended and was killed" in result.content
     assert "must not leave processes behind" in result.content
+    pid = (toolset._store.project_root("demo") / RUN / "helper.pid").read_text(encoding="utf-8")
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        listing = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True
+        ).stdout
+        if f'"{pid}"' not in listing:
+            break
+        time.sleep(0.1)
+    assert f'"{pid}"' not in listing, f"the helper {pid} is still running"
 
 
 async def test_a_crashing_script_is_a_tool_result_carrying_the_traceback(toolset):
@@ -487,6 +509,24 @@ async def test_run_script_arguments_over_the_caps_are_a_tool_error(toolset, args
     result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/ok.py", "args": args}))
     assert result.is_error is True and result.terminal is None
     assert "at most 256 arguments" in result.content
+    assert Spy.calls == []
+
+
+async def test_a_nul_character_in_an_argument_is_a_tool_error(toolset):
+    """Windows cannot put a NUL character on a command line: a tool error
+    with the reason, and the executor is not called."""
+
+    class Spy:
+        calls: list = []
+
+        async def run(self, **request):
+            self.calls.append(request)
+            raise AssertionError("the executor was called")
+
+    toolset._executor = Spy()
+    result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/ok.py", "args": ["a\x00b"]}))
+    assert result.is_error is True and result.terminal is None
+    assert "NUL character" in result.content
     assert Spy.calls == []
 
 

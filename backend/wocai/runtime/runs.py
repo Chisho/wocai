@@ -38,6 +38,7 @@ from wocai.runtime.tools import (
     CLEARABLE,
     AgentToolset,
     ScriptStreams,
+    refuse_nul_arguments,
     refuse_oversized_arguments,
     refuse_secret_arguments,
 )
@@ -494,6 +495,7 @@ class RunManager:
         # A key in the command line would reach run.json, every run view,
         # the report and the script's argv, which any process can read.
         refuse_oversized_arguments(args)
+        refuse_nul_arguments(args)
         refuse_secret_arguments(self._config.contains_secret, path, args)
         script = self._script_file(project, agent, path)
         self._refuse_while_stopping()
@@ -1427,8 +1429,8 @@ class RunManager:
         record.exit_code = result.exit_code
         record.duration_s = result.duration_s
         # `killed` without a timeout: the script exited, and a process it
-        # started still held its output after the script ended (security
-        # I-2). Not a clean end, whatever the exit code says.
+        # started was still running and was killed (security I-2). Not a
+        # clean end, whatever the exit code says.
         record.ended = "timeout" if result.timed_out else "killed" if result.killed else "exit"
         made = self._store.list_script_made(
             state.project, state.agent, state.run_id, max_entries=SCRIPT_MADE_CAP
@@ -1441,8 +1443,8 @@ class RunManager:
             why = f"timed out after {state.script_limits.timeout_s:.0f} s"
         elif record.ended == "killed":
             why = (
-                f"exit code {result.exit_code}, but a process the script started still "
-                "held its output after the script ended"
+                f"exit code {result.exit_code}, but a process the script started was "
+                "still running after the script ended and was killed"
             )
         else:
             why = f"exit code {result.exit_code}"

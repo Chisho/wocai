@@ -291,20 +291,6 @@ async def test_list_dir_and_walk_dir_skip_names_the_app_cannot_use(store):
 
 
 @posix_only
-async def test_the_environment_logs_skip_a_name_the_app_cannot_use(store):
-    root = store.project_root("demo")
-    logs = root / "environment" / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    (logs / "20260101-000000-sync.log").write_text("sync ok\n", encoding="utf-8")
-    # "$" in the log name pattern also matches before a final newline.
-    (logs / "20260101-000001-sync.log\n").write_text("sync ok\n", encoding="utf-8")
-    put_odd(logs)
-    view = store.read_environment("demo")
-    assert [log.name for log in view.logs] == ["20260101-000000-sync.log"]
-    view.model_dump_json()
-
-
-@posix_only
 async def test_the_files_a_script_made_skip_a_name_the_app_cannot_use(store):
     from wocai.store.commands import CreateRunFolder
 

@@ -9,7 +9,7 @@ from wocai.models.types import ToolCall, ToolSpec
 from wocai.runtime.masking import StubKind
 from wocai.runtime.scope import AgentScope
 from wocai.runtime.scripts import (
-    ORPHAN_NOTE,
+    LEFT_OVER_NOTE,
     TRUNCATION_NOTE_START,
     LocalScriptExecutor,
     ScriptLimits,
@@ -474,6 +474,7 @@ class AgentToolset:
         if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
             return _error("run_script's 'args' must be a list of strings.")
         refuse_oversized_arguments(args)
+        refuse_nul_arguments(args)
         refuse_secret_arguments(self._holds_secret, path, args)
         script = self._scope.resolve_script(path)
         cwd = self._scope.resolve_read(self._run_prefix)
@@ -494,13 +495,14 @@ class AgentToolset:
                 streams=streams,
             )
         if result.killed:
-            # The script itself exited; a helper it started held the output
-            # open (security I-2). Said plainly, and with no word of a time
-            # limit, or the agent "fixes" a script that finished in a moment.
+            # The script itself exited; a helper it started was still running
+            # and was killed (security I-2). Said plainly, and with no word of
+            # a time limit, or the agent "fixes" a script that finished in a
+            # moment.
             return ToolResult(
                 content=(
                     f"{path} finished with exit code {result.exit_code}, but a process it "
-                    "started still held its output after the script ended. A script must not leave "
+                    "started was still running after the script ended and was killed. A script must not leave "
                     f"processes behind — wait for every helper before it exits.\n{_streams(streams)}"
                 ),
                 is_error=True,
@@ -569,6 +571,17 @@ def refuse_oversized_arguments(args: list[str]) -> None:
         )
 
 
+def refuse_nul_arguments(args: list[str]) -> None:
+    """Refuse an argument that holds a NUL character: Windows cannot put
+    one on a command line, so the script could not start."""
+    if any("\x00" in arg for arg in args):
+        raise PathError(
+            "invalid_name",
+            "A script argument may not hold a NUL character (\\x00). Remove it, or write "
+            "the data to a file and give its path.",
+        )
+
+
 def refuse_secret_arguments(
     holds_secret: Callable[[str], bool], path: str, args: list[str]
 ) -> None:
@@ -609,8 +622,8 @@ def redact_stream(text: str, truncated: bool, redact: Callable[[str], str]) -> s
     output cap cut it — the place a cut key is — and the redactor sees that
     end. For a tool result and for a script run's stdout.txt and stderr.txt."""
     body, notes = text, ""
-    if body.endswith(ORPHAN_NOTE):
-        body, notes = body[: -len(ORPHAN_NOTE)], ORPHAN_NOTE
+    if body.endswith(LEFT_OVER_NOTE):
+        body, notes = body[: -len(LEFT_OVER_NOTE)], LEFT_OVER_NOTE
     if truncated:
         start = body.rfind(TRUNCATION_NOTE_START)
         if start != -1:

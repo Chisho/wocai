@@ -139,7 +139,7 @@ def estimate(
     return (chars + tools_chars) // 4
 
 
-SAVED_PATH_FIELDS = ("stdout_path", "stderr_path", "log_path")
+SAVED_PATH_FIELDS = ("stdout_path", "stderr_path")
 """The fields of a saved-output result that name a saved file, in the order
 the stub gives them (D23)."""
 

@@ -322,7 +322,6 @@ def test_a_tool_not_in_the_clearable_map_is_never_cleared():
         "get_run_status": "refetch",
         "wait_for_run": "refetch",
         "run_script": "saved_output",
-        "sync_environment": "saved_output",
     }
     messages = _conversation([("add_node", BIG * 5), ("write_file", BIG * 5)] * 10)
 
@@ -420,10 +419,6 @@ def test_each_stub_kind_has_the_exact_text():
         "[Old tool result cleared: 9 chars. The full output is in a/stdout.txt, "
         "a/stderr.txt; read it with read_file.]"
     )
-    assert stub("saved_output", "sync_environment", 9, ["environment/sync.log"]) == (
-        "[Old tool result cleared: 9 chars. The full output is in environment/sync.log; "
-        "read it with read_file.]"
-    )
 
 
 # --- D22: only results the model has received -------------------------------
@@ -463,7 +458,7 @@ def test_a_parallel_batch_is_not_cleared_before_the_model_reads_it():
 
 # --- D23: the saved_output stub names the saved files ------------------------
 
-SAVED_CLEARABLE = {"run_script": "saved_output", "sync_environment": "saved_output"}
+SAVED_CLEARABLE = {"run_script": "saved_output"}
 
 
 def _run_script_result(n: int) -> str:
@@ -476,11 +471,7 @@ def _run_script_result(n: int) -> str:
 
 
 def test_a_saved_output_result_is_cleared_with_its_paths():
-    sync = json.dumps({"ok": True, "log_tail": BIG, "log_path": "environment/logs/sync.log"})
-    messages = _conversation(
-        [("run_script", _run_script_result(0)), ("sync_environment", sync)]
-        + [("read_file", "recent")] * 5
-    )
+    messages = _conversation([("run_script", _run_script_result(0))] + [("read_file", "recent")] * 5)
 
     view, state, clearing = _view(
         messages, settings=_settings(min_clear_tokens=0),
@@ -493,18 +484,15 @@ def test_a_saved_output_result_is_cleared_with_its_paths():
         f"[Old tool result cleared: {run_len} chars. The full output is in "
         "agents/a/runs/r0/stdout.txt, agents/a/runs/r0/stderr.txt; read it with read_file.]"
     )
-    assert view[5].content == (
-        f"[Old tool result cleared: {len(sync)} chars. The full output is in "
-        "environment/logs/sync.log; read it with read_file.]"
-    )
 
 
 def test_the_saved_paths_come_in_the_fixed_order():
-    content = json.dumps({"log_path": "c", "stderr_path": "b", "stdout_path": "a"})
-    assert saved_paths(content) == ["a", "b", "c"]
-    assert SAVED_PATH_FIELDS == ("stdout_path", "stderr_path", "log_path")
+    content = json.dumps({"stderr_path": "b", "stdout_path": "a"})
+    assert saved_paths(content) == ["a", "b"]
+    assert SAVED_PATH_FIELDS == ("stdout_path", "stderr_path")
     # Only non-empty strings.
-    assert saved_paths(json.dumps({"stdout_path": "", "stderr_path": None, "log_path": 3})) == []
+    assert saved_paths(json.dumps({"stdout_path": "", "stderr_path": None})) == []
+    assert saved_paths(json.dumps({"stdout_path": 3})) == []
     assert saved_paths("not json") == []
     assert saved_paths(json.dumps(["stdout_path"])) == []
     assert saved_paths(None) == []
@@ -513,9 +501,9 @@ def test_the_saved_paths_come_in_the_fixed_order():
 def test_a_saved_output_result_with_no_path_is_never_cleared():
     no_path = json.dumps({"ok": False, "error": BIG})
     not_json = BIG
-    null_path = json.dumps({"ok": False, "log_path": None, "log_tail": BIG})
+    null_path = json.dumps({"ok": False, "stdout_path": None, "stdout_tail": BIG})
     messages = _conversation(
-        [("run_script", no_path), ("run_script", not_json), ("sync_environment", null_path)]
+        [("run_script", no_path), ("run_script", not_json), ("run_script", null_path)]
         + [("read_file", "recent")] * 5
     )
 
