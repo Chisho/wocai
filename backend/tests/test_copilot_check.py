@@ -4,6 +4,7 @@ check never sends a prompt."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import time
@@ -92,6 +93,31 @@ async def test_an_error_exit_gives_its_stderr(tmp_path: Path):
     check = await check_copilot(command)
     assert check.found is False and check.version is None
     assert "Error: the policy blocks this program" in check.message
+
+
+async def test_two_checks_at_the_same_time_start_one_process(tmp_path: Path, monkeypatch):
+    """A call that comes while a check runs gets the result of that check
+    (one `--version` process); a call after it starts a new check."""
+    starts = tmp_path / "starts.txt"
+    command = stand_in(
+        tmp_path,
+        "import time\n"
+        f"open({str(starts)!r}, 'a', encoding='utf-8').write('start\\n')\n"
+        "time.sleep(1)\n"
+        "print('4.5.6')\n",
+    )
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.setenv("WOCAI_COPILOT_COMMAND", json.dumps(list(command)))
+    app = create_app()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        first, second = await asyncio.gather(http.get("/api/copilot/check"), http.get("/api/copilot/check"))
+        assert starts.read_text(encoding="utf-8").splitlines() == ["start"]
+        assert first.json() == second.json()
+        assert first.json()["version"] == "4.5.6"
+        await http.get("/api/copilot/check")
+    assert starts.read_text(encoding="utf-8").splitlines() == ["start", "start"]
 
 
 async def test_the_route_uses_the_path_of_the_settings(tmp_path: Path, monkeypatch):

@@ -6,6 +6,7 @@ from fastapi import Request
 from starlette.requests import HTTPConnection
 
 from wocai.assistant.service import AssistantService
+from wocai.copilot.check import CopilotChecker
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub
@@ -50,6 +51,11 @@ def get_user_config(request: Request) -> UserConfigStore:
 def get_runner(request: Request) -> CopilotRunner:
     """The one Copilot runner of the stages and the turns."""
     return request.app.state.runner
+
+
+def get_copilot_checker(request: Request) -> CopilotChecker:
+    """The Copilot check of Settings: one at a time for the app."""
+    return request.app.state.copilot_checker
 
 
 def get_runs(request: Request) -> RunManager:

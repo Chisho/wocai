@@ -26,7 +26,7 @@ def clean_env(monkeypatch):
 def test_defaults_are_under_the_repo(clean_env):
     settings = load_settings()
     assert settings.projects_root == REPO / "projects"
-    assert settings.config_root == REPO / "config"
+    assert settings.config_root == REPO / "config-copilot"
     assert settings.exports_root == REPO / ".tmp" / "exports"
     dist = REPO / "frontend" / "dist"
     assert settings.static_root == (dist if dist.is_dir() else None)

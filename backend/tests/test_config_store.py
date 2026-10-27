@@ -49,18 +49,21 @@ def test_a_field_the_app_does_not_have_is_refused(field):
     assert exc.value.errors()[0]["type"] == "extra_forbidden"
 
 
-def test_an_old_app_json_loads_the_fields_it_knows(config, tmp_path):
-    (tmp_path / "config" / "app.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "assistant_model": "zai",
-                "defaults": {"masking": {"enabled": True}, "max_iterations": 40, "script_timeout_s": 60},
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert config.app_settings().defaults.script_timeout_s == 60
+@pytest.mark.parametrize(
+    "content, field",
+    [
+        ({"assistant_model": "zai"}, "assistant_model"),
+        ({"defaults": {"masking": {"enabled": True}}}, "defaults.masking"),
+        ({"defaults": {"max_iterations": 40}}, "defaults.max_iterations"),
+    ],
+)
+def test_an_old_app_json_is_refused_with_the_file_and_the_field_named(config, tmp_path, content, field):
+    (tmp_path / "config" / "app.json").write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(PathError) as exc:
+        config.app_settings()
+    assert exc.value.code == "invalid_config"
+    assert "app.json" in exc.value.message and field in exc.value.message
+    assert (exc.value.detail or "").startswith(field)
 
 
 def test_an_app_json_with_a_bad_value_names_the_file_and_the_field(config, tmp_path):
@@ -69,6 +72,7 @@ def test_an_app_json_with_a_bad_value_names_the_file_and_the_field(config, tmp_p
     )
     with pytest.raises(PathError) as exc:
         config.app_settings()
+    assert exc.value.code == "invalid_config"
     assert "app.json" in exc.value.message
     assert (exc.value.detail or "").startswith("defaults.stage_time_limit_minutes")
 

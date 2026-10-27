@@ -11,9 +11,26 @@ variable again to test the default.
 An empty `WOCAI_STATIC_ROOT` mounts no UI: without it, every app of the
 suite would serve the repo's `frontend/dist` when a build is there, and the
 suite would depend on it. `test_static.py` names its own UI folder.
+
+The projects, the config and the export area of the suite are in one
+temporary folder, set here before any module of `wocai` is imported:
+`wocai.main` builds its app at import and reads the config root then. So
+no test reads or writes the folders of the repo (`projects/`,
+`config-copilot/`, `.tmp/exports/`) or the config of the main line
+(`config/`). A test that needs its own folders sets the variables again.
 """
 
+import atexit
 import os
+import shutil
+import tempfile
+from pathlib import Path
+
+_SUITE_ROOT = Path(tempfile.mkdtemp(prefix="wocai-suite-"))
+atexit.register(shutil.rmtree, _SUITE_ROOT, ignore_errors=True)
 
 os.environ["WOCAI_ALLOWED_HOSTS"] = "test,testserver"
 os.environ["WOCAI_STATIC_ROOT"] = ""
+os.environ["WOCAI_PROJECTS_ROOT"] = str(_SUITE_ROOT / "projects")
+os.environ["WOCAI_CONFIG_ROOT"] = str(_SUITE_ROOT / "config")
+os.environ["WOCAI_EXPORTS_ROOT"] = str(_SUITE_ROOT / "exports")

@@ -22,6 +22,7 @@ from wocai.api.runs import run_view
 from wocai.api.transfer import ExportTickets
 from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
+from wocai.copilot.check import CopilotChecker
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub, user_topic
@@ -206,6 +207,7 @@ def create_app() -> FastAPI:
         venv_scripts=settings.venv_scripts,
         settings_path=lambda: config.app_settings().defaults.copilot_path,
     )
+    copilot_checker = CopilotChecker()
     runs = RunManager(
         store=store,
         config=config,
@@ -285,8 +287,12 @@ def create_app() -> FastAPI:
             stop.set()
             # Live runs are cancelled, each with a run.log line, and read back
             # as interrupted (BUG-027); the cancel ends each Copilot process
-            # tree. Both waits share one 5 s bound.
-            await asyncio.gather(runs.stop(timeout_s=5), asyncio.wait([task], timeout=5))
+            # tree. A Copilot check that runs is stopped with its tree too.
+            # The three waits run at the same time, each with a bound of
+            # about 5 s.
+            await asyncio.gather(
+                runs.stop(timeout_s=5), asyncio.wait([task], timeout=5), copilot_checker.aclose()
+            )
 
     app = FastAPI(title="Wocai", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
@@ -295,6 +301,7 @@ def create_app() -> FastAPI:
     app.state.config = config
     app.state.user_config = user_config
     app.state.runner = runner
+    app.state.copilot_checker = copilot_checker
     app.state.runs = runs
     app.state.watcher = watcher
     app.state.assistant = assistant

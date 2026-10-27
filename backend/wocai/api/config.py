@@ -7,9 +7,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from wocai.api.deps import current_author, get_config, get_runner, get_store
+from wocai.api.deps import current_author, get_config, get_copilot_checker, get_runner, get_store
 from wocai.api.objects import MutationResponse, run as apply_command
-from wocai.copilot.check import CopilotCheck, check_copilot
+from wocai.copilot.check import CopilotCheck, CopilotChecker
 from wocai.copilot.runner import CopilotRunner
 from wocai.store.commands import AgentSettings, Author, OutputEntry, UpdateAgentSettings
 from wocai.store.config import COPILOT_MODEL_MAX_CHARS, AppSettings, ConfigStore
@@ -49,10 +49,14 @@ async def write_app_settings(
 
 
 @router.get("/copilot/check")
-async def check_the_copilot(runner: CopilotRunner = Depends(get_runner)) -> CopilotCheck:
+async def check_the_copilot(
+    runner: CopilotRunner = Depends(get_runner),
+    checker: CopilotChecker = Depends(get_copilot_checker),
+) -> CopilotCheck:
     """Settings' "Check Copilot" (copilot-local design §9.1): the Copilot
-    that the next stage or turn starts, asked for its version only."""
-    return await check_copilot(runner.configured_command())
+    that the next stage or turn starts, asked for its version only. A call
+    that comes while a check runs gets the result of that check."""
+    return await checker.check(runner.configured_command())
 
 
 @router.get("/projects/{project_id}/agents/{agent}/settings")

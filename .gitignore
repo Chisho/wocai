@@ -1,5 +1,6 @@
 # Secrets and user data — never committed (SPEC §8, §10)
 config/
+config-copilot/
 /projects/
 
 # Local reference material and old review workspaces

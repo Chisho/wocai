@@ -2961,7 +2961,7 @@
     },
     "/api/copilot/check": {
       "get": {
-        "description": "Settings' \"Check Copilot\" (copilot-local design \u00a79.1): the Copilot\nthat the next stage or turn starts, asked for its version only.",
+        "description": "Settings' \"Check Copilot\" (copilot-local design \u00a79.1): the Copilot\nthat the next stage or turn starts, asked for its version only. A call\nthat comes while a check runs gets the result of that check.",
         "operationId": "check_the_copilot_api_copilot_check_get",
         "responses": {
           "200": {

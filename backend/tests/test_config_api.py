@@ -130,36 +130,35 @@ async def test_a_422_body_never_echoes_the_input(app_http):
     assert errors[0]["loc"][-1] == "copilot_path"
 
 
-async def test_an_old_key_in_app_json_is_not_read_and_a_save_drops_it(app_http):
+async def test_an_old_key_in_app_json_is_a_409_that_names_the_file_and_the_field(app_http):
     """An app.json of an older Wocai holds keys that the app does not have
-    now. The app reads the settings it knows and starts; the next save
-    writes only those."""
+    now. The read refuses it loudly, and the file stays as it is."""
     http, tmp_path = app_http
     app_file = tmp_path / "config" / "app.json"
-    app_file.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "assistant_model": "zai",
-                "defaults": {
-                    "stage_token_budget": 10000000,
-                    "masking": {"enabled": True},
-                    "script_timeout_s": 90,
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    old = json.dumps({"version": 1, "defaults": {"masking": {"enabled": True}, "script_timeout_s": 90}})
+    app_file.write_text(old, encoding="utf-8")
     async with http:
         read = await http.get("/api/config/app")
-        assert read.status_code == 200
-        assert read.json()["defaults"]["script_timeout_s"] == 90
-        assert "masking" not in read.json()["defaults"]
-        saved = await http.put("/api/config/app", json=read.json())
-    assert saved.status_code == 200
-    on_disk = json.loads(app_file.read_text(encoding="utf-8"))
-    assert "assistant_model" not in on_disk
-    assert "masking" not in on_disk["defaults"] and "stage_token_budget" not in on_disk["defaults"]
+    assert read.status_code == 409
+    error = read.json()["error"]
+    assert error["code"] == "invalid_config"
+    assert "app.json" in error["message"] and "defaults.masking" in error["message"]
+    assert error["detail"].startswith("defaults.masking")
+    assert app_file.read_text(encoding="utf-8") == old
+
+
+@pytest.mark.parametrize(
+    "raw", [b"{not json", b'{"defaults": {"stage_time_limit_minutes": 0}}', b"\xff"],
+    ids=["not JSON", "a bad value", "not UTF-8"],
+)
+async def test_an_invalid_app_json_is_invalid_config(app_http, raw):
+    http, tmp_path = app_http
+    (tmp_path / "config" / "app.json").write_bytes(raw)
+    async with http:
+        read = await http.get("/api/config/app")
+    assert read.status_code == 409
+    assert read.json()["error"]["code"] == "invalid_config"
+    assert "app.json" in read.json()["error"]["message"]
 
 
 async def test_no_model_route_is_left(app_http):

@@ -93,22 +93,26 @@ class ConfigStore:
     def app_settings(self) -> AppSettings:
         """The settings of `app.json`, or the defaults when it is not there.
 
-        The read does not refuse a key that the app does not have (an
-        `app.json` of an older Wocai holds `masking`, for example): such a
-        key is not read, and the next save writes only the fields above. A
-        request body that holds one is refused (`extra="forbid"`)."""
+        A file that does not parse, or that holds a value or a key that the
+        app does not accept, is an `invalid_config` error that names the
+        file and the field. It is never read as the defaults: a save over
+        it would lose what the user set."""
         path = self.config_root / APP_FILE
         if not path.is_file():
             return AppSettings()
         try:
-            return AppSettings.model_validate_json(path.read_text(encoding="utf-8"), extra="ignore")
-        except ValidationError as exc:
-            first = exc.errors()[0]
-            location = ".".join(str(part) for part in first["loc"])
+            return AppSettings.model_validate_json(path.read_text(encoding="utf-8"))
+        except (ValidationError, UnicodeDecodeError) as exc:
+            if isinstance(exc, UnicodeDecodeError):
+                problem = "not UTF-8 text"
+            else:
+                first = exc.errors()[0]
+                location = ".".join(str(part) for part in first["loc"])
+                problem = f"{location}: {first['msg']}" if location else first["msg"]
             raise PathError(
-                "not_found",
-                f"{APP_FILE} is not valid app settings. Correct the file or delete it.",
-                detail=f"{location}: {first['msg']}" if location else first["msg"],
+                "invalid_config",
+                f"{APP_FILE} is not valid app settings ({problem}). Correct the file or delete it.",
+                detail=problem,
             ) from exc
 
     def save_app_settings(self, settings: AppSettings) -> None:

@@ -83,11 +83,10 @@ class UserConfigStore:
         validate_project_id(project)
         return self._path(user, LAYOUTS_DIR, f"{project}.json")
 
-    @staticmethod
-    def _shown(user: str, *parts: str) -> str:
-        """The name a message gives: relative to the config folder's parent,
-        never an absolute container path."""
-        return "/".join(("config", USERS_DIR, user, *parts))
+    def _shown(self, user: str, *parts: str) -> str:
+        """The name a message gives: relative to the config folder's parent
+        (`config-copilot/users/...` by default), never an absolute path."""
+        return "/".join((self.root.parent.name, USERS_DIR, user, *parts))
 
     # -- settings -------------------------------------------------------
 

@@ -17,7 +17,9 @@ class Settings:
     projects_root: Path
     """`WOCAI_PROJECTS_ROOT`; default `<repo>/projects`."""
     config_root: Path
-    """`WOCAI_CONFIG_ROOT`; default `<repo>/config`."""
+    """`WOCAI_CONFIG_ROOT`; default `<repo>/config-copilot`. Not `<repo>/config`:
+    that is the folder of the main line of Wocai, whose `app.json` holds keys
+    that this app refuses."""
     watch_force_polling: bool
     watch_poll_ms: int
     static_root: Path | None
@@ -60,7 +62,7 @@ def load_settings() -> Settings:
     of the variable, for a value that the app cannot use."""
     return Settings(
         projects_root=_path("WOCAI_PROJECTS_ROOT", REPO / "projects"),
-        config_root=_path("WOCAI_CONFIG_ROOT", REPO / "config"),
+        config_root=_path("WOCAI_CONFIG_ROOT", REPO / "config-copilot"),
         watch_force_polling=os.environ.get("WOCAI_WATCH_FORCE_POLLING", "") in ("1", "true", "yes"),
         watch_poll_ms=int(os.environ.get("WOCAI_WATCH_POLL_MS", "2000")),
         static_root=_static_root(),

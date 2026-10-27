@@ -4,9 +4,9 @@ there, and which version is it?
 The check runs `<copilot> --version` and nothing else. It never sends a
 prompt, so it never spends a Copilot request. The process is contained in a
 job (`start_contained`) and its whole tree ends after the answer or at the
-time limit (`kill_tree`). A login check comes after the probe of a work
-machine shows a way that spends no request; until then, the check gives the
-version only.
+time limit (`kill_tree`). `CopilotChecker` runs one check at a time for
+the route. A login check comes after the probe of a work machine shows a
+way that spends no request; until then, the check gives the version only.
 """
 
 from __future__ import annotations
@@ -39,6 +39,31 @@ class CopilotCheck(BaseModel):
     version: str | None
     message: str
     """What the check found, or what is wrong and what to do."""
+
+
+class CopilotChecker:
+    """One check at a time. A call that comes while a check runs waits for
+    that check and gets its result, so many clicks or many tabs start one
+    `--version` process. A caller that goes away does not stop the check
+    of the others (`asyncio.shield`)."""
+
+    def __init__(self) -> None:
+        self._running: asyncio.Task[CopilotCheck] | None = None
+
+    async def check(self, command: tuple[str, ...] | None) -> CopilotCheck:
+        """`check_copilot(command)`, or the result of the check that runs
+        now. Nothing awaits between the test and the start, so two calls
+        cannot both start a check."""
+        if self._running is None or self._running.done():
+            self._running = asyncio.create_task(check_copilot(command))
+        return await asyncio.shield(self._running)
+
+    async def aclose(self) -> None:
+        """Stop a check that runs (the app stops): its process tree ends."""
+        running, self._running = self._running, None
+        if running is not None and not running.done():
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
 
 
 def _last_line(text: str) -> str | None:
