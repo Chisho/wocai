@@ -23,7 +23,7 @@ EVIL_ORIGIN = {"Origin": "https://evil.example"}
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     monkeypatch.delenv("WOCAI_ALLOWED_HOSTS", raising=False)
     (tmp_path / "projects").mkdir()
     return create_app()
@@ -83,7 +83,7 @@ async def test_loopback_origins_and_no_origin_pass(http, tmp_path):
 async def test_a_host_named_in_the_environment_is_allowed_as_an_origin_too(tmp_path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     monkeypatch.setenv("WOCAI_ALLOWED_HOSTS", "wocai.lan")
     (tmp_path / "projects").mkdir()
     app = create_app()
@@ -103,7 +103,6 @@ def test_the_socket_refuses_a_foreign_origin_and_accepts_a_loopback_one(app):
     with TestClient(app, base_url="http://localhost") as client:
         client.post("/api/projects", json={"name": "demo"})
         # The create sync sends its own events: wait for its end first.
-        client.portal.call(app.state.environments.wait_idle, "demo")
         with pytest.raises(WebSocketDisconnect) as refused:
             with client.websocket_connect("/ws?project=demo", headers=good_host | EVIL_ORIGIN):
                 pass

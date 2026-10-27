@@ -24,9 +24,8 @@ from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
 from wocai.hub import EventHub, user_topic
 from wocai.models.manager import ModelManager
-from wocai.runtime.environment import SYSTEM_AUTHOR, EnvironmentManager, EnvironmentView
 from wocai.runtime.runs import RunManager
-from wocai.runtime.worker_client import WorkerClient
+from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.settings import load_settings
 from wocai.store import transfer_format
 from wocai.store.commands import files as file_commands
@@ -40,7 +39,7 @@ log = logging.getLogger(__name__)
 
 
 def configure_logging() -> None:
-    """Make INFO lines reach `docker compose logs`.
+    """Make INFO lines reach the console of the backend.
 
     uvicorn configures its own "uvicorn"/"uvicorn.error"/"uvicorn.access"
     loggers but leaves the root logger at its default WARNING level, so an
@@ -87,9 +86,6 @@ _STATUS_FOR_CODE = {
     # Phase 7 (BUG-027 review W3): no run starts while the backend stops.
     "backend_stopping": 503,
     # Phase 8C.
-    "environment_busy": 409,
-    "environment_not_ready": 409,
-    "worker_unavailable": 503,
     "arguments_too_large": 400,
     # Phase 9.
     "invalid_config": 409,
@@ -165,7 +161,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     )
     exports = ExportTickets(store.exports)
     models = model_manager or ModelManager(config=config)
-    executor = WorkerClient(socket=settings.worker_socket)
+    executor = LocalScriptExecutor(venv_scripts=settings.venv_scripts)
 
     async def on_change(project_id: str, info: dict) -> None:
         # The try wraps the conditional, not the other way round: a deleted
@@ -209,34 +205,11 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         )
         await notify_project_status(app, project_id)
 
-    # The environment events carry no user: a sync's view and its log lines
-    # are the system's report, as a run's progress is. The pins a Sync
-    # writes are history entries with the author of the Sync.
-    env_author = SYSTEM_AUTHOR.model_dump()
-
-    async def on_environment_change(project_id: str, view: EnvironmentView) -> None:
-        # The whole view, replace-not-reconcile — the run.changed discipline.
-        await hub.broadcast(project_id, "environment.changed", view.model_dump(), env_author)
-
-    async def on_environment_line(project_id: str, line: str) -> None:
-        await hub.broadcast(project_id, "environment.line", {"line": line}, env_author)
-
-    # Built before `runs`, which checks the environment at every start; the
-    # lambda reads `runs` when a Sync asks, so the two refer to each other.
-    environments = EnvironmentManager(
-        store=store,
-        worker=executor,
-        config=config,
-        busy=lambda project: runs.busy(project),
-        emit_view=on_environment_change,
-        emit_line=on_environment_line,
-    )
     runs = RunManager(
         store=store,
         config=config,
         models=models,
         executor=executor,
-        environments=environments,
         emit=on_run_change,
     )
     watcher = ProjectWatcher(
@@ -266,7 +239,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         await notify_project_status(app, project_id)
 
     assistant = AssistantService(
-        store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+        store=store, config=config, user_config=user_config, runs=runs,
         models=models, emit=on_turn_change, on_status=on_turn_status,
     )
 
@@ -313,7 +286,6 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.user_config = user_config
     app.state.models = models
     app.state.runs = runs
-    app.state.environments = environments
     app.state.watcher = watcher
     app.state.assistant = assistant
     app.state.exports = exports
@@ -375,7 +347,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     async def handle_os_error(request: Request, exc: OSError) -> JSONResponse:
         """Turn a filesystem failure into the standard envelope, naming the path.
 
-        A project folder is a bind mount a human is invited to edit, so the
+        A project folder is a folder a human is invited to edit, so the
         file-first premise (SPEC §3) guarantees these: someone deletes
         canvas.json, or files/, or the project moves out from under a request
         mid-flight. Untranslated they reach the client as `text/plain
@@ -426,8 +398,8 @@ def _report_watcher_end(task: asyncio.Task) -> None:
 def _name(filename: object, projects_root: Path) -> str:
     """Name the offending path relative to the projects root, never absolutely.
 
-    An absolute container path (/data/projects/demo/canvas.json) is noise to a
-    user looking at a bind-mounted folder, and leaks server layout for free.
+    An absolute path (`<projects root>/demo/canvas.json`) is noise to a user
+    who looks at the project folder, and shows the server's layout for free.
     """
     if not isinstance(filename, (str, Path)):
         return "path"

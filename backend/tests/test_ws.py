@@ -19,7 +19,7 @@ from wocai.main import create_app, notify_project_status
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     return create_app()
 
@@ -51,7 +51,6 @@ async def test_a_run_sends_project_status_on_the_user_topic_from_running_to_fini
 def test_a_socket_without_a_project_gets_the_user_topic(app):
     with TestClient(app) as client:
         client.post("/api/projects", json={"name": "demo"})
-        client.portal.call(app.state.environments.wait_idle, "demo")
         with client.websocket_connect("/ws") as socket:
             client.portal.call(notify_project_status, app, "demo")
             event = socket.receive_json()

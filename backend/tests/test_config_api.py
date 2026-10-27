@@ -1,4 +1,3 @@
-import asyncio
 import json
 from pathlib import Path
 
@@ -288,7 +287,6 @@ async def test_a_zero_or_negative_rail_is_refused_with_the_field_named(app_and_m
         assert any(detail["loc"][-1] == "script_timeout_s" for detail in refused.json()["detail"])
         assert (await http.get("/api/config/app")).json()["defaults"]["script_timeout_s"] == 120
         current["defaults"]["script_timeout_s"] = 120
-        current["defaults"]["script_memory_cap_mb"] = 0  # documented as "no cap"
         assert (await http.put("/api/config/app", json=current)).status_code == 200
         await http.post("/api/projects", json={"name": "demo"})
         await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
@@ -726,25 +724,12 @@ async def test_an_old_host_projects_path_key_is_read_without_error_and_dropped_o
     assert "host_projects_path" not in json.loads(app_file.read_text(encoding="utf-8"))
 
 
-async def wait_for_the_first_sync(http, project: str) -> None:
-    """A new project starts a sync, and its log is a history entry of its
-    own that lands when the sync ends. A test that reads the newest entry
-    waits for it first."""
-    for _ in range(400):
-        view = (await http.get(f"/api/projects/{project}/environment")).json()
-        if view["live"] is None:
-            return
-        await asyncio.sleep(0.05)
-    raise AssertionError("the first sync of the project did not end")
-
-
 async def test_append_output_through_the_settings_route(app_and_mock):
     """R11: the Files panel's Promote is one PATCH with `append_output`."""
     http, _, _ = app_and_mock
     settings = "/api/projects/demo/agents/extractor/settings"
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
-        await wait_for_the_first_sync(http, "demo")
         await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
         await http.patch(settings, json={"outputs": [{"name": "report.md"}]})
         appended = await http.patch(

@@ -83,15 +83,14 @@ async def read_file(
 def list_folder(
     project_id: str, path: str, store: ProjectStore = Depends(get_store)
 ) -> FolderListing:
-    """One folder of the Files panel (SPEC §4). Only folders under files/,
-    agents/ and environment/; links, store-owned and temp names are not
-    listed. Plain `def`: the scan runs in the thread pool."""
+    """One folder of the Files panel (SPEC §4). Only folders under files/
+    and agents/; links, store-owned and temp names are not listed. Plain `def`: the scan runs in the thread pool."""
     return store.list_folder(project_id, path)
 
 
 @router.get("/projects/{project_id}/index")
 def file_index(project_id: str, root: str, store: ProjectStore = Depends(get_store)) -> FileIndex:
-    """Every file below `root` (files, agents or environment), sorted and
+    """Every file below `root` (files or agents), sorted and
     capped — the `@` list and the Files panel's search."""
     return store.file_index(project_id, root)
 
@@ -283,7 +282,7 @@ async def move_file(
 
 class CopyBody(BaseModel):
     path: str = Field(max_length=MAX_RELPATH_BYTES)
-    """The file to copy: under files/, agents/ or environment/."""
+    """The file to copy: under files/ or agents/."""
     stamp: str
     """The browser's local date and time, `YYYY-MM-DD-HHMM` (C26, Q1)."""
 

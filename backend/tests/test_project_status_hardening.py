@@ -51,7 +51,6 @@ async def app(tmp_path: Path, monkeypatch):
 async def http(app):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
-        await app.state.environments.wait_idle("demo")
         yield client
 
 
@@ -186,7 +185,6 @@ async def held(tmp_path: Path, monkeypatch):
     app = create_app(model_manager=OneModel(config, Held([say("one"), say("two")])))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
-        await app.state.environments.wait_idle("demo")
         yield client, app, gate
         gate.set()
         await settle(app)
@@ -402,7 +400,6 @@ async def test_a_project_id_of_250_characters_has_a_layout_a_pin_a_rename_and_a_
     long, other = "p" * 250, "q" * 250
     created = await http.post("/api/projects", json={"name": "p" * 300})
     assert created.json() == {"id": long}, "a longer name is cut to 250 characters"
-    await app.state.environments.wait_idle(long)
     layout = {"dockview": {"grid": {}}, "palette": "expanded"}
     assert (await http.put(f"/api/me/layouts/{long}", json=layout)).status_code == 204
     assert (await http.get(f"/api/me/layouts/{long}")).json()["layout"] == layout
@@ -433,7 +430,6 @@ async def test_a_project_id_of_251_characters_is_refused(http):
 
 async def test_a_conflict_of_a_cut_name_says_that_names_are_cut(http, app):
     assert (await http.post("/api/projects", json={"name": "x" * 300})).json() == {"id": "x" * 250}
-    await app.state.environments.wait_idle("x" * 250)
     again = await http.post("/api/projects", json={"name": "x" * 260})
     assert again.status_code == 409
     assert again.json()["error"]["code"] == "name_conflict"

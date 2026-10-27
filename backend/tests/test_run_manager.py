@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_manager
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.models.types import Usage
 from wocai.runtime.runs import RUN_FILES_CAP, RunManager
 from wocai.runtime.tools import READ_CAP_CHARS, SCRIPT_OUTPUT_IN_RESULT
-from wocai.runtime.worker_client import WorkerClient, WorkerRefused
+from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.store.canvas import Position, output_id
 from wocai.store.commands import (
     Author,
@@ -90,7 +90,6 @@ async def world(tmp_path: Path):
         ),
         USER,
     )
-    await ready_env(store, "demo")
     return store, config, tmp_path
 
 
@@ -103,7 +102,7 @@ def manager(store, config, model, events=None) -> RunManager:
         store=store,
         config=config,
         models=OneModel(model),
-        executor=worker_client(),
+        executor=local_executor(),
         emit=emit,
     )
 
@@ -162,7 +161,7 @@ async def test_spend_is_live_per_iteration_and_never_double_counted(world):
 
     run = run_manager(
         store=store, config=config, models=OneModel(model),
-        executor=worker_client(), emit=emit,
+        executor=local_executor(), emit=emit,
     )
     state = await run.start("demo", "extractor", USER)
     await settle(run)
@@ -792,11 +791,10 @@ async def test_agent_settings_is_read_once_per_stage_not_twice(world, monkeypatc
     runner = manager(store, config, model)
     await runner.start("demo", "extractor", USER)
     await settle(runner)
-    # Two reads in `_preflight` (the cheap check before the environment
-    # check, and the one with the claim after it), then exactly one per
-    # stage (2 stages here) — not two per stage, which is what a second,
-    # redundant read would show.
-    assert calls == ["extractor"] * 4
+    # One read in `_preflight`, then exactly one per stage (2 stages here)
+    # — not two per stage, which is what a second, redundant read would
+    # show.
+    assert calls == ["extractor"] * 3
 
 
 async def test_a_stage_that_succeeds_on_retry_does_not_keep_the_old_failure_reason(world):
@@ -1167,15 +1165,15 @@ async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(w
     assert "an old need" not in resume
 
 
-async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_worker_finishes(world):
-    """Phase 8B: a script call that gets no usable answer from the worker
-    fails the run as infrastructure — never the agent's mistake — and the
-    same kind of run finishes once the worker is reachable again."""
+async def test_a_python_that_does_not_start_fails_the_run_as_infrastructure(world):
+    """A script call whose Python does not start fails the run as
+    infrastructure — never the agent's mistake — and the report says so.
+    The same kind of run finishes with a Python that starts."""
     store, config, tmp_path = world
     broken = manager(
         store, config, ScriptedModel([with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py"))])
     )
-    broken._executor = WorkerClient(socket=tmp_path / "gone.sock")
+    broken._executor = LocalScriptExecutor(venv_scripts=tmp_path / "no-venv" / "Scripts")
     state = await broken.start("demo", "extractor", USER)
     await settle(broken)
 
@@ -1183,7 +1181,9 @@ async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_wo
     stage = final.stages[0]
     assert final.status == "failed"
     assert stage.ended_by == "infrastructure"
-    assert stage.reason.startswith("script worker unavailable (") and "gone.sock" in stage.reason
+    assert "did not start" in stage.reason and "no-venv" in stage.reason
+    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
+    assert "The script did not start." in report
 
     working = manager(
         store,
@@ -1196,7 +1196,7 @@ async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_wo
             ]
         ),
     )
-    working._executor = worker_client()
+    working._executor = local_executor()
     state2 = await working.start("demo", "extractor", USER)
     await settle(working)
 
@@ -1314,7 +1314,7 @@ async def test_a_key_cut_by_the_script_output_limit_never_reaches_the_model(worl
     assert all(CUT not in content for content in _tool_messages(model))
 
 
-async def test_a_key_cut_by_the_worker_output_cap_never_reaches_the_model(world):
+async def test_a_key_cut_by_the_output_cap_never_reaches_the_model(world):
     store, config, _ = world
     config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
     cap = 1_000
@@ -1359,32 +1359,6 @@ async def test_a_key_in_a_model_error_is_not_stored_in_the_run_records(world):
     for name in ("run.json", "run.log", "run-report.md"):
         if (run_folder / name).exists():
             assert KEY not in (run_folder / name).read_text(encoding="utf-8"), name
-
-
-async def test_a_worker_refusal_says_so_in_the_report(world):
-    """Phase 8B final review: a refusal is not an absence. The report says
-    the worker refused, and the reason names the code."""
-    store, config, _ = world
-
-    class Refusing:
-        socket = Path("/run/wocai/worker.sock")
-
-        async def run(self, **_):
-            raise WorkerRefused("path_outside_projects")
-
-    runner = manager(
-        store, config, ScriptedModel([with_run_folder(lambda run: tool("run_script", path=f"{run}/x.py"))])
-    )
-    runner._executor = Refusing()
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-
-    final = store.read_run("demo", "extractor", state.run_id, live=set())
-    assert final.stages[0].ended_by == "infrastructure"
-    assert final.stages[0].reason == "script worker refused (path_outside_projects)"
-    report = store.read_file("demo", f"agents/extractor/runs/{state.run_id}/run-report.md").text
-    assert "The script worker refused the request." in report
-    assert "was not available" not in report
 
 
 # -- Phase 9, R4: the streams of a script in run.log -------------------------

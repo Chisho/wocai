@@ -7,8 +7,7 @@ the shapes `wocai.hub` and `wocai.main` broadcast over the WebSocket that no
 HTTP route returns directly, so the frontend's generated types can name them
 too. A payload a route already returns — `canvas.changed` is a
 `ProjectView` (`GET /projects/{id}`), `run.changed` a `RunView` (the run
-routes), `assistant.changed` a `TurnView` (the turn routes),
-`environment.changed` an `EnvironmentView` (the environment routes) — is
+routes), `assistant.changed` a `TurnView` (the turn routes) — is
 already in the document through that route and is not duplicated here.
 `project.status` (`ProjectStatusPayload`, on the user topic) is one of the
 extra models.
@@ -41,13 +40,6 @@ class HistoryChangedPayload(BaseModel):
     cursor: HistoryCursorView
 
 
-class EnvironmentLinePayload(BaseModel):
-    """The `environment.line` event's payload: one line of a live sync's
-    log, redacted, as it comes."""
-
-    line: str
-
-
 class ProjectDeletedPayload(BaseModel):
     """The `project.deleted` event's payload: empty — the project is gone,
     there is nothing left to describe."""
@@ -70,7 +62,6 @@ class WsEvent(BaseModel):
 # `TurnView`, and anything one of these nests, like `EntryView`) is left as
 # that route defined it — `setdefault` only fills in what is missing.
 _EXTRA_MODELS = (
-    EnvironmentLinePayload,
     FileChangedPayload,
     HistoryChangedPayload,
     ProjectDeletedPayload,

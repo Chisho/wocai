@@ -1,5 +1,5 @@
-"""The production image serves the built frontend from the one FastAPI
-process (SPEC §9, §10). Dev and the test suite mount nothing."""
+"""The one FastAPI process serves the built frontend (SPEC §9,
+copilot-local design §6). An empty `WOCAI_STATIC_ROOT` mounts nothing."""
 
 from __future__ import annotations
 
@@ -101,10 +101,10 @@ def test_a_static_root_that_is_not_a_folder_fails_at_startup(tmp_path: Path, mon
         create_app()
 
 
-async def test_nothing_is_mounted_without_the_setting(tmp_path: Path, monkeypatch):
+async def test_nothing_is_mounted_with_an_empty_setting(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     app = create_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:

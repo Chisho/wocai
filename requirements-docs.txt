@@ -1,0 +1,7 @@
+# The document packages that scripts use (copilot-local design §6). setup.ps1
+# installs them into the one .venv, beside the backend:
+#    .venv\Scripts\python -m pip install -r requirements-docs.txt
+pypdf>=5
+python-docx>=1
+openpyxl>=3
+pandas>=2

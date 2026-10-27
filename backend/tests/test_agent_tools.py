@@ -5,8 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.models.types import ToolCall
 from wocai.runtime.scope import AgentScope
 from wocai.runtime import tools as tools_module
@@ -14,7 +13,7 @@ from wocai.runtime.tools import READ_CAP_CHARS, TOOL_SPECS, AgentToolset, read_w
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
 from wocai.store.store import ProjectStore
-from wocai.worker.schema import ScriptLimits
+from wocai.runtime.scripts import ScriptLimits
 
 RUNNER = Author(kind="agent_run", id="r1")
 USER = Author()
@@ -45,8 +44,8 @@ async def toolset(tmp_path: Path) -> AgentToolset:
             inputs=("files/input.csv",),
             upstream=(),
         ),
-        executor=worker_client(),
-        limits=ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=8192),
+        executor=local_executor(),
+        limits=ScriptLimits(timeout_s=20, output_cap_bytes=8192),
         project="demo",
         agent="extractor",
         run_id="r1",
@@ -285,7 +284,6 @@ async def test_listing_a_folder_shows_its_files(toolset):
 
 
 async def test_running_a_script_returns_its_output(toolset):
-    await ready_env(toolset._store, "demo")
     await toolset.dispatch(
         call("write_file", {"path": f"{RUN}/ok.py", "text": "print('hello from the script')"})
     )
@@ -295,19 +293,17 @@ async def test_running_a_script_returns_its_output(toolset):
     assert "exit code 0" in result.content
 
 
-@pytest.mark.skipif(os.name != "posix", reason="process groups are posix-only")
 async def test_a_script_that_leaves_a_helper_behind_is_told_so_not_that_it_was_slow(toolset):
     """Security I-2: the agent must not "fix" the speed of a script that
     finished at once."""
-    await ready_env(toolset._store, "demo")
-    toolset._limits = ScriptLimits(timeout_s=2, memory_cap_mb=1024, output_cap_bytes=8192)
+    toolset._limits = ScriptLimits(timeout_s=2, output_cap_bytes=8192)
     await toolset.dispatch(
         call(
             "write_file",
             {
                 "path": f"{RUN}/leaver.py",
                 "text": "import subprocess, sys\n"
-                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n",
+                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])\n",
             },
         )
     )
@@ -322,7 +318,6 @@ async def test_a_crashing_script_is_a_tool_result_carrying_the_traceback(toolset
     """SPEC §5, stated as a test: the traceback flows back into the loop and
     the agent is free to fix it. `is_error` is True so the model sees it went
     wrong; `terminal` is None so the run continues."""
-    await ready_env(toolset._store, "demo")
     await toolset.dispatch(
         call(
             "write_file",
@@ -339,7 +334,6 @@ async def test_a_crashing_script_is_a_tool_result_carrying_the_traceback(toolset
 async def test_run_script_carries_its_streams_for_the_run_log(toolset):
     """R4: the result carries the whole streams of the script for run.log.
     The model gets only `content`. A tool that runs no script carries none."""
-    await ready_env(toolset._store, "demo")
     await toolset.dispatch(
         call(
             "write_file",
@@ -351,7 +345,8 @@ async def test_run_script_carries_its_streams_for_the_run_log(toolset):
     )
     result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/two.py"}))
     assert result.streams is not None
-    assert (result.streams.stdout, result.streams.stderr) == ("out\n", "err\n")
+    # Intact: print() writes CRLF on Windows.
+    assert (result.streams.stdout, result.streams.stderr) == ("out\r\n", "err\r\n")
     assert result.streams.stdout_truncated is False and result.streams.stderr_truncated is False
     listed = await toolset.dispatch(call("list_files", {"path": RUN}))
     assert listed.streams is None
@@ -364,8 +359,8 @@ async def test_a_refused_run_script_carries_no_streams(toolset):
     assert result.streams is None
 
 
-async def test_a_key_in_a_script_command_line_is_a_tool_error_and_never_reaches_the_worker(toolset):
-    """The worker holds no key, and a script can read any process's argv:
+async def test_a_key_in_a_script_command_line_is_a_tool_error_and_never_reaches_the_executor(toolset):
+    """A script can read any process's argv:
     the command line is refused, not redacted. A tool error, not a run end."""
 
     class Spy:
@@ -373,7 +368,7 @@ async def test_a_key_in_a_script_command_line_is_a_tool_error_and_never_reaches_
 
         async def run(self, **request):
             self.calls.append(request)
-            raise AssertionError("the worker was called")
+            raise AssertionError("the executor was called")
 
     toolset._executor = Spy()
     for arguments in (
@@ -478,15 +473,15 @@ async def test_a_filesystem_refusal_is_a_tool_error_not_a_dead_run(toolset):
 
 @pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17])
 async def test_run_script_arguments_over_the_caps_are_a_tool_error(toolset, args):
-    """The worker takes a request of at most 1 MiB. Arguments over the caps
-    are the agent's mistake: a tool error, and the worker is not called."""
+    """Arguments over the caps (SPEC §11)
+    are the agent's mistake: a tool error, and the executor is not called."""
 
     class Spy:
         calls: list = []
 
         async def run(self, **request):
             self.calls.append(request)
-            raise AssertionError("the worker was called")
+            raise AssertionError("the executor was called")
 
     toolset._executor = Spy()
     result = await toolset.dispatch(call("run_script", {"path": f"{RUN}/ok.py", "args": args}))

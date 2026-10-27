@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from wocai.store import confined
 from wocai.store.history import HISTORY_DIR, BlobStore, FileOp, sha256
-from wocai.store.layout import ENV_IN, ENV_TXT, WORKFLOW_DIR
+from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
     ASSISTANT_MEMORY,
     PathError,
@@ -47,15 +47,14 @@ def is_temp_path(relpath: str) -> bool:
 
 
 def on_surface(relpath: str) -> bool:
-    """canvas.json, files/**, the Assistant's memory file, the environment's
-    requirements.in and requirements.txt, and an agent's soul, settings,
-    workflow and workspace. Not runs/ or environment/logs/ (records), not
+    """canvas.json, files/**, the Assistant's memory file, and an agent's
+    soul, settings, workflow and workspace. Not runs/ (records), not
     history/ or the rest of assistant/ (store-owned), not temp names an
     in-flight write or a reorder leaves behind."""
     parts = PurePosixPath(relpath).parts
     if not parts or is_temp_path(relpath):
         return False
-    if relpath in ("canvas.json", ENV_IN, ENV_TXT):
+    if relpath == "canvas.json":
         return True
     if parts[0] == "files":
         return True

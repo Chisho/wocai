@@ -192,7 +192,7 @@ def test_the_project_import_limit_is_one_gib_and_the_margin(tmp_path, monkeypatc
     # The user's decision of 2026-10-18: 1 GiB in all, and the zip margin.
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     app = create_app()
     guard = guard_of(app)
@@ -204,7 +204,7 @@ def test_the_project_import_limit_is_one_gib_and_the_margin(tmp_path, monkeypatc
 def app(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     # The upload limit is the import cap plus the form: a small cap, so that
     # a body the guard refuses is still large enough to be spooled to disk.
@@ -261,7 +261,6 @@ async def test_a_large_upload_without_a_length_is_refused_too(app):
 async def test_a_small_upload_still_works(app, tmp_path):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
         await http.post("/api/projects", json={"name": "demo"})
-        await app.state.environments.wait_idle("demo")
         response = await http.post(
             "/api/projects/demo/files", files={"uploads": ("a.txt", b"hi", "text/plain")}
         )

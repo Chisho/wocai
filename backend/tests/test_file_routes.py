@@ -24,7 +24,6 @@ async def http(tmp_path: Path, monkeypatch):
     app = create_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
-        await app.state.environments.wait_idle("demo")
         yield client
 
 
@@ -59,13 +58,11 @@ async def test_a_listing_gives_files_and_folders_with_their_facts(http, tmp_path
     assert (data["path"], data["kind"], data["size"], data["items"]) == ("files/data", "dir", None, 1)
 
 
-async def test_a_listing_of_a_workflow_folder_and_of_environment(http, tmp_path):
+async def test_a_listing_of_a_workflow_folder(http, tmp_path):
     root = project(tmp_path)
     put(root, "agents/extractor/workspace/tool.py", b"print(1)\n")
     agents = (await http.get("/api/projects/demo/listing", params={"path": "agents/extractor"})).json()
     assert [entry["name"] for entry in agents["entries"]] == ["workspace"]
-    env = (await http.get("/api/projects/demo/listing", params={"path": "environment"})).json()
-    assert "requirements.in" in [entry["name"] for entry in env["entries"]]
 
 
 @pytest.mark.parametrize(
@@ -76,6 +73,7 @@ async def test_a_listing_of_a_workflow_folder_and_of_environment(http, tmp_path)
         ("history", "invalid_name"),
         ("assistant", "invalid_name"),
         ("canvas.json", "invalid_name"),
+        ("environment", "invalid_name"),
         ("files/../history", "invalid_name"),
         ("/etc", "path_outside_project"),
     ],

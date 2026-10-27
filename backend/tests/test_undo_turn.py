@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, say, tool
 from tests.user_helpers import set_assistant_model
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.store.author import Author
 from wocai.store.commands import CreateProject, WriteFile
@@ -48,9 +48,9 @@ async def world(tmp_path: Path):
 
     def make(model):
         models = ManyModels({"fake-assistant": model, "fake-agent": ScriptedModel([])})
-        runs, environments = run_managers(store=store, config=config, models=models, executor=worker_client())
+        runs = run_manager(store=store, config=config, models=models, executor=local_executor())
         return AssistantService(
-            store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+            store=store, config=config, user_config=user_config, runs=runs,
             models=models,
         )
 

@@ -133,7 +133,7 @@ async def test_an_unknown_project_is_a_404_envelope(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 47
+MUTATING_ROUTE_COUNT = 45
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -154,7 +154,6 @@ def test_every_mutating_route_carries_the_author_dependency():
     from wocai.api import (
         assistant,
         config,
-        environment,
         files,
         graph,
         history,
@@ -166,7 +165,7 @@ def test_every_mutating_route_carries_the_author_dependency():
 
     mutating = [
         route
-        for module in (projects, objects, files, graph, config, me, runs, assistant, history, environment)
+        for module in (projects, objects, files, graph, config, me, runs, assistant, history)
         for route in module.router.routes
         if isinstance(route, APIRoute)
         and route.methods & {"POST", "PUT", "PATCH", "DELETE"}
@@ -191,7 +190,6 @@ async def test_a_mutation_broadcasts_a_canvas_changed_event(client):
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
         # The create sync sends its own events: wait for its end first.
-        await app.state.environments.wait_idle("demo")
         queue = app.state.hub.subscribe("demo")
         await http.post(
             "/api/projects/demo/agents",
@@ -299,7 +297,6 @@ async def test_every_route_is_reachable_through_http(client):
             await http.post("/api/projects/walk/move", json={"path": "files/moved.txt", "to": "files/dropped.txt"})
         ).status_code == 200
         assert (await http.post("/api/projects", json={"name": "source"})).status_code == 200
-        await app.state.environments.wait_idle("source")
         assert (
             await http.put("/api/projects/source/file", params={"path": "files/s.txt"}, json={"text": "s"})
         ).status_code == 200
@@ -342,18 +339,6 @@ async def test_every_route_is_reachable_through_http(client):
             await http.delete("/api/projects/walk/file", params={"path": "files/dropped.txt"})
         ).status_code == 200
 
-        # The environment (Phase 8C): the create sync must end first, as a
-        # script run and a rename are refused while it runs.
-        await app.state.environments.wait_idle("walk")
-        environment = await http.get("/api/projects/walk/environment")
-        assert environment.status_code == 200 and environment.json()["state"] == "ready"
-        log_name = environment.json()["logs"][0]["name"]
-        synced = await http.post("/api/projects/walk/environment/sync", json={"update": False})
-        assert synced.status_code == 200 and synced.json()["state"] == "syncing"
-        await app.state.environments.wait_idle("walk")
-        assert (
-            await http.delete(f"/api/projects/walk/environment/logs/{log_name}")
-        ).status_code == 200
         assert (
             await http.put(
                 "/api/projects/walk/file",
@@ -396,8 +381,6 @@ def test_the_websocket_endpoint_delivers_canvas_events(tmp_path, monkeypatch):
     app = create_app()
     with TestClient(app) as client:
         client.post("/api/projects", json={"name": "demo"})
-        # The create sync sends its own events: wait for its end first.
-        client.portal.call(app.state.environments.wait_idle, "demo")
         with client.websocket_connect("/ws?project=demo") as socket:
             client.post(
                 "/api/projects/demo/agents",

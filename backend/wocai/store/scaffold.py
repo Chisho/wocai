@@ -5,7 +5,7 @@ from pathlib import Path
 
 from wocai.store import confined
 from wocai.store.canvas import Canvas, write_canvas
-from wocai.store.layout import DEFAULT_REQUIREMENTS, ENV_DIR, ENV_IN, WORKFLOW_DIR, parse_stage_folder
+from wocai.store.layout import WORKFLOW_DIR, parse_stage_folder
 from wocai.store.tx import Tx
 
 SOUL_STUB = """# {name}
@@ -59,15 +59,12 @@ def scaffold_project(project_root: Path) -> None:
     """Project-level, before a Tx exists. The project folder itself sits in
     the projects root the app owns; everything inside it is made through
     `confined`. history/ is created here and stays empty until the first
-    entry. environment/ gets the default requirements.in (Phase 8C); an
-    existing one is kept."""
+    entry."""
     project_root.mkdir(parents=True, exist_ok=True)
-    for folder in ("files", "agents", "history", ENV_DIR):
+    for folder in ("files", "agents", "history"):
         confined.ensure_folder(project_root, folder)
     if not confined.exists(project_root, "canvas.json"):
         write_canvas(project_root, Canvas())
-    if not confined.exists(project_root, ENV_IN):
-        confined.write_text(project_root, ENV_IN, DEFAULT_REQUIREMENTS)
 
 
 def scaffold_agent(tx: Tx, agent: str) -> None:

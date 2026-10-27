@@ -1,7 +1,7 @@
 """The world the phase exit tests run in (Phase 3 and 4).
 
 One app built the production way (`create_app`), the real store, run manager,
-loop, both toolsets, the scope gate, the script worker, the hub — and the
+loop, both toolsets, the scope gate, the script executor, the hub — and the
 file watcher when asked for. The only stand-ins are the two models, both
 `tests.fake_llm.ScriptedModel`, chosen by label through `ManyModels`. No test
 that uses this world spends a token.
@@ -16,7 +16,6 @@ from typing import AsyncIterator
 
 import httpx
 
-from tests.env_helpers import created_env
 from tests.user_helpers import set_assistant_model
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
@@ -78,7 +77,6 @@ async def make_world(
     try:
         async with http:
             await http.post("/api/projects", json={"name": project_name})
-            await created_env(app, project_name)
             await http.post(
                 f"/api/projects/{project_name}/files",
                 data={"x": "0", "y": "200"},

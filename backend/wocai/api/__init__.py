@@ -4,7 +4,6 @@ from pydantic import BaseModel
 from wocai.api import (
     assistant,
     config,
-    environment,
     files,
     graph,
     history,
@@ -27,7 +26,6 @@ router.include_router(runs.router)
 router.include_router(assistant.router)
 router.include_router(history.router)
 router.include_router(runtime.router)
-router.include_router(environment.router)
 router.include_router(transfer.router)
 
 

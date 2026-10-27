@@ -22,7 +22,6 @@ async def http(tmp_path: Path, monkeypatch):
     app = create_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
-        await app.state.environments.wait_idle("demo")
         yield client
 
 

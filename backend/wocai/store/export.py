@@ -35,7 +35,6 @@ from wocai.store.canvas import Canvas, canvas_text
 from wocai.store.commands.agents import AgentSettings, settings_text
 from wocai.store.commands.base import shapes_the_canvas
 from wocai.store.keyscan import FileScan, KeyScanner
-from wocai.store.layout import ENV_IN, ENV_TXT
 from wocai.store.paths import CANVAS_FILE, PathError, printable_cut
 
 
@@ -191,8 +190,6 @@ _ZIP64_AT = 1 << 31
 _FILE_ATTR = 0o100644 << 16
 _DIR_ATTR = (0o40755 << 16) | 0x10
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
-_REQUIREMENTS = (ENV_IN, ENV_TXT)
-_URL_USERINFO = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/@]+@")
 
 
 class ExportFacts(BaseModel):
@@ -287,26 +284,6 @@ def _settings_bytes(root: Path, relpath: str, scanner: KeyScanner) -> bytes:
     return settings_text(settings).encode("utf-8")
 
 
-def _requirements_bytes(root: Path, relpath: str, scanner: KeyScanner) -> bytes:
-    raw = _scanned(
-        relpath, _read_capped(root, relpath, transfer_format.REQUIREMENTS_MAX_BYTES), scanner
-    )
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise _refused(
-            f"{relpath} is not UTF-8 text. Another Wocai cannot import it. "
-            "Save the file as UTF-8, then export."
-        ) from exc
-    if _URL_USERINFO.search(text):
-        # The URL can hold a password, so the message never shows it.
-        raise _refused(
-            f"{relpath} holds a URL with a user name or a password. "
-            "Remove them from the file, then export."
-        )
-    return raw
-
-
 def _file_blocks(root: Path, relpath: str) -> Iterator[bytes]:
     with confined.open_file(root, relpath) as handle:
         while block := handle.read(_BLOCK):
@@ -354,9 +331,9 @@ def write_export(
 ) -> ExportFacts:
     """Write the zip of `plan` to `out`: the manifest first, then one entry
     `<project_id>/<relpath>` per entry of the plan, all stamped `now`.
-    Raises PathError("export_refused") for a key in a file, a user-info URL
-    in a requirements file, or a content that an import would refuse (a
-    file or a total over the size limits, a zip over the body limit)."""
+    Raises PathError("export_refused") for a key in a file, or a content
+    that an import would refuse (a file or a total over the size limits, a
+    zip over the body limit)."""
     stamp = datetime.strptime(now, _STAMP).timetuple()[:6]
     manifest = transfer_format.ExportManifest(
         format=transfer_format.EXPORT_FORMAT,
@@ -390,8 +367,6 @@ def write_export(
                 data: bytes | None = _canvas_bytes(root, scanner)
             elif shapes_the_canvas(entry.relpath):
                 data = _settings_bytes(root, entry.relpath, scanner)
-            elif entry.relpath in _REQUIREMENTS:
-                data = _requirements_bytes(root, entry.relpath, scanner)
             else:
                 data = None
             if data is None:

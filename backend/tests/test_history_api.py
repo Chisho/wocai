@@ -5,10 +5,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.env_helpers import created_env
 from tests.phase_harness import drain
 from wocai.main import create_app
-from wocai.runtime.environment import _Slot
 from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Position
@@ -27,7 +25,6 @@ async def client(tmp_path: Path, monkeypatch):
         await http.post("/api/projects", json={"name": "demo"})
         # The create Sync (R2) holds the project; undo and redo are refused
         # until it ends.
-        await created_env(app, "demo")
         yield http, app, tmp_path
 
 
@@ -175,17 +172,6 @@ def _start_turn(app):
     return lambda: app.state.assistant._claimed.discard("demo")
 
 
-def _start_sync(app):
-    task = asyncio.ensure_future(asyncio.Event().wait())
-    app.state.environments._live["demo"] = _Slot("sync", task, Author())
-
-    def end() -> None:
-        app.state.environments._live.pop("demo", None)
-        task.cancel()
-
-    return end
-
-
 def _start_run(app):
     app.state.runs._starting.add("demo/x")
     return lambda: app.state.runs._starting.discard("demo/x")
@@ -195,18 +181,17 @@ def _start_run(app):
     ("edited", "start", "code"),
     [
         ("files/a.md", _start_turn, "turn_in_progress"),
-        ("environment/requirements.in", _start_sync, "environment_busy"),
         ("agents/x/soul.md", _start_run, "run_in_progress"),
     ],
 )
 async def test_an_undo_queued_behind_a_stage_run_copy_is_checked_again_under_the_lock(
     client, monkeypatch, edited, start, code
 ):
-    """The route checks the turn, the sync and the runs before the lock. A
-    copy of a stage run holds the lock for seconds, and a run's records do
-    not make the undo out of date (R8). So a turn, a sync or a run that
-    starts while the undo waits must refuse it under the lock, with the
-    code of the route's check, and the undo changes nothing."""
+    """The route checks the turn and the runs before the lock. A copy of a
+    stage run holds the lock for seconds, and a run's records do not make
+    the undo out of date (R8). So a turn or a run that starts while the
+    undo waits must refuse it under the lock, with the code of the route's
+    check, and the undo changes nothing."""
     http, app, tmp_path = client
     store = app.state.store
     project = tmp_path / "projects/demo"

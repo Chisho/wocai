@@ -25,7 +25,7 @@ hand-edited models.json), named in the message — so no short key is ever
 used or given to the redactor."""
 MIN_REDACTED_PREFIX = 8
 """The shortest start of a key that `redactor()` replaces at the end of a
-text: the worker's output cap can cut a key in the middle, and the app never
+text: the script output cap can cut a key in the middle, and the app never
 sees the rest. Shorter starts are too common to call part of a key."""
 REASONING_EFFORT_PATTERN = r"^[a-z]{1,16}$"
 """One short lowercase word (SPEC §8). The value is sent to the provider as
@@ -158,15 +158,14 @@ class Defaults(BaseModel):
     A number is a real cap. Every set rail is bounded (security M-5): a
     zero or negative rail is a rail that lies — a timeout of 0 kills every
     script "after the time limit", a negative budget ends every stage at
-    its first check — so the API refuses it with the field named. The
-    memory cap alone accepts 0, which `_memory_cap_hook` documents as
-    "no cap".
+    its first check — so the API refuses it with the field named. There
+    is no memory cap: Windows has no `setrlimit` (copilot-local design
+    §8.2).
     """
 
     stage_token_budget: int | None = Field(default=None, gt=0)
     max_iterations: int | None = Field(default=None, gt=0)
     script_timeout_s: int = Field(default=120, gt=0)
-    script_memory_cap_mb: int = Field(default=1024, ge=0)
     script_output_cap_bytes: int = Field(default=65_536, gt=0)
     # SPEC §7: history is app-managed and capped — it is not a git replacement.
     history_max_entries: int = Field(default=2000, gt=0)

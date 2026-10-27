@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, finish
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.models.types import ToolCall
 from wocai.store.canvas import Position, read_canvas
@@ -49,15 +49,15 @@ async def world(tmp_path: Path):
         ModelEntry(label="fake-agent", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
     )
     await store.apply(CreateProject(name="demo"), USER)
-    runs, environments = run_managers(
+    runs = run_manager(
         store=store,
         config=config,
         models=OneModel(ScriptedModel([finish([], "done")])),
-        executor=worker_client(),
+        executor=local_executor(),
     )
     toolset = AssistantToolset(
         store=store, config=config, user_config=UserConfigStore(config), user="local",
-        runs=runs, environments=environments,
+        runs=runs,
         project="demo", author=TURN, redact=lambda text: text,
     )
     return store, config, runs, toolset
@@ -74,13 +74,13 @@ def payload(result) -> dict:
     return json.loads(result.content)
 
 
-def test_the_tool_names_are_the_eighteen_the_design_names():
+def test_the_tool_names_are_the_seventeen_the_design_names():
     assert sorted(spec.name for spec in ASSISTANT_TOOL_SPECS) == sorted(
         [
             "get_canvas", "add_node", "update_node", "remove_node", "connect", "disconnect",
             "move_node", "read_file", "write_file", "list_files", "remember", "forget",
             "start_run", "resume_run", "wait_for_run", "get_run_status",
-            "run_script", "sync_environment",
+            "run_script",
         ]
     )
 
@@ -261,7 +261,6 @@ async def test_structural_edits_are_refused_while_the_agent_is_running(world):
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent", budgets={}), USER
     )
-    await ready_env(store, "demo")
     # A run that never returns until we let it: hold the manager's task open
     # by making the scripted model wait on an event.
     import asyncio
@@ -509,7 +508,7 @@ async def test_add_input_refuses_what_is_not_a_file_of_the_project(world):
 
 async def test_the_refusal_for_a_file_with_no_node_states_the_rule(world):
     store, _, _, toolset = world
-    for path in ("canvas.json", "environment/requirements.in"):
+    for path in ("canvas.json",):
         refused = await call(toolset, "add_node", type="input", path=path)
         assert refused.is_error and path in refused.content
         assert "agent or a stage" not in refused.content

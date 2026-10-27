@@ -43,7 +43,7 @@ def test_the_resolution_happens_once_not_on_every_call(tmp_path, monkeypatch):
 
 
 def test_a_key_cut_at_the_end_of_a_text_is_redacted(tmp_path):
-    """The worker's output cap can cut a key in the middle; the app never
+    """The script output cap can cut a key in the middle; the app never
     sees the rest. A trailing prefix of 8 or more characters is redacted."""
     redact = store(tmp_path).redactor()
     assert redact(f"out: {KEY[:8]}") == "out: [redacted]"

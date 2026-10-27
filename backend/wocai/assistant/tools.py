@@ -1,6 +1,6 @@
 """The Assistant's toolset (SPEC §6): a builder's tools on the same engine.
 
-Eighteen tools in three groups — canvas, authoring, runs. Every mutation is
+Seventeen tools in three groups — canvas, authoring, runs. Every mutation is
 a `ProjectStore.apply(command, author)` with the SAME commands the HTTP
 routes apply, so an Assistant edit and a drag on the canvas are the same
 thing to the store, to the history log (Phase 4) and to every subscriber.
@@ -10,9 +10,8 @@ Differences from `AgentToolset`, on purpose:
 - no scope object: the Assistant is unscoped inside the project (SPEC §6),
   and project confinement is the store's (`resolve_in_project` fails closed);
 - no executor of its own: run_script starts a script run through the run
-  manager (Phase 8C), so the script runs in the project's environment, in a
-  run folder of its own; sync_environment goes through the environment
-  manager. These are the same calls the Run and Sync buttons make;
+  manager, so the script runs with the venv's Python, in a run folder of
+  its own. That is the same call the Run button makes;
 - mutating tools answer with a JSON object, so the model — and a scripted
   test — can read ids back from the result;
 - every mutating tool appends a `Change`, which becomes the turn's changelog.
@@ -34,7 +33,6 @@ from pydantic import ValidationError
 
 from wocai.assistant.placement import next_position
 from wocai.models.types import ToolCall, ToolSpec
-from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.masking import StubKind
 from wocai.runtime.runs import RunManager
 from wocai.runtime.tools import (
@@ -46,7 +44,6 @@ from wocai.runtime.tools import (
     list_files_result,
     read_window,
 )
-from wocai.runtime.worker_client import WorkerRefused, WorkerUnavailable
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -68,7 +65,6 @@ from wocai.store.commands import (
     WriteFile,
 )
 from wocai.store.config import ConfigStore, memory_line, remove_fact
-from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
 from wocai.store.runstate import RUNTIME_OWNED, WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
@@ -79,8 +75,8 @@ EDGE_TYPES: tuple[str, ...] = ("data_in", "chain", "attach")
 WAIT_DEFAULT_S = 300
 WAIT_CAP_S = 600
 TAIL_CHARS = 4000
-"""The last characters of stdout, stderr and a sync log in a tool result;
-read_file reads the rest."""
+"""The last characters of stdout and stderr in a tool result; read_file
+reads the rest."""
 SCRIPT_WAIT_MARGIN_S = 30
 """run_script waits for the time limit of the script plus this margin."""
 STILL_RUNNING_NOTE = "The script is still running. Call get_run_status later."
@@ -384,8 +380,8 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
     ToolSpec(
         name="run_script",
         description=(
-            "Run one Python script of an agent (a .py file under agents/<agent>/) in the project's "
-            "environment, as a script run with its own run folder, and wait for it. Returns the exit "
+            "Run one Python script of an agent (a .py file under agents/<agent>/) with the venv's "
+            "Python, as a script run with its own run folder, and wait for it. Returns the exit "
             "code, how it ended, the last 4,000 characters of stdout and stderr, and the paths of "
             "stdout.txt, stderr.txt and the files the script made. Read more with read_file."
         ),
@@ -403,19 +399,6 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "additionalProperties": False,
         },
     ),
-    ToolSpec(
-        name="sync_environment",
-        description=(
-            "Apply environment/requirements.in: compile the pins into environment/requirements.txt and "
-            "install them. update=true moves every pin to the newest allowed version. Waits. Returns the "
-            "state, the last 4,000 characters of the log, the log path and a one-line diff of the pins."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {"update": {"type": "boolean"}},
-            "additionalProperties": False,
-        },
-    ),
 ]
 
 _NAMES = ", ".join(sorted(spec.name for spec in ASSISTANT_TOOL_SPECS))
@@ -427,11 +410,10 @@ ASSISTANT_CLEARABLE: dict[str, StubKind] = {
     "get_run_status": "refetch",
     "wait_for_run": "refetch",
     "run_script": "saved_output",
-    "sync_environment": "saved_output",
 }
 """The Assistant tools whose old results masking may clear inside one turn
-(Phase 8D, R4), with the stub each gets. A script run and a sync keep their
-full output in a file, so their stub names that file. The mutating tools are
+(Phase 8D, R4), with the stub each gets. A script run keeps its full
+output in a file, so its stub names that file. The mutating tools are
 not in it: their short results are the record of what the turn changed."""
 
 
@@ -449,7 +431,6 @@ class AssistantToolset:
         user_config: UserConfigStore,
         user: str,
         runs: RunManager,
-        environments: EnvironmentManager,
         project: str,
         author: Author,
         redact: Callable[[str], str],
@@ -463,7 +444,6 @@ class AssistantToolset:
         self._user_config = user_config
         self._user = user
         self._runs = runs
-        self._environments = environments
         self._project = project
         self._author = author
         self._redact = redact
@@ -941,10 +921,7 @@ class AssistantToolset:
         if len(parts) < 3 or parts[0] != "agents":
             return _error("run_script runs a .py file under agents/<agent>/.")
         agent = parts[1]
-        try:
-            state = await self._runs.start_script(self._project, agent, path, args, self._author)
-        except (WorkerUnavailable, WorkerRefused) as exc:
-            return _error(f"The script worker is not available: {exc}. Try again later.")
+        state = await self._runs.start_script(self._project, agent, path, args, self._author)
         run_id = state.run_id
         limits = state.script_limits
         assert limits is not None
@@ -961,12 +938,12 @@ class AssistantToolset:
         assert record is not None
         folder = f"agents/{agent}/runs/{run_id}"
         if record.ended == "infrastructure":
-            # The worker gave no usable answer, so the script did not run.
+            # The venv's Python did not start, so the script did not run.
             # The run is failed with the reason; this is not the script's answer.
             self._record("run_script", f"{path} did not run (run {run_id})", [])
             return _error(
-                f"The script worker is not available: {state.reason}. The script did not "
-                f"run; the run folder {folder} records the attempt."
+                f"The script did not start: {state.reason}. The run folder {folder} "
+                "records the attempt."
             )
         if state.status == "running":
             self._record("run_script", f"started {path} (run {run_id}, still running)", [])
@@ -989,45 +966,7 @@ class AssistantToolset:
             **extra,
         )
 
-    async def _tool_sync_environment(self, arguments: dict) -> ToolResult:
-        update = arguments.get("update", False)
-        if not isinstance(update, bool):
-            return _error("sync_environment's 'update' must be true or false.")
-        pins_before = self._txt_sha256()
-        try:
-            outcome = await self._environments.sync(self._project, update=update, author=self._author)
-        except asyncio.CancelledError:
-            # The turn stopped; the sync continues and writes as this turn.
-            # The changelog names it.
-            verb = "update" if update else "sync"
-            self._record(
-                "sync_environment", f"started to {verb} the environment (it continues after the stop)", []
-            )
-            raise
-        what = "updated the environment" if update else "synced the environment"
-        fields = {
-            "state": outcome.view.state,
-            "log_path": outcome.log_path,
-            "log_tail": self._redact(outcome.log_tail),
-            "pins_diff": outcome.pins_diff,
-        }
-        # The files this sync wrote, which are of this turn: its log always,
-        # the pins only when they changed.
-        written = [outcome.log_path] if outcome.log_path else []
-        if not outcome.ok:
-            # The model gets an error result to act on.
-            self._record("sync_environment", f"{what} (failed)", written)
-            return ToolResult(content=json.dumps({"ok": False, **fields}), is_error=True)
-        if self._txt_sha256() != pins_before:
-            written.append(ENV_TXT)
-        self._record("sync_environment", f"{what}: {outcome.pins_diff}", written)
-        return _ok(**fields)
-
     # -- helpers ---------------------------------------------------------
-
-    def _txt_sha256(self) -> str | None:
-        """The hash of requirements.txt now, to tell whether a sync wrote it."""
-        return self._store.read_environment(self._project).txt_sha256
 
     def _tail(self, path: str) -> str:
         """The last TAIL_CHARS characters of a text file, or "" when the file
@@ -1105,21 +1044,16 @@ def run_summary(state: RunState) -> dict[str, Any]:
 
 
 _RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)
-_SYNC_PINS = PurePosixPath(ENV_TXT).parts
-_SYNC_LOGS = PurePosixPath(ENV_LOGS).parts
-"""The files Sync writes (Phase 8C), as case-folded path parts."""
 
 
 def _assert_assistant_writable(path: str) -> None:
-    """CR-003 delta 2: "any project file" minus five names.
+    """CR-003 delta 2: "any project file" minus four names.
 
     The store's own assert_writable refuses canvas.json, history/ and
     assistant/ (store-owned). This adds the runtime-owned three inside a run
     folder — a component that can rewrite run-report.md can edit the trail
     (the same reasoning as CR-002 delta C) — and agent.json, whose model
     label must pass the registry check that only update_node performs.
-    Phase 8C adds the files Sync writes: requirements.txt and the logs. The
-    Assistant edits requirements.in and calls sync_environment instead.
     """
     # Case-folded like the agent-side gate (security M-2): on the Windows
     # bind mount `RUN-REPORT.MD` is `run-report.md`.
@@ -1129,11 +1063,6 @@ def _assert_assistant_writable(path: str) -> None:
             "store_owned",
             f"{path!r} is written by the runtime and records what the run did; the "
             "Assistant may not edit it. Fix the cause and resume the run instead.",
-        )
-    if parts == _SYNC_PINS or parts[:2] == _SYNC_LOGS:
-        raise PathError(
-            "store_owned",
-            f"`{path}` is written by Sync. Edit `{ENV_IN}`, then call sync_environment.",
         )
     if len(parts) == 3 and parts[0] == "agents" and parts[2] == "agent.json":
         raise PathError(

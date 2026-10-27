@@ -200,7 +200,7 @@ _ENDED = {
     "timeout": "the time limit stopped it",
     "killed": "a process the script started was still running and was killed",
     "cancelled": "cancelled by the user",
-    "infrastructure": "the script worker gave no usable answer",
+    "infrastructure": "the script did not start",
 }
 
 
@@ -251,9 +251,7 @@ RUN_LOG_STREAM_CAP = 4_000
 the end of the stream, where a traceback ends. This cap does not change the
 tool result or a script run's stdout.txt and stderr.txt."""
 
-_CUT_BY_WORKER = (
-    "… (the script worker did not keep all of this stream; the last line tells more)"
-)
+_CUT_BY_CAP = "… (the output cap did not keep all of this stream; the last line tells more)"
 
 
 def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool) -> str:
@@ -271,9 +269,9 @@ def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool
     a line of run.log that looks like an event.
 
     When this cap cut the start, the first line gives the number of
-    characters that are not shown. When only the worker's cap cut the
-    stream (`truncated`), the first line says so; the worker's own note is
-    then the last line.
+    characters that are not shown. When only the output cap cut the
+    stream (`truncated`), the first line says so; the executor's own note
+    is then the last line.
     """
     if not text:
         return ""
@@ -284,7 +282,7 @@ def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool
     if hidden:
         head.append(f"… ({hidden} characters before this are not shown)")
     elif truncated:
-        head.append(_CUT_BY_WORKER)
+        head.append(_CUT_BY_CAP)
     return "".join(f"{prefix}{line}\n" for line in [*head, *shown.splitlines()])
 
 

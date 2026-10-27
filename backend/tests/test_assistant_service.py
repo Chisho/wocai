@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, boom, commentary, finish, say, tool, unmetered
 from tests.user_helpers import set_assistant_model
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.store.commands import Author, CreateProject, WriteFile
 from wocai.store.config import AppSettings, ConfigStore, Defaults, ModelEntry
@@ -43,11 +43,11 @@ async def world(tmp_path: Path):
 
     def make(assistant_model, agent_model=None, events=None):
         models = ManyModels({"fake-assistant": assistant_model, "fake-agent": agent_model or ScriptedModel([])})
-        runs, environments = run_managers(
+        runs = run_manager(
             store=store,
             config=config,
             models=models,
-            executor=worker_client(),
+            executor=local_executor(),
         )
 
         async def emit(project, view):
@@ -55,7 +55,7 @@ async def world(tmp_path: Path):
                 events.append(view.model_copy(deep=True))
 
         return AssistantService(
-            store=store, config=config, user_config=user_config, runs=runs, environments=environments,
+            store=store, config=config, user_config=user_config, runs=runs,
             models=models, emit=emit,
         )
 

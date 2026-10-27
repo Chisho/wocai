@@ -504,7 +504,7 @@
         "type": "object"
       },
       "Defaults": {
-        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\nThe two loop rails are off by default: `None` is \"no limit\", so a stage\nends only through finish_stage, fail_stage, a model error or a cancel.\nA number is a real cap. Every set rail is bounded (security M-5): a\nzero or negative rail is a rail that lies \u2014 a timeout of 0 kills every\nscript \"after the time limit\", a negative budget ends every stage at\nits first check \u2014 so the API refuses it with the field named. The\nmemory cap alone accepts 0, which `_memory_cap_hook` documents as\n\"no cap\".",
+        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\nThe two loop rails are off by default: `None` is \"no limit\", so a stage\nends only through finish_stage, fail_stage, a model error or a cancel.\nA number is a real cap. Every set rail is bounded (security M-5): a\nzero or negative rail is a rail that lies \u2014 a timeout of 0 kills every\nscript \"after the time limit\", a negative budget ends every stage at\nits first check \u2014 so the API refuses it with the field named. There\nis no memory cap: Windows has no `setrlimit` (copilot-local design\n\u00a78.2).",
         "properties": {
           "compaction": {
             "$ref": "#/components/schemas/Compaction"
@@ -547,12 +547,6 @@
               }
             ],
             "title": "Max Iterations"
-          },
-          "script_memory_cap_mb": {
-            "default": 1024,
-            "minimum": 0.0,
-            "title": "Script Memory Cap Mb",
-            "type": "integer"
           },
           "script_output_cap_bytes": {
             "default": 65536,
@@ -747,126 +741,6 @@
           "state"
         ],
         "title": "EntryView",
-        "type": "object"
-      },
-      "EnvLogInfo": {
-        "properties": {
-          "mode": {
-            "enum": [
-              "sync",
-              "update",
-              "install"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "mode",
-          "ok"
-        ],
-        "title": "EnvLogInfo",
-        "type": "object"
-      },
-      "EnvironmentLinePayload": {
-        "description": "The `environment.line` event's payload: one line of a live sync's\nlog, redacted, as it comes.",
-        "properties": {
-          "line": {
-            "title": "Line",
-            "type": "string"
-          }
-        },
-        "required": [
-          "line"
-        ],
-        "title": "EnvironmentLinePayload",
-        "type": "object"
-      },
-      "EnvironmentView": {
-        "properties": {
-          "in_path": {
-            "title": "In Path",
-            "type": "string"
-          },
-          "last_failed_log": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Failed Log"
-          },
-          "live": {
-            "anyOf": [
-              {
-                "enum": [
-                  "sync",
-                  "update",
-                  "install"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Live"
-          },
-          "logs": {
-            "items": {
-              "$ref": "#/components/schemas/EnvLogInfo"
-            },
-            "title": "Logs",
-            "type": "array"
-          },
-          "project": {
-            "title": "Project",
-            "type": "string"
-          },
-          "state": {
-            "enum": [
-              "missing",
-              "stale",
-              "not_built",
-              "failed",
-              "syncing",
-              "ready"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "txt_path": {
-            "title": "Txt Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "project",
-          "state",
-          "live",
-          "in_path",
-          "txt_path",
-          "last_failed_log",
-          "logs"
-        ],
-        "title": "EnvironmentView",
         "type": "object"
       },
       "FileChangedPayload": {
@@ -2674,26 +2548,14 @@
         "type": "object"
       },
       "RuntimeView": {
-        "description": "What the frontend needs for \"Open in VS Code\" (Phase 8A, SPEC \u00a74):\nthe container to attach to, and the projects root as the container sees\nit. `container_name` is None when the app does not run in Docker.",
+        "description": "What the frontend needs for \"Open in VS Code\" (SPEC \u00a74,\ncopilot-local design \u00a76): the absolute path of the projects root on\nthis machine, for the `vscode://file/` links.",
         "properties": {
-          "container_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Container Name"
-          },
           "projects_root": {
             "title": "Projects Root",
             "type": "string"
           }
         },
         "required": [
-          "container_name",
           "projects_root"
         ],
         "title": "RuntimeView",
@@ -2746,12 +2608,8 @@
         "type": "object"
       },
       "ScriptLimits": {
-        "description": "SPEC \u00a711's script rails, resolved at every stage's start (BUG-006).",
+        "description": "SPEC \u00a711's script rails, read at each stage's start (BUG-006).",
         "properties": {
-          "memory_cap_mb": {
-            "title": "Memory Cap Mb",
-            "type": "integer"
-          },
           "output_cap_bytes": {
             "title": "Output Cap Bytes",
             "type": "integer"
@@ -2763,7 +2621,6 @@
         },
         "required": [
           "timeout_s",
-          "memory_cap_mb",
           "output_cap_bytes"
         ],
         "title": "ScriptLimits",
@@ -3339,17 +3196,6 @@
           "text"
         ],
         "title": "Step",
-        "type": "object"
-      },
-      "SyncBody": {
-        "properties": {
-          "update": {
-            "default": false,
-            "title": "Update",
-            "type": "boolean"
-          }
-        },
-        "title": "SyncBody",
         "type": "object"
       },
       "TestConnectionResult": {
@@ -4412,7 +4258,7 @@
     },
     "/api/project-imports": {
       "post": {
-        "description": "Import an export zip as a new project, and name each agent's model.\nThe import writes no history entry and starts no Sync (H1): the user\nreads the requirements files, then presses Sync.",
+        "description": "Import an export zip as a new project, and name each agent's model.\nThe import writes no history entry (H1).",
         "operationId": "import_project_api_project_imports_post",
         "requestBody": {
           "content": {
@@ -4468,7 +4314,6 @@
         "summary": "List Projects"
       },
       "post": {
-        "description": "The new project's first Sync starts in the background, by the\ncreator (R2). The answer does not wait for it: its progress comes as\n`environment.*` events, and a failure is a failed log, never an error\nhere.",
         "operationId": "create_project_api_projects_post",
         "requestBody": {
           "content": {
@@ -4507,7 +4352,7 @@
     },
     "/api/projects/{project_id}": {
       "delete": {
-        "description": "The project's venv is removed too (R9), best effort. The users' pins\nand layouts of the project follow it (R1), best effort as well.",
+        "description": "The users' pins and layouts of the project follow it (R1), best\neffort.",
         "operationId": "delete_project_api_projects__project_id__delete",
         "parameters": [
           {
@@ -4575,7 +4420,7 @@
         "summary": "Get Project"
       },
       "patch": {
-        "description": "The venv of the old name is removed (R9): the venv is not state, and\nthe renamed project builds its own at its next Sync or run start. The\nusers' pins and layouts of the project follow it (R1), best effort: the\nrename has happened, so a config file that cannot be written is logged\nand is not an error.",
+        "description": "The users' pins and layouts of the project follow it (R1), best\neffort: the rename has happened, so a config file that cannot be\nwritten is logged and is not an error.",
         "operationId": "rename_project_api_projects__project_id__patch",
         "parameters": [
           {
@@ -5926,146 +5771,9 @@
         "summary": "Disconnect"
       }
     },
-    "/api/projects/{project_id}/environment": {
-      "get": {
-        "operationId": "get_environment_api_projects__project_id__environment_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvironmentView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Environment"
-      }
-    },
-    "/api/projects/{project_id}/environment/logs/{name}": {
-      "delete": {
-        "operationId": "delete_environment_log_api_projects__project_id__environment_logs__name__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvironmentView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Environment Log"
-      }
-    },
-    "/api/projects/{project_id}/environment/sync": {
-      "post": {
-        "description": "Start a Sync or an Update and answer at once: the view says\n`syncing`. The log lines and the end state come as\n`environment.line` and `environment.changed` events.",
-        "operationId": "sync_environment_api_projects__project_id__environment_sync_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvironmentView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Sync Environment"
-      }
-    },
     "/api/projects/{project_id}/export": {
       "post": {
-        "description": "Write one snapshot of the project and give its facts and the token\nof its download. Nothing may work in the project during it: a run, a\nsync or an Assistant turn refuses the export (409).",
+        "description": "Write one snapshot of the project and give its facts and the token\nof its download. Nothing may work in the project during it: a run or\nan Assistant turn refuses the export (409).",
         "operationId": "export_project_api_projects__project_id__export_post",
         "parameters": [
           {
@@ -6661,7 +6369,7 @@
     },
     "/api/projects/{project_id}/index": {
       "get": {
-        "description": "Every file below `root` (files, agents or environment), sorted and\ncapped \u2014 the `@` list and the Files panel's search.",
+        "description": "Every file below `root` (files or agents), sorted and\ncapped \u2014 the `@` list and the Files panel's search.",
         "operationId": "file_index_api_projects__project_id__index_get",
         "parameters": [
           {
@@ -6710,7 +6418,7 @@
     },
     "/api/projects/{project_id}/listing": {
       "get": {
-        "description": "One folder of the Files panel (SPEC \u00a74). Only folders under files/,\nagents/ and environment/; links, store-owned and temp names are not\nlisted. Plain `def`: the scan runs in the thread pool.",
+        "description": "One folder of the Files panel (SPEC \u00a74). Only folders under files/\nand agents/; links, store-owned and temp names are not listed. Plain `def`: the scan runs in the thread pool.",
         "operationId": "list_folder_api_projects__project_id__listing_get",
         "parameters": [
           {

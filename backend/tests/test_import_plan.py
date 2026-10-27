@@ -104,7 +104,7 @@ def test_an_export_of_the_app_plans_cleanly(exported_demo_zip):
     found = plan_import(open_zip(exported_demo_zip))
     assert found.agents == {"x": None}
     assert found.manifest.project == "demo"
-    assert set(found.checked) == {"canvas.json", "agents/x/agent.json", "environment/requirements.in"}
+    assert set(found.checked) == {"canvas.json", "agents/x/agent.json"}
     with open_zip(exported_demo_zip) as zf:
         assert found.checked["canvas.json"] == zf.read("demo/canvas.json")
         listed = {info.filename for info in zf.infolist()} - {transfer_format.EXPORT_MANIFEST}
@@ -123,14 +123,12 @@ def test_a_hand_made_zip_with_implied_folders_plans():
             ZipSpec("demo/files/\u00e9t\u00e9.txt", b"e"),
             agent_json(),
             ZipSpec("demo/agents/x/workflow/10-a/rules.md", b"r"),
-            ZipSpec("demo/environment/requirements.txt", b"numpy==2.0\n"),
             ZipSpec("demo/", method=zipfile.ZIP_STORED, mode=0o40755),
             ZipSpec("demo/files/empty/", method=zipfile.ZIP_STORED),
         ]
     )
     found = plan_import(open_zip(zero_mode(data, "demo/files/empty/")))
     assert found.agents == {"x": "glm"}
-    assert found.checked["environment/requirements.txt"] == b"numpy==2.0\n"
     assert "" not in {e.relpath for e in found.entries}
     assert ("files/empty", "dir") in {(e.relpath, e.kind) for e in found.entries}
     assert "files/\u00e9t\u00e9.txt" in {e.relpath for e in found.entries}
@@ -150,7 +148,11 @@ def test_another_format_is_not_a_wocai_export():
     )
 
 
-@pytest.mark.parametrize("data", [b"[not json", b"\xff\xfe{}", b"[]", b"[" * 70_000])
+@pytest.mark.parametrize(
+    "data",
+    [b"[not json", b"\xff\xfe{}", b"[]", b"[" * 70_000],
+    ids=["not-json", "not-utf8", "a-list", "deep-nesting"],
+)
 def test_a_manifest_that_is_not_json_is_not_a_wocai_export(data):
     data = data[: transfer_format.MANIFEST_MAX_BYTES]
     error = refused(raw_zip([(transfer_format.EXPORT_MANIFEST, data), ("demo/canvas.json", CANVAS.data)]))
@@ -220,7 +222,6 @@ BAD_SEGMENT = "a name in the path is empty"
     [
         ("/demo/files/a", "absolute path"),
         ("demo/../x", BAD_SEGMENT),
-        ("demo\\files\\a", "backslash"),
         ("demo/files/C:x", BAD_SEGMENT),
         ("C:/demo/files/a", "drive letter"),
         ("demo/files/\x7f.txt", "control character"),
@@ -339,6 +340,15 @@ def test_a_root_folder_entry_with_data_is_refused():
     assert "holds data" in error.message
 
 
+def test_a_name_with_a_backslash_stops_the_import():
+    """On Windows `zipfile` turns a backslash in a name it reads into "/",
+    so the name the zip holds is not the name `zipfile` gives: refused. (A
+    zip made with `ZipInfo` on Windows can hold no backslash, so the bytes
+    are patched.)"""
+    data = patch_bytes(make_zip([CANVAS, ZipSpec("demo/files/a|b", b"x")]), b"files/a|b", b"files/a\\b")
+    assert "the name changes when the zip is read" in refused(data).message
+
+
 # -- the allow-list (M4) -------------------------------------------------------
 
 
@@ -452,6 +462,7 @@ def test_a_missing_canvas_json_is_refused():
 @pytest.mark.parametrize(
     "data",
     [b"{not json", b"\xff\xfe{}", b"[" * 100_000, b'{"version": 1, "nodes": [], "edges": []}', b"[]"],
+    ids=["not-json", "not-utf8", "deep-nesting", "version-1", "a-list"],
 )
 def test_a_canvas_json_that_is_not_valid_is_refused(data):
     assert "canvas.json" in refused_specs([ZipSpec("demo/canvas.json", data)]).message
@@ -490,19 +501,6 @@ def test_an_agent_json_that_is_not_valid_is_refused():
     error = refused_specs([CANVAS, agent_json(settings)])
     assert "agents/x/agent.json" in error.message
     assert "max_iterations" in (error.detail or "")
-
-
-def test_a_requirements_file_over_256_kib_or_not_utf8_is_refused():
-    over = b"a" * (transfer_format.REQUIREMENTS_MAX_BYTES + 1)
-    for name in ("requirements.in", "requirements.txt"):
-        error = refused_specs([CANVAS, ZipSpec(f"demo/environment/{name}", over)])
-        assert name in error.message and "262,144" in error.message
-        error = refused_specs([CANVAS, ZipSpec(f"demo/environment/{name}", b"numpy\xff\n")])
-        assert name in error.message and "UTF-8" in error.message
-    exact = b"a" * transfer_format.REQUIREMENTS_MAX_BYTES
-    assert plan([CANVAS, ZipSpec("demo/environment/requirements.in", exact)]).checked[
-        "environment/requirements.in"
-    ] == exact
 
 
 def test_a_damaged_entry_is_refused():

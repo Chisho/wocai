@@ -19,7 +19,7 @@ def user_topic(user_id: str) -> str:
 
 class EventHub:
     """Fan-out of events to every client that watches a topic: a project id
-    (canvas, file, run, Assistant, history and environment events) or a
+    (canvas, file, run, Assistant and history events) or a
     user topic (`user_topic`)."""
 
     def __init__(self) -> None:

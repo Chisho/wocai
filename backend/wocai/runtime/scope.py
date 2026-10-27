@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from wocai.store.layout import ENV_TXT
 from wocai.store.paths import (
     PathError,
     assert_writable,
@@ -83,17 +82,8 @@ class AgentScope:
         # whole debugging trail along with the one file that was wired.
         self._input_rels = tuple(inputs)
         self._upstream_rels = tuple(upstream)
-        # The project's pins too (Phase 8C): an agent may see what its
-        # scripts can import. Not requirements.in, which is the user's. A
-        # plain join, never resolved: `resolve_read` resolves the path it
-        # is asked for, so the two are equal only when no link lies on the
-        # way — a link at the pins grants nothing, and a link out of the
-        # project cannot stop the run here.
         self._granted = frozenset(
-            (
-                *(resolve_in_project(self.project_root, rel) for rel in (*inputs, *upstream)),
-                self.project_root.joinpath(*ENV_TXT.split("/")),
-            )
+            resolve_in_project(self.project_root, rel) for rel in (*inputs, *upstream)
         )
 
     # -- resolution ---------------------------------------------------
@@ -144,8 +134,8 @@ class AgentScope:
 
     def readable_roots(self) -> tuple[str, ...]:
         """Folders first (trailing slash), then the exact files this run was
-        wired, then the project's installed packages (the pins). Used verbatim in the tool guidance and in every read refusal, so
-        the agent is told the same thing in both places.
+        wired. Used verbatim in the tool guidance and in every read refusal,
+        so the agent is told the same thing in both places.
         """
         return (
             f"{self._workspace_rel}/",
@@ -153,7 +143,6 @@ class AgentScope:
             f"{self._workflow_rel}/",
             *self._input_rels,
             *self._upstream_rels,
-            ENV_TXT,
         )
 
     def _writable_roots(self) -> tuple[str, ...]:

@@ -268,8 +268,8 @@ def assert_writable(project_root: Path, relpath: str) -> None:
 def assert_import_target(relpath: str) -> None:
     """Refuse a folder that is not an import target (R9): files/ and its
     folders, and an agent's workspace/ and workflow/ and their folders.
-    Every other folder — the project root, agents/<a>/ itself, runs/,
-    environment/, the store-owned folders — refuses an import. Exact names:
+    Every other folder — the project root, agents/<a>/ itself, runs/, the
+    store-owned folders — refuses an import. Exact names:
     a case variant is refused, fail closed."""
     parts = normalize_relpath(relpath).parts
     allowed = (len(parts) >= 1 and parts[0] == "files") or (
@@ -308,10 +308,10 @@ def assert_import_source(relpath: str) -> None:
         )
 
 
-SCOPE_ROOTS = ("files", "agents", "environment")
+SCOPE_ROOTS = ("files", "agents")
 """The top folders of the Files panel's two scopes (SPEC §4, R13): Inputs
-is files/; Workflow is agents/ and environment/. Nothing else is listed or
-indexed, and Save a copy copies nothing else."""
+is files/; Workflow is agents/. Nothing else is listed or indexed, and Save
+a copy copies nothing else."""
 
 
 def copy_source_refused(relpath: str) -> PathError:
@@ -319,14 +319,14 @@ def copy_source_refused(relpath: str) -> PathError:
     return PathError(
         "copy_source",
         f"{printable_cut(relpath)} cannot be copied. "
-        "Save a copy of a file under files/, agents/ or environment/.",
+        "Save a copy of a file under files/ or agents/.",
     )
 
 
 def assert_copy_source(relpath: str) -> None:
     """Refuse a file that Save a copy may not copy (Pass 8, C25): its first
-    folder must be exactly `files`, `agents` or `environment`, with at
-    least one name below it. That takes each file of an agent, the records
+    folder must be exactly `files` or `agents`, with at least one name
+    below it. That takes each file of an agent, the records
     of its runs too. A store-owned path is refused again, fail closed. A
     path that the app cannot use (`..`, a name that Windows does not allow)
     is refused with the same code. A check by name: the read goes through

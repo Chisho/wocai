@@ -14,10 +14,7 @@ from wocai.api.schema import build_schema, dump
 from wocai.main import create_app
 
 OPENAPI_JSON = Path(__file__).resolve().parent.parent / "openapi.json"
-REGENERATE_COMMAND = (
-    "docker compose -f docker-compose.dev.yml run --rm backend "
-    "python -m wocai.api.schema > backend/openapi.json"
-)
+REGENERATE_COMMAND = r'cd backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"'
 
 
 def test_the_checked_in_schema_matches_a_fresh_dump() -> None:

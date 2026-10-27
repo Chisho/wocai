@@ -17,7 +17,7 @@ from wocai.main import create_app
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     return create_app()
 
@@ -36,7 +36,6 @@ def test_a_socket_ends_with_going_away_when_the_hub_closes(app):
     with TestClient(app) as client:
         client.post("/api/projects", json={"name": "demo"})
         # The create sync sends its own events: wait for its end first.
-        client.portal.call(app.state.environments.wait_idle, "demo")
         with client.websocket_connect("/ws?project=demo") as socket:
             client.portal.call(app.state.hub.close)
             message = socket.receive()

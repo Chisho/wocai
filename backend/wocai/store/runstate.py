@@ -6,10 +6,10 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from wocai.models.types import Usage
+from wocai.runtime.scripts import ScriptLimits
 from wocai.store import confined
 from wocai.store.config import Compaction, Masking
 from wocai.store.paths import PathError
-from wocai.worker.schema import ScriptLimits
 
 StageStatus = Literal[
     "pending", "running", "finished", "failed", "skipped", "cancelled", "interrupted"

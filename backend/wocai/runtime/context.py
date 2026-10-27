@@ -67,7 +67,7 @@ _ENDED = {
     "iterations": "the stage's iteration limit was reached",
     "model_error": "a model call failed",
     "internal_error": "Wocai hit an internal error",
-    "infrastructure": "the script worker was not available",
+    "infrastructure": "the script did not start",
     "cancelled": "the run was cancelled",
 }
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, cut, finish, reasoned, say, stopped, tool
 from tests.mock_openai import (
     MockOpenAI,
@@ -25,7 +25,7 @@ from tests.mock_openai import (
     with_reasoning,
 )
 from tests.user_helpers import set_assistant_model
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.manager import ModelManager
 from wocai.models.openai_compat import OpenAICompatAdapter
@@ -435,14 +435,13 @@ async def make_world(tmp_path: Path, **entry_fields):
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", model="fake", budgets={}), USER
     )
-    await ready_env(store, "demo")
     return store, config, user_config
 
 
 async def run_stage(world, model):
     store, config, _ = world
-    runner, _ = run_managers(
-        store=store, config=config, models=OneModel(model), executor=worker_client()
+    runner = run_manager(
+        store=store, config=config, models=OneModel(model), executor=local_executor()
     )
     state = await runner.start("demo", "extractor", USER)
     await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)
@@ -454,12 +453,12 @@ async def run_stage(world, model):
 def assistant_service(world, model) -> AssistantService:
     store, config, user_config = world
     models = OneModel(model)
-    runs, environments = run_managers(
-        store=store, config=config, models=models, executor=worker_client()
+    runs = run_manager(
+        store=store, config=config, models=models, executor=local_executor()
     )
     return AssistantService(
         store=store, config=config, user_config=user_config, runs=runs,
-        environments=environments, models=models, emit=None,
+        models=models, emit=None,
     )
 
 
@@ -581,8 +580,8 @@ async def test_a_request_larger_than_the_context_fails_the_stage_and_names_the_w
 async def test_a_stage_can_be_resumed_after_a_sensitive_reply(world):
     first = ScriptedModel([stopped("sensitive")])
     store, config, _ = world
-    runner, _ = run_managers(
-        store=store, config=config, models=OneModel(first), executor=worker_client()
+    runner = run_manager(
+        store=store, config=config, models=OneModel(first), executor=local_executor()
     )
     state = await runner.start("demo", "extractor", USER)
     await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import hashlib
 import io
 import json
 import os
 import struct
+import subprocess
 import threading
 import zipfile
 import zlib
@@ -23,19 +23,15 @@ import pytest
 
 from tests.junctions import make_junction
 from tests.transfer_fixtures import USER, demo, export_zip  # noqa: F401  (pytest fixture)
-from tests.worker_harness import worker_client
 from tests.zip_helpers import DEFAULT_MANIFEST, ZipSpec, make_zip, patch_bytes
 from wocai.store import transfer_format
 from wocai.store.commands import CreateProject, WriteFile
-from wocai.runtime.environment import EnvironmentManager
 from wocai.store.commands import files as file_commands
 from wocai.store.commands.files import ImportProject, import_os_errors, numbered_project_id
-from wocai.store.config import ConfigStore
 from wocai.store.paths import MAX_PROJECT_ID_LENGTH, STAGING_DIR, PathError
-from wocai.store.project_import import ImportedAgent, drop_pins_header
-from wocai.store.store import _PINS_HEAD, ProjectStore
+from wocai.store.project_import import ImportedAgent
+from wocai.store.store import ProjectStore
 from wocai.store.watcher import _WATCHER, ProjectWatcher
-from wocai.worker.schema import PINS_HEADER
 
 CANVAS = b'{"version": 2, "nodes": [], "edges": []}'
 SETTINGS = {
@@ -174,9 +170,6 @@ def assert_nothing_left(store: ProjectStore) -> None:
 
 async def test_an_export_imports_as_a_new_project_with_the_same_files(store, demo_zip):
     demo_root = store.project_root("demo")
-    requirements_in = (demo_root / "environment" / "requirements.in").read_bytes()
-    header = f"{PINS_HEADER}{hashlib.sha256(requirements_in).hexdigest()}\n"
-    (demo_root / "environment" / "requirements.txt").write_text(header + "six==1.16.0\n")
     (demo_root / "agents" / "x" / "workspace" / "tool.py").write_text("print('hi')\n")
     data = await export_zip(store)
 
@@ -188,11 +181,7 @@ async def test_an_export_imports_as_a_new_project_with_the_same_files(store, dem
     exported = zip_files(data)
     assert "files/notes.md" in exported and "agents/x/workspace/tool.py" in exported
     for relpath, content in exported.items():
-        written = (root / relpath).read_bytes()
-        if relpath == "environment/requirements.txt":
-            assert written == b"six==1.16.0\n"
-        else:
-            assert written == content, relpath
+        assert (root / relpath).read_bytes() == content, relpath
     assert sorted(store.project_ids()) == ["demo", "demo-2"]
     assert staging_left(store) == []
     assert not (root / "history" / "log.jsonl").exists()
@@ -337,7 +326,7 @@ async def test_the_import_makes_the_parts_a_project_needs(store, demo_zip):
     )
     result = await store.import_project(io.BytesIO(data), USER)
     new = store.project_root(result.project_id)
-    for folder in ("files", "agents", "environment", "history", "agents/y/runs"):
+    for folder in ("files", "agents", "history", "agents/y/runs"):
         assert (new / folder).is_dir(), folder
     assert result.agents == [ImportedAgent(agent="y", model="glm")]
 
@@ -428,30 +417,6 @@ async def test_a_nested_zip_is_written_as_one_file(store):
 
 
 # -- the pins header (H1) --------------------------------------------------------
-
-
-async def test_an_imported_requirements_txt_header_is_not_trusted(store):
-    demo_root = store.project_root("demo")
-    requirements_in = (demo_root / "environment" / "requirements.in").read_bytes()
-    header = f"{PINS_HEADER}{hashlib.sha256(requirements_in).hexdigest()}\n"
-    (demo_root / "environment" / "requirements.txt").write_text(header + "six==1.16.0\n")
-    assert store.read_environment("demo").txt_in_sha256 is not None  # the sender's header matches
-
-    result = await store.import_project(io.BytesIO(await export_zip(store)), USER)
-
-    root = store.project_root(result.project_id)
-    assert not (root / "environment/requirements.txt").read_text().startswith(PINS_HEADER)
-    assert store.read_environment(result.project_id).txt_in_sha256 is None
-    assert (root / "environment/requirements.in").read_bytes() == requirements_in
-
-
-def test_drop_pins_header_removes_only_a_first_line_that_is_the_header():
-    sha = "0" * 64
-    assert drop_pins_header(f"{PINS_HEADER}{sha}\nsix\n".encode()) == b"six\n"
-    assert drop_pins_header(f"{PINS_HEADER}{sha}".encode()) == b""
-    assert drop_pins_header(f"{PINS_HEADER}not a hash\r\nsix\n".encode()) == b"six\n"
-    assert drop_pins_header(b"six\n" + f"{PINS_HEADER}{sha}\n".encode()) == b"six\n" + f"{PINS_HEADER}{sha}\n".encode()
-    assert drop_pins_header(b"") == b""
 
 
 # -- the watcher (I1, Review Focus 4) --------------------------------------------
@@ -658,44 +623,6 @@ async def test_the_sweep_follows_no_junction_at_the_staging_folder(store, tmp_pa
 # -- fix round 1 -----------------------------------------------------------------
 
 
-def header_line(sha: str, ending: str) -> str:
-    return f"{PINS_HEADER}{sha}{ending}"
-
-
-@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["LF", "CRLF"])
-@pytest.mark.parametrize("count", [2, 3])
-async def test_a_requirements_txt_with_several_header_lines_reads_stale(store, count, ending):
-    # H1: every header line at the start goes, so no later one becomes the
-    # first line and makes the sender's pins current.
-    demo_root = store.project_root("demo")
-    in_sha = hashlib.sha256((demo_root / "environment" / "requirements.in").read_bytes()).hexdigest()
-    pins = header_line(in_sha, "\n") + header_line(in_sha, ending) * (count - 1) + "six==1.16.0\n"
-    (demo_root / "environment" / "requirements.txt").write_bytes(pins.encode())
-
-    result = await store.import_project(io.BytesIO(await export_zip(store)), USER)
-
-    pid = result.project_id
-    written = (store.project_root(pid) / "environment" / "requirements.txt").read_bytes()
-    assert written == b"six==1.16.0\n"
-    assert _PINS_HEAD.match(written) is None
-    facts = store.read_environment(pid)
-    assert facts.in_sha256 == in_sha and facts.txt_in_sha256 is None
-    manager = EnvironmentManager(
-        store=store, worker=worker_client(),
-        config=ConfigStore(config_root=store.projects_root.parent / "config"), busy=lambda p: None,
-    )
-    assert (await manager.view(pid)).state == "stale"
-
-
-def test_drop_pins_header_removes_every_header_line_at_the_start():
-    sha = "0" * 64
-    head = f"{PINS_HEADER}{sha}\n".encode()
-    assert drop_pins_header(head + head + b"requests==2.0\n") == b"requests==2.0\n"
-    assert drop_pins_header(head * 3) == b""
-    assert drop_pins_header(head + f"{PINS_HEADER}{sha}\r\n".encode() + b"six\n") == b"six\n"
-    assert drop_pins_header(head + b"six\n" + head) == b"six\n" + head
-
-
 async def test_the_sweep_goes_on_past_a_folder_it_cannot_remove(store):
     area = staging_area(store)
     locked = area / ("c" * 32)
@@ -704,7 +631,7 @@ async def test_the_sweep_goes_on_past_a_folder_it_cannot_remove(store):
     other = area / ("d" * 32)
     other.mkdir()
     (other / "y.txt").write_text("y")
-    locked.chmod(0o555)  # a script can do this: the app and the worker are one uid
+    locked.chmod(0o555)  # read-only: a script can do this, the app and its scripts are one user
     try:
         assert store.sweep_staging() == 1
         assert sorted(p.name for p in area.iterdir()) == ["c" * 32]
@@ -734,14 +661,22 @@ async def test_a_staging_folder_swapped_before_the_move_refuses_the_import(store
     assert not store._importing
 
 
+def _deny_writes(folder: Path) -> Callable[[], None]:
+    """An ACL that refuses the current user to add files and folders in
+    `folder` (chmod cannot do that on Windows). Gives the undo."""
+    me = subprocess.run(["whoami"], capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["icacls", str(folder), "/deny", f"{me}:(AD,WD)"], capture_output=True, check=True)
+    return lambda: subprocess.run(["icacls", str(folder), "/remove:d", me], capture_output=True, check=True)
+
+
 async def test_a_staging_area_the_app_cannot_write_refuses_the_import(store, demo_zip):
     area = staging_area(store)
     area.mkdir()
-    area.chmod(0o555)
+    allow = _deny_writes(area)
     try:
         error = await refused(store, demo_zip, code="import_blocked")
     finally:
-        area.chmod(0o755)
+        allow()
     assert STAGING_DIR in error.message and "permission" in error.message
     assert_nothing_left(store)
 

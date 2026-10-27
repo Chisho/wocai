@@ -134,8 +134,8 @@ class Cursor(BaseModel):
 
 class BlobStore:
     """Content-addressed before-content under history/blobs/. Every read and
-    write goes through `confined`: history/ is in the volume the worker
-    writes, so a link there must not take a blob out of the project."""
+    write goes through `confined`: history/ is in the folder that scripts
+    can write, so a link there must not take a blob out of the project."""
 
     def __init__(self, project_root: Path) -> None:
         self.project_root = project_root
@@ -503,8 +503,6 @@ def describe(command_name: str, cmd, result) -> str:
             f"copied {files_text(len(result.changed_paths))} of run {g('source_run')} "
             f"into run {g('run_id')} of {g('agent')}"
         ),
-        "WriteEnvironmentLog": lambda: f"wrote environment log {g('name')}",
-        "DeleteEnvironmentLog": lambda: f"deleted environment log {g('name')}",
         "Connect": lambda: f"wired {g('source')} → {g('target')} ({g('type')})",
         "Disconnect": lambda: f"removed connection {g('edge')}",
         "PlaceFile": lambda: f"placed {g('path')} on the canvas",

@@ -238,20 +238,17 @@ def test_done_when_and_the_output_template_are_kept_in_sync_and_budgets_left_uns
     assert "Leave an agent's budgets unset (no limit) unless the user asks for a limit." in system
 
 
-def test_the_assistant_runs_scripts_and_syncs_the_environment_itself():
-    """Phase 8C: the edit-sync-run loop, and the environment in the object model."""
+def test_the_assistant_runs_scripts_itself_with_the_one_venv():
+    """The run-fix loop, and the one venv in the object model (copilot-local
+    design §8.2): no environment to sync."""
     system = _flat(context()[0].content)
-    assert "run_script" in system and "sync_environment" in system
+    assert "run_script" in system and "sync_environment" not in system
+    assert "environment/" not in system
     assert "You do not run scripts yourself" not in system
     assert "You can run an agent's script yourself (run_script) to test it before a full agent run" in system
-    assert "edit environment/requirements.in, call sync_environment" in system
-    assert "environment/requirements.txt (exact pins, written by sync_environment; never edit it)" in system
+    assert "Scripts run with the Python of Wocai's one venv." in system
+    assert "To test a script: call run_script on it, read its output, fix, repeat." in system
     assert "Finish with one full agent run." in system
-    assert "then call run_script on the script that needs it" in system
-    assert (
-        "If sync_environment fails, read its log_tail or the log at log_path, correct "
-        "environment/requirements.in, and sync again." in system
-    )
 
 
 def test_the_prompt_has_the_stage_run_sentences_and_no_pin():

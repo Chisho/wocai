@@ -20,7 +20,6 @@ from watchfiles import Change, awatch
 
 from wocai.store.author import Author
 from wocai.store.commands import ReconcileDiskChange
-from wocai.store.layout import ENV_DIR, is_env_log
 from wocai.store.mirror import on_surface
 from wocai.store.paths import ASSISTANT_MEMORY, PathError, validate_project_id
 from wocai.store.store import ProjectStore
@@ -37,9 +36,7 @@ _STARTUP = Author(kind="disk_edit", id="startup")
 def _relevant(change: Change, path: str) -> bool:
     """The cheap filter: store-owned folders and temp names never reach the
     handler; a modification under runs/ is a run's business, but a file
-    appearing or vanishing there changes what the canvas says. The same for
-    environment/logs/: a sync's log coming or going refreshes, and is never
-    an entry."""
+    appearing or vanishing there changes what the canvas says."""
     parts = PurePosixPath(path).parts
     if len(parts) < 2:
         return False
@@ -54,11 +51,6 @@ def _relevant(change: Change, path: str) -> bool:
         # that were there.
         return True
     if rel.parts[0] == "agents" and len(rel.parts) >= 4 and rel.parts[2] == "runs":
-        return change in (Change.added, Change.deleted)
-    if is_env_log(rel.as_posix()) or (rel.parts[0] == ENV_DIR and len(rel.parts) <= 2):
-        # A log, or environment/ or its logs/ folder arriving or leaving
-        # whole: the event for a file made in a folder just made can come
-        # before the folder is watched, so the handler expands the folder.
         return change in (Change.added, Change.deleted)
     return False
 

@@ -1,6 +1,6 @@
-"""Script runs and the environment check at every run start (Phase 8C,
-Task 6). The worker, the store and the run manager are the real ones; the
-model is the fake."""
+"""Script runs (copilot-local design §8.2): one script of an agent, as a
+run of its own, as a local subprocess of the venv's Python. The executor,
+the store and the run manager are the real ones; the model is the fake."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import finish
 from wocai.runtime.runs import RunManager
-from wocai.runtime.worker_client import WorkerClient
+from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.store.canvas import Position
 from wocai.store.commands import (
     Author,
@@ -20,7 +20,6 @@ from wocai.store.commands import (
     CreateProject,
     CreateRunFolder,
     CreateStage,
-    DeleteFile,
     UpdateAgentSettings,
     WriteFile,
 )
@@ -68,10 +67,9 @@ async def world(tmp_path: Path):
     await store.apply(CreateAgent(project=PROJECT, name="a", position=Position(x=0, y=0)), USER)
     await store.apply(CreateStage(project=PROJECT, agent="a", name="work"), USER)
     await store.apply(UpdateAgentSettings(project=PROJECT, agent="a", model="fake", budgets={}), USER)
-    await ready_env(store, PROJECT)
     model = GatedModel()
-    runs, envs = run_managers(store=store, config=config, models=OneModel(model))
-    yield store, config, runs, envs, model
+    runs = run_manager(store=store, config=config, models=OneModel(model))
+    yield store, config, runs, model
     model.gate.set()
     await settle(runs)
 
@@ -100,7 +98,7 @@ HELLO = "agents/a/workspace/hello.py"
 
 
 async def test_a_script_run_makes_a_complete_run_folder(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(
         store, HELLO,
         "import pathlib, sys\nprint('hi', *sys.argv[1:])\npathlib.Path('made.txt').write_text('x')\n",
@@ -115,7 +113,8 @@ async def test_a_script_run_makes_a_complete_run_folder(world):
     assert state.script.duration_s is not None
     assert state.script_limits is not None and state.stages == [] and state.model == {}
     folder = f"agents/a/runs/{state.run_id}"
-    assert store.read_file(PROJECT, f"{folder}/stdout.txt").text == "hi x y\n"
+    # The streams are kept as the script wrote them: print() writes CRLF on Windows.
+    assert store.read_file(PROJECT, f"{folder}/stdout.txt").text == "hi x y\r\n"
     assert store.read_file(PROJECT, f"{folder}/stderr.txt").text == ""
     report = store.read_file(PROJECT, f"{folder}/run-report.md").text
     assert report.startswith(f"# Script run {state.run_id} — a\n")
@@ -128,7 +127,7 @@ async def test_a_script_run_makes_a_complete_run_folder(world):
 
 
 async def test_a_crashing_script_is_a_failed_but_complete_record(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, "agents/a/workspace/crash.py", "raise SystemExit('boom')\n")
     state = await run_script(runs, "agents/a/workspace/crash.py")
     assert state.status == "failed" and state.script.exit_code == 1
@@ -139,10 +138,10 @@ async def test_a_crashing_script_is_a_failed_but_complete_record(world):
 
 
 async def test_a_script_runs_streams_are_in_its_run_log_once_under_the_script_line(world):
-    """R4: the worker does not stream. So a script run's run.log gets the
+    """R4: the executor does not stream. So a script run's run.log gets the
     end of each stream one time, when the script ends: after its [script]
     line, before its [end] line, redacted."""
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     path = "agents/a/workspace/crash.py"
     await write(store, path, f"print('token:', {spelled(KEY)})\nraise ValueError('deliberate crash')\n")
     state = await run_script(runs, path)
@@ -160,7 +159,7 @@ async def test_a_script_runs_streams_are_in_its_run_log_once_under_the_script_li
 
 
 async def test_a_script_with_no_output_adds_no_stream_line(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     path = "agents/a/workspace/quiet.py"
     await write(store, path, "pass\n")
     state = await run_script(runs, path)
@@ -171,7 +170,7 @@ async def test_a_script_with_no_output_adds_no_stream_line(world):
 
 
 async def test_a_script_that_runs_too_long_is_a_timeout(world):
-    store, config, runs, _, _ = world
+    store, config, runs, _ = world
     settings = config.app_settings()
     config.save_app_settings(
         settings.model_copy(update={"defaults": settings.defaults.model_copy(update={"script_timeout_s": 1})})
@@ -182,16 +181,16 @@ async def test_a_script_that_runs_too_long_is_a_timeout(world):
     assert state.script.exit_code is None and "timed out" in state.reason
 
 
-async def test_the_script_runs_in_the_projects_environment(world):
-    store, _, runs, _, _ = world
-    await write(store, HELLO, "import sys, numpy\nprint(sys.prefix)\nprint(numpy.VERSION)\n")
+async def test_the_script_runs_with_the_venvs_python(world):
+    store, _, runs, _ = world
+    await write(store, HELLO, "import sys\nprint(sys.prefix)\n")
     state = await run_script(runs, HELLO)
     out = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/stdout.txt").text
-    assert "/venvs/" in out and "1.0" in out
+    assert Path(out.strip()) == runs._executor.venv_scripts.parent
 
 
 async def test_a_key_the_script_prints_is_redacted_in_its_streams(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(
         store, HELLO, f"import sys\nkey = {spelled(KEY)}\nprint(key)\nprint(key, file=sys.stderr)\n"
     )
@@ -202,13 +201,13 @@ async def test_a_key_the_script_prints_is_redacted_in_its_streams(world):
 
 
 async def test_a_key_cut_by_the_output_cap_is_redacted_and_the_note_kept(world):
-    store, config, runs, _, _ = world
+    store, config, runs, _ = world
     settings = config.app_settings()
     config.save_app_settings(
         settings.model_copy(update={"defaults": settings.defaults.model_copy(update={"script_output_cap_bytes": 1024})})
     )
     # The cap cuts inside the key: the redactor must see the stream's own
-    # end, not the worker's note after it.
+    # end, not the executor's note after it.
     await write(store, HELLO, f"import sys\nsys.stdout.write('x' * 1010 + {spelled(KEY)})\n")
     state = await run_script(runs, HELLO)
     out = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/stdout.txt").text
@@ -217,7 +216,7 @@ async def test_a_key_cut_by_the_output_cap_is_redacted_and_the_note_kept(world):
 
 
 async def test_a_script_run_and_an_agent_run_of_one_agent_run_together(world):
-    store, _, runs, _, model = world
+    store, _, runs, model = world
     await write(store, HELLO, "print('hi')\n")
     agent_run = await runs.start(PROJECT, "a", USER)
     script_run = await runs.start_script(PROJECT, "a", HELLO, [], USER)
@@ -234,7 +233,7 @@ async def test_a_script_run_and_an_agent_run_of_one_agent_run_together(world):
 
 
 async def test_a_live_script_run_makes_the_project_busy_and_holds_its_agent(world, tmp_path):
-    store, _, runs, envs, _ = world
+    store, _, runs, _ = world
     await write(
         store, HELLO,
         "import pathlib, time\n"
@@ -248,9 +247,6 @@ async def test_a_live_script_run_makes_the_project_busy_and_holds_its_agent(worl
     assert runs.active_run_for(PROJECT, "a") is None
     assert runs.busy(PROJECT) == f"a/{state.run_id}"
     assert f"a/{state.run_id}" in runs.live_run_ids(PROJECT)
-    with pytest.raises(PathError) as refused:
-        envs.start_sync(PROJECT, update=False, author=USER)
-    assert refused.value.code == "environment_busy"
     with pytest.raises(PathError) as held:
         runs.assert_no_live_run(PROJECT, "a")
     assert held.value.code == "run_in_progress"
@@ -260,9 +256,9 @@ async def test_a_live_script_run_makes_the_project_busy_and_holds_its_agent(worl
 
 
 async def test_a_starting_script_run_makes_the_project_busy_before_its_first_write(world, monkeypatch):
-    """The claim follows the environment check with no await between: a
-    Sync pressed while the run folder is made must be refused."""
-    store, _, runs, _, _ = world
+    """The claim comes before the first write, with no await between: an
+    export pressed while the run folder is made must be refused."""
+    store, _, runs, _ = world
     await write(store, HELLO, "print('hi')\n")
     seen: list[str | None] = []
     original = store.apply
@@ -278,7 +274,7 @@ async def test_a_starting_script_run_makes_the_project_busy_before_its_first_wri
 
 
 async def test_a_starting_agent_run_makes_the_project_busy_before_its_first_write(world, monkeypatch):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     seen: list[str | None] = []
     original = store.apply
 
@@ -293,7 +289,7 @@ async def test_a_starting_agent_run_makes_the_project_busy_before_its_first_writ
 
 
 async def test_a_run_that_is_refused_after_its_claim_releases_it(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await store.apply(CreateAgent(project=PROJECT, name="empty", position=Position(x=0, y=0)), USER)
     await store.apply(UpdateAgentSettings(project=PROJECT, agent="empty", model="fake", budgets={}), USER)
     with pytest.raises(PathError) as refused:
@@ -304,7 +300,7 @@ async def test_a_run_that_is_refused_after_its_claim_releases_it(world):
 
 
 async def test_resume_refuses_a_script_run(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, "agents/a/workspace/crash.py", "raise SystemExit(3)\n")
     state = await run_script(runs, "agents/a/workspace/crash.py")
     assert state.status == "failed"
@@ -314,7 +310,7 @@ async def test_resume_refuses_a_script_run(world):
 
 
 async def test_a_script_run_can_be_cancelled(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, HELLO, "import time\ntime.sleep(30)\n")
     state = await runs.start_script(PROJECT, "a", HELLO, [], USER)
     await asyncio.sleep(0.5)
@@ -323,41 +319,6 @@ async def test_a_script_run_can_be_cancelled(world):
     report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
     assert "## Script — " in report and "cancelled" in report
     assert runs.live_script_run_for(PROJECT, "a") is None
-
-
-async def test_a_run_refuses_to_start_on_a_stale_environment(world):
-    store, _, runs, _, _ = world
-    await write(store, HELLO, "print('hi')\n")
-    await write(store, "environment/requirements.in", "tinyprint\n")
-    with pytest.raises(PathError, match="press Sync"):
-        await runs.start(PROJECT, "a", USER)
-    with pytest.raises(PathError, match="press Sync"):
-        await runs.start_script(PROJECT, "a", HELLO, [], USER)
-    assert store.list_runs(PROJECT, "a") == []  # no folder left behind
-    assert runs.busy(PROJECT) is None
-
-
-async def test_a_run_refuses_to_start_during_a_user_sync(world):
-    store, _, runs, envs, _ = world
-    await write(store, HELLO, "print('hi')\n")
-    task = envs.start_sync(PROJECT, update=False, author=USER)
-    with pytest.raises(PathError, match="sync is running") as refused:
-        await runs.start(PROJECT, "a", USER)
-    assert refused.value.code == "environment_not_ready"
-    with pytest.raises(PathError, match="sync is running"):
-        await runs.start_script(PROJECT, "a", HELLO, [], USER)
-    await task
-    assert store.list_runs(PROJECT, "a") == []
-
-
-async def test_a_not_built_environment_installs_then_the_run_starts(world):
-    store, _, runs, envs, model = world
-    await envs.forget(store.project_root(PROJECT))
-    state = await runs.start(PROJECT, "a", USER)
-    assert state.status == "running"
-    assert any(log.mode == "install" for log in store.read_environment(PROJECT).logs)
-    model.gate.set()
-    assert (await runs.wait(PROJECT, "a", state.run_id, timeout_s=60)).status == "finished"
 
 
 @pytest.mark.parametrize(
@@ -371,7 +332,7 @@ async def test_a_not_built_environment_installs_then_the_run_starts(world):
     ],
 )
 async def test_a_script_outside_the_agent_folder_is_refused(world, path, code):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await store.apply(CreateAgent(project=PROJECT, name="b", position=Position(x=0, y=0)), USER)
     await store.apply(WriteFile(project=PROJECT, path="agents/b/workspace/x.py", text="print(1)\n"), USER)
     with pytest.raises(PathError) as refused:
@@ -381,29 +342,19 @@ async def test_a_script_outside_the_agent_folder_is_refused(world, path, code):
     assert runs.busy(PROJECT) is None
 
 
-class ReadyEnvironment:
-    """Passes every environment check: the worker behind it is down."""
-
-    async def ensure_ready(self, project: str) -> None:
-        return None
-
-    def live_mode(self, project: str):
-        return None
-
-
-async def test_a_script_run_whose_worker_is_down_fails_as_infrastructure(world, tmp_path):
-    store, config, _, _, _ = world
+async def test_a_script_run_whose_python_does_not_start_fails_as_infrastructure(world, tmp_path):
+    store, config, _, _ = world
     await write(store, HELLO, "print('hi')\n")
     runs = RunManager(
         store=store, config=config, models=None,
-        executor=WorkerClient(socket=tmp_path / "gone.sock"), environments=ReadyEnvironment(),
+        executor=LocalScriptExecutor(venv_scripts=tmp_path / "no-venv" / "Scripts"),
     )
     state = await run_script(runs, HELLO)
     assert state.status == "failed" and state.script.ended == "infrastructure"
     assert state.script.exit_code is None
-    assert "script worker unavailable" in state.reason
+    assert "did not start" in state.reason and "no-venv" in state.reason
     report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
-    assert "## Script — " in report and "script worker" in report
+    assert "## Script — " in report and "did not start" in report
 
 
 # -- fix round 1 ------------------------------------------------------------
@@ -415,8 +366,8 @@ async def test_a_script_run_whose_worker_is_down_fails_as_infrastructure(world, 
 )
 async def test_a_key_in_the_command_line_refuses_the_script_run(world, path, args):
     """Refused, not redacted: the command line reaches run.json, the run
-    views, the report and the worker's argv."""
-    store, _, runs, _, _ = world
+    views, the report and the script's argv."""
+    store, _, runs, _ = world
     await write(store, HELLO, "print('hi')\n")
     with pytest.raises(PathError, match="may not hold an API key") as refused:
         await runs.start_script(PROJECT, "a", path, args, USER)
@@ -427,7 +378,7 @@ async def test_a_key_in_the_command_line_refuses_the_script_run(world, path, arg
 
 
 async def test_the_files_a_script_made_are_capped_and_say_there_are_more(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(
         store, HELLO,
         "import pathlib\nfor n in range(250):\n    pathlib.Path(f'f{n:03d}.txt').write_text('x')\n",
@@ -442,7 +393,7 @@ async def test_the_files_a_script_made_are_capped_and_say_there_are_more(world):
 
 
 async def test_a_few_files_made_are_not_marked_as_more(world):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, HELLO, "open('one.txt', 'w').write('x')\n")
     state = await run_script(runs, HELLO)
     assert state.script.made == ["one.txt"] and state.script.made_truncated is False
@@ -450,7 +401,7 @@ async def test_a_few_files_made_are_not_marked_as_more(world):
 
 @pytest.mark.parametrize("agent", ["A", "nobody"])
 async def test_an_agent_name_that_is_not_exactly_an_agent_folder_is_refused(world, agent):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, HELLO, "print('hi')\n")
     with pytest.raises(PathError) as refused:
         await runs.start_script(PROJECT, agent, f"agents/{agent}/workspace/hello.py", [], USER)
@@ -464,7 +415,7 @@ async def test_an_agent_name_that_is_not_exactly_an_agent_folder_is_refused(worl
 async def test_an_error_the_script_run_does_not_catch_still_writes_its_section(world):
     """The script makes a folder named stdout.txt: writing the stream fails.
     The run ends failed, as infrastructure, with its one section."""
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, HELLO, "import os\nos.mkdir('stdout.txt')\n")
     state = await run_script(runs, HELLO)
     assert state.status == "failed" and state.script.ended == "infrastructure"
@@ -475,7 +426,7 @@ async def test_an_error_the_script_run_does_not_catch_still_writes_its_section(w
 async def test_a_cancel_after_the_section_keeps_the_end_and_writes_no_second_section(
     world, monkeypatch
 ):
-    store, _, runs, _, _ = world
+    store, _, runs, _ = world
     await write(store, HELLO, "print('hi')\n")
     original = store.apply
     key: list[str] = []
@@ -498,107 +449,19 @@ async def test_a_cancel_after_the_section_keeps_the_end_and_writes_no_second_sec
     assert report.count("## Script — ") == 1
 
 
-async def test_resuming_a_script_run_on_a_stale_environment_says_it_is_a_script_run(world):
-    store, _, runs, _, _ = world
-    await write(store, "agents/a/workspace/crash.py", "raise SystemExit(3)\n")
-    state = await run_script(runs, "agents/a/workspace/crash.py")
-    await write(store, "environment/requirements.in", "tinyprint\n")
-    with pytest.raises(PathError, match="script run"):
-        await runs.resume(PROJECT, "a", state.run_id, USER)
-
-
-async def test_a_start_that_is_refused_anyway_starts_no_install(world):
-    store, _, runs, envs, _ = world
-    await store.apply(CreateAgent(project=PROJECT, name="nomodel", position=Position(x=0, y=0)), USER)
-    await store.apply(CreateStage(project=PROJECT, agent="nomodel", name="work"), USER)
-    await envs.forget(store.project_root(PROJECT))
-    before = len(store.read_environment(PROJECT).logs)
-    with pytest.raises(PathError) as refused:
-        await runs.start(PROJECT, "nomodel", USER)
-    assert refused.value.code == "model_not_configured"
-    with pytest.raises(PathError) as refused:
-        await runs.start_script(PROJECT, "a", "agents/a/workspace/absent.py", [], USER)
-    assert refused.value.code == "not_found"
-    assert len(store.read_environment(PROJECT).logs) == before
-    assert (await envs.view(PROJECT)).state == "not_built"
-
-
 # -- final review ------------------------------------------------------------
-
-
-async def test_changed_pins_during_a_live_run_refuse_a_start_and_leave_the_run(world):
-    """A hand edit of requirements.txt that keeps its header makes the state
-    `not_built`. While a run is live, a second start must not install under
-    it: the worker removes the marker and syncs the venv the live scripts use.
-    The start is refused and names the run; the live run reads its venv."""
-    store, _, runs, envs, _ = world
-    await write(
-        store, HELLO,
-        "import pathlib, time\n"
-        "for _ in range(600):\n"
-        "    if pathlib.Path('go').exists():\n"
-        "        break\n"
-        "    time.sleep(0.05)\n"
-        "import numpy\nprint('numpy', numpy.VERSION)\n",
-    )
-    held = await runs.start_script(PROJECT, "a", HELLO, [], USER)
-    pins = store.read_file(PROJECT, "environment/requirements.txt").text
-    await write(store, "environment/requirements.txt", pins + "# a note\n")
-    assert (await envs.view(PROJECT)).state == "not_built"
-    logs_before = len(store.read_environment(PROJECT).logs)
-    await write(store, "agents/a/workspace/other.py", "print('other')\n")
-    with pytest.raises(PathError, match=f"while run a/{held.run_id} is live") as refused:
-        await runs.start_script(PROJECT, "a", "agents/a/workspace/other.py", [], USER)
-    assert refused.value.code == "environment_not_ready"
-    assert len(store.read_environment(PROJECT).logs) == logs_before  # no install
-    assert envs.live_mode(PROJECT) is None
-    (store.project_root(PROJECT) / f"agents/a/runs/{held.run_id}/go").write_text("")
-    done = await runs.wait(PROJECT, "a", held.run_id, timeout_s=60)
-    assert done.status == "finished", done.reason
-    assert store.read_file(PROJECT, f"agents/a/runs/{held.run_id}/stdout.txt").text == "numpy 1.0\n"
-    # With no run live, the next start installs the edited pins and runs.
-    state = await run_script(runs, "agents/a/workspace/other.py")
-    assert state.status == "finished"
-    assert store.read_environment(PROJECT).logs[0].mode == "install"
 
 
 @pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17])
 async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
     """The run manager's own check, for every caller (the Assistant's
-    run_script too): no run folder, no install."""
-    store, _, runs, _, _ = world
+    run_script too): no run folder."""
+    store, _, runs, _ = world
     await write(store, HELLO, "print('hi')\n")
     with pytest.raises(PathError, match="at most 256 arguments") as refused:
         await runs.start_script(PROJECT, "a", HELLO, args, USER)
     assert refused.value.code == "arguments_too_large"
     assert store.list_runs(PROJECT, "a") == []
-
-
-async def test_a_script_deleted_during_the_install_is_refused_plainly(world, monkeypatch):
-    """The install that a start begins can take minutes. The script is
-    looked up again after it, with no await to the claim: a script deleted
-    in that time is `not_found`, and no run folder is made."""
-    store, _, runs, envs, _ = world
-    await write(store, HELLO, "print('hi')\n")
-    await envs.forget(store.project_root(PROJECT))
-    gate = asyncio.Event()
-    real = envs._worker.sync
-
-    async def held(*args, **kwargs):
-        await gate.wait()
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(envs._worker, "sync", held)
-    start = asyncio.create_task(runs.start_script(PROJECT, "a", HELLO, [], USER))
-    async with asyncio.timeout(10):
-        while envs.live_mode(PROJECT) != "install":
-            await asyncio.sleep(0.01)
-    await store.apply(DeleteFile(project=PROJECT, path=HELLO), USER)
-    gate.set()
-    with pytest.raises(PathError) as refused:
-        await start
-    assert refused.value.code == "not_found"
-    assert store.list_runs(PROJECT, "a") == [] and runs.busy(PROJECT) is None
 
 
 def test_the_report_line_for_made_files_says_how_many_names_are_hidden():
@@ -615,10 +478,11 @@ def test_the_report_line_for_made_files_says_how_many_names_are_hidden():
     assert made_line(2) == "- Made: a.csv (2 names hidden: the app cannot use them; rename them in VS Code)"
 
 
-@pytest.mark.skipif(__import__("os").name != "posix", reason="names Windows cannot hold")
 async def test_a_script_run_counts_the_names_it_made_that_the_app_cannot_use(world):
-    store, _, runs, _, _ = world
-    await write(store, HELLO, "open('ok.txt', 'w').write('x')\nopen('report 12:30.txt', 'w').write('x')\n")
+    """90 characters that are 3 bytes each in UTF-8: Windows holds the name,
+    and it is over the app's limit of 255 bytes."""
+    store, _, runs, _ = world
+    await write(store, HELLO, "open('ok.txt', 'w').write('x')\nopen('\u65e5' * 90, 'w').write('x')\n")
     state = await run_script(runs, HELLO)
     assert state.script.made == ["ok.txt"]
     assert state.script.made_hidden == 1

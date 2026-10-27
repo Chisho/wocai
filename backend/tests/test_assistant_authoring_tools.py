@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, fail, finish, tool
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.tools import AssistantToolset
 from wocai.models.types import ToolCall
 from wocai.runtime.runs import RunManager
@@ -65,18 +65,17 @@ async def world(tmp_path: Path):
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", outputs=[{"name": "report.md"}]), USER
     )
-    await ready_env(store, "demo")
 
     def make(model) -> tuple[RunManager, AssistantToolset]:
-        runs, environments = run_managers(
+        runs = run_manager(
             store=store,
             config=config,
             models=OneModel(model),
-            executor=worker_client(),
+            executor=local_executor(),
         )
         return runs, AssistantToolset(
             store=store, config=config, user_config=UserConfigStore(config), user="local",
-            runs=runs, environments=environments,
+            runs=runs,
             project="demo", author=TURN, redact=lambda text: text,
         )
 
@@ -145,30 +144,6 @@ async def test_a_file_inside_a_run_folder_that_is_not_runtime_owned_is_writable(
     _, toolset = make(ScriptedModel([]))
     payload(await call(toolset, "write_file", path="agents/extractor/runs/r1/fix.py", text="print(1)\n"))
     assert (store.project_root("demo") / "agents/extractor/runs/r1/fix.py").is_file()
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "environment/requirements.txt",
-        "environment/logs/20260927-101500-sync.log",
-        "Environment/Requirements.TXT",
-    ],
-)
-async def test_write_file_refuses_the_pins_and_the_logs(world, path):
-    """Phase 8C: Sync writes these; the Assistant edits requirements.in."""
-    store, make = world
-    _, toolset = make(ScriptedModel([]))
-    result = await call(toolset, "write_file", path=path, text="x")
-    assert result.is_error and "Sync" in result.content and "requirements.in" in result.content
-    assert toolset.changes == []
-
-
-async def test_write_file_may_edit_requirements_in(world):
-    store, make = world
-    _, toolset = make(ScriptedModel([]))
-    payload(await call(toolset, "write_file", path="environment/requirements.in", text="tinyprint\n"))
-    assert (store.project_root("demo") / "environment/requirements.in").read_text() == "tinyprint\n"
 
 
 async def test_read_file_caps_from_the_front_or_the_tail(world):

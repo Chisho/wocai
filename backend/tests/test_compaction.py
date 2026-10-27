@@ -168,7 +168,7 @@ def test_leading_cut_notices_after_the_head_are_part_of_the_span():
 
 class _Tools:
     """read_file, write_file and run_script answer "ok"; finish_stage ends
-    the stage. No disk, no worker."""
+    the stage. No disk, no script."""
 
     def specs(self) -> list[ToolSpec]:
         return [

@@ -160,7 +160,8 @@ def test_user_config_files_are_owner_only(users, tmp_path):
 def test_users_and_the_users_of_a_model(users, tmp_path):
     users.save_settings("local", UserSettings(assistant_model="glm"))
     users.save_settings("ana", UserSettings(assistant_model="backup"))
-    (tmp_path / "config" / "users" / "x:y").mkdir()
+    # 90 characters of 3 bytes each: a folder Windows holds, a name the app refuses.
+    (tmp_path / "config" / "users" / ("\u65e5" * 90)).mkdir()
     (tmp_path / "config" / "users" / "stray.txt").write_text("x", encoding="utf-8")
     assert users.users() == ["ana", "local"]
     assert users.users_of_model("glm") == ["local"]

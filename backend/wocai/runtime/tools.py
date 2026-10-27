@@ -8,12 +8,17 @@ from pydantic import BaseModel, Field
 from wocai.models.types import ToolCall, ToolSpec
 from wocai.runtime.masking import StubKind
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.worker_client import WorkerClient
+from wocai.runtime.scripts import (
+    ORPHAN_NOTE,
+    TRUNCATION_NOTE_START,
+    LocalScriptExecutor,
+    ScriptLimits,
+    ScriptResult,
+)
 from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
 from wocai.store.runstate import run_dir
 from wocai.store.store import FolderNames, ProjectStore, hidden_note
-from wocai.worker.schema import ORPHAN_NOTE, TRUNCATION_NOTE_START, ScriptLimits, ScriptResult
 
 # A read that fills the context window becomes a provider 400 the agent cannot
 # recover from, and a large read stays in every later prompt of the stage: one
@@ -30,15 +35,15 @@ SCRIPT_OUTPUT_IN_RESULT = 8_000
 class ScriptStreams(BaseModel):
     """The two streams of one script that ran, whole, for run.log (Phase 9,
     R4). The model does not get these: it gets the excerpt in
-    `ToolResult.content`. Each stream ends with the notes of the worker, as
+    `ToolResult.content`. Each stream ends with the notes of the executor, as
     `redact_stream` keeps them."""
 
     stdout: str
     stderr: str
     stdout_truncated: bool
-    """True when the output cap of the worker cut stdout."""
+    """True when the output cap cut stdout."""
     stderr_truncated: bool
-    """True when the output cap of the worker cut stderr."""
+    """True when the output cap cut stderr."""
 
     @classmethod
     def from_result(cls, result: ScriptResult) -> ScriptStreams:
@@ -367,7 +372,7 @@ class AgentToolset:
         *,
         store: ProjectStore,
         scope: AgentScope,
-        executor: WorkerClient,
+        executor: LocalScriptExecutor,
         limits: ScriptLimits,
         project: str,
         agent: str,
@@ -490,12 +495,12 @@ class AgentToolset:
             )
         if result.killed:
             # The script itself exited; a helper it started held the output
-            # open and was killed with the group (security I-2). Said plainly,
-            # or the agent "fixes" a script that finished in a moment.
+            # open (security I-2). Said plainly, and with no word of a time
+            # limit, or the agent "fixes" a script that finished in a moment.
             return ToolResult(
                 content=(
                     f"{path} finished with exit code {result.exit_code}, but a process it "
-                    "started was still running and was killed. A script must not leave "
+                    "started still held its output after the script ended. A script must not leave "
                     f"processes behind — wait for every helper before it exits.\n{_streams(streams)}"
                 ),
                 is_error=True,
@@ -546,14 +551,11 @@ class AgentToolset:
 SCRIPT_ARGS_MAX = 256
 SCRIPT_ARG_MAX_CHARS = 4_096
 SCRIPT_ARGS_MAX_TOTAL_CHARS = 65_536
-"""The caps on a script's command-line arguments. JSON sends a character
-in at most 12 bytes, so the arguments stay well under the worker's 1 MiB
-request."""
+"""The caps on a script's command-line arguments (SPEC §11)."""
 
 
 def refuse_oversized_arguments(args: list[str]) -> None:
-    """Refuse arguments over the caps: the worker refuses a request over
-    1 MiB, and that is no script failure but a run failure."""
+    """Refuse arguments over the caps, before a run folder is made."""
     if (
         len(args) > SCRIPT_ARGS_MAX
         or any(len(arg) > SCRIPT_ARG_MAX_CHARS for arg in args)
@@ -571,8 +573,8 @@ def refuse_secret_arguments(
     holds_secret: Callable[[str], bool], path: str, args: list[str]
 ) -> None:
     """Refuse a script command line that holds a configured key. Redaction
-    is not enough: the command line reaches the worker's argv, which any
-    script can read, and the worker holds no key (Phase 8B)."""
+    is not enough: the command line reaches the script's argv, which any
+    process of the user can read."""
     if any(holds_secret(text) for text in (path, *args)):
         raise PathError("invalid_name", "A script argument may not hold an API key.")
 
@@ -602,8 +604,8 @@ def _streams(streams: ScriptStreams) -> str:
 
 
 def redact_stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
-    """One stream of a script, whole and redacted. The worker's notes are
-    split off first, so the stream's own text ends where the worker's
+    """One stream of a script, whole and redacted. The executor's notes are
+    split off first, so the stream's own text ends where the executor's
     output cap cut it — the place a cut key is — and the redactor sees that
     end. For a tool result and for a script run's stdout.txt and stderr.txt."""
     body, notes = text, ""

@@ -18,7 +18,6 @@ from wocai.assistant.tools import ASSISTANT_CLEARABLE, AssistantToolset
 from wocai.models.types import ModelError
 from wocai.runtime.compaction import CompactionSettings, compaction_trigger
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
-from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.masking import MaskingSettings, trigger_tokens
 from wocai.runtime.report import summary_lines
 from wocai.runtime.runs import RunManager
@@ -61,7 +60,6 @@ class AssistantService:
         config: ConfigStore,
         user_config: UserConfigStore,
         runs: RunManager,
-        environments: EnvironmentManager,
         models,
         emit=None,
         on_status=None,
@@ -73,7 +71,6 @@ class AssistantService:
         self._config = config
         self._user_config = user_config
         self._runs = runs
-        self._environments = environments
         self._models = models
         self._emit = emit
         self._on_status = on_status
@@ -255,7 +252,6 @@ class AssistantService:
             user_config=self._user_config,
             user=requested_by.id,
             runs=self._runs,
-            environments=self._environments,
             project=project,
             author=author,
             redact=redact,

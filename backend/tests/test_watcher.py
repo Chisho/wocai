@@ -154,35 +154,6 @@ async def test_a_change_under_runs_refreshes_the_canvas_but_is_no_entry(world):
     assert len(store.history("demo").entries) == before
 
 
-async def test_a_hand_edit_of_requirements_in_is_an_undoable_disk_edit(world):
-    """Phase 8C: requirements.in is the user's file, on the recording surface."""
-    store, root, events, _, _, _ = world
-    target = root / "environment/requirements.in"
-    old = target.read_bytes()
-    target.write_bytes(b"tinyprint\n")
-    assert await wait_for(lambda: any(e.paths == ["environment/requirements.in"] for e in store.history("demo").entries))
-    entry = store.history("demo").entries[-1]
-    assert entry.author.kind == "disk_edit" and entry.reversible
-    assert entry.files[-1].before == sha(old)
-    await store.undo("demo", USER)
-    assert target.read_bytes() == old
-
-
-async def test_a_new_environment_log_on_disk_is_not_a_history_entry(world):
-    """A sync's log is a record: a file appearing under environment/logs
-    signals a refresh, never an entry."""
-    store, root, events, _, _, _ = world
-    before = len(store.history("demo").entries)
-    (root / "environment/logs").mkdir()
-    (root / "environment/logs/20260927-101500-sync.log").write_bytes(b"# wocai: sync ok in=- txt=-\n")
-    assert await wait_for(lambda: any(
-        i["command"] == "ReconcileDiskChange"
-        and "environment/logs/20260927-101500-sync.log" in i["changed_paths"]
-        for i in events
-    ))
-    assert len(store.history("demo").entries) == before
-
-
 async def test_a_workspace_change_during_a_live_run_is_attributed_to_the_run(world):
     store, root, events, live, _, _ = world
     live["x"] = "20260916-100000"

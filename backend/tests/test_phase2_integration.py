@@ -1,7 +1,7 @@
 """Phase 2's exit criterion, minus the live model (SPEC §13, §15).
 
 Everything here is the real thing — the API, the store, canvas.json, the run
-manager, the loop, the toolset, the scope gate, the script worker, real
+manager, the loop, the toolset, the scope gate, the script executor, real
 subprocesses, real files on disk. The model is scripted, which is what makes
 the run deterministic and free.
 """
@@ -13,7 +13,6 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.env_helpers import created_env
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
@@ -96,7 +95,6 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
 
     # 1. Build the project the way a user would: through the API.
     await http.post("/api/projects", json={"name": "smoke"})
-    await created_env(app, "smoke")
     agent = await http.post(
         "/api/projects/smoke/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
     )
@@ -151,23 +149,23 @@ async def test_a_multi_stage_run_recovers_from_a_crash_and_lands_on_the_canvas(a
         "the deliberately broken script did not crash, so this test proved nothing "
         "about self-recovery"
     )
-    # The agent's script ran in the project's environment (Phase 8C).
-    assert script.saw_tool_result_containing("/venvs/")
+    # The agent's script ran with the venv's Python (copilot-local design §8.2).
+    assert script.saw_tool_result_containing(".venv")
 
     # 4. The failed attempt is still on disk. That trail is the point (SPEC §5).
     run_folder = tmp_path / "projects/smoke/agents/extractor/runs" / run_id
-    assert (run_folder / "build.py").read_text() == FIXED
-    assert (run_folder / "10-items.csv").read_text() == "a\nb\n"
+    assert (run_folder / "build.py").read_text(encoding="utf-8") == FIXED
+    assert (run_folder / "10-items.csv").read_text(encoding="utf-8") == "a\nb\n"
 
     # 5. The report reads truthfully, in the house style.
-    report = (run_folder / "run-report.md").read_text()
+    report = (run_folder / "run-report.md").read_text(encoding="utf-8")
     assert "## Stage 10 —" in report and "## Stage 20 —" in report
     assert "passed a list to write()" in report  # the agent's own account, verbatim
     assert "iterations" in report
 
     # 6. run.log recorded the loop, and the crash's traceback under its
     #    result line (R4).
-    log = (run_folder / "run.log").read_text()
+    log = (run_folder / "run.log").read_text(encoding="utf-8")
     assert "[tool_call]" in log and "[iteration]" in log
     assert "    stderr | TypeError: write() argument must be str, not list" in log.splitlines()
 
@@ -198,7 +196,6 @@ async def test_the_same_run_resumed_after_a_failure_completes(app_client):
     http, app, tmp_path = app_client
 
     await http.post("/api/projects", json={"name": "smoke"})
-    await created_env(app, "smoke")
     await http.post(
         "/api/projects/smoke/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
     )
@@ -228,7 +225,7 @@ async def test_the_same_run_resumed_after_a_failure_completes(app_client):
     assert final["stages"][0]["attempts"] == 2
     report = (
         tmp_path / "projects/smoke/agents/extractor/runs" / run_id / "run-report.md"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     # Both attempts on the record — the failure is not erased by the success.
     assert report.count("## Stage 10 —") == 2
     assert "(FAILED)" in report

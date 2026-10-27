@@ -77,7 +77,6 @@ async def test_an_export_gives_the_facts_and_a_token_of_128_bits(app, client, tm
     assert body["zip_bytes"] > 0 and body["content_bytes"] > 0
     [file] = _area(tmp_path)
     assert file.stat().st_size == body["zip_bytes"]
-    assert file.stat().st_mode & 0o777 == 0o600
 
 
 async def test_the_download_streams_once_then_the_file_is_gone(app, client, tmp_path):
@@ -130,20 +129,6 @@ async def test_a_token_of_another_author_is_not_found(app, client, tmp_path):
         app.dependency_overrides.pop(current_author)
     assert len(_area(tmp_path)) == 1
     assert (await client.get(f"/api/exports/{token}")).status_code == 200
-
-
-async def test_an_export_is_refused_during_a_sync(client, app, tmp_path):
-    await _project(app)
-    app.state.environments.start_sync("demo", update=False, author=USER)
-    try:
-        response = await client.post("/api/projects/demo/export")
-    finally:
-        await app.state.environments.wait_idle("demo")
-    assert response.status_code == 409
-    error = response.json()["error"]
-    assert error["code"] == "environment_busy"
-    assert "Export it when the sync has ended" in error["message"]
-    assert _area(tmp_path) == []
 
 
 async def test_an_export_is_refused_during_a_run(client, app, monkeypatch, tmp_path):

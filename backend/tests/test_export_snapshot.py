@@ -107,11 +107,11 @@ async def test_the_export_never_holds_history_assistant_runs_or_logs(demo):
     put(root, "files/a.txt", b"a")
     put(root, "assistant/memory.md", b"m")
     put(root, "agents/x/runs/20260101-000000/out.md", b"o")
-    put(root, "environment/logs/sync.log", b"l")
+    put(root, "environment/requirements.in", b"x")  # a folder the app does not own
     assert any((root / "history").iterdir())
     names = (await export(demo)).namelist()
     assert "demo/files/a.txt" in names
-    for part in ("demo/history", "demo/assistant", "demo/agents/x/runs", "demo/environment/logs"):
+    for part in ("demo/history", "demo/assistant", "demo/agents/x/runs", "demo/environment"):
         assert not any(n.startswith(part) for n in names), part
 
 
@@ -151,29 +151,6 @@ async def test_a_key_in_agent_json_is_found_in_the_bytes_that_go_out(demo):
         await demo.export_snapshot("demo", KeyScanner([KEY]), app_version="0.1.0")
     assert exc.value.code == "export_refused" and "agents/x/agent.json" in exc.value.message
     assert KEY not in exc.value.message
-
-
-async def test_a_requirements_url_with_a_user_name_refuses_the_export(demo, tmp_path):
-    put(demo.project_root("demo"), "environment/requirements.in", b"pkg @ https://u:p@h/p.whl\n")
-    with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
-    assert exc.value.code == "export_refused"
-    assert "environment/requirements.in" in exc.value.message
-    assert "u:p" not in exc.value.message
-    assert list((tmp_path / "exports").iterdir()) == []
-
-
-@pytest.mark.parametrize(
-    "content",
-    [b"a" * (transfer_format.REQUIREMENTS_MAX_BYTES + 1), b"caf\xe9\n"],
-    ids=["too-large", "not-utf8"],
-)
-async def test_a_requirements_file_an_import_would_refuse_refuses_the_export(demo, content):
-    put(demo.project_root("demo"), "environment/requirements.txt", content)
-    with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
-    assert exc.value.code == "export_refused"
-    assert "environment/requirements.txt" in exc.value.message
 
 
 async def test_an_agent_json_that_does_not_parse_refuses_the_export(demo, tmp_path):

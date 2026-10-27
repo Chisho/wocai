@@ -27,4 +27,6 @@ def dump() -> str:
 
 
 if __name__ == "__main__":
-    sys.stdout.write(dump())
+    # Bytes, not text: on Windows a text stdout writes CRLF, and the file
+    # must be the exact dump.
+    sys.stdout.buffer.write(dump().encode("utf-8"))

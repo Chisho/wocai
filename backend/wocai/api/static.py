@@ -1,10 +1,9 @@
-"""Serve the built frontend from the production image (SPEC §9, §10).
+"""Serve the built frontend (SPEC §9, copilot-local design §6).
 
-One process serves API and UI. This module reads the image's own files
-(`/app/static`, baked in by the Dockerfile's `frontend-build` stage) — not
-project state and not config state — so it is outside the "only the project
-store touches disk" rule by design (CR-005 delta 1), and it is the only
-reader of that folder.
+One process serves API and UI. This module reads the app's own files
+(`frontend/dist`, made by `npm run build`) — not project state and not
+config state — so it is outside the "only the project store touches disk"
+rule by design (CR-005 delta 1), and it is the only reader of that folder.
 
 Mounted LAST in `create_app`, after both routers: Starlette resolves routes
 in order, so a mount at `/` added last catches only what `/api/*` and `/ws`
@@ -14,7 +13,7 @@ static app.
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException
@@ -27,8 +26,8 @@ ASSETS_PREFIX = "assets/"
 _PAGE_METHODS = ("GET", "HEAD")
 
 _INDEX_CACHE = "no-cache"
-"""The entry point must be re-validated on every load: after an image
-upgrade a cached index.html would name asset hashes that no longer exist."""
+"""The entry point must be re-validated on every load: after a new build
+a cached index.html would name asset hashes that no longer exist."""
 _ASSET_CACHE = "public, max-age=31536000, immutable"
 """Vite names every asset by content hash, so a URL never changes meaning."""
 
@@ -48,6 +47,9 @@ class SpaStaticFiles(StaticFiles):
     path under `/api/` or `/ws` are still a 404."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        # Starlette gives the path with the separators of the system
+        # (`assets\app.js` on Windows); the rules below read URL paths.
+        url_path = PurePath(path).as_posix()
         try:
             response = await super().get_response(path, scope)
         except HTTPException as exc:
@@ -56,13 +58,13 @@ class SpaStaticFiles(StaticFiles):
             if (
                 exc.status_code != 404
                 or scope["method"] not in _PAGE_METHODS
-                or "." in path.rsplit("/", 1)[-1]
-                or _is_app_path(path)
+                or "." in url_path.rsplit("/", 1)[-1]
+                or _is_app_path(url_path)
             ):
                 raise
             response = await super().get_response(INDEX, scope)
         if response.status_code == 200:
-            if path.startswith(ASSETS_PREFIX):
+            if url_path.startswith(ASSETS_PREFIX):
                 response.headers["cache-control"] = _ASSET_CACHE
             else:
                 response.headers["cache-control"] = _INDEX_CACHE
@@ -74,7 +76,10 @@ def mount_frontend(app: FastAPI, static_root: Path | None) -> None:
     if static_root is None:
         return
     if not (static_root / INDEX).is_file():
-        # An image that lost its frontend must say so at startup, not answer
+        # A UI folder with no index.html must say so at startup, not answer
         # every page with a 404 that looks like a client-side bug.
-        raise RuntimeError(f"WOCAI_STATIC_ROOT={static_root} holds no {INDEX}")
+        raise RuntimeError(
+            f"The UI folder {static_root} holds no {INDEX}. Run `npm run build` in frontend/, "
+            "or set WOCAI_STATIC_ROOT to a built UI (empty: no UI)."
+        )
     app.mount("/", SpaStaticFiles(directory=str(static_root), html=True), name="frontend")

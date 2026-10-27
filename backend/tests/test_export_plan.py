@@ -40,8 +40,7 @@ async def test_the_plan_holds_only_the_apps_parts(demo):
         "agents/x/extra.txt",
         "agents/x/runs/r1/out.md",
         "assistant/memory.md",
-        "environment/logs/l.log",
-        "environment/extra.txt",
+        "environment/requirements.in",
     ):
         put(root, rel)
     plan = plan_export(root, "demo")
@@ -53,11 +52,10 @@ async def test_the_plan_holds_only_the_apps_parts(demo):
         "agents/x/agent.json",
         "agents/x/workflow/10-a/rules.md",
         "agents/x/workspace/w.py",
-        "environment/requirements.in",
     } <= rels
     assert not any(
-        r.startswith(("history", "assistant", "agents/x/runs", "environment/logs"))
-        or r in ("notes.txt", "agents/x/extra.txt", "environment/extra.txt")
+        r.startswith(("history", "assistant", "agents/x/runs", "environment"))
+        or r in ("notes.txt", "agents/x/extra.txt")
         for r in rels
     )
     assert plan.left_out == 0
@@ -119,8 +117,10 @@ async def test_a_junction_is_left_out_and_never_entered(demo, tmp_path, make):
 
 
 async def test_a_name_the_app_cannot_use_is_left_out_and_counted(demo):
+    """90 characters of 3 bytes each in UTF-8: Windows holds the name, and
+    it is over the app's limit of 255 bytes."""
     root = demo.project_root("demo")
-    put(root, "files/a:b.txt")
+    put(root, "files/" + "\u65e5" * 90)
     assert plan_export(root, "demo").left_out == 1
 
 
@@ -149,13 +149,15 @@ async def test_a_folder_that_goes_away_during_the_walk_is_left_out(demo, monkeyp
 
 
 async def test_names_equal_after_folding_refuse_the_export(demo):
+    """NTFS holds "Straße" and "strasse" as two files; case folding makes
+    them one name, so a system that folds would lose one."""
     root = demo.project_root("demo")
-    put(root, "files/Report.md")
-    put(root, "files/report.md")
+    put(root, "files/Straße.md")
+    put(root, "files/strasse.md")
     with pytest.raises(PathError) as exc:
         plan_export(root, "demo")
-    assert exc.value.code == "export_refused" and "files/Report.md" in exc.value.message
-    assert "files/report.md" in exc.value.message
+    assert exc.value.code == "export_refused" and "files/Straße.md" in exc.value.message
+    assert "files/strasse.md" in exc.value.message
 
 
 async def test_names_equal_after_nfc_refuse_the_export(demo):
@@ -265,7 +267,7 @@ def test_the_limits_are_shown_in_gib_mib_or_bytes():
         (("files",), "dir", True),
         (("files",), "file", False),
         (("agents",), "dir", True),
-        (("environment",), "dir", True),
+        (("environment",), "dir", False),
         (("history",), "dir", False),
         (("assistant",), "dir", False),
         (("Files",), "dir", False),
@@ -281,8 +283,8 @@ def test_the_limits_are_shown_in_gib_mib_or_bytes():
         (("agents", "x", "workflow", "10-a", "rules.md"), "file", True),
         (("agents", "x", "workspace", "w.py"), "file", True),
         (("agents", "x", "runs", "r1"), "dir", False),
-        (("environment", "requirements.in"), "file", True),
-        (("environment", "requirements.txt"), "file", True),
+        (("environment", "requirements.in"), "file", False),
+        (("environment", "requirements.txt"), "file", False),
         (("environment", "logs"), "dir", False),
         (("environment", "extra.txt"), "file", False),
         ((), "dir", False),
@@ -336,7 +338,6 @@ def test_the_constants_have_the_exact_values():
     assert transfer_format.PATH_MAX_DEPTH == 32
     assert transfer_format.PATH_MAX_BYTES == 1_024
     assert transfer_format.MANIFEST_MAX_BYTES == 65_536
-    assert transfer_format.REQUIREMENTS_MAX_BYTES == 262_144
     assert transfer_format.PARSED_FILE_MAX_BYTES == 8_388_608
     assert transfer_format.EXPORT_MAX_ENTRIES == 50_000
     # The Files panel's caps are not the project import's caps; they stay.

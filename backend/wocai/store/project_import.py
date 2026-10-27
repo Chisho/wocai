@@ -3,8 +3,8 @@ write the zip.
 
 `plan_import` reads the zip directory that `ZipFile()` parsed (after
 `read_zip_directory` checked its size, M1) and the few files it must parse:
-the manifest, `canvas.json`, each `agent.json` and the requirements files,
-each read with a byte cap. It writes nothing. It refuses every entry that an
+the manifest, `canvas.json` and each `agent.json`, each read with a byte
+cap. It writes nothing. It refuses every entry that an
 export cannot hold, with the same rules the export uses
 (`transfer_format`), so that every export imports (SPEC §4):
 
@@ -22,7 +22,7 @@ export cannot hold, with the same rules the export uses
 - the limits of the directory: files, one file, all files (ruling R3: only
   the files under the root folder count);
 - the content (L6): `canvas.json` and `agent.json` with no field that the
-  model does not know, and valid; requirements files with a cap and UTF-8.
+  model does not know, and valid.
 
 Every name in a message goes through `printable_cut`. One error names the
 first problem.
@@ -31,9 +31,8 @@ first problem.
 import knows: through `confined` only, each file and folder new (it
 replaces nothing and follows no link), each entry streamed in blocks,
 counted and read to its end (CRC). It writes `canvas.json` and each
-`agent.json` again from the parsed model, and never trusts the pins header
-of `requirements.txt` (H1). It fills the mirror, so the watcher records no
-entry for the import (I1)."""
+`agent.json` again from the parsed model (ruling R5). It fills the mirror,
+so the watcher records no entry for the import (I1)."""
 
 from __future__ import annotations
 
@@ -55,11 +54,9 @@ from wocai.store.commands import files as file_commands
 from wocai.store.commands.agents import AgentSettings, settings_text
 from wocai.store.commands.base import shapes_the_canvas
 from wocai.store.history import HISTORY_DIR, BlobStore
-from wocai.store.layout import ENV_DIR, ENV_IN, ENV_TXT
 from wocai.store.mirror import Mirror, on_surface
 from wocai.store.paths import CANVAS_FILE, PathError, printable_cut, validate_segment
 from wocai.store.transfer_format import ExportManifest
-from wocai.worker.schema import PINS_HEADER
 
 Kind = Literal["file", "dir"]
 Model = TypeVar("Model", bound=BaseModel)
@@ -497,21 +494,6 @@ def _checked_json(
     return data, parsed
 
 
-def _requirements(zf: zipfile.ZipFile, entry: ImportEntry) -> bytes:
-    cap = transfer_format.REQUIREMENTS_MAX_BYTES
-    data = _read_capped(zf, entry.info, cap, entry.relpath)
-    if data is None:
-        raise _refused(
-            f"{printable_cut(entry.relpath)} is larger than {cap:,} bytes, the limit for a "
-            "requirements file. Nothing was imported."
-        )
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise _refused(f"{printable_cut(entry.relpath)} is not UTF-8 text. Nothing was imported.") from exc
-    return data
-
-
 def plan_import(zf: zipfile.ZipFile) -> ImportPlan:
     """The entries of the export in `zf` and its checked files. Raises
     PathError (`import_refused`, `import_too_large` or `import_too_many`)
@@ -532,16 +514,12 @@ def plan_import(zf: zipfile.ZipFile) -> ImportPlan:
         data, parsed = _checked_json(zf, entry, AgentSettings, "settings")
         checked[entry.relpath] = data
         agents[entry.relpath.split("/")[1]] = parsed.model
-    for relpath in (ENV_IN, ENV_TXT):
-        if relpath in files:
-            checked[relpath] = _requirements(zf, files[relpath])
     return ImportPlan(manifest=manifest, entries=entries, agents=agents, checked=checked)
 
 
 # -- the writer (H1, H2, L3, I1) -----------------------------------------------
 
 _BLOCK = 64 * 1024
-_PINS_PREFIX = PINS_HEADER.encode("utf-8")
 
 
 class ImportCancelled(Exception):
@@ -561,22 +539,6 @@ class ImportResult(BaseModel):
     """Sorted by agent."""
 
 
-def drop_pins_header(data: bytes) -> bytes:
-    """requirements.txt without the lines at its start that start as the
-    pins header (H1). The sender can compute the hash of the header, so an
-    import never keeps one: the pins then read as not current (stale), and
-    the user presses Sync after reading the files. The lines go in a loop:
-    with one removal only, a second header line would become the first
-    line and make the sender's pins current. Any such line goes, also one
-    that the worker would not take as a header (CRLF, a bad hash)."""
-    while data.startswith(_PINS_PREFIX):
-        end = data.find(b"\n")
-        if end < 0:
-            return b""
-        data = data[end + 1 :]
-    return data
-
-
 def _check(cancelled: threading.Event) -> None:
     if cancelled.is_set():
         raise ImportCancelled()
@@ -584,14 +546,11 @@ def _check(cancelled: threading.Event) -> None:
 
 def _checked_bytes(relpath: str, data: bytes) -> bytes:
     """A file that the plan read and checked, as the import writes it:
-    canvas.json and agent.json from the parsed model (ruling R5), the
-    requirements files as they are, less the pins header (H1)."""
+    canvas.json and agent.json from the parsed model (ruling R5)."""
     if relpath == CANVAS_FILE:
         return canvas_text(Canvas.model_validate_json(data)).encode("utf-8")
     if shapes_the_canvas(relpath):
         return settings_text(AgentSettings.model_validate_json(data)).encode("utf-8")
-    if relpath == ENV_TXT:
-        return drop_pins_header(data)
     return data
 
 
@@ -686,7 +645,7 @@ def stage_import(
                     out.write(data)
         written.append(entry.relpath)
     made = set(folders)
-    for folder in ("files", "agents", ENV_DIR):
+    for folder in ("files", "agents"):
         if folder not in made:
             _make_folder(staging, folder)
     _make_folder(staging, HISTORY_DIR)

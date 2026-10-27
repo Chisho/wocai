@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, commentary, cut, finish, say, tool
 from tests.user_helpers import set_assistant_model
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.types import ChatResponse, Message, Usage
 from wocai.runtime.loop import CUT_NOTICE, NUDGE
@@ -60,7 +60,6 @@ async def world(tmp_path: Path):
     await store.apply(
         UpdateAgentSettings(project="demo", agent="extractor", model="fake", budgets={}), USER
     )
-    await ready_env(store, "demo")
     return store, config, user_config
 
 
@@ -76,8 +75,8 @@ def with_run_folder(make_reply):
 async def run_stage(world, script):
     store, config, _ = world
     model = ScriptedModel(script, max_tokens=MAX_TOKENS)
-    runner, _ = run_managers(
-        store=store, config=config, models=OneModel(model), executor=worker_client()
+    runner = run_manager(
+        store=store, config=config, models=OneModel(model), executor=local_executor()
     )
     state = await runner.start("demo", "extractor", USER)
     await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)
@@ -227,8 +226,8 @@ async def test_a_key_in_a_cut_reply_is_redacted_before_the_model_reads_it_again(
 async def test_resuming_after_a_cut_failure_tells_the_stage_why(world):
     store, config, _ = world
     first = ScriptedModel([cut(say("one")), cut(say("two"))], max_tokens=MAX_TOKENS)
-    runner, _ = run_managers(
-        store=store, config=config, models=OneModel(first), executor=worker_client()
+    runner = run_manager(
+        store=store, config=config, models=OneModel(first), executor=local_executor()
     )
     state = await runner.start("demo", "extractor", USER)
     await asyncio.gather(*list(runner._tasks.values()), return_exceptions=True)
@@ -251,12 +250,12 @@ async def test_resuming_after_a_cut_failure_tells_the_stage_why(world):
 def assistant(world, model, events=None):
     store, config, user_config = world
     models = OneModel(model)
-    runs, environments = run_managers(
-        store=store, config=config, models=models, executor=worker_client()
+    runs = run_manager(
+        store=store, config=config, models=models, executor=local_executor()
     )
     return AssistantService(
         store=store, config=config, user_config=user_config, runs=runs,
-        environments=environments, models=models, emit=None,
+        models=models, emit=None,
     )
 
 

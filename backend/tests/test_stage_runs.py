@@ -3,7 +3,7 @@ and 4): a stage run runs one stage of the workflow, from the results of the
 earlier stages copied in from the newest run that holds them.
 
 The world is `tests.phase_harness`: the app built the production way, the
-real store, run manager, loop, scope gate and script worker. The model is
+real store, run manager, loop, scope gate and script executor. The model is
 `ScriptedModel`, so no test here spends a token. The run manager's clock is
 a counter that moves one second at each read, so each finish time is after
 the one before it (the source rule and the stale rule compare them).
@@ -408,7 +408,7 @@ async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted
 # -- design 6 ----------------------------------------------------------
 
 
-async def test_no_model_and_an_environment_that_is_not_ready_refuse(world):
+async def test_no_model_refuses(world):
     await world.store.apply(CreateAgent(project=P, name="b", position=Position(x=0, y=0)), USER)
     await world.store.apply(CreateStage(project=P, agent="b", name="work"), USER)
     with pytest.raises(PathError) as refused:
@@ -416,29 +416,15 @@ async def test_no_model_and_an_environment_that_is_not_ready_refuse(world):
     assert refused.value.code == "model_not_configured"
     assert world.runs.plan_stage(P, "b", "10-work").refusal.code == "model_not_configured"
     assert run_folders(world, "b") == []
-
-    await world.store.apply(
-        WriteFile(project=P, path="environment/requirements.in", text="tinyprint\n"), USER
-    )
-    assert world.runs.plan_stage(P, A, "10-extract").refusal is None  # no environment check
-    with pytest.raises(PathError, match="press Sync") as refused:
-        await world.runs.start_stage(P, A, "10-extract", USER)
-    assert refused.value.code == "environment_not_ready"
-    assert run_folders(world) == []
     assert_nothing_held(world)
 
 
 async def test_a_refusal_of_the_check_with_the_claim_is_redacted(world, monkeypatch):
-    """The source file goes while the environment check waits: the plan
-    passed, the check with the claim refuses (R-gone). Its text goes to the
-    caller, so it gets the redactor of the plan (final wave, M3)."""
+    """The source file is gone: the check with the claim refuses (R-gone).
+    Its text goes to the caller, so it gets the redactor of the plan (final
+    wave, M3)."""
     full = await full_run(world)
-    source = world.project / run_dir(A, full.run_id) / "pages.json"
-
-    async def the_file_goes(project):
-        source.unlink()
-
-    monkeypatch.setattr(world.runs._environments, "ensure_ready", the_file_goes)
+    (world.project / run_dir(A, full.run_id) / "pages.json").unlink()
     monkeypatch.setattr(
         world.runs._config, "redactor", lambda: lambda text: text.replace("pages.json", "[KEY]")
     )
@@ -643,7 +629,6 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
         config=app.state.config,
         models=app.state.models,
         executor=world.runs._executor,
-        environments=app.state.environments,
     )
     world.adapters[MODEL] = worker(1)
     await again.resume(P, A, t.run_id, USER)
@@ -738,7 +723,8 @@ async def test_a_crashing_script_in_a_stage_run_is_a_tool_result(world):
     t = await stage_run(world, "20-classify", model)
     assert t.status == "finished" and t.stages[0].attempts == 1
     assert model.saw_tool_result_containing("ValueError: boom in classify")
-    assert text(world, f"{run_dir(A, t.run_id)}/labels.csv") == "a,1\n"
+    # The script wrote in text mode, so Windows put CRLF in the file.
+    assert text(world, f"{run_dir(A, t.run_id)}/labels.csv") == "a,1\r\n"
     assert "The first script crashed with a ValueError." in report(world, t.run_id)
     assert outputs(world)["labels.csv"].resolved_path == f"{run_dir(A, t.run_id)}/labels.csv"
 
@@ -764,20 +750,12 @@ async def test_a_refused_stage_run_start_releases_the_claim(world, monkeypatch):
     full = await full_run(world)
     source = world.project / run_dir(A, full.run_id) / "pages.json"
     saved = source.read_bytes()
-    environments = world.app.state.environments
-    ready = environments.ensure_ready
-
-    async def ready_then_delete(project):
-        await ready(project)
-        source.unlink()  # gone while the environment was checked
-
-    monkeypatch.setattr(environments, "ensure_ready", ready_then_delete)
+    source.unlink()
     with pytest.raises(PathError) as refused:
         await world.runs.start_stage(P, A, "20-classify", USER)
     assert refused.value.code == "upstream_not_produced"  # refused after the claim
     assert run_folders(world) == [full.run_id]
     assert_nothing_held(world)
-    monkeypatch.setattr(environments, "ensure_ready", ready)
     source.write_bytes(saved)
 
     original = world.store.apply
@@ -1016,7 +994,7 @@ async def test_resume_of_a_stage_run_with_no_source_and_no_copy_is_refused(world
 def assistant_toolset(w: World) -> AssistantToolset:
     return AssistantToolset(
         store=w.store, config=w.app.state.config, user_config=w.app.state.user_config,
-        user="local", runs=w.runs, environments=w.app.state.environments, project=P,
+        user="local", runs=w.runs, project=P,
         author=Author(kind="assistant", id="20261025-120000"), redact=lambda text: text,
     )
 

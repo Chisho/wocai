@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_manager, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import (
     ScriptedModel,
     boom,
@@ -39,7 +39,7 @@ from tests.fake_llm import (
 )
 from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call, stopped_reply, with_reasoning
 from tests.user_helpers import set_assistant_model
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.manager import ModelManager
 from wocai.models.types import ChatResponse, Message, Usage
@@ -101,7 +101,6 @@ async def make_world(tmp_path: Path, **entry_fields):
             ),
             USER,
         )
-    await ready_env(store, "demo")
     return store, config
 
 
@@ -119,7 +118,7 @@ class OneModel:
 
 
 def runner(store, config, model):
-    return run_manager(store=store, config=config, models=OneModel(model), executor=worker_client())
+    return run_manager(store=store, config=config, models=OneModel(model), executor=local_executor())
 
 
 async def settle(run) -> None:
@@ -564,8 +563,8 @@ class Turns:
         store, config = world
         self.store = store
         self.views: list[TurnView] = []
-        runs, environments = run_managers(
-            store=store, config=config, models=OneModel(model), executor=worker_client()
+        runs = run_manager(
+            store=store, config=config, models=OneModel(model), executor=local_executor()
         )
 
         async def emit(project: str, view: TurnView) -> None:
@@ -573,7 +572,7 @@ class Turns:
 
         self.service = AssistantService(
             store=store, config=config, user_config=UserConfigStore(config), runs=runs,
-            environments=environments, models=OneModel(model), emit=emit,
+            models=OneModel(model), emit=emit,
         )
 
     async def turn(self, text: str = "read part 0 ten times"):

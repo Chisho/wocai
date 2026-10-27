@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 import codecs
 import functools
-import hashlib
 import logging
 import os
-import re
 import secrets
 import stat
 import threading
@@ -19,6 +17,7 @@ from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple,
 
 from pydantic import BaseModel, ValidationError
 
+from wocai.settings import REPO
 from wocai.store import confined
 from wocai.store.canvas import (
     Canvas,
@@ -42,7 +41,6 @@ from wocai.store.commands import (
     CopyRunFiles,
     CreateProject,
     CreateRunFolder,
-    DeleteEnvironmentLog,
     DeleteProject,
     DeleteRun,
     ImportedFile,
@@ -54,11 +52,9 @@ from wocai.store.commands import (
     RenameProject,
     Revert,
     RevertGuard,
-    WriteEnvironmentLog,
     WriteRunState,
     read_agent_settings,
 )
-from wocai.store.commands.environment import LOG_NAME
 from wocai.store.commands.files import ImportCaps, import_os_errors
 from wocai.store.config import Defaults
 from wocai.store.export import ExportArea, ExportSnapshot, plan_export, write_export
@@ -78,7 +74,7 @@ from wocai.store.history import (
     undone_ids,
 )
 from wocai.store.keyscan import KeyScanner
-from wocai.store.layout import ENV_IN, ENV_LOGS, ENV_TXT, WORKFLOW_DIR, parse_stage_folder
+from wocai.store.layout import WORKFLOW_DIR, parse_stage_folder
 from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.outputs import StaleNote, output_run, stale_note
 from wocai.store.paths import (
@@ -121,7 +117,6 @@ from wocai.store.runstate import (
 from wocai.store.transcript import ASSISTANT_DIR, TRANSCRIPT_JSONL, TurnRecord, parse_turn_line
 from wocai.store.tx import Tx
 from wocai.store.zip_directory import read_zip_directory
-from wocai.worker.schema import PINS_HEADER, SyncMode
 
 ChangeListener = Callable[[str, dict], Awaitable[None]]
 
@@ -129,20 +124,17 @@ log = logging.getLogger(__name__)
 
 TRANSCRIPT = f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}"
 
-DEFAULT_EXPORTS_ROOT = Path("/tmp/wocai-exports")
-"""The export area: in the app container, never a shared volume (L2)."""
+DEFAULT_EXPORTS_ROOT = REPO / ".tmp" / "exports"
+"""The export area under the repo, git-ignored, never a project folder (L2)."""
 EXPORT_ENTRY_OVERHEAD_BYTES = 4096
 EXPORT_SPACE_MARGIN_BYTES = 64 * 1024 * 1024
 
 # Commands whose writes are the trail itself. Logging them would be a log of
 # the log (CR-004 delta 1).
 TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTurn})
-# Records of a run or of a sync: logged so the panel shows "run started", never
-# captured, never undoable (SPEC §7.1; DeleteRun per CR-002 delta G; the
-# environment logs per Phase 8C).
-NEVER_UNDOABLE = frozenset(
-    {CreateRunFolder, CopyRunFiles, DeleteRun, WriteEnvironmentLog, DeleteEnvironmentLog}
-)
+# Records of a run: logged so the panel shows "run started", never captured,
+# never undoable (SPEC §7.1; DeleteRun per CR-002 delta G).
+NEVER_UNDOABLE = frozenset({CreateRunFolder, CopyRunFiles, DeleteRun})
 
 
 def _is_trail_append(cmd: Command) -> bool:
@@ -476,7 +468,7 @@ def _scoped(relpath: str) -> str:
     if not parts or parts[0] not in SCOPE_ROOTS:
         raise PathError(
             "invalid_name",
-            f"{relpath!r} is outside the Inputs and Workflow scopes: files/, agents/ and environment/",
+            f"{relpath!r} is outside the Inputs and Workflow scopes: files/ and agents/",
         )
     return path
 
@@ -491,86 +483,7 @@ def _decode_whole(data: bytes) -> tuple[str, int]:
     return text, len(data) - len(pending)
 
 
-class EnvLogInfo(BaseModel):
-    name: str
-    """`20260927-101500-sync.log`."""
-    path: str
-    """`environment/logs/<name>`."""
-    mode: SyncMode
-    ok: bool
-
-
-class EnvironmentFiles(BaseModel):
-    """The project's environment as its files say (Phase 8C). The hashes are
-    sha256 hex of the raw bytes, as `FileContent.sha`."""
-
-    in_sha256: str | None
-    """None: there is no requirements.in."""
-    txt_sha256: str | None
-    txt_in_sha256: str | None
-    """The hash that requirements.txt's header names, or None."""
-    logs: list[EnvLogInfo]
-    """Newest first."""
-
-
-_LOG_FIRST_LINE = re.compile(r"^# wocai: (sync|update|install) (ok|failed)(?:\s|$)")
-_PINS_HEAD = re.compile(re.escape(PINS_HEADER.encode("utf-8")) + rb"([0-9a-f]{64})\n")
-"""The pins header as the worker checks it (`worker.env._current_pins`):
-the exact bytes at the start of the file, LF only, nothing after the hash."""
-_PINS_HEAD_LEN = len(PINS_HEADER.encode("utf-8")) + 65
-_FIRST_LINE_CAP = 4096
-"""The most bytes read of a log's first line."""
 _HASH_BLOCK = 64 * 1024
-
-
-class _FileFacts(NamedTuple):
-    """What one streamed read of a file gives: the sha256 hex of its raw
-    bytes, its first `_PINS_HEAD_LEN` bytes, and whether all of it decodes
-    as UTF-8."""
-
-    sha: str
-    head: bytes
-    utf8: bool
-
-
-def _file_facts(root: Path, relpath: str) -> _FileFacts | None:
-    """One pass in blocks, so a file of any size is never held whole in
-    memory. None when the file is not a regular file — also when it goes
-    away, or becomes a link, between the check and the read (a Sync that
-    writes the pins, a user who deletes them): the same answer as a file
-    that was never there."""
-    if not confined.is_file(root, relpath):
-        return None
-    digest = hashlib.sha256()
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    head = b""
-    utf8 = True
-    try:
-        with confined.open_file(root, relpath) as handle:
-            while block := handle.read(_HASH_BLOCK):
-                digest.update(block)
-                if len(head) < _PINS_HEAD_LEN:
-                    head += block[: _PINS_HEAD_LEN - len(head)]
-                if utf8:
-                    try:
-                        decoder.decode(block)
-                    except UnicodeDecodeError:
-                        utf8 = False
-        if utf8:
-            decoder.decode(b"", final=True)
-    except UnicodeDecodeError:
-        utf8 = False
-    except (FileNotFoundError, NotADirectoryError, PathError):
-        return None
-    return _FileFacts(sha=digest.hexdigest(), head=head, utf8=utf8)
-
-
-def _first_line(root: Path, relpath: str) -> str:
-    """The first line of a file, without its line ending. At most
-    `_FIRST_LINE_CAP` bytes are read; bytes that do not decode are replaced."""
-    with confined.open_file(root, relpath) as handle:
-        head = handle.readline(_FIRST_LINE_CAP)
-    return head.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
 def _read_capped(root: Path, relpath: str, caps: ImportCaps) -> bytes:
@@ -583,22 +496,6 @@ def _read_capped(root: Path, relpath: str, caps: ImportCaps) -> bytes:
             caps.add(relpath, len(block))
             chunks.append(block)
     return b"".join(chunks)
-
-
-def _env_log_info(root: Path, name: str) -> EnvLogInfo | None:
-    """None for a name that is not a log name. A log whose first line does
-    not parse, or names another mode than its name, is `ok=False`."""
-    match = LOG_NAME.match(name)
-    if match is None:
-        return None
-    mode = match.group(2)
-    relpath = f"{ENV_LOGS}/{name}"
-    try:
-        line = _LOG_FIRST_LINE.match(_first_line(root, relpath))
-    except (OSError, PathError):
-        line = None
-    ok = line is not None and line.group(1) == mode and line.group(2) == "ok"
-    return EnvLogInfo(name=name, path=relpath, mode=mode, ok=ok)
 
 
 class FolderNames(NamedTuple):
@@ -643,13 +540,6 @@ def _usable(paths: list[str]) -> tuple[list[str], int]:
     left out."""
     usable = sorted(path for path in paths if is_usable_relpath(path))
     return usable, len(paths) - len(usable)
-
-
-def _env_log_order(log: EnvLogInfo) -> tuple[str, int]:
-    """Date and time, then the `-<n>` counter of logs of one second."""
-    match = LOG_NAME.match(log.name)
-    counter = match.group(1) if match is not None else None
-    return log.name[:15], int(counter[1:]) if counter else 0
 
 
 def _status_for(root: Path, node: Node) -> str:
@@ -1482,7 +1372,7 @@ class ProjectStore:
         link is never entered; store-owned and temp names are left out."""
         if root not in SCOPE_ROOTS:
             raise PathError(
-                "invalid_name", f"{root!r} is not an index root: use files, agents or environment"
+                "invalid_name", f"{root!r} is not an index root: use files or agents"
             )
         project = self.project_root(project_id)
         if not confined.is_dir(project, root):
@@ -1837,35 +1727,6 @@ class ProjectStore:
             log.exception("the sweep of %s failed", STAGING_DIR)
         return removed
 
-    # -- the environment (Phase 8C) -------------------------------------
-
-    def read_environment(self, project_id: str) -> EnvironmentFiles:
-        """What the environment's files say: the hash of requirements.in, of
-        requirements.txt and of the requirements.in its header names, and
-        the sync logs. Only reads; whether the pins are current, and whether
-        the worker's venv matches them, the caller decides."""
-        root = self.project_root(project_id)
-        requirements = _file_facts(root, ENV_IN)
-        in_sha = requirements.sha if requirements is not None else None
-        pins = _file_facts(root, ENV_TXT)
-        txt_sha = txt_in_sha = None
-        if pins is not None:
-            txt_sha = pins.sha
-            # The worker's rule: pins that are not UTF-8 name no requirements.in.
-            named = _PINS_HEAD.match(pins.head) if pins.utf8 else None
-            txt_in_sha = named.group(1).decode("ascii") if named is not None else None
-        logs: list[EnvLogInfo] = []
-        if confined.is_dir(root, ENV_LOGS):
-            for name, what in confined.listdir(root, ENV_LOGS):
-                usable = what == "file" and is_usable_relpath(f"{ENV_LOGS}/{name}")
-                info = _env_log_info(root, name) if usable else None
-                if info is not None:
-                    logs.append(info)
-        logs.sort(key=_env_log_order, reverse=True)
-        return EnvironmentFiles(
-            in_sha256=in_sha, txt_sha256=txt_sha, txt_in_sha256=txt_in_sha, logs=logs
-        )
-
     # -- history --------------------------------------------------------
 
     def history(self, project_id: str) -> HistoryIndex:
@@ -2120,12 +1981,11 @@ class ProjectStore:
                         # (I1); nothing cached for this id may stand in for it.
                         self.forget_history(project_id)
                     if isinstance(cmd, CreateProject) and project_id is not None:
-                        # The scaffold's canvas.json and requirements.in are the
-                        # app's own writes: the mirror must know them, or the
-                        # watcher's echo of them would read as a disk edit.
+                        # The scaffold's canvas.json is the app's own write: the
+                        # mirror must know it, or the watcher's echo of it would
+                        # read as a disk edit.
                         mirror = self.mirror(project_id)
                         mirror.refresh("canvas.json")
-                        mirror.refresh(ENV_IN)
                         mirror.save()
                     entry = cursor = None
                     undone: set[str] = set()

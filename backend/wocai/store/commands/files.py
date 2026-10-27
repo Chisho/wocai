@@ -145,7 +145,7 @@ def import_os_error(exc: OSError, where: str) -> PathError | None:
     path) through `printable_cut`: no space (`import_no_space`), no
     permission or a name already there (`import_blocked`: the state of the
     projects folder stops the import, and the user corrects it). The app
-    and the worker are one user on one volume, so a script can cause each
+    and its scripts are one user on one disk, so a script can cause each
     one. None for any other error: a fault of the system, raised as it is."""
     shown = printable_cut(where)
     if exc.errno in _NO_SPACE:

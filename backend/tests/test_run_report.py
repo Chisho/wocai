@@ -17,7 +17,7 @@ from wocai.store.runstate import (
     StageCompaction,
     StageRunRecord,
 )
-from wocai.worker.schema import TRUNCATION_NOTE_START
+from wocai.runtime.scripts import TRUNCATION_NOTE_START
 
 
 def section(**overrides) -> str:
@@ -490,10 +490,10 @@ def test_the_cap_keeps_the_end_and_says_how_much_is_not_shown():
     assert len(lines) == 3
 
 
-def test_a_stream_the_worker_cut_says_so_first_and_keeps_the_workers_note():
+def test_a_stream_the_cap_cut_says_so_first_and_keeps_the_executors_note():
     note = f"{TRUNCATION_NOTE_START}9000 bytes produced, first 1024 kept]\n"
     assert stream_lines("stdout", "hi" + note, True).splitlines() == [
-        "    stdout | … (the script worker did not keep all of this stream; the last line tells more)",
+        "    stdout | … (the output cap did not keep all of this stream; the last line tells more)",
         "    stdout | hi",
         "    stdout | [wocai: output truncated — 9000 bytes produced, first 1024 kept]",
     ]

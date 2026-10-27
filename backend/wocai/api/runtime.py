@@ -10,17 +10,13 @@ router = APIRouter()
 
 
 class RuntimeView(BaseModel):
-    """What the frontend needs for "Open in VS Code" (Phase 8A, SPEC §4):
-    the container to attach to, and the projects root as the container sees
-    it. `container_name` is None when the app does not run in Docker."""
+    """What the frontend needs for "Open in VS Code" (SPEC §4,
+    copilot-local design §6): the absolute path of the projects root on
+    this machine, for the `vscode://file/` links."""
 
-    container_name: str | None
     projects_root: str
 
 
 @router.get("/runtime")
 async def runtime(settings: Settings = Depends(get_settings)) -> RuntimeView:
-    return RuntimeView(
-        container_name=settings.container_name,
-        projects_root=settings.projects_root.as_posix(),
-    )
+    return RuntimeView(projects_root=str(settings.projects_root.resolve()))

@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.env_helpers import ready_env, run_manager, run_managers
+from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, fail, finish, say, tool
 from tests.loop_helpers import RESULT_CHARS, SizedToolset, canonical, metered, seeded
 from tests.user_helpers import set_assistant_model
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.types import Message, ToolCall, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
@@ -249,7 +249,6 @@ async def world(tmp_path: Path):
             ),
             USER,
         )
-    await ready_env(store, "demo")
     return store, config
 
 
@@ -262,7 +261,7 @@ class OneModel:
 
 
 def runner(store, config, model):
-    return run_manager(store=store, config=config, models=OneModel(model), executor=worker_client())
+    return run_manager(store=store, config=config, models=OneModel(model), executor=local_executor())
 
 
 async def settle(run) -> None:
@@ -409,12 +408,12 @@ async def test_masking_state_starts_empty_on_a_resume(world):
 async def test_an_assistant_turn_masks_inside_the_turn_and_logs_the_line(world):
     store, config = world
     model = ScriptedModel([*reads(), say("I read the three parts.")])
-    runs, environments = run_managers(
-        store=store, config=config, models=OneModel(model), executor=worker_client()
+    runs = run_manager(
+        store=store, config=config, models=OneModel(model), executor=local_executor()
     )
     service = AssistantService(
         store=store, config=config, user_config=UserConfigStore(config), runs=runs,
-        environments=environments, models=OneModel(model),
+        models=OneModel(model),
     )
     await service.start("demo", "read the three parts", USER)
     await asyncio.gather(*list(service._tasks.values()), return_exceptions=True)
@@ -483,12 +482,12 @@ async def test_an_assistant_turn_with_no_model_entry_uses_the_flat_trigger(world
     store, config = world
     config.delete_model("fake")
     model = ScriptedModel([*reads(), say("I read the three parts.")])
-    runs, environments = run_managers(
-        store=store, config=config, models=OneModel(model), executor=worker_client()
+    runs = run_manager(
+        store=store, config=config, models=OneModel(model), executor=local_executor()
     )
     service = AssistantService(
         store=store, config=config, user_config=UserConfigStore(config), runs=runs,
-        environments=environments, models=OneModel(model),
+        models=OneModel(model),
     )
     await service.start("demo", "read the three parts", USER)
     await asyncio.gather(*list(service._tasks.values()), return_exceptions=True)

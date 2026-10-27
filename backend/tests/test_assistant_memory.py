@@ -16,9 +16,9 @@ from wocai.store.commands import AppendAssistantLog, CreateProject, WriteFile
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
-from tests.env_helpers import run_managers
+from tests.local_runs import run_manager
 from tests.test_config_store import SECRET, entry
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 
 TURN = Author(kind="assistant", id="t1")
 
@@ -37,10 +37,10 @@ async def world(tmp_path: Path):
     # would carry a dir-op for the store-owned folder, which no undo may
     # reverse — and this fixture would be testing a world no turn sees.
     await store.apply(AppendAssistantLog(project="demo", text="start t1\n"), TURN)
-    runs, environments = run_managers(store=store, config=config, models=None, executor=worker_client())
+    runs = run_manager(store=store, config=config, models=None, executor=local_executor())
     toolset = AssistantToolset(
         store=store, config=config, user_config=user_config, user="local",
-        runs=runs, environments=environments,
+        runs=runs,
         project="demo", author=TURN, redact=lambda text: text,
     )
     return store, user_config, toolset, tmp_path
@@ -143,10 +143,10 @@ async def test_remember_in_a_project_no_turn_has_touched_is_still_undoable(tmp_p
     store = ProjectStore(projects_root=tmp_path / "projects")
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="fresh"), Author())
-    runs, environments = run_managers(store=store, config=config, models=None, executor=worker_client())
+    runs = run_manager(store=store, config=config, models=None, executor=local_executor())
     toolset = AssistantToolset(
         store=store, config=config, user_config=UserConfigStore(config), user="local",
-        runs=runs, environments=environments,
+        runs=runs,
         project="fresh", author=TURN, redact=lambda text: text,
     )
     assert not (store.project_root("fresh") / "assistant").exists()
@@ -209,7 +209,7 @@ async def test_remember_and_forget_for_another_user_change_only_that_users_memor
     store, user_config, local, tmp_path = world
     other = AssistantToolset(
         store=store, config=local._config, user_config=user_config, user="zed",
-        runs=local._runs, environments=local._environments,
+        runs=local._runs,
         project="demo", author=TURN, redact=lambda text: text,
     )
     assert not (await call(local, "remember", scope="app", fact="the local user likes tables")).is_error

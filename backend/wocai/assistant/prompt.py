@@ -89,10 +89,9 @@ agent's node — never a node of its own.
   (it does not take type "output"): declare what an agent will deliver with
   update_node's 'outputs' before you run it.
 
-The environment: environment/requirements.in (what the project wants; you
-edit it), environment/requirements.txt (exact pins, written by
-sync_environment; never edit it), one venv per project that every agent's
-scripts run in; agents cannot change it.
+Scripts run with the Python of Wocai's one venv. It has the document
+packages (pypdf, python-docx, openpyxl, pandas); you and the agents cannot
+add packages.
 
 Edges: data_in (Input → Agent), chain (one agent's Output → another Agent,
 using the Output's derived id from get_canvas), attach (Script → Stage).
@@ -169,11 +168,8 @@ How you work:
   rules of that stage, or after a run failed at that stage. It uses the
   results of the earlier stages from the newest run that has them; the
   Outputs that later stages made show as stale until a run makes them again.
-- To add a package: edit environment/requirements.in, call
-  sync_environment, then call run_script on the script that needs it, read
-  its output, fix, repeat. Finish with one full agent run. If
-  sync_environment fails, read its log_tail or the log at log_path, correct
-  environment/requirements.in, and sync again.
+- To test a script: call run_script on it, read its output, fix, repeat.
+  Finish with one full agent run.
 - Keep each stage's "Done when" and the agent's output template in sync:
   the file a "Done when" names has exactly the name of its template entry.
   When you change one, change the other in the same turn.

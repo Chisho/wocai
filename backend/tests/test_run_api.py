@@ -5,7 +5,6 @@ import httpx
 import pytest
 
 from tests.fake_llm import ScriptedModel, finish
-from tests.env_helpers import created_env
 from wocai.main import create_app
 from wocai.models.manager import ModelManager
 from wocai.store.config import ConfigStore, ModelEntry
@@ -36,7 +35,6 @@ async def running_app(tmp_path: Path, monkeypatch):
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
-        await created_env(app, "demo")
         await http.post(
             "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
         )
@@ -145,7 +143,7 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
     the read to derive `interrupted` from (SPEC §5)."""
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    monkeypatch.delenv("WOCAI_STATIC_ROOT", raising=False)
+    monkeypatch.setenv("WOCAI_STATIC_ROOT", "")
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
@@ -166,7 +164,6 @@ async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interru
         http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         async with http:
             await http.post("/api/projects", json={"name": "demo"})
-            await created_env(app, "demo")
             await http.post(
                 "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
             )

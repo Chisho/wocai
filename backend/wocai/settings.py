@@ -1,34 +1,44 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+import wocai
+
+REPO = Path(wocai.__file__).parents[2]
+"""The repo folder: `backend/wocai/__init__.py` is two folders below it. The
+default folders of the app are under it (copilot-local design §6)."""
 
 
 @dataclass(frozen=True)
 class Settings:
     projects_root: Path
+    """`WOCAI_PROJECTS_ROOT`; default `<repo>/projects`."""
     config_root: Path
+    """`WOCAI_CONFIG_ROOT`; default `<repo>/config`."""
     watch_force_polling: bool
     watch_poll_ms: int
     static_root: Path | None
-    """The built frontend the production image serves from the one FastAPI
-    process (SPEC §9, §10). None in dev and in tests: Vite serves the UI."""
+    """The built frontend that the one FastAPI process serves (SPEC §9).
+    `WOCAI_STATIC_ROOT`; default `<repo>/frontend/dist` when that folder
+    exists. None (an empty variable, or no build): Vite serves the UI."""
     allowed_hosts: tuple[str, ...]
     """The Host names the app answers to (security I-1). A request whose
     Host is not listed is refused, so a DNS-rebound name cannot become a
     same-origin client of the API. Loopback by default; `WOCAI_ALLOWED_HOSTS`
     (a comma list) adds the name of this machine when the port is opened
     to others."""
-    container_name: str | None
-    """The name of the Docker container the app runs in (Phase 8A), from
-    `WOCAI_CONTAINER_NAME`. The frontend builds "Open in VS Code" links into
-    that container with it. None outside Docker: the buttons are disabled."""
-    worker_socket: Path
-    """The script worker's Unix socket (Phase 8B), `WOCAI_WORKER_SOCKET`."""
     exports_root: Path
-    """The export area (Pass 5, L2), `WOCAI_EXPORTS_ROOT`: a folder in the
-    app container only, never a shared volume."""
+    """The export area (Pass 5, L2), `WOCAI_EXPORTS_ROOT`; default
+    `<repo>/.tmp/exports` (git-ignored)."""
+    venv_scripts: Path
+    """The Scripts folder of the venv whose Python runs the scripts (design
+    §8.2), `WOCAI_VENV_SCRIPTS`; default `<repo>/.venv/Scripts`."""
+    copilot_command: tuple[str, ...] | None
+    """The command that starts Copilot CLI, from `WOCAI_COPILOT_COMMAND` (a
+    JSON array of strings). None: the runner finds `copilot` itself."""
 
 
 # "[::1]" never matches in Starlette's TrustedHostMiddleware (it splits the
@@ -38,20 +48,47 @@ DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 
 
 def load_settings() -> Settings:
-    static = os.environ.get("WOCAI_STATIC_ROOT", "")
+    """The settings from the environment. Raises ValueError, with the name
+    of the variable, for a value that the app cannot use."""
     return Settings(
-        projects_root=Path(os.environ.get("WOCAI_PROJECTS_ROOT", "/data/projects")),
-        config_root=Path(os.environ.get("WOCAI_CONFIG_ROOT", "/data/config")),
-        # A Windows bind mount may deliver no inotify events for host-side
-        # edits (CR-004 delta 11); polling is the opt-in fallback.
+        projects_root=_path("WOCAI_PROJECTS_ROOT", REPO / "projects"),
+        config_root=_path("WOCAI_CONFIG_ROOT", REPO / "config"),
         watch_force_polling=os.environ.get("WOCAI_WATCH_FORCE_POLLING", "") in ("1", "true", "yes"),
         watch_poll_ms=int(os.environ.get("WOCAI_WATCH_POLL_MS", "2000")),
-        static_root=Path(static) if static else None,
+        static_root=_static_root(),
         allowed_hosts=_hosts(os.environ.get("WOCAI_ALLOWED_HOSTS", "")),
-        container_name=os.environ.get("WOCAI_CONTAINER_NAME", "").strip() or None,
-        worker_socket=Path(os.environ.get("WOCAI_WORKER_SOCKET", "/run/wocai/worker.sock")),
-        exports_root=Path(os.environ.get("WOCAI_EXPORTS_ROOT", "/tmp/wocai-exports")),
+        exports_root=_path("WOCAI_EXPORTS_ROOT", REPO / ".tmp" / "exports"),
+        venv_scripts=_path("WOCAI_VENV_SCRIPTS", REPO / ".venv" / "Scripts"),
+        copilot_command=_command(os.environ.get("WOCAI_COPILOT_COMMAND")),
     )
+
+
+def _path(name: str, default: Path) -> Path:
+    value = os.environ.get(name, "")
+    return Path(value) if value else default
+
+
+def _static_root() -> Path | None:
+    value = os.environ.get("WOCAI_STATIC_ROOT")
+    if value is None:
+        dist = REPO / "frontend" / "dist"
+        return dist if dist.is_dir() else None
+    return Path(value) if value else None
+
+
+def _command(value: str | None) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, list) or not parsed or not all(isinstance(part, str) for part in parsed):
+        raise ValueError(
+            'WOCAI_COPILOT_COMMAND must be a JSON array of strings, such as ["copilot"]. '
+            "Correct it or remove it, then start Wocai again."
+        )
+    return tuple(parsed)
 
 
 def _hosts(value: str) -> tuple[str, ...]:

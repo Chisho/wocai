@@ -5,8 +5,7 @@ import pytest
 
 from tests.mock_openai import MockOpenAI, ok_tool_call
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool, unmetered
-from tests.env_helpers import ready_env
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from wocai.models.openai_compat import OpenAICompatAdapter
 from wocai.models.types import Message, ModelError, ToolSpec
 from wocai.runtime.loop import Budget, run_loop
@@ -15,7 +14,7 @@ from wocai.runtime.tools import AgentToolset, ScriptStreams, ToolResult
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
 from wocai.store.store import ProjectStore
-from wocai.worker.schema import ScriptLimits
+from wocai.runtime.scripts import ScriptLimits
 
 RUN = "agents/extractor/runs/r1"
 START = [Message(role="user", content="Run stage 10.")]
@@ -301,7 +300,6 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
         CreateAgent(project="demo", name="extractor", position=Position(x=0, y=0)), Author()
     )
     await store.apply(CreateRunFolder(project="demo", agent="extractor", run_id="r1"), author)
-    await ready_env(store, "demo")
 
     toolset = AgentToolset(
         store=store,
@@ -312,8 +310,8 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
             inputs=(),
             upstream=(),
         ),
-        executor=worker_client(),
-        limits=ScriptLimits(timeout_s=20, memory_cap_mb=1024, output_cap_bytes=16_384),
+        executor=local_executor(),
+        limits=ScriptLimits(timeout_s=20, output_cap_bytes=16_384),
         project="demo",
         agent="extractor",
         run_id="r1",
@@ -357,7 +355,8 @@ async def test_the_agent_recovers_from_a_crashing_script_without_the_run_failing
     assert model.saw_tool_result_containing("TypeError")
     # And every file produced along the way is still there, failed attempt
     # included: that trail is the point (SPEC §5).
-    assert store.read_file("demo", f"{RUN}/out.csv").text == "1\n2\n3"
+    # The script wrote in text mode, so Windows put CRLF in the file.
+    assert store.read_file("demo", f"{RUN}/out.csv").text == "1\r\n2\r\n3"
 
 
 async def test_a_text_reply_ends_the_loop_when_the_caller_asks_for_that():

@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from wocai.store.layout import ENV_DIR, WORKFLOW_DIR
+from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.mirror import is_temp_path
 from wocai.store.paths import (
     CANVAS_FILE,
@@ -18,7 +18,6 @@ from wocai.store.paths import (
     validate_project_id,
     validate_segment,
 )
-from wocai.worker.schema import REQUIREMENTS_CAP_BYTES
 
 EXPORT_MANIFEST = "wocai-export.json"
 EXPORT_FORMAT = "wocai-project"
@@ -36,17 +35,15 @@ ZIP_MARGIN_BYTES = 8_388_608
 PATH_MAX_DEPTH = 32
 PATH_MAX_BYTES = 1_024
 MANIFEST_MAX_BYTES = 65_536
-REQUIREMENTS_MAX_BYTES = REQUIREMENTS_CAP_BYTES
 PARSED_FILE_MAX_BYTES = 8_388_608
 """canvas.json and agent.json are read whole to parse them."""
 EXPORT_MAX_ENTRIES = 50_000
 """The files and folders an export examines in the parts that go out (S4)."""
 
 _ROOT_FILES = (CANVAS_FILE,)
-_ROOT_DIRS = ("files", "agents", ENV_DIR)
+_ROOT_DIRS = ("files", "agents")
 _AGENT_FILES = ("soul.md", "agent.json")
 _AGENT_DIRS = (WORKFLOW_DIR, "workspace")
-_ENV_FILES = ("requirements.in", "requirements.txt")
 
 
 class ExportManifest(BaseModel):
@@ -130,6 +127,4 @@ def app_part(parts: tuple[str, ...], kind: Literal["file", "dir"]) -> bool:
         if len(parts) == 3:
             return parts[2] in (_AGENT_FILES if kind == "file" else _AGENT_DIRS)
         return parts[2] in _AGENT_DIRS
-    if head == ENV_DIR:
-        return len(parts) == 2 and kind == "file" and parts[1] in _ENV_FILES
     return False

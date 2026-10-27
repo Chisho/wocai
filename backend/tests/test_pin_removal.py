@@ -13,9 +13,9 @@ from zipfile import ZipFile
 import httpx
 import pytest
 
-from tests.env_helpers import run_managers
+from tests.local_runs import run_manager
 from tests.run_fixtures import make_run
-from tests.worker_harness import worker_client
+from tests.local_runs import local_executor
 from tests.zip_helpers import DEFAULT_MANIFEST, ZipSpec, make_zip
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.main import create_app
@@ -213,15 +213,15 @@ async def test_update_node_has_no_pinned_run_and_get_canvas_has_no_pin(store, tm
     )
     (tmp_path / "config").mkdir()
     config = ConfigStore(config_root=tmp_path / "config")
-    runs, environments = run_managers(
+    runs = run_manager(
         store=store,
         config=config,
         models=None,
-        executor=worker_client(),
+        executor=local_executor(),
     )
     toolset = AssistantToolset(
         store=store, config=config, user_config=UserConfigStore(config), user="local",
-        runs=runs, environments=environments,
+        runs=runs,
         project="demo", author=Author(kind="assistant", id="20261025-120000"), redact=lambda text: text,
     )
     result = await toolset.dispatch(ToolCall(id="c1", name="get_canvas", arguments="{}"))

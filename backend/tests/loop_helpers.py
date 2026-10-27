@@ -18,7 +18,7 @@ RESULT_CHARS = 6_000
 
 class SizedToolset:
     """read_file and run_script answer with a fixed-size text; finish_stage
-    ends the stage. No disk, no worker: the sizes are exact."""
+    ends the stage. No disk, no script: the sizes are exact."""
 
     def __init__(self, filler: str = "x") -> None:
         self.filler = filler

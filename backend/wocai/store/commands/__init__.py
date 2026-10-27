@@ -2,8 +2,7 @@
 
 Split by domain (TASK-051 B1): `base.py` holds the `Command`/`CommandResult`
 contract, the three dispatch tables and the couple of helpers more than one
-domain needs; `agents.py`, `canvas.py`, `files.py`, `runs.py`, `environment.py`
-and `disk.py`
+domain needs; `agents.py`, `canvas.py`, `files.py`, `runs.py` and `disk.py`
 each define one domain's commands and register their handlers into those
 tables on import. This module imports every one of them — which is what
 wires a command to its handler — and re-exports every public name so the
@@ -49,7 +48,6 @@ from wocai.store.commands.canvas import (
     RepointNode,
 )
 from wocai.store.commands.disk import ReconcileDiskChange
-from wocai.store.commands.environment import DeleteEnvironmentLog, WriteEnvironmentLog
 from wocai.store.commands.files import (
     AppendAssistantLog,
     AppendFile,
@@ -101,8 +99,6 @@ __all__ = [
     "RemoveNode",
     "RepointNode",
     "ReconcileDiskChange",
-    "DeleteEnvironmentLog",
-    "WriteEnvironmentLog",
     "AppendAssistantLog",
     "AppendFile",
     "CreateProject",

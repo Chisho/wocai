@@ -92,7 +92,6 @@ def test_copy_name(name, n, expected):
         "files/a.md",
         "agents/a/runs/r/run.json",
         "agents/a/runs/r/stdout.txt",
-        "environment/requirements.in",
         "agents/a/soul.md",
     ],
 )
@@ -112,6 +111,7 @@ def test_allowed_copy_sources(path):
         "../x",
         "files",
         "files/a:b.md",
+        "environment/requirements.in",
     ],
 )
 def test_refused_copy_sources(path):
@@ -119,7 +119,7 @@ def test_refused_copy_sources(path):
         assert_copy_source(path)
     assert exc.value.code == "copy_source"
     assert exc.value.message.endswith(
-        "cannot be copied. Save a copy of a file under files/, agents/ or environment/."
+        "cannot be copied. Save a copy of a file under files/ or agents/."
     )
 
 
@@ -334,7 +334,6 @@ async def app_client(tmp_path: Path, monkeypatch):
     app = create_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
-        await app.state.environments.wait_idle("demo")
         await client.post("/api/projects/demo/agents", json={"name": "a", "position": {"x": 0, "y": 0}})
         await make_run(app.state.store, "r", {"report.md": "the report\n"}, agent="a")
         yield client, tmp_path / "projects" / "demo"
@@ -351,7 +350,7 @@ async def test_the_route_returns_the_path_and_the_codes(app_client, monkeypatch)
     refused = await client.post("/api/projects/demo/copy", json={"path": "canvas.json", "stamp": STAMP})
     assert refused.status_code == 400 and refused.json()["error"]["code"] == "copy_source"
     assert refused.json()["error"]["message"] == (
-        "canvas.json cannot be copied. Save a copy of a file under files/, agents/ or environment/."
+        "canvas.json cannot be copied. Save a copy of a file under files/ or agents/."
     )
 
     monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 4)

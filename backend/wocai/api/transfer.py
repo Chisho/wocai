@@ -13,8 +13,7 @@ the files that a crash left.
 I6, H1, M5). Starlette keeps the upload in a temporary file, not in
 memory. The size guard has a limit for this one path: a declared length
 over it is refused before the app reads a byte, and a body with no length
-is cut when its count passes the limit. The import starts no Sync: the
-requirements files come from the sender.
+is cut when its count passes the limit.
 
 The tickets live in app memory: a token is a right to one download, not
 state. The files are the store's (`ExportArea`); this module never touches
@@ -42,16 +41,14 @@ from wocai.api.deps import (
     current_author,
     get_assistant,
     get_config,
-    get_environments,
     get_exports,
     get_runs,
     get_settings,
     get_store,
 )
 from wocai.api.guard import FORBIDDEN_ORIGIN, forbidden_message, origin_allowed
-from wocai.api.projects import _refuse_during_sync, _refuse_during_turn
+from wocai.api.projects import _refuse_during_turn
 from wocai.assistant.service import AssistantService
-from wocai.runtime.environment import EnvironmentManager
 from wocai.runtime.runs import RunManager
 from wocai.settings import Settings
 from wocai.store.commands import Author
@@ -222,15 +219,14 @@ async def export_project(
     request: Request,
     store: ProjectStore = Depends(get_store),
     runs: RunManager = Depends(get_runs),
-    environments: EnvironmentManager = Depends(get_environments),
     assistant: AssistantService = Depends(get_assistant),
     config: ConfigStore = Depends(get_config),
     tickets: ExportTickets = Depends(get_exports),
     author: Author = Depends(current_author),
 ) -> ProjectExportView:
     """Write one snapshot of the project and give its facts and the token
-    of its download. Nothing may work in the project during it: a run, a
-    sync or an Assistant turn refuses the export (409)."""
+    of its download. Nothing may work in the project during it: a run or
+    an Assistant turn refuses the export (409)."""
     store.project_root(project_id)
     run = runs.busy(project_id)
     if run is not None:
@@ -238,7 +234,6 @@ async def export_project(
             "run_in_progress",
             f"Run {run} is in progress. Export the project when the run has ended.",
         )
-    _refuse_during_sync(environments, project_id, action="Export it")
     _refuse_during_turn(assistant, project_id, action="Export it")
     try:
         scanner = config.key_scanner()
@@ -423,17 +418,12 @@ def _configured_labels(config: ConfigStore) -> set[str]:
 async def import_project(
     upload: UploadFile = File(...),
     store: ProjectStore = Depends(get_store),
-    environments: EnvironmentManager = Depends(get_environments),
     config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> ProjectImportView:
     """Import an export zip as a new project, and name each agent's model.
-    The import writes no history entry and starts no Sync (H1): the user
-    reads the requirements files, then presses Sync."""
+    The import writes no history entry (H1)."""
     result = await store.import_project(upload.file, author)
-    # I6: a venv can stay at this path from a project deleted by hand. The
-    # new project must not use it.
-    await environments.forget(store.project_root(result.project_id))
     labels = _configured_labels(config)
     return ProjectImportView(
         id=result.project_id,
