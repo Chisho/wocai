@@ -4,14 +4,14 @@ asked of it (`ToolCall`) and what it gives back (`ToolResult`), with the
 
 Both toolsets (the stage's and the Assistant's) use them, and so does the
 `wocai` command's route. They are in one module so that the route needs
-neither the model adapters nor the tool loop.
+neither toolset.
 """
 
 from __future__ import annotations
 
-from typing import Callable, Literal
+from typing import Callable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from wocai.runtime.scripts import LEFT_OVER_NOTE, TRUNCATION_NOTE_START, ScriptResult
 
@@ -26,20 +26,19 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: str
-    """Raw JSON text, exactly as the provider sent it.
+    """Raw JSON text, as the caller sent it (the route of the `wocai`
+    command).
 
-    Not a parsed dict, deliberately. A model that emits `{not json` has made
-    the same kind of mistake as calling a tool with a bad path — recoverable,
-    and the loop must be able to hand it back as a tool error. Parsing here
-    would raise inside the adapter and end the run as infrastructure failure.
+    Not a parsed dict, deliberately. Arguments that are not JSON are the
+    same kind of mistake as a bad path — recoverable: the toolset hands them
+    back as a tool error, and the caller can try again.
     """
 
 
 class ScriptStreams(BaseModel):
     """The two streams of one script that ran, whole, for run.log (Phase 9,
-    R4). The model does not get these: it gets the excerpt in
-    `ToolResult.content`. Each stream ends with the notes of the executor, as
-    `redact_stream` keeps them."""
+    R4). Each stream ends with the notes of the executor, as `redact_stream`
+    keeps them."""
 
     stdout: str
     stderr: str
@@ -70,15 +69,9 @@ class ScriptStreams(BaseModel):
 
 class ToolResult(BaseModel):
     content: str
-    """What the model sees. Errors are phrased as instructions, not verdicts."""
+    """What the `wocai` command prints. Errors are phrased as instructions,
+    not verdicts."""
     is_error: bool = False
-    terminal: Literal["finish", "fail"] | None = None
-    outputs: list[str] = Field(default_factory=list)
-    report: str | None = None
-    streams: ScriptStreams | None = None
-    """For run.log only, never for the model (Phase 9, R4): the redacted
-    streams of the script that this call ran. None for every other tool,
-    and for a run_script call that ran no script (a refusal)."""
 
 
 def redact_stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:

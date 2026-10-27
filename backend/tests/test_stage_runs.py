@@ -23,7 +23,7 @@ from typing import NamedTuple
 import pytest
 
 from tests.copilot_helpers import fail_stage, finish_stage, shell, write
-from tests.phase_harness import agent_stages, make_world, settle
+from tests.phase_harness import copilot_starts, make_world, settle
 from wocai.assistant.tools import AssistantToolset, run_summary
 from wocai.runtime import runs as runs_module
 from wocai.runtime import stage_run as planner
@@ -87,7 +87,7 @@ class World(NamedTuple):
 
 @pytest.fixture
 async def world(tmp_path: Path, monkeypatch):
-    async for _http, app, _adapters, root in make_world(tmp_path, monkeypatch, P):
+    async for _http, app, root in make_world(tmp_path, monkeypatch, P):
         store = app.state.store
         await store.apply(CreateAgent(project=P, name=A, position=Position(x=0, y=0)), USER)
         for name in ("extract", "classify", "report"):
@@ -151,14 +151,14 @@ def absolute(w: World, relpath: str) -> str:
 
 
 async def full_run(w: World, runs: list[list[dict]] | None = None) -> RunState:
-    agent_stages(w.tmp_path, *(runs or [work(stage) for stage in w.store.stage_folders(P, A)]))
+    copilot_starts(w.tmp_path, *(runs or [work(stage) for stage in w.store.stage_folders(P, A)]))
     started = await w.runs.start(P, A, USER)
     await settle(w.app)
     return w.store.read_run(P, A, started.run_id, live=set())
 
 
 async def stage_run(w: World, stage: str, runs: list[list[dict]] | None = None, agent: str = A) -> RunState:
-    agent_stages(w.tmp_path, *(runs if runs is not None else [work(stage)]))
+    copilot_starts(w.tmp_path, *(runs if runs is not None else [work(stage)]))
     started = await w.runs.start_stage(P, agent, stage, USER)
     await settle(w.app)
     return w.store.read_run(P, agent, started.run_id, live=set())
@@ -363,7 +363,7 @@ async def test_no_source_refuses_and_leaves_no_run_folder(world):
 
 async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted(world):
     await full_run(world)
-    agent_stages(world.tmp_path, held("10-extract"), work("20-classify"), work("30-report"))
+    copilot_starts(world.tmp_path, held("10-extract"), work("20-classify"), work("30-report"))
     live = await world.runs.start(P, A, USER)
     with pytest.raises(PathError) as refused:
         await world.runs.start_stage(P, A, "20-classify", USER)
@@ -374,7 +374,7 @@ async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted
     await settle(world.app)
     assert world.store.read_run(P, A, live.run_id, live=set()).status == "finished"
 
-    agent_stages(world.tmp_path, held("20-classify"))
+    copilot_starts(world.tmp_path, held("20-classify"))
     t = await world.runs.start_stage(P, A, "20-classify", USER)
     assert world.runs.active_run_for(P, A) == t.run_id
     with pytest.raises(PathError) as refused:
@@ -481,7 +481,7 @@ async def test_resume_of_a_failed_stage_run_uses_the_same_folder_and_copies_noth
     t = await stage_run(world, "20-classify", [failing()])
     assert t.status == "failed" and t.stage_run.copy_done and t.stages[0].attempts == 1
 
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     resumed = await world.runs.resume(P, A, t.run_id, USER)
     assert resumed.kind == "stage" and resumed.run_id == t.run_id
     await settle(world.app)
@@ -530,7 +530,7 @@ async def test_a_failed_copy_ends_the_run_failed_and_resume_copies_again(world, 
     (world.project / source).write_bytes(saved)
 
     monkeypatch.setattr(confined, "write_stream", original)
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     final = world.store.read_run(P, A, t.run_id, live=set())
@@ -624,7 +624,7 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
         base_url=world.runs.base_url,
         executor=world.runs._executor,
     )
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     await again.resume(P, A, t.run_id, USER)
     await asyncio.gather(*list(again._tasks.values()), return_exceptions=True)
 
@@ -677,7 +677,7 @@ async def test_a_downstream_agent_of_a_stale_output_starts_and_names_it(world):
     line = f"Upstream Output report.md of agent {A} is stale: {stale_sentence(note)}"
 
     used = [write("{run_dir}/used.md", "x"), *finish_stage("{run_dir}/used.md", report="Used the report.")]
-    agent_stages(world.tmp_path, used)
+    copilot_starts(world.tmp_path, used)
     started = await world.runs.start(P, "b", USER)
     await settle(world.app)
     assert world.store.read_run(P, "b", started.run_id, live=set()).status == "finished"
@@ -780,7 +780,7 @@ async def test_a_resumed_stage_run_is_held_as_a_stage_run(world, monkeypatch):
         return await original(cmd, author)
 
     monkeypatch.setattr(world.store, "apply", spy)
-    agent_stages(world.tmp_path, held("20-classify"))
+    copilot_starts(world.tmp_path, held("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     assert seen and set(seen) == {"stage"}
     assert world.runs._kinds[key] == "stage"
@@ -854,7 +854,7 @@ async def test_an_error_after_the_copy_fails_the_run_with_a_record_that_agrees(w
     assert f"[end] failed: {reason}\n" in run_log(world, t.run_id)
     assert_nothing_held(world)
 
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     final = world.store.read_run(P, A, t.run_id, live=set())
@@ -891,7 +891,7 @@ async def test_a_user_cancel_during_the_copy_then_a_resume_copies_again(world, m
     assert_nothing_held(world)
 
     monkeypatch.setattr(confined, "write_stream", original)
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     final = world.store.read_run(P, A, t.run_id, live=set())
@@ -939,7 +939,7 @@ async def test_the_warnings_of_a_stage_run_are_logged_one_time_also_after_a_resu
     full = await full_run(world, declared_nothing_in_10())
     t = await stage_run(world, "20-classify", [failing()])
     assert t.status == "failed"
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     await world.runs.resume(P, A, t.run_id, USER)
     await settle(world.app)
     assert world.store.read_run(P, A, t.run_id, live=set()).status == "finished"
@@ -983,9 +983,7 @@ async def test_resume_of_a_stage_run_with_no_source_and_no_copy_is_refused(world
 
 def assistant_toolset(w: World) -> AssistantToolset:
     return AssistantToolset(
-        store=w.store, config=w.app.state.config, user_config=w.app.state.user_config,
-        user="local", runs=w.runs, project=P,
-        author=Author(kind="assistant", id="20261025-120000"), redact=lambda text: text,
+        store=w.store, runs=w.runs, project=P, author=Author(kind="assistant", id="20261025-120000")
     )
 
 
@@ -1012,7 +1010,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     assert_nothing_held(world)
 
     full = await full_run(world)
-    agent_stages(world.tmp_path, work("20-classify"))
+    copilot_starts(world.tmp_path, work("20-classify"))
     started = await call_tool(toolset, agent=A, stage="20-classify")
     assert not started.is_error, started.content
     summary = json.loads(started.content)
@@ -1027,7 +1025,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     done = world.store.read_run(P, A, summary["run_id"], live=set())
     assert done.status == "finished" and done.kind == "stage"
 
-    agent_stages(world.tmp_path, *(work(stage) for stage in ("10-extract", "20-classify", "30-report")))
+    copilot_starts(world.tmp_path, *(work(stage) for stage in ("10-extract", "20-classify", "30-report")))
     whole = json.loads((await call_tool(toolset, agent=A)).content)
     assert whole["kind"] == "agent" and "stage_run" not in whole
     assert toolset.changes[-1].summary == f"started run {whole['run_id']} of 'a'"

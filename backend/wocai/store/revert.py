@@ -34,7 +34,6 @@ from wocai.store.paths import (
     refuse_unusable,
     resolve_in_project,
 )
-from wocai.store.transcript import ASSISTANT_DIR
 from wocai.store.tx import Tx
 
 
@@ -232,13 +231,6 @@ def dry_run(
                     _set_graph(sim, restored)
             elif op.op == "dir" and op.after == "1":
                 left = view.children_left(op.path)
-                if left and op.path == ASSISTANT_DIR:
-                    # The first memory write created assistant/, and a turn
-                    # has since put the transcript there: files the user
-                    # cannot delete, so naming them as a conflict would ask
-                    # the impossible. The memory file still goes; the apply
-                    # pass leaves the folder and reports it in `skipped`.
-                    continue
                 if left:
                     inside = ", ".join(left[:3])
                     conflicts.append(
@@ -307,15 +299,7 @@ def _assert_revertable(root: Path, op) -> None:
     a crafted line with a blob and `path="assistant/transcript.md"` would
     otherwise make an ordinary Undo write into the store's own records.
     canvas.json is the one owned path an entry may carry: the revert never
-    writes its bytes through Tx, `apply` writes the restored graph.
-
-    One more, TASK-048: a `dir` op on exactly `assistant` — the folder the
-    first write of assistant/memory.md creates when no turn has run yet.
-    Reversing it is an rmdir of an empty folder or a mkdir, harmless even
-    from a crafted line; a write op there, or any deeper path, is still
-    refused through assert_writable."""
-    if op.op == "dir" and op.path == ASSISTANT_DIR:
-        return
+    writes its bytes through Tx, `apply` writes the restored graph."""
     for path in (op.path, op.to):
         if path is None or path == CANVAS_FILE:
             continue

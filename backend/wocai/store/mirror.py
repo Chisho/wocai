@@ -16,7 +16,6 @@ from wocai.store import confined
 from wocai.store.history import HISTORY_DIR, BlobStore, FileOp, sha256
 from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
-    ASSISTANT_MEMORY,
     PathError,
     is_usable_relpath,
     normalize_relpath,
@@ -47,18 +46,16 @@ def is_temp_path(relpath: str) -> bool:
 
 
 def on_surface(relpath: str) -> bool:
-    """canvas.json, files/**, the Assistant's memory file, and an agent's
-    soul, settings, workflow and workspace. Not runs/ (records), not
-    history/ or the rest of assistant/ (store-owned), not temp names an
-    in-flight write or a reorder leaves behind."""
+    """canvas.json, files/**, and an agent's soul, settings, workflow and
+    workspace. Not runs/ (records), not history/ or assistant/
+    (store-owned), not temp names an in-flight write or a reorder leaves
+    behind."""
     parts = PurePosixPath(relpath).parts
     if not parts or is_temp_path(relpath):
         return False
     if relpath == "canvas.json":
         return True
     if parts[0] == "files":
-        return True
-    if relpath == ASSISTANT_MEMORY:
         return True
     if parts[0] == "agents" and len(parts) >= 3:
         return parts[2] in ("soul.md", "agent.json", WORKFLOW_DIR, "workspace")

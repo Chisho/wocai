@@ -9,7 +9,6 @@ from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.store.canvas import Position, read_canvas
 from wocai.store.commands import (
     Author,
-    CreateAgent,
     CreateProject,
     CreateRunFolder,
     ImportedFile,
@@ -20,7 +19,6 @@ from wocai.store.commands import (
 from wocai.store.config import ConfigStore
 from wocai.store.runstate import RunState, StageRunRecord, StageState
 from wocai.store.store import ProjectStore
-from wocai.store.user_config import UserConfigStore
 from wocai.tooltypes import ToolCall
 
 from tests.run_fixtures import make_run
@@ -38,11 +36,7 @@ async def world(tmp_path: Path):
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="demo"), USER)
     runs = run_manager(store=store, config=config)
-    toolset = AssistantToolset(
-        store=store, config=config, user_config=UserConfigStore(config), user="local",
-        runs=runs,
-        project="demo", author=TURN, redact=lambda text: text,
-    )
+    toolset = AssistantToolset(store=store, runs=runs, project="demo", author=TURN)
     return store, config, runs, toolset
 
 
@@ -57,12 +51,13 @@ def payload(result) -> dict:
     return json.loads(result.content)
 
 
-def test_the_tool_names_are_the_seventeen_the_design_names():
+def test_the_tool_names_are_the_twelve_the_design_names():
+    """copilot-local design §7: Copilot reads and writes files with its own
+    tools, and the memory is gone."""
     assert sorted(spec.name for spec in ASSISTANT_TOOL_SPECS) == sorted(
         [
             "get_canvas", "add_node", "update_node", "remove_node", "connect", "disconnect",
-            "move_node", "read_file", "write_file", "list_files", "remember", "forget",
-            "start_run", "resume_run", "wait_for_run", "get_run_status",
+            "move_node", "start_run", "resume_run", "wait_for_run", "get_run_status",
             "run_script",
         ]
     )

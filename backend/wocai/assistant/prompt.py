@@ -1,53 +1,23 @@
-"""What the Assistant is told, and the conversation a turn starts from.
+"""What the Assistant is told: the prompt file of one turn (copilot-local
+design §8.3).
 
-Pure, like runtime/context.py: takes data, returns messages, reads no file.
-HOUSE_STYLE restates `.docs/conventions.md` for the model — when one of the
+Pure: takes data, returns Markdown, reads no file. The service saves the
+text as `assistant/turns/<turn id>.md` and gives Copilot only a pointer to
+it. HOUSE_STYLE restates `.docs/conventions.md` for Copilot — when one of the
 twelve rules changes, change both. The prompt does not read .docs/ at run
-time: the note is for humans and this constant is for the model.
+time: the note is for humans and this constant is for Copilot.
 """
 
 from __future__ import annotations
 
 import json
 
-from wocai.models.types import Message
-from wocai.store.config import ModelView
 from wocai.store.transcript import TurnRecord
 
-PRIOR_TURNS_MAX = 30
-"""Earlier turns fed back, as text only, before a batch drop. Tool trails
-stay in assistant.log — replaying them would fill the context in three
-turns, and the Assistant can get_canvas to see the present (CR-003 delta
-12)."""
-
-PRIOR_TURNS_KEEP = 20
-"""The floor the window drops to once PRIOR_TURNS_MAX is passed — see
-kept_prior_turns."""
-
-
-def kept_prior_turns(count: int) -> int:
-    """How many of the newest `count` earlier turns `build_turn_context`
-    keeps (Phase 8D R2).
-
-    The provider's prompt cache hits only on an identical prefix. A window
-    that slid by one turn every turn would change the kept text, and so the
-    prompt's shared prefix, on every turn. Instead:
-
-    - Up to PRIOR_TURNS_MAX earlier turns, every turn is kept.
-    - Past it, the kept turns start at a fixed earlier turn, which moves
-      only at a drop, once every ten turns. For 31 to 39 earlier turns the
-      kept turns start at turn 10 (the window grows from 21 to 29); at 40
-      the window drops to 20 and the start moves to turn 20 (the window
-      grows from 20 to 29 for 40 to 49); and so on.
-
-    Between two drops, only new turns are added after the kept ones, so
-    the prefix stays the same.
-    """
-    if count <= PRIOR_TURNS_MAX:
-        return count
-    batch = PRIOR_TURNS_MAX - PRIOR_TURNS_KEEP
-    return PRIOR_TURNS_KEEP + (count - PRIOR_TURNS_KEEP) % batch
-
+PRIOR_TURNS = 10
+"""The earlier turns of the project that a prompt gives, as text only (the
+user's message and the reply). The trail of each turn stays in
+assistant.log, and the project summary gives the present."""
 
 IDENTITY = """\
 You are the Wocai Assistant: a builder that works beside the user on a
@@ -57,10 +27,10 @@ rules, wire inputs and outputs, start runs, read what came out, and repair
 what failed. You can run an agent's script yourself (run_script) to test it
 before a full agent run.
 
-Every change you make in a turn is one undoable step for the user
-(undo/redo in the toolbar). Still, do not delete backing files unless the
-user asked for the files to go. Every change you make is listed for the
-user at the end of your turn.\
+Every change you make in a turn — with the wocai command and with your own
+file tools — is one undoable step for the user (undo/redo in the toolbar).
+Still, do not delete files unless the user asked for the files to go. Every
+change you make is listed for the user at the end of your turn.\
 """
 
 OBJECT_MODEL = """\
@@ -74,9 +44,9 @@ agent's node — never a node of its own.
   project yet, you write under files/ first, or you ask the user to import
   it from their computer.
 - Agent: a folder agents/<name>/ with soul.md (identity), agent.json (the
-  Copilot model, the stage time limit and the output template — all set
-  with update_node, so the settings are checked), workspace/ (its scratch space),
-  runs/ (one folder per run) and workflow/.
+  Copilot model of its stages, the stage time limit and the output template
+  — all set with update_node, so the settings are checked), workspace/ (its
+  scratch space), runs/ (one folder per run) and workflow/.
 - Workflow: the agent's ordered stages, created with the agent.
 - Stage: workflow/<nn>-<name>/rules.md plus an optional scripts/ folder — a
   row inside its agent node.
@@ -96,23 +66,24 @@ add packages.
 Edges: data_in (Input → Agent), chain (one agent's Output → another Agent,
 using the Output's derived id from get_canvas), attach (Script → Stage).
 
-A run executes every stage in order. Each stage gets the wired inputs, the
-outputs of earlier stages, the agent's declared deliverables, its rules,
-and six tools (read_file, write_file, list_files, run_script, finish_stage,
-fail_stage). It writes into its run folder agents/<name>/runs/<run-id>/.
-finish_stage declares that stage's own outputs — shown on its stage row,
-openable and promotable into the output template, but never a node of
-their own. A file a stage produces that is named in neither place stays in
-the run folder, and the Files panel marks it "Not declared" instead of
-showing it on the canvas — a run's scratch scripts and intermediate files
-would otherwise crowd it; nothing is hidden, the run report and the Files
-panel both name them. get_canvas lists these files in 'not_declared', and
-the files under files/ that no node shows in 'not_on_canvas'.
+A run executes every stage in order. Each stage is one Copilot session in
+the agent's workspace: it gets the soul, its rules, the paths of the wired
+inputs, of the outputs of earlier stages and of the agent's declared
+deliverables, and it ends with wocai finish-stage or wocai fail-stage. It
+writes into its run folder agents/<name>/runs/<run-id>/. finish-stage
+declares that stage's own outputs — shown on its stage row, openable and
+promotable into the output template, but never a node of their own. A file
+a stage produces that is named in neither place stays in the run folder,
+and the Files panel marks it "Not declared" instead of showing it on the
+canvas — a run's scratch scripts and intermediate files would otherwise
+crowd it; nothing is hidden, the run report and the Files panel both name
+them. get_canvas lists these files in 'not_declared', and the files under
+files/ that no node shows in 'not_on_canvas'.
 The run folder also holds run-report.md (one section per stage, written
-from the agent's own account), run.log (every tool call) and run.json
+from the agent's own account), run.log (every Copilot event) and run.json
 (status) — yours to read, never to write; the runtime owns them. A
 crashing script is not a failure — the agent gets the traceback and fixes
-it. A run fails on fail_stage, a stage that passed its time limit, a
+it. A run fails on fail-stage, a stage that passed its time limit, a
 Copilot that ended without finish-stage or with an error, and stops at
 that stage; resume_run continues from there after you fixed the
 cause.\
@@ -156,10 +127,36 @@ The house style (from the pipeline Wocai generalizes; keep to it):
 WORKING_AGREEMENT = """\
 How you work:
 
-- Everything happens through tools; paths are project-relative.
-- The project as it stands opens your current message, in the shape
-  get_canvas returns. Call get_canvas again after your own changes if you
-  need ids you did not keep.
+- Your working folder is the project folder. Every path in the project
+  summary is relative to it.
+- Read and change text files with your own file tools: soul.md, the
+  rules.md of each stage, scripts, the files under files/. Write each file
+  in UTF-8. Do not write a file with PowerShell `>` or `Out-File`: Windows
+  PowerShell 5.1 writes UTF-16 with them, and other programs cannot read
+  that file.
+- Change the structure of the project and start runs only with the wocai
+  command in your shell. The tool names above are wocai commands, with a
+  dash for each underscore: add_node is `wocai add-node --type agent --name
+  extractor`. The commands are get-canvas, add-node, update-node,
+  remove-node, connect, disconnect, move-node, start-run, resume-run,
+  wait-for-run, get-run-status and run-script. `wocai tools` lists them, and
+  `wocai help <command>` shows the options of one. A command that succeeds
+  prints its result and exits with code 0. A command that refuses prints
+  why and exits with code 1: correct the cause and run it again.
+- Give a JSON value (an object or a list, such as 'outputs' or 'position')
+  or a long text to wocai through a file: write the value in UTF-8 to a
+  file in your temporary folder ($env:TEMP) with your file tool, then give
+  `--outputs "@<file>"`. Windows PowerShell 5.1 removes the double quotes
+  inside an argument that it gives to a program, so JSON on the command
+  line does not work. Put double quotes around each value that starts with
+  @: PowerShell reads @ at the start of a word as its own operator.
+- Never edit canvas.json, agents/<agent>/agent.json, the history/ folder,
+  the assistant/ folder or anything under agents/<agent>/runs/ with your
+  file tools. Wocai owns them: change the canvas and the agent settings
+  with wocai, and leave the run records as the runs wrote them.
+- Never edit the workspace of an agent while that agent runs (get-canvas
+  shows each agent's latest run and its status): the files there belong to
+  the run.
 - To build an agent: add_node(agent), write its soul.md, add stages in
   order, write each rules.md, set its model with update_node, wire the
   inputs with connect, and declare what it will produce with update_node's
@@ -184,119 +181,63 @@ How you work:
   then resume_run and wait again.
 - Prefer small, checkable steps. Do not narrate what you are about to do
   without doing it.
-- When you are done, answer the user in plain words: what you built or
-  changed, what ran, what came out, what is left. A reply with no tool
-  call ends your turn.
-- Memory. You have two memory files, shown below. Use remember for a fact
-  that is not in any project file and that you will need again: a
-  preference, a correction the user made, an approach that worked or
-  failed, a decision. App-wide is for what holds across projects; project
-  is for this project only. Do not store what the files already say — the
-  canvas and the files are the truth. Never store a key, a token, a
-  password or private data. When the user says to forget something, use
-  forget. Memory is plain Markdown the user can edit; do not rewrite it
-  wholesale.
 - Attachments. The user's message may carry attachments: paths of project
-  files, or files just uploaded (imported into files/ as Inputs first). An
-  "Attached files:" list at the end of the message names them for you — you
-  see each path, not its bytes; an attached image is a name, not a picture,
-  so say so if what you are asked to do needs you to have actually seen it.\
+  files, or files just uploaded (imported into files/ as Inputs first). The
+  "Attached files" section names them. Read one with your file tool when
+  the job needs it.
+- When you are done, answer the user in your last message, in plain words:
+  what you built or changed, what ran, what came out, what is left.\
 """
 
-MEMORY_CAP = 8192
-"""Characters of each memory file shown; the tail is kept (newest facts)."""
+INSTRUCTIONS = "\n\n".join([IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT])
+"""The fixed part of every turn's prompt."""
 
 
-def _memory_section(title: str, text: str) -> str:
-    body = text.strip() or "(nothing yet)"
-    if len(body) > MEMORY_CAP:
-        body = (
-            "(the start of this file was cut — it is over the size shown to you; "
-            "use forget to drop old entries)\n…" + body[-MEMORY_CAP:]
-        )
-    return f"{title}\n{body}"
-
-
-def _models_section(models: list[ModelView], assistant_model: str) -> str:
-    listed = "\n".join(f"  {m.label} — {m.model}" for m in models) or "  (none configured)"
-    return (
-        f"You are running on {assistant_model}. Configured models (label — model "
-        f"name), for update_node's 'model':\n{listed}"
-    )
-
-
-def _user_message(text: str, attachments: list[str]) -> str:
-    """D11: a short "Attached files:" block, so an attachment is named to the
-    model without ever inlining its bytes (the v1 adapter is text-only)."""
-    if not attachments:
-        return text
-    listed = "\n".join(f"- {path}" for path in attachments)
-    return f"{text}\n\nAttached files:\n{listed}"
-
-
-def _current_user_message(snapshot: dict, text: str, attachments: list[str]) -> str:
-    """The current turn's user message (Phase 8D R2): the canvas snapshot
-    first, since it changes on almost every turn and so must not sit in the
-    system message the cache prefix depends on, then the user's own words
-    and attachments, unchanged from `_user_message`."""
-    body = f"Canvas now:\n{json.dumps(snapshot, indent=1)}\n\n{text}"
-    return _user_message(body, attachments)
-
-
-def _prior_messages(prior: list[TurnRecord]) -> list[Message]:
-    """The kept window of earlier turns, replayed as plain text (tool
-    trails stay in assistant.log; the Assistant calls get_canvas to see the
-    present, CR-003 delta 12). `kept_prior_turns` decides how many of the
-    newest turns are kept, so this window's text — and with it the shared
-    prompt prefix — changes only at a batch drop, not on every turn."""
-    keep = kept_prior_turns(len(prior))
-    messages: list[Message] = []
-    for turn in prior[len(prior) - keep :]:
-        messages.append(Message(role="user", content=_user_message(turn.user_text, turn.attachments)))
+def _prior_section(prior: list[TurnRecord]) -> str:
+    """The last PRIOR_TURNS turns, oldest first: what the user wrote and
+    what the Assistant answered. A turn with no reply says how it ended."""
+    kept = prior[-PRIOR_TURNS:]
+    if not kept:
+        return "(This is the first turn of this project.)"
+    parts: list[str] = []
+    for turn in kept:
+        attached = f"\n\nAttached files: {', '.join(turn.attachments)}" if turn.attachments else ""
         if turn.reply_text is not None:
             reply = turn.reply_text
         else:
             reply = f"(that turn {turn.status}: {turn.reason or 'no reason was recorded'})"
-        messages.append(Message(role="assistant", content=reply))
-    return messages
+        parts.append(
+            f"### Turn {turn.turn_id}\n\n**User:** {turn.user_text}{attached}\n\n**Assistant:** {reply}"
+        )
+    return "\n\n".join(parts)
 
 
-def build_turn_context(
+def turn_prompt(
     *,
-    user_text: str,
+    instructions: str,
     snapshot: dict,
-    models: list[ModelView],
-    assistant_model: str,
     prior: list[TurnRecord],
-    app_memory: str,
-    project_memory: str,
-    attachments: list[str] | None = None,
-) -> list[Message]:
-    """The conversation a turn starts from: a fixed system message, the kept
-    window of earlier turns, and the current user message (Phase 8D R2).
-
-    The provider's prompt cache hits only on an identical prefix, so the
-    system message carries no id, no date and no canvas snapshot — only
-    IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT, the models list,
-    the app memory and the project memory, in that order, all the same from one turn to the next unless
-    a memory or the model list actually changed. The canvas snapshot opens
-    the current user message instead, since it changes on almost every
-    turn; between two turns where only the canvas changed, every message
-    but the last is byte-identical.
-    """
-    system = "\n\n".join(
-        [
-            IDENTITY,
-            OBJECT_MODEL,
-            HOUSE_STYLE,
-            WORKING_AGREEMENT,
-            _models_section(models, assistant_model),
-            _memory_section("What you remember (app-wide, from every project):", app_memory),
-            _memory_section("What you remember about this project:", project_memory),
-        ]
-    )
-    return [
-        Message(role="system", content=system),
-        *_prior_messages(prior),
-        Message(role="user", content=_current_user_message(snapshot, user_text, attachments or [])),
+    user_text: str,
+    attachments: list[str],
+) -> str:
+    """The prompt file of one turn, as Markdown: the instructions, the
+    project as get_canvas gives it, the last PRIOR_TURNS turns, the user's
+    message and the paths of the attached files. No file content: Copilot
+    reads what it needs."""
+    listed = "\n".join(f"- {path}" for path in attachments) or "(none)"
+    parts = [
+        "# A turn of the Wocai Assistant",
+        "## Your instructions",
+        instructions.strip(),
+        "## The project now",
+        "This is what `wocai get-canvas` gives now. Run it again after your own changes "
+        "when you need ids that you did not keep.",
+        f"```json\n{json.dumps(snapshot, indent=1, ensure_ascii=False)}\n```",
+        "## The conversation before this message",
+        _prior_section(prior),
+        "## The user's message",
+        user_text.strip(),
+        "## Attached files",
+        listed,
     ]
+    return "\n\n".join(parts) + "\n"

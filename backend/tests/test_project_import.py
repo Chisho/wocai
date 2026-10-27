@@ -429,6 +429,7 @@ async def test_the_import_makes_no_watcher_entry_live_or_at_startup(store, demo_
         projects_root=projects,
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=True,
         poll_ms=100,
         debounce_ms=50,
@@ -464,6 +465,7 @@ async def test_the_import_makes_no_watcher_entry_live_or_at_startup(store, demo_
         projects_root=projects,
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=False,
         poll_ms=200,
     )

@@ -1,6 +1,6 @@
-"""Phase 9 Task 2 (R1): the per-user config store — the settings, the panel
-layouts and the app-wide Assistant memory of one user, in
-config/users/<user>/. Config, not project state: no history entry."""
+"""Phase 9 Task 2 (R1): the per-user config store — the settings and the
+panel layouts of one user, in config/users/<user>/. Config, not project
+state: no history entry."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_config_store import SECRET, entry
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.user_config import (
@@ -120,40 +119,12 @@ def test_a_layout_for_a_project_id_that_is_not_one_safe_name_is_refused(users, b
         users.save_layout("local", bad, a_layout())
 
 
-def test_memory_lives_in_the_users_folder_and_round_trips(users, tmp_path):
-    assert users.read_memory("local") == ""
-    users.append_memory("local", "The user wants CSV outputs with a header row.")
-    text = users.read_memory("local")
-    assert text.startswith("# Assistant memory (app-wide)")
-    assert "- 20" in text and "CSV outputs" in text
-    assert (tmp_path / "config" / "users" / "local" / "assistant-memory.md").is_file()
-    assert not (tmp_path / "config" / "assistant-memory.md").exists()
-    assert users.read_memory("ana") == ""
-    removed = users.remove_memory("local", "csv outputs")
-    assert removed is not None and removed.endswith(": The user wants CSV outputs with a header row.")
-    assert "CSV outputs" not in users.read_memory("local")
-    assert users.remove_memory("local", "never there") is None
-    users.write_memory("local", "# Assistant memory (app-wide)\n\n- 2026-10-01: hand-written")
-    assert users.read_memory("local").endswith("hand-written\n")
-
-
-def test_a_memory_write_that_holds_a_configured_key_is_refused(users, config):
-    config.save_model(entry())
-    with pytest.raises(PathError) as exc:
-        users.append_memory("local", f"remember {SECRET}")
-    assert exc.value.code == "invalid_name" and SECRET not in exc.value.message
-    with pytest.raises(PathError):
-        users.write_memory("local", f"- 2026-10-01: the key is {SECRET}\n")
-    assert users.read_memory("local") == ""
-
-
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
 def test_user_config_files_are_owner_only(users, tmp_path):
     users.save_settings("local", UserSettings())
     users.save_layout("local", "demo", a_layout())
-    users.write_memory("local", "# m")
     folder = tmp_path / "config" / "users" / "local"
-    for path in (folder / "settings.json", folder / "layouts" / "demo.json", folder / "assistant-memory.md"):
+    for path in (folder / "settings.json", folder / "layouts" / "demo.json"):
         assert path.stat().st_mode & 0o777 == 0o600, path
 
 

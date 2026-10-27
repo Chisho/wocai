@@ -2,11 +2,19 @@
 entries and canvas refreshes through the same `apply` as everything else.
 
 It never touches disk. It groups `watchfiles` events by project, decides
-the author per path (the run, when the path is under a workspace whose
-agent has a live run; the watcher otherwise), and applies one
-`ReconcileDiskChange` per (project, author). Echo suppression is content
-based and happens inside the handler under the project lock: an event for
-a file whose bytes equal the mirror is dropped there.
+the author per path, and applies one `ReconcileDiskChange` per (project,
+author). The author is decided by place (copilot-local design §8.3):
+
+- a path under the workspace of an agent with a live run: the run;
+- any other path while an Assistant turn of the project is live: the turn,
+  `Author(kind="assistant", id=<turn id>)` — Copilot edits soul.md, rules.md
+  and scripts with its own file tools, and the watcher cannot tell which
+  process wrote a file;
+- else the watcher.
+
+Echo suppression is content based and happens inside the handler under the
+project lock: an event for a file whose bytes equal the mirror is dropped
+there.
 """
 
 from __future__ import annotations
@@ -21,11 +29,12 @@ from watchfiles import Change, awatch
 from wocai.store.author import Author
 from wocai.store.commands import ReconcileDiskChange
 from wocai.store.mirror import on_surface
-from wocai.store.paths import ASSISTANT_MEMORY, PathError, validate_project_id
+from wocai.store.paths import PathError, validate_project_id
 from wocai.store.store import ProjectStore
 
 LiveRunFor = Callable[[str, str], str | None]
 LiveRuns = Callable[[str], set[str]]
+LiveTurnFor = Callable[[str], str | None]
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +50,7 @@ def _relevant(change: Change, path: str) -> bool:
     if len(parts) < 2:
         return False
     rel = PurePosixPath(*parts[1:])
-    if rel.parts[0] == "history" or (rel.parts[0] == "assistant" and rel.as_posix() != ASSISTANT_MEMORY):
+    if rel.parts[0] in ("history", "assistant"):
         return False
     if on_surface(rel.as_posix()):
         return True
@@ -63,6 +72,7 @@ class ProjectWatcher:
         projects_root: Path,
         live_run_for: LiveRunFor,
         live_runs: LiveRuns,
+        live_turn_for: LiveTurnFor,
         force_polling: bool,
         poll_ms: int,
         debounce_ms: int = 500,
@@ -71,6 +81,7 @@ class ProjectWatcher:
         self._root = projects_root
         self._live_run_for = live_run_for
         self._live_runs = live_runs
+        self._live_turn_for = live_turn_for
         self._force_polling = force_polling
         self._poll_ms = poll_ms
         self._debounce_ms = debounce_ms
@@ -128,6 +139,18 @@ class ProjectWatcher:
                 # from starting, nor the other projects from being scanned.
                 log.exception("file watcher: the startup scan of %r failed", project)
 
+    async def reconcile_project(self, project: str) -> None:
+        """Bring every surface file of `project` that differs from the mirror
+        into history now, with the authors of `_reconcile`. An Assistant
+        turn calls this before it is live, so an older edit that the watcher
+        has not seen yet is the watcher's, and at its end, while it is still
+        live, so each edit that Copilot made is the turn's (copilot-local
+        design §8.3). A later event for the same file hashes equal to the
+        mirror and is an echo."""
+        changed, first_scan = await self._store.scan_mirror(project)
+        if changed:
+            await self._reconcile(project, changed, _WATCHER, first_scan=first_scan)
+
     async def _reconcile(
         self, project: str, paths: list[str], author: Author, *, first_scan: bool = False
     ) -> None:
@@ -136,12 +159,18 @@ class ProjectWatcher:
         except PathError:
             return
         by_author: dict[tuple[str, str], list[str]] = {}
+        turn_id = self._live_turn_for(project)
         for path in paths:
             parts = PurePosixPath(path).parts
             run_id = None
             if len(parts) >= 3 and parts[0] == "agents" and parts[2] == "workspace":
                 run_id = self._live_run_for(project, parts[1])
-            key = ("agent_run", run_id) if run_id else (author.kind, author.id)
+            if run_id:
+                key = ("agent_run", run_id)
+            elif turn_id:
+                key = ("assistant", turn_id)
+            else:
+                key = (author.kind, author.id)
             by_author.setdefault(key, []).append(path)
         for (kind, ident), group in by_author.items():
             # A disk edit made while a run is live may be a script's write

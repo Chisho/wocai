@@ -21,7 +21,7 @@ import wocai.store.commands.files as file_commands
 import wocai.store.store as store_module
 from tests.copilot_helpers import finish_stage, write
 from tests.junctions import make_junction
-from tests.phase_harness import agent_stages, make_world, settle
+from tests.phase_harness import copilot_starts, make_world, settle
 from tests.run_fixtures import make_run
 from wocai.main import create_app
 from wocai.store import confined
@@ -271,6 +271,7 @@ async def store_with_watcher(store, tmp_path):
         projects_root=tmp_path / "projects",
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=False,
         poll_ms=200,
         debounce_ms=100,
@@ -396,7 +397,7 @@ def one_stage_worker() -> list[dict]:
 
 @pytest.fixture
 async def run_world(tmp_path: Path, monkeypatch):
-    async for http, app, _adapters, root in make_world(tmp_path, monkeypatch, "demo"):
+    async for http, app, root in make_world(tmp_path, monkeypatch, "demo"):
         store = app.state.store
         await store.apply(CreateAgent(project="demo", name="a", position=Position(x=0, y=0)), USER)
         await store.apply(CreateStage(project="demo", agent="a", name="report"), USER)
@@ -422,7 +423,7 @@ async def test_save_a_copy_of_an_output_survives_a_new_run(run_world):
             if node.type == "output" and node.label == "report.md"
         )
 
-    agent_stages(root, one_stage_worker())
+    copilot_starts(root, one_stage_worker())
     first = await app.state.runs.start("demo", "a", USER)
     await settle(app)
     source = output()
@@ -432,7 +433,7 @@ async def test_save_a_copy_of_an_output_survives_a_new_run(run_world):
     copy = response.json()["path"]
     assert copy == COPY
 
-    agent_stages(root, one_stage_worker())
+    copilot_starts(root, one_stage_worker())
     second = await app.state.runs.start("demo", "a", USER)
     await settle(app)
     assert output() == f"agents/a/runs/{second.run_id}/report.md"
@@ -664,6 +665,7 @@ async def test_the_startup_scan_reads_the_mirror_under_the_project_lock(store, t
         projects_root=tmp_path / "projects",
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=False,
         poll_ms=200,
     )
@@ -694,6 +696,7 @@ async def test_the_startup_scan_waits_for_a_copy_in_its_thread(store, tmp_path, 
         projects_root=tmp_path / "projects",
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=False,
         poll_ms=200,
     )

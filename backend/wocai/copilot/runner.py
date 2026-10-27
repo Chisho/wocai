@@ -68,6 +68,13 @@ class CopilotRun(BaseModel):
     timed_out: bool
 
 
+def error_line(ran: CopilotRun) -> str:
+    """Why a Copilot that exited with an error failed: the last line of its
+    standard error, else its exit code. A stage and a turn give this text."""
+    lines = [line.strip() for line in ran.stderr.splitlines() if line.strip()]
+    return lines[-1] if lines else f"Copilot CLI exited with code {ran.exit_code}."
+
+
 def copilot_args(
     *, prompt_file: Path, model: str | None, add_dirs: list[Path], deny_writes: list[str], share_file: Path
 ) -> list[str]:

@@ -133,7 +133,7 @@ async def test_an_unknown_project_is_a_404_envelope(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-MUTATING_ROUTE_COUNT = 45
+MUTATING_ROUTE_COUNT = 44
 
 
 def test_every_mutating_route_carries_the_author_dependency():
@@ -277,8 +277,6 @@ async def test_every_route_is_reachable_through_http(client):
             "layout": {"dockview": {}, "palette": "collapsed"}
         }
         assert (await http.delete("/api/me/layouts/walk")).status_code == 204
-        assert (await http.put("/api/me/memory", json={"text": "# m\n"})).status_code == 200
-        assert (await http.get("/api/me/memory")).json() == {"text": "# m\n"}
 
         imported = await http.post(
             "/api/projects/walk/files",
@@ -724,43 +722,6 @@ async def test_the_raw_route_refuses_a_file_over_the_size_cap(client, monkeypatc
         raw = await http.get("/api/projects/demo/raw", params={"path": "files/big.png"})
     assert raw.status_code == 413
     assert raw.json()["error"]["code"] == "file_too_large"
-
-
-async def test_the_file_route_refuses_a_key_in_the_project_memory_file(client):
-    """Security M2b: the drawer's project tab writes through PUT /file, which
-    the store's own guard cannot cover. Any other path is not checked."""
-    http, app = client
-    secret = "sk-file-route-must-not-land"
-    async with http:
-        await http.post("/api/projects", json={"name": "demo"})
-        await http.post(
-            "/api/config/models",
-            json={"label": "m", "base_url": "http://mock", "model": "fake-1", "api_key": secret},
-        )
-        refused = await http.put(
-            "/api/projects/demo/file",
-            params={"path": "assistant/memory.md"},
-            json={"text": f"# m\n\n- 2026-09-18: {secret}\n"},
-        )
-        assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_name"
-        assert secret not in refused.text
-        assert (await http.get("/api/projects/demo/file", params={"path": "assistant/memory.md"})).status_code == 404
-        # The route's guard folds case like every other check of that path,
-        # so the two spellings give the same refusal (the store would refuse
-        # the upper-case spelling as store-owned anyway).
-        folded = await http.put(
-            "/api/projects/demo/file",
-            params={"path": "Assistant/MEMORY.md"},
-            json={"text": f"- 2026-09-18: {secret}"},
-        )
-        assert folded.status_code == 400 and folded.json()["error"]["code"] == "invalid_name"
-        assert secret not in folded.text
-        ok = await http.put(
-            "/api/projects/demo/file",
-            params={"path": "assistant/memory.md"},
-            json={"text": "# m\n\n- 2026-09-18: no key here\n"},
-        )
-        assert ok.status_code == 200, ok.text
 
 
 @pytest.mark.parametrize("name", ["out/report.md", "a b#c%d.md"])

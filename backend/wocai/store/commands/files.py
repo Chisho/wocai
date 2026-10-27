@@ -46,6 +46,7 @@ from wocai.store.paths import (
     slug_was_cut,
     slugify,
     validate_project_id,
+    validate_segment,
 )
 from wocai.store.scaffold import scaffold_project
 from wocai.store.sizes import size_text
@@ -54,6 +55,7 @@ from wocai.store.transcript import (
     ASSISTANT_LOG,
     TRANSCRIPT_JSONL,
     TRANSCRIPT_MD,
+    TURNS_DIR,
     TurnRecord,
     parse_turn_line,
     turn_section,
@@ -380,6 +382,15 @@ class RecordAssistantTurn(Command):
     record: TurnRecord
 
 
+class WriteTurnPrompt(Command):
+    """The prompt file of one Assistant turn, `assistant/turns/<turn id>.md`:
+    the record of what Copilot was told (copilot-local design §8.3)."""
+
+    project: str
+    turn_id: str
+    text: str
+
+
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}$", re.ASCII)
 _STAMP_FORMAT = "%Y-%m-%d-%H%M"
 
@@ -659,6 +670,21 @@ def _append_assistant_log(tx: Tx, cmd: "AppendAssistantLog") -> CommandResult:
     return CommandResult(changed_paths=[relpath], canvas_changed=False)
 
 
+def turn_prompt_path(turn_id: str) -> str:
+    """The project-relative path of a turn's prompt file. The turn id is one
+    safe name (`validate_segment`)."""
+    validate_segment(turn_id)
+    return f"{ASSISTANT_DIR}/{TURNS_DIR}/{turn_id}.md"
+
+
+def _write_turn_prompt(tx: Tx, cmd: "WriteTurnPrompt") -> CommandResult:
+    """The third command that may write in the store-owned assistant/
+    folder, beside the log and the transcript."""
+    relpath = turn_prompt_path(cmd.turn_id)
+    tx.write_text(relpath, cmd.text)
+    return CommandResult(changed_paths=[relpath], canvas_changed=False)
+
+
 def _record_assistant_turn(tx: Tx, cmd: "RecordAssistantTurn") -> CommandResult:
     """One turn's line: a JSONL line for the app, always — a `running` line
     at the turn's start and its terminal line when it lands, the same
@@ -693,3 +719,4 @@ FILE_HANDLERS[DeleteFile] = _delete_file
 FILE_HANDLERS[AppendFile] = _append_file
 FILE_HANDLERS[AppendAssistantLog] = _append_assistant_log
 FILE_HANDLERS[RecordAssistantTurn] = _record_assistant_turn
+FILE_HANDLERS[WriteTurnPrompt] = _write_turn_prompt

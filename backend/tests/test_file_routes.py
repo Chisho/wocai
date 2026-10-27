@@ -304,20 +304,13 @@ async def test_bytes_that_are_not_utf8_read_as_replacement_characters(http, tmp_
         "History/x",
         "history/log.jsonl",
         "assistant/transcript.jsonl",
+        "assistant/memory.md",
     ],
 )
 async def test_a_range_read_of_a_store_owned_file_is_refused(http, path):
     response = await http.get("/api/projects/demo/file/range", params={"path": path})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "store_owned"
-
-
-async def test_the_memory_file_can_be_read_by_range(http):
-    await http.put(
-        "/api/projects/demo/file", params={"path": "assistant/memory.md"}, json={"text": "# m\n"}
-    )
-    body = (await http.get("/api/projects/demo/file/range", params={"path": "assistant/memory.md"})).json()
-    assert body["text"] == "# m\n"
 
 
 async def test_a_length_over_the_cap_is_refused(http, tmp_path):

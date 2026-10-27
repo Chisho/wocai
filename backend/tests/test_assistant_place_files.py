@@ -1,14 +1,25 @@
 """TASK-078 (CR-012): an Assistant turn puts files that are already in the
 project on the canvas, through the real HTTP API and the real store. One
 history entry per node, authored by the turn; one undo of the turn takes
-the nodes away and leaves every file. Only the Assistant's model is faked."""
+the nodes away and leaves every file. Only Copilot is faked: the fake
+Copilot runs the `wocai` commands of the turn."""
 
 from pathlib import Path
 
 import pytest
 
-from tests.fake_llm import ScriptedModel, from_last_result, say, tool
-from tests.phase_harness import make_world, settle
+from tests.copilot_helpers import final, write
+from tests.phase_harness import copilot_starts, make_world, settle, with_wocai
+
+PLACE_AND_WIRE = """\
+wocai("add-node", "--type", "input", "--path", "files/a.csv")
+wocai("add-node", "--type", "input", "--path", "files/b.py", "--position", json_file({"x": 5, "y": 6}))
+wocai("add-node", "--type", "input", "--path", "agents/extractor/workspace/helper.py")
+canvas = wocai("get-canvas")
+assert "files/a.csv" not in canvas["not_on_canvas"]
+by_path = {node["path"]: node["id"] for node in canvas["nodes"]}
+wocai("connect", "--source", by_path["files/a.csv"], "--target", by_path["agents/extractor"], "--type", "data_in")
+"""
 
 
 @pytest.fixture
@@ -18,38 +29,27 @@ async def world(tmp_path: Path, monkeypatch):
 
 
 async def test_a_turn_places_files_and_wires_them_and_one_undo_takes_the_nodes_away(world):
-    http, app, adapters, tmp_path = world
+    http, app, tmp_path = world
     root = tmp_path / "projects" / "place"
     (root / "files" / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     (root / "files" / "b.py").write_text("print(1)\n", encoding="utf-8")
     canvas_before = (root / "canvas.json").read_bytes()
-    ids: dict = {}
-
-    def wire(snapshot: dict):
-        by_path = {n["path"]: n for n in snapshot["nodes"]}
-        ids.update(by_path)
-        assert "files/a.csv" not in snapshot["not_on_canvas"]
-        return tool("connect", source=by_path["files/a.csv"]["id"], target=by_path["agents/extractor"]["id"], type="data_in")
-
-    adapters["fake-assistant"] = ScriptedModel(
+    copilot_starts(
+        tmp_path,
         [
-            tool("add_node", type="agent", name="extractor"),
-            tool("write_file", path="agents/extractor/workspace/helper.py", text="print(2)\n"),
-            tool("add_node", type="input", path="files/a.csv"),
-            tool("add_node", type="input", path="files/b.py", position={"x": 5, "y": 6}),
-            tool("add_node", type="input", path="agents/extractor/workspace/helper.py"),
-            tool("get_canvas"),
-            from_last_result(wire),
-            say("Put the two files and the helper script on the canvas and wired the CSV."),
-        ]
+            with_wocai('wocai("add-node", "--type", "agent", "--name", "extractor")'),
+            write("agents/extractor/workspace/helper.py", "print(2)\n"),
+            with_wocai(PLACE_AND_WIRE),
+            final("Put the two files and the helper script on the canvas and wired the CSV."),
+        ],
     )
     turn_id = (await http.post("/api/projects/place/assistant/turns", json={"text": "place my files"})).json()["turn_id"]
     await settle(app)
 
     turn = (await http.get("/api/projects/place/assistant/turns")).json()["turns"][0]
-    assert turn["status"] == "finished"
-    assert [c["command"] for c in turn["changes"]].count("PlaceFile") == 3
-    assert all(step["is_error"] is False for step in turn["steps"] if step["kind"] == "tool_result")
+    assert turn["status"] == "finished", turn["reason"]
+    commands = [c["command"] for c in turn["changes"]]
+    assert commands.count("PlaceFile") == 3 and commands.count("Connect") == 1
 
     nodes = (await http.get("/api/projects/place")).json()["canvas"]["nodes"]
     by_path = {n["path"]: n for n in nodes}

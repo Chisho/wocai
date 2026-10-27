@@ -63,15 +63,10 @@ STAGING_DIR = ".wocai-staging"
 # healthy and is silently unwritable.
 #
 # The Assistant's transcript folder (Phase 3, CR-003 delta 1) is owned for the
-# same reason history/ is: the app writes it through two dedicated commands,
+# same reason history/ is: the app writes it through three dedicated commands,
 # and a WriteFile or CreateScript landing there would put arbitrary content
 # into a record the app reads back as its own.
 _STORE_OWNED = {CANVAS_FILE, CANVAS_TMP_FILE, "history", "assistant"}
-
-ASSISTANT_MEMORY = "assistant/memory.md"
-"""The one file in the store-owned assistant/ folder a human, the inspector
-and the Assistant's own tools may write (TASK-048, CR-005 delta 15). The
-transcript beside it stays store-owned."""
 
 
 def validate_segment(segment: str) -> None:
@@ -241,16 +236,10 @@ def assert_writable(project_root: Path, relpath: str) -> None:
     the same real path once resolved, and is refused. Matching the supplied
     string alone is not enough: "two names, one file" is an open-ended family,
     and a security gate cannot enumerate it.
-
-    One exemption, TASK-048's memory file (CR-005 delta 15): the exact path
-    `assistant/memory.md`, by resolved path, never a prefix, never a symlink
-    placed at that name.
     """
     relative = normalize_relpath(relpath)
     resolved = resolve_in_project(project_root, relpath)
     root = project_root.resolve()
-    if _is_memory_file(root, relative, resolved):
-        return
     if relative.parts and relative.parts[0].casefold() in _STORE_OWNED:
         raise PathError(
             "store_owned",
@@ -341,28 +330,14 @@ def assert_copy_source(relpath: str) -> None:
 
 def is_store_owned(relpath: str) -> bool:
     """True for a path the store owns: canvas.json and its temp file,
-    history/**, assistant/** except the memory file. A check by name,
+    history/**, assistant/**. A check by name,
     case-folded as `assert_writable`'s first gate is: the Files panel's
     listing, index and range read hide and refuse these (Phase 9). The read
     itself then goes through `confined`, which follows no link."""
     relative = normalize_relpath(relpath)
-    if not relative.parts or relative.as_posix().casefold() == ASSISTANT_MEMORY:
+    if not relative.parts:
         return False
     return relative.parts[0].casefold() in _STORE_OWNED
-
-
-def _is_memory_file(root: Path, relative: PurePosixPath, resolved: Path) -> bool:
-    """The lexical name must be the memory file, and the resolved path must
-    be exactly `<resolved root>/assistant/memory.md` — a plain join, never a
-    second `resolve()`: `root` is already resolved, so the two are equal only
-    when no symlink lies anywhere on the path. A link at the leaf (pointing
-    at the transcript) or at the folder (`assistant -> history`) resolves
-    elsewhere and is refused; a link pointing outside the project was
-    already refused by `resolve_in_project`."""
-    return (
-        relative.as_posix().casefold() == ASSISTANT_MEMORY
-        and resolved == root / ASSISTANT_MEMORY
-    )
 
 
 def slugify(name: str) -> str:

@@ -24,7 +24,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent
-from wocai.copilot.runner import CopilotRun, CopilotRunner, CopilotUnavailable, copilot_args
+from wocai.copilot.runner import CopilotRun, CopilotRunner, CopilotUnavailable, copilot_args, error_line
 from wocai.copilot.tokens import Grant, TokenRegistry
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
@@ -518,9 +518,7 @@ def _outcome(
             "time_limit", f"The stage passed its time limit of {limit_text(time_limit_s)}.", session_file
         )
     if ran.exit_code != 0:
-        lines = [line.strip() for line in ran.stderr.splitlines() if line.strip()]
-        reason = lines[-1] if lines else f"Copilot CLI exited with code {ran.exit_code}."
-        return _failed("copilot_error", reason, session_file)
+        return _failed("copilot_error", error_line(ran), session_file)
     last = ran.final or ran.last_message
     if last is None:
         said = "It gave no message."

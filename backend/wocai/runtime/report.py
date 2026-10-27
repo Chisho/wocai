@@ -237,30 +237,3 @@ def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool
     elif truncated:
         head.append(_CUT_BY_CAP)
     return "".join(f"{prefix}{line}\n" for line in [*head, *shown.splitlines()])
-
-
-SUMMARY_LOG_CAP = 16_000
-"""The characters of a compaction summary that run.log keeps (Pass 7): the
-start, where the task state is."""
-
-
-def summary_lines(text: str | None) -> str:
-    """The continuation lines of a compaction summary in run.log (Pass 7),
-    under its `[compact]` line: `    summary | ` before each line.
-
-    `text` must be redacted already. Empty or None gives "". Else the first
-    SUMMARY_LOG_CAP characters, one line for each line of the summary.
-    `str.splitlines` breaks on every line boundary that a reader can use
-    (CR, LF, CRLF, U+2028 and the others), so no line of a summary can start
-    a line of run.log that looks like an event. When this cap cut the end, a
-    last line gives the number of characters that are not shown.
-    """
-    if not text:
-        return ""
-    prefix = "    summary | "
-    shown = text[:SUMMARY_LOG_CAP]
-    lines = shown.splitlines()
-    hidden = len(text) - len(shown)
-    if hidden:
-        lines.append(f"… ({hidden} characters after this are not shown)")
-    return "".join(f"{prefix}{line}\n" for line in lines)

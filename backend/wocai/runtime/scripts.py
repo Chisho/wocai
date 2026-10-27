@@ -25,10 +25,13 @@ import ctypes
 import os
 import subprocess
 import time
+from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
 
 from pydantic import BaseModel
+
+from wocai.store.paths import PathError
 
 _CHUNK_BYTES = 8192
 _STOP_GRACE_S = 10.0
@@ -487,3 +490,47 @@ def ignore_result(future: asyncio.Future) -> None:
     the caller's record, not in a warning about an exception nobody read."""
     if not future.cancelled():
         future.exception()
+
+
+# -- the arguments of a script run (SPEC §11) --------------------------------
+
+SCRIPT_ARGS_MAX = 256
+SCRIPT_ARG_MAX_CHARS = 4_096
+SCRIPT_ARGS_MAX_TOTAL_CHARS = 65_536
+"""The caps on a script's command-line arguments (SPEC §11)."""
+
+
+def refuse_oversized_arguments(args: list[str]) -> None:
+    """Refuse arguments over the caps, before a run folder is made."""
+    if (
+        len(args) > SCRIPT_ARGS_MAX
+        or any(len(arg) > SCRIPT_ARG_MAX_CHARS for arg in args)
+        or sum(len(arg) for arg in args) > SCRIPT_ARGS_MAX_TOTAL_CHARS
+    ):
+        raise PathError(
+            "arguments_too_large",
+            f"A script takes at most {SCRIPT_ARGS_MAX} arguments, each at most "
+            f"{SCRIPT_ARG_MAX_CHARS:,} characters and {SCRIPT_ARGS_MAX_TOTAL_CHARS:,} characters in "
+            "total. Write large data to a file and give its path.",
+        )
+
+
+def refuse_nul_arguments(args: list[str]) -> None:
+    """Refuse an argument that holds a NUL character: Windows cannot put
+    one on a command line, so the script could not start."""
+    if any("\x00" in arg for arg in args):
+        raise PathError(
+            "invalid_name",
+            "A script argument may not hold a NUL character (\\x00). Remove it, or write "
+            "the data to a file and give its path.",
+        )
+
+
+def refuse_secret_arguments(
+    holds_secret: Callable[[str], bool], path: str, args: list[str]
+) -> None:
+    """Refuse a script command line that holds a configured key. Redaction
+    is not enough: the command line reaches the script's argv, which any
+    process of the user can read."""
+    if any(holds_secret(text) for text in (path, *args)):
+        raise PathError("invalid_name", "A script argument may not hold an API key.")

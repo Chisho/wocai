@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 import threading
@@ -51,8 +52,9 @@ def live_app(app: FastAPI) -> Iterator[str]:
     server stops and the thread ends; if the server does not stop in 10
     seconds the context raises. Give the URL to the subprocess in `WOCAI_URL`.
 
-    When the app has a run manager, its `base_url` becomes this URL, so the
-    `wocai` command of a stage calls this server.
+    When the app has a run manager and an Assistant service, their
+    `base_url` becomes this URL, so the `wocai` command of a stage or a turn
+    calls this server.
     """
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -69,9 +71,10 @@ def live_app(app: FastAPI) -> Iterator[str]:
                 raise RuntimeError("The test server did not start in 20 seconds.")
             time.sleep(0.02)
         url = f"http://127.0.0.1:{port}"
-        runs = getattr(app.state, "runs", None)
-        if runs is not None:
-            runs.base_url = url
+        for name in ("runs", "assistant"):
+            user = getattr(app.state, name, None)
+            if user is not None:
+                user.base_url = url
         yield url
     finally:
         server.should_exit = True
@@ -90,6 +93,8 @@ SHAPE_PARAMETERS = {
         "names": {"type": "array", "items": {"type": "string"}},
         "data": {"type": "object", "description": "Any object."},
         "note_text": {"type": "string"},
+        "label": {"type": ["string", "null"]},
+        "minutes": {"type": ["integer", "null"]},
     },
 }
 
@@ -143,17 +148,50 @@ class EchoToolset:
         return ToolResult(content="No.", is_error=True)
 
 
+class _OnLoop:
+    """A toolset whose calls run on `loop`, the event loop of the app that
+    owns the toolset. The store's locks belong to that loop: an Assistant
+    toolset writes through the store, so a call server on its own thread
+    must not run the call there."""
+
+    def __init__(self, toolset, loop: asyncio.AbstractEventLoop) -> None:
+        self._toolset = toolset
+        self._loop = loop
+
+    def specs(self) -> list[ToolSpec]:
+        return self._toolset.specs()
+
+    async def dispatch(self, call: ToolCall) -> ToolResult:
+        return await asyncio.wrap_future(
+            asyncio.run_coroutine_threadsafe(self._toolset.dispatch(call), self._loop)
+        )
+
+
+class _TokensOnLoop:
+    """The tokens of a registry, each grant's toolset run on `loop`."""
+
+    def __init__(self, tokens: TokenRegistry, loop: asyncio.AbstractEventLoop) -> None:
+        self._tokens = tokens
+        self._loop = loop
+
+    def resolve(self, token: str):
+        grant = self._tokens.resolve(token)
+        return grant.model_copy(update={"toolset": _OnLoop(grant.toolset, self._loop)})
+
+
 @contextmanager
-def call_server(tokens: TokenRegistry) -> Iterator[str]:
+def call_server(tokens: TokenRegistry, loop: asyncio.AbstractEventLoop | None = None) -> Iterator[str]:
     """A live server with the two routes of the `wocai` command only, for
     the tokens of `tokens`; gives its base URL.
 
     For a test whose app runs on the test's own event loop (an ASGI
-    transport) or that has no app: the `wocai` command of a stage needs a
-    real socket. A stage toolset does no write and takes no lock, so it is
-    safe to call it from the thread of this server."""
+    transport) or that has no app: the `wocai` command needs a real socket.
+    With `loop`, each call runs on that loop (the loop of the app, whose
+    store an Assistant toolset writes through); without it, on the thread
+    of this server, which is safe only for a toolset that does no write and
+    takes no lock, such as a stage toolset."""
     app = FastAPI()
-    app.state.tokens = tokens
+    app.state.tokens = tokens if loop is None else _TokensOnLoop(tokens, loop)
     app.include_router(copilot_routes.router, prefix="/api")
 
     @app.exception_handler(PathError)
@@ -171,9 +209,11 @@ def call_server(tokens: TokenRegistry) -> Iterator[str]:
 @contextmanager
 def wocai_calls(app: FastAPI) -> Iterator[str]:
     """A `call_server` for the tokens of `app`, with the base URL of the
-    app's run manager set to it."""
-    with call_server(app.state.tokens) as url:
+    app's run manager and Assistant service set to it. Use it in a test
+    whose app runs on the test's event loop: each call runs on that loop."""
+    with call_server(app.state.tokens, asyncio.get_running_loop()) as url:
         app.state.runs.base_url = url
+        app.state.assistant.base_url = url
         yield url
 
 
@@ -222,3 +262,8 @@ def finish_stage(*outputs: str, report: str = "Done.") -> list[dict]:
 
 def fail_stage(tried: str, needed: str) -> list[dict]:
     return [shell("wocai", "fail-stage", "--tried", tried, "--needed", needed)]
+
+
+def final(text: str) -> dict:
+    """Copilot's final message: the reply of a turn."""
+    return {"emit": {"type": "result", "data": {"content": text}}}

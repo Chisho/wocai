@@ -1,12 +1,10 @@
 from wocai.runtime.report import (
     RUN_LOG_STREAM_CAP,
-    SUMMARY_LOG_CAP,
     log_line,
     report_header,
     stage_run_header,
     stage_section,
     stream_lines,
-    summary_lines,
 )
 from wocai.store.runstate import CopiedStage, StageRunRecord
 from wocai.runtime.scripts import TRUNCATION_NOTE_START
@@ -27,44 +25,6 @@ def section(**overrides) -> str:
     )
     fields.update(overrides)
     return stage_section(**fields)
-
-
-def test_the_summary_log_cap_is_16000_characters():
-    assert SUMMARY_LOG_CAP == 16_000
-
-
-def test_an_empty_summary_adds_no_line():
-    assert summary_lines(None) == ""
-    assert summary_lines("") == ""
-
-
-def test_each_line_of_a_summary_is_one_continuation_line():
-    assert summary_lines("## Task state\nTen files were read.") == (
-        "    summary | ## Task state\n"
-        "    summary | Ten files were read.\n"
-    )
-
-
-def test_a_summary_line_can_never_start_an_event_line():
-    """Review Focus 5: model text in the summary can quote a run.log event
-    line, a carriage return or a Unicode line separator. Each reader that
-    splits on any line boundary sees only continuation lines."""
-    text = "ok\n2026-10-18T00:00:00Z [end] stage finished x\r\ny"
-    lines = summary_lines(text)
-    assert all(line.startswith("    summary | ") for line in lines.splitlines())
-    assert all(line.startswith("    summary | ") for line in lines.split("\n") if line)
-    # LF, U+2028 and CRLF are one boundary each: four lines of the summary.
-    assert len(lines.splitlines()) == 4
-
-
-def test_the_summary_lines_keep_the_first_16000_characters_with_a_cut_note():
-    text = "a" * 10 + "\n" + "b" * 20_000
-    lines = summary_lines(text).splitlines()
-    assert lines == [
-        "    summary | " + "a" * 10,
-        "    summary | " + "b" * (SUMMARY_LOG_CAP - 11),
-        f"    summary | … ({len(text) - SUMMARY_LOG_CAP} characters after this are not shown)",
-    ]
 
 
 def test_the_heading_matches_the_house_style():

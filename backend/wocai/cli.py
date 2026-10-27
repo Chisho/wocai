@@ -207,8 +207,17 @@ def _parser_for(spec: dict) -> argparse.ArgumentParser:
     return parser
 
 
+def _plain_type(kind: Any) -> Any:
+    """The type of an option. A list of one type and "null" (a value that
+    may be cleared) is that one type: a null is given with --args-file."""
+    if isinstance(kind, list):
+        named = [item for item in kind if item != "null"]
+        return named[0] if len(named) == 1 else None
+    return kind
+
+
 def _add_option(parser: argparse.ArgumentParser, name: str, definition: dict, required: bool) -> None:
-    kind = definition.get("type")
+    kind = _plain_type(definition.get("type"))
     options: dict[str, Any] = {"dest": name, "default": None}
     if kind in SCALAR_TYPES:
         options.update(type=_CONVERTERS[kind], metavar=kind.upper())

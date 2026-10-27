@@ -36,11 +36,13 @@ async def world(tmp_path: Path):
     await store.apply(CreateStage(project="demo", agent="x", name="a"), USER)
     live: dict[str, str | None] = {}
     live_ids: set[str] = set()
+    turns: dict[str, str] = {}
     watcher = ProjectWatcher(
         store=store,
         projects_root=projects,
         live_run_for=lambda project, agent: live.get(agent),
         live_runs=lambda project: set(live_ids),
+        live_turn_for=lambda project: turns.get(project),
         force_polling=False,
         poll_ms=200,
         debounce_ms=100,
@@ -49,7 +51,7 @@ async def world(tmp_path: Path):
     task = asyncio.create_task(watcher.run(stop))
     await asyncio.sleep(0.3)  # let awatch arm
     try:
-        yield store, projects / "demo", events, live, watcher, live_ids
+        yield store, projects / "demo", events, live, watcher, live_ids, turns
     finally:
         stop.set()
         done, _ = await asyncio.wait([task], timeout=5)
@@ -67,7 +69,7 @@ async def wait_for(predicate, timeout=5.0):
 
 
 async def test_an_external_edit_becomes_a_disk_edit_entry_with_before_content(world):
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     rules = root / "agents/x/workflow/10-a/rules.md"
     old = rules.read_bytes()
     rules.write_bytes("# Stage 10 — edited in VS Code\n".encode("utf-8"))
@@ -82,7 +84,7 @@ async def test_an_external_edit_becomes_a_disk_edit_entry_with_before_content(wo
 
 
 async def test_an_edit_in_the_staging_folder_is_no_entry(world):
-    store, root, events, _, watcher, _ = world
+    store, root, events, _, watcher, _, _ = world
     path = root.parent / STAGING_DIR / ("ab" * 16) / "files" / "a.txt"
     path.parent.mkdir(parents=True)
     path.write_text("staged", encoding="utf-8")
@@ -93,14 +95,14 @@ async def test_an_edit_in_the_staging_folder_is_no_entry(world):
 
 
 async def test_the_apps_own_write_is_not_echoed_as_a_disk_edit(world):
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     await store.apply(WriteFile(project="demo", path="agents/x/soul.md", text="# x\nmine\n"), USER)
     await asyncio.sleep(0.8)
     assert not any(e.author.kind == "disk_edit" for e in store.history("demo").entries)
 
 
 async def test_a_new_file_and_a_deleted_file_are_entries_and_canvas_changes(world):
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     (root / "files" / "dropped.csv").write_bytes(b"a,b\n")
     # `not_on_canvas` reads disk and is true at once; the entry is what the watcher adds.
     assert await wait_for(lambda: any(e.paths == ["files/dropped.csv"] for e in store.history("demo").entries))
@@ -126,7 +128,7 @@ async def test_a_template_edit_in_vs_code_shows_the_new_output_and_is_undoable(w
     read — no reconcile code turns the edit into nodes. The edit is an
     ordinary disk-edit entry, and the frame says the canvas changed, so the
     UI refreshes the docked Outputs."""
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     settings = root / "agents/x/agent.json"
     old = settings.read_bytes()
     settings.write_text(
@@ -146,7 +148,7 @@ async def test_a_template_edit_in_vs_code_shows_the_new_output_and_is_undoable(w
 
 
 async def test_a_change_under_runs_refreshes_the_canvas_but_is_no_entry(world):
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     before = len(store.history("demo").entries)
     (root / "agents/x/runs/r1").mkdir(parents=True)
     (root / "agents/x/runs/r1/out.csv").write_bytes(b"x")
@@ -155,7 +157,7 @@ async def test_a_change_under_runs_refreshes_the_canvas_but_is_no_entry(world):
 
 
 async def test_a_workspace_change_during_a_live_run_is_attributed_to_the_run(world):
-    store, root, events, live, _, _ = world
+    store, root, events, live, _, _, _ = world
     live["x"] = "20260916-100000"
     (root / "agents/x/workspace/scratch.py").write_bytes(b"print(1)\n")
     assert await wait_for(lambda: any(e.paths == ["agents/x/workspace/scratch.py"] for e in store.history("demo").entries))
@@ -167,7 +169,7 @@ async def test_a_workspace_change_during_a_live_run_is_attributed_to_the_run(wor
 async def test_a_disk_edit_during_a_run_names_the_run(world):
     """BUG-020: a script's write outside its workspace looks like an editor's;
     the entry says a run was in flight when it was recorded."""
-    store, root, events, live, watcher, live_ids = world
+    store, root, events, live, watcher, live_ids, _ = world
     live_ids.add("20260918-101010")
     (root / "files" / "late.md").write_text("from a script, maybe", encoding="utf-8")
     await asyncio.sleep(1.0)
@@ -183,7 +185,7 @@ async def test_the_startup_scan_finds_an_edit_made_while_the_app_was_off(tmp_pat
     await store.apply(CreateProject(name="demo"), USER)
     await store.apply(WriteFile(project="demo", path="files/a.md", text="one"), USER)
     (projects / "demo" / "files" / "a.md").write_text("edited offline")
-    watcher = ProjectWatcher(store=store, projects_root=projects, live_run_for=lambda p, a: None, live_runs=lambda p: set(), force_polling=False, poll_ms=200)
+    watcher = ProjectWatcher(store=store, projects_root=projects, live_run_for=lambda p, a: None, live_runs=lambda p: set(), live_turn_for=lambda p: None, force_polling=False, poll_ms=200)
     await watcher.reconcile_all()
     entry = store.history("demo").entries[-1]
     assert entry.author == Author(kind="disk_edit", id="startup")
@@ -199,7 +201,7 @@ async def test_the_first_ever_scan_records_files_as_not_reversible(tmp_path: Pat
     (projects / "old" / "files" / "input.pdf").write_bytes(b"%PDF")
     (projects / "old" / "canvas.json").write_text('{"version": 1, "nodes": [], "edges": []}\n')
     store = ProjectStore(projects_root=projects)
-    watcher = ProjectWatcher(store=store, projects_root=projects, live_run_for=lambda p, a: None, live_runs=lambda p: set(), force_polling=False, poll_ms=200)
+    watcher = ProjectWatcher(store=store, projects_root=projects, live_run_for=lambda p, a: None, live_runs=lambda p: set(), live_turn_for=lambda p: None, force_polling=False, poll_ms=200)
     await watcher.reconcile_all()
     entries = store.history("old").entries
     assert entries and all(not e.reversible and e.reason.startswith("recorded by the first scan") for e in entries)
@@ -209,7 +211,7 @@ async def test_the_first_ever_scan_records_files_as_not_reversible(tmp_path: Pat
 async def test_a_folder_that_arrives_or_leaves_whole_is_recorded_file_by_file(world, tmp_path: Path):
     # inotify reports a new folder before it can watch what was already
     # written inside it, and a folder moved away reports once.
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     (root / "files" / "batch").mkdir()
     (root / "files" / "batch" / "a.txt").write_bytes(b"a")
     (root / "files" / "batch" / "b.txt").write_bytes(b"b")
@@ -226,7 +228,7 @@ async def test_a_folder_that_arrives_or_leaves_whole_is_recorded_file_by_file(wo
 
 
 async def test_an_agent_folder_that_arrives_whole_is_recorded(world):
-    store, root, events, _, _, _ = world
+    store, root, events, _, _, _, _ = world
     (root / "agents" / "y").mkdir()
     (root / "agents" / "y" / "soul.md").write_bytes(b"# y\n")
     assert await wait_for(lambda: any("agents/y/soul.md" in e.paths for e in store.history("demo").entries))
@@ -242,7 +244,7 @@ async def test_a_corrupt_mirror_makes_the_next_scan_a_first_scan(tmp_path: Path)
     await store.apply(WriteFile(project="demo", path="files/a.md", text="one"), USER)
     (projects / "demo" / "history" / "mirror.json").write_text("{broken", encoding="utf-8")
     store = ProjectStore(projects_root=projects)  # a fresh store re-reads the mirror
-    watcher = ProjectWatcher(store=store, projects_root=projects, live_run_for=lambda p, a: None, live_runs=lambda p: set(), force_polling=False, poll_ms=200)
+    watcher = ProjectWatcher(store=store, projects_root=projects, live_run_for=lambda p, a: None, live_runs=lambda p: set(), live_turn_for=lambda p: None, force_polling=False, poll_ms=200)
     await watcher.reconcile_all()
     entry = store.history("demo").entries[-1]
     assert entry.author.id == "startup" and not entry.reversible
@@ -395,13 +397,67 @@ async def test_a_run_folder_refresh_reaches_the_frame_but_not_the_entry(tmp_path
     assert events[-1]["canvas_changed"] is True
 
 
-async def test_an_edit_of_the_memory_file_on_disk_is_a_reversible_entry(world):
-    store, root, events, live, watcher, live_ids = world
-    await store.apply(WriteFile(project="demo", path="assistant/memory.md", text="# m\n\n- one\n"), USER)
-    (root / "assistant" / "memory.md").write_text("# m\n\n- one\n- two\n", encoding="utf-8")
-    await asyncio.sleep(1.0)
-    e = store.history("demo").entries[-1]
-    assert e.author.kind == "disk_edit" and e.reversible and e.files[0].path == "assistant/memory.md"
+async def test_an_edit_in_the_assistant_folder_is_no_entry(world):
+    store, root, events, _, _, _, _ = world
+    before = len(store.history("demo").entries)
+    (root / "assistant").mkdir(exist_ok=True)
     (root / "assistant" / "transcript.md").write_text("not a surface file", encoding="utf-8")
     await asyncio.sleep(1.0)
-    assert store.history("demo").entries[-1].id == e.id
+    assert len(store.history("demo").entries) == before
+
+
+async def test_a_disk_edit_during_a_live_turn_is_the_turns(world):
+    """copilot-local design §8.3: Copilot edits files with its own tools;
+    during a live turn such an edit is the turn's, and undoable with it."""
+    store, root, events, _, _, _, turns = world
+    turns["demo"] = "20261027-100000"
+    (root / "agents/x/soul.md").write_text("# x\n\nA new soul.\n", encoding="utf-8")
+    assert await wait_for(lambda: any(e.paths == ["agents/x/soul.md"] for e in store.history("demo").entries))
+    entry = store.history("demo").entries[-1]
+    assert entry.author == Author(kind="assistant", id="20261027-100000")
+    assert entry.reversible
+
+
+async def test_a_workspace_edit_of_a_running_agent_during_a_turn_is_the_runs(world):
+    """The rule is by place: the workspace of an agent with a live run is the
+    run's, also while a turn is live."""
+    store, root, events, live, _, _, turns = world
+    turns["demo"] = "20261027-100000"
+    live["x"] = "20261027-090000"
+    (root / "agents/x/workspace/note.txt").write_text("from the turn", encoding="utf-8")
+    assert await wait_for(lambda: any(e.paths == ["agents/x/workspace/note.txt"] for e in store.history("demo").entries))
+    entry = store.history("demo").entries[-1]
+    assert entry.author == Author(kind="agent_run", id="20261027-090000")
+
+
+async def test_reconcile_project_records_what_the_watcher_did_not_see(tmp_path: Path):
+    """The end of a turn: every surface file that differs from the mirror is
+    recorded now, with the turn's author, also with no watcher running."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    store = ProjectStore(projects_root=projects)
+    await store.apply(CreateProject(name="demo"), USER)
+    await store.apply(CreateAgent(project="demo", name="x", position=Position(x=0, y=0)), USER)
+    turns = {"demo": "20261027-100000"}
+    watcher = ProjectWatcher(
+        store=store,
+        projects_root=projects,
+        live_run_for=lambda p, a: None,
+        live_runs=lambda p: set(),
+        live_turn_for=lambda p: turns.get(p),
+        force_polling=False,
+        poll_ms=200,
+    )
+    root = projects / "demo"
+    (root / "agents/x/soul.md").write_text("# x\n\nWritten by Copilot.\n", encoding="utf-8")
+    (root / "files").mkdir(exist_ok=True)
+    (root / "files/new.md").write_text("new", encoding="utf-8")
+    await watcher.reconcile_project("demo")
+    entry = store.history("demo").entries[-1]
+    assert entry.author == Author(kind="assistant", id="20261027-100000")
+    assert sorted(entry.paths) == ["agents/x/soul.md", "files/new.md"]
+    # A second call finds nothing new.
+    await watcher.reconcile_project("demo")
+    assert store.history("demo").entries[-1].id == entry.id
+
+

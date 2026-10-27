@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from wocai.models.types import Usage
 from wocai.store.commands import (
     AppendAssistantLog,
     Author,
@@ -13,11 +12,9 @@ from wocai.store.commands import (
 )
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
-from wocai.runtime.compaction import CompactionRecord
 from wocai.store.transcript import (
     Change,
     TurnRecord,
-    compaction_summary_line,
     turn_section,
 )
 
@@ -49,8 +46,6 @@ def record(turn_id: str = "20260916-100000", **overrides) -> TurnRecord:
             Change(command="CreateStage", summary="added stage 10-extract", paths=["agents/extractor/workflow/10-extract"]),
         ],
         changelog="added Agent 'extractor' + 1 stage",
-        usage=Usage(prompt_tokens=900, completion_tokens=100),
-        iterations=3,
     )
     fields.update(overrides)
     return TurnRecord(**fields)
@@ -92,8 +87,8 @@ async def test_a_failed_turn_records_its_reason_in_the_human_copy(store):
 
 
 async def test_the_log_is_appended_one_line_at_a_time(store):
-    await store.apply(AppendAssistantLog(project="demo", text="2026-09-16T10:00:00Z [iteration] #1 calling zai\n"), ASSISTANT)
-    await store.apply(AppendAssistantLog(project="demo", text="2026-09-16T10:00:03Z [tool_call] #1 get_canvas {}\n"), ASSISTANT)
+    await store.apply(AppendAssistantLog(project="demo", text="2026-09-16T10:00:00Z [message] 20260916-100000 I look at the canvas.\n"), ASSISTANT)
+    await store.apply(AppendAssistantLog(project="demo", text="2026-09-16T10:00:03Z [tool] 20260916-100000 shell {}\n"), ASSISTANT)
     log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
     assert log.count("\n") == 2
 
@@ -109,73 +104,26 @@ async def test_nothing_else_may_write_into_the_assistant_folder(store):
 def test_turn_section_shape():
     section = turn_section(record(), number=7)
     assert section.startswith("## Turn 7 — 2026-09-16T10:00:00Z\n")
-    assert "3 iterations; 900 prompt / 100 completion tokens" in section
+    assert section.endswith("**Changes:** added Agent 'extractor' + 1 stage\n\nTook 41 s.\n")
+    assert "token" not in section and "iteration" not in section
 
 
-def test_turn_section_gives_the_cached_share_only_when_reported():
-    usage = Usage(prompt_tokens=900, completion_tokens=100, cached_tokens=600)
-    reported = turn_section(record(usage=usage, cache_reported=True), number=1)
-    assert "3 iterations; 900 prompt / 100 completion tokens, 600 cached (66%)" in reported
-    assert "cached" not in turn_section(record(usage=usage), number=1)
+def test_turn_section_gives_minutes_and_a_turn_that_did_not_end():
+    long = record(finished_at="2026-09-16T10:12:05Z")
+    assert turn_section(long, number=1).endswith("Took 12 min 5 s.\n")
+    assert turn_section(record(finished_at=None), number=1).endswith("The turn did not end.\n")
 
 
-def compacted(messages: int, failure: str | None = None) -> CompactionRecord:
-    return CompactionRecord(
-        iteration=4,
-        trigger="estimate",
-        messages=messages,
-        span_tokens=9_000,
-        summary_tokens=0 if failure else 300,
-        outcome="failed" if failure else "done",
-        failure=failure,
-    )
-
-
-def test_transcript_md_names_the_compactions_and_the_failures():
-    records = [compacted(42), compacted(18), compacted(6, "empty")]
-    section = turn_section(record(compactions=records), number=1)
-    line = "Context compacted: 2 times (60 messages); failed 1 time: the summary was empty."
-    assert line in section
-    # One line after the iterations line, the last line of the section.
-    assert section.endswith(f"3 iterations; 900 prompt / 100 completion tokens\n\n{line}\n")
-
-
-def test_one_done_compaction_says_one_time():
-    assert compaction_summary_line([compacted(42)]) == "Context compacted: 1 time (42 messages)."
-
-
-def test_a_turn_with_only_failed_compactions_says_so():
-    records = [compacted(10, "cut"), compacted(10, "model_error:rate_limited")]
-    assert compaction_summary_line(records) == (
-        "Context compaction failed 2 times: the summary was cut at the output limit; "
-        "the summary call failed (rate_limited)."
-    )
-    assert compaction_summary_line([compacted(10, "too_long")]) == (
-        "Context compaction failed 1 time: the summary was longer than half of the "
-        "messages that it replaces."
-    )
-
-
-def test_a_turn_with_no_compaction_adds_no_line():
-    assert compaction_summary_line([]) is None
-    section = turn_section(record(), number=1)
-    assert "ompact" not in section
-    assert section.endswith("3 iterations; 900 prompt / 100 completion tokens\n")
-
-
-def test_model_and_context_tokens_are_none_when_not_set():
+def test_model_is_none_when_not_set():
     assert record().model is None
-    assert record().context_tokens is None
 
 
-async def test_a_turn_keeps_its_model_and_context_tokens(store):
+async def test_a_turn_keeps_its_copilot_model(store):
     await store.apply(
-        RecordAssistantTurn(project="demo", record=record(model="glm", context_tokens=1400)),
-        ASSISTANT,
+        RecordAssistantTurn(project="demo", record=record(model="claude-sonnet-4.5")), ASSISTANT
     )
     [turn] = store.list_turns("demo")
-    assert turn.model == "glm"
-    assert turn.context_tokens == 1400
+    assert turn.model == "claude-sonnet-4.5"
 
 
 def test_attachments_defaults_to_empty_so_an_older_record_still_loads():
@@ -383,10 +331,3 @@ async def test_a_non_utf8_line_does_not_stop_later_turns_being_recorded(store):
     assert [t.turn_id for t in store.list_turns_page("demo")[0]] == ["t1", "t2"]
     md = (root / "assistant" / "transcript.md").read_text(encoding="utf-8")
     assert "## Turn 2 " in md
-
-
-def test_the_percent_is_rounded_down():
-    """With mixed calls the percent is a lower bound, so it is never rounded
-    up: 999 of 1000 is 99%, never 100%."""
-    assert Usage(prompt_tokens=1000, cached_tokens=999).figures(True).endswith("999 cached (99%)")
-    assert Usage(prompt_tokens=3, cached_tokens=2).figures(True).endswith("2 cached (66%)")

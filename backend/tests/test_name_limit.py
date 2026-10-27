@@ -105,6 +105,7 @@ async def watched(store, tmp_path):
         projects_root=tmp_path / "projects",
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=False,
         poll_ms=200,
         debounce_ms=100,
@@ -380,6 +381,7 @@ async def test_the_startup_scan_records_the_other_edits_when_a_name_is_unusable(
         projects_root=tmp_path / "projects",
         live_run_for=lambda project, agent: None,
         live_runs=lambda project: set(),
+        live_turn_for=lambda project: None,
         force_polling=False,
         poll_ms=200,
     )

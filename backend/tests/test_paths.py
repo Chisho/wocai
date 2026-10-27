@@ -212,13 +212,14 @@ def test_the_canvas_temp_name_is_derived_from_the_canvas_name(project):
     assert exc.value.code == "store_owned"
 
 
-def test_the_assistant_memory_file_is_writable_and_nothing_else_in_assistant_is(project):
-    """TASK-048 (CR-005 delta 15): the one human-writable file in the
-    store-owned assistant/ folder, exempted by exact resolved path."""
-    assert_writable(project, "assistant/memory.md")
-    for refused in ("assistant/transcript.md", "assistant/x.md", "assistant/memory.md/x", "assistant/../assistant/transcript.md", "ASSISTANT/MEMORY.MD/../transcript.md"):
-        with pytest.raises(PathError):
+def test_nothing_in_the_assistant_folder_is_writable(project):
+    """The assistant/ folder is the store's: its transcript, its log and the
+    prompt files of the turns. The memory file is gone (copilot-local
+    design §9.3), so its name is refused too."""
+    for refused in ("assistant/memory.md", "assistant/transcript.md", "assistant/turns/x.md", "ASSISTANT/MEMORY.MD"):
+        with pytest.raises(PathError) as exc:
             assert_writable(project, refused)
+        assert exc.value.code == "store_owned"
 
 
 @pytest.mark.parametrize("bad", [".wocai-staging", ".hidden", ".x-2"])

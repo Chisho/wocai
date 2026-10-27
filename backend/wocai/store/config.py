@@ -13,8 +13,6 @@ from wocai.store.paths import PathError, resolve_in_project, validate_segment
 
 MODELS_FILE = "models.json"
 APP_FILE = "app.json"
-MEMORY_HEADING_APP = "# Assistant memory (app-wide)"
-MEMORY_FACT_CAP = 500
 MIN_API_KEY_LENGTH = 16
 """A key this short redacts far too eagerly (Phase 8B fix round 1, F3): a
 one-character placeholder like the test fixtures used to use would turn
@@ -30,27 +28,6 @@ sees the rest. Shorter starts are too common to call part of a key."""
 REASONING_EFFORT_PATTERN = r"^[a-z]{1,16}$"
 """One short lowercase word (SPEC §8). The value is sent to the provider as
 it is, so the pattern keeps anything else out of the request."""
-
-
-def memory_line(fact: str, today: str) -> tuple[str, str]:
-    """One bullet: dated, one line, capped. The parser is "lines that start
-    with '- '", so a human may edit freely. Returns the bullet and the
-    flattened fact it holds, so a caller that reports the fact never has to
-    know the width of the prefix."""
-    flat = " ".join(fact.split())[:MEMORY_FACT_CAP]
-    return f"- {today}: {flat}", flat
-
-
-def remove_fact(text: str, needle: str) -> tuple[str, str | None]:
-    """Drop the first bullet whose text contains `needle`, case-insensitive.
-    Returns the new text and the removed bullet's text (without its "- "),
-    or `None` when no bullet matched."""
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if line.startswith("- ") and needle.casefold() in line.casefold():
-            del lines[i]
-            return "\n".join(lines).rstrip("\n") + "\n", line[2:]
-    return text, None
 
 
 class Prices(BaseModel):
@@ -155,7 +132,10 @@ class Defaults(BaseModel):
 
     `agent_model` is the Copilot model of a stage whose agent names none
     (free text; None: Copilot's own default). `stage_time_limit_minutes` is
-    the time limit of one stage attempt (copilot-local design §8.2). Every
+    the time limit of one stage attempt (copilot-local design §8.2).
+    `assistant_model` is the Copilot model of an Assistant turn (None:
+    Copilot's own default), and `turn_time_limit_minutes` the time limit of
+    one turn (§8.3). Every
     set rail is bounded (security M-5): a zero or negative rail is a rail
     that lies — a timeout of 0 kills every script "after the time limit" —
     so the API refuses it with the field named. There is no memory cap:
@@ -164,6 +144,8 @@ class Defaults(BaseModel):
 
     agent_model: str | None = Field(default=None, max_length=100)
     stage_time_limit_minutes: int = Field(default=20, gt=0, le=600)
+    assistant_model: str | None = None
+    turn_time_limit_minutes: int = Field(default=15, gt=0, le=120)
     script_timeout_s: int = Field(default=120, gt=0)
     script_output_cap_bytes: int = Field(default=65_536, gt=0)
     # SPEC §7: history is app-managed and capped — it is not a git replacement.
@@ -191,8 +173,8 @@ class Defaults(BaseModel):
 
 
 class AppSettings(BaseModel):
-    """Settings shared by all users (SPEC §9). The Assistant's model is a
-    setting of each user (`UserSettings.assistant_model`, R2)."""
+    """Settings shared by all users (SPEC §9), the Copilot models and time
+    limits of stages and Assistant turns included (copilot-local design §9.1)."""
 
     version: int = 1
     defaults: Defaults = Field(default_factory=Defaults)

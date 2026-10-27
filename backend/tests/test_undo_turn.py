@@ -1,16 +1,19 @@
+"""Undo of one Assistant turn (CR-004 delta 5), with turns that the fake
+Copilot does: the `wocai` commands and the files it wrote itself are undone
+together."""
+
 import asyncio
 import hashlib
 from pathlib import Path
 
 import pytest
 
-from tests.local_runs import run_manager
-from tests.fake_llm import ScriptedModel, say, tool
-from tests.user_helpers import set_assistant_model
-from wocai.assistant.service import AssistantService
+from tests.copilot_helpers import call_server, final, queue_runs, shell, use_fake_copilot, write
+from tests.local_runs import assistant_service
+from wocai.copilot.tokens import TokenRegistry
 from wocai.store.author import Author
 from wocai.store.commands import CreateProject, WriteFile
-from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 
@@ -25,35 +28,19 @@ def tree(root: Path) -> dict[str, str]:
     }
 
 
-class ManyModels:
-    def __init__(self, adapters):
-        self.adapters = adapters
-
-    def adapter_for(self, label):
-        return self.adapters[label]
-
-
 @pytest.fixture
-async def world(tmp_path: Path):
+async def world(tmp_path: Path, monkeypatch):
     projects = tmp_path / "projects"
     projects.mkdir()
     (tmp_path / "config").mkdir()
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
-    for label in ("fake-assistant",):
-        config.save_model(ModelEntry(label=label, base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
-    user_config = set_assistant_model(config, "fake-assistant")
     await store.apply(CreateProject(name="demo"), USER)
-
-    def make(model):
-        models = ManyModels({"fake-assistant": model})
-        runs = run_manager(store=store, config=config)
-        return AssistantService(
-            store=store, config=config, user_config=user_config, runs=runs,
-            models=models,
-        )
-
-    return store, make
+    script = use_fake_copilot(monkeypatch, tmp_path)
+    tokens = TokenRegistry()
+    with call_server(tokens, asyncio.get_running_loop()) as url:
+        service = assistant_service(store=store, config=config, tokens=tokens, base_url=url)
+        yield store, service, script
 
 
 async def settle(service):
@@ -67,15 +54,15 @@ async def run_turn(service, text="build"):
 
 
 async def test_undo_turn_reverts_the_turn_and_what_came_after_it(world):
-    store, make = world
+    store, service, script = world
     root = store.project_root("demo")
     before = tree(root)
-    service = make(ScriptedModel([
-        tool("add_node", type="agent", name="extractor"),
-        tool("add_node", type="stage", agent="extractor", name="extract"),
-        tool("write_file", path="agents/extractor/soul.md", text="# extractor\n"),
-        say("Built it."),
-    ]))
+    queue_runs(script, [[
+        shell("wocai", "add-node", "--type", "agent", "--name", "extractor"),
+        shell("wocai", "add-node", "--type", "stage", "--agent", "extractor", "--name", "extract"),
+        write("agents/extractor/soul.md", "# extractor\n"),
+        final("Built it."),
+    ]])
     turn_id = await run_turn(service)
     await store.apply(WriteFile(project="demo", path="files/later.md", text="a user edit after the turn"), USER)
     entry, _ = await store.undo_turn("demo", USER, turn_id=turn_id)
@@ -88,29 +75,33 @@ async def test_undo_turn_reverts_the_turn_and_what_came_after_it(world):
 
 
 async def test_a_cancelled_turn_is_undone_as_what_landed(world):
-    store, make = world
+    store, service, script = world
     root = store.project_root("demo")
-    gate = asyncio.Event()
-
-    class Held(ScriptedModel):
-        async def complete(self, messages, tools):
-            if len(self.calls) == 1:
-                await gate.wait()
-            return await super().complete(messages, tools)
-
-    service = make(Held([tool("add_node", type="agent", name="a"), say("never")]))
+    queue_runs(script, [[
+        shell("wocai", "add-node", "--type", "agent", "--name", "a"),
+        write("agents/a/soul.md", "# a\n"),
+        {"sleep": 30},
+        final("never"),
+    ]])
     view = await service.start("demo", "x", USER)
-    await asyncio.sleep(0.05)
-    await service.cancel("demo", view.turn_id, USER)
-    gate.set()
+    soul = root / "agents/a/soul.md"
+    for _ in range(600):
+        if soul.exists() and soul.read_text(encoding="utf-8") == "# a\n":
+            break
+        await asyncio.sleep(0.05)
+    cancelled = await service.cancel("demo", view.turn_id, USER)
+    assert cancelled.status == "cancelled"
     assert (root / "agents/a").is_dir()
+    # The soul that Copilot wrote before the stop is the turn's too.
+    mine = [e for e in store.history("demo").entries if e.author == Author(kind="assistant", id=view.turn_id)]
+    assert [e.command for e in mine] == ["CreateAgent", "ReconcileDiskChange"]
     await store.undo_turn("demo", USER, turn_id=view.turn_id)
     assert not (root / "agents/a").exists()
 
 
 async def test_undo_turn_refuses_an_unknown_or_empty_turn(world):
-    store, make = world
-    service = make(ScriptedModel([say("nothing to do")]))
+    store, service, script = world
+    queue_runs(script, [[final("nothing to do")]])
     turn_id = await run_turn(service)
     with pytest.raises(PathError) as exc:
         await store.undo_turn("demo", USER, turn_id=turn_id)

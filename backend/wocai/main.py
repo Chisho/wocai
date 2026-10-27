@@ -64,7 +64,6 @@ _STATUS_FOR_CODE = {
     # Phase 2. A code missing from this table silently becomes a 400, so each
     # one is added in the task that first raises it.
     "out_of_scope": 403,
-    "model_not_configured": 409,
     "model_in_use": 409,
     "run_in_progress": 409,
     "upstream_not_produced": 409,
@@ -151,8 +150,8 @@ project does, as a run's progress is — no person wrote it."""
 def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     """Build the app.
 
-    `model_manager` is the test seam: it is how the mock provider and the
-    scripted fake LLM drive the real app without patching module globals. It
+    `model_manager` is the test seam: it is how the mock provider drives
+    the real app's model routes without patching module globals. It
     defaults to the real thing, so production behavior is unchanged.
     """
     configure_logging()
@@ -211,25 +210,16 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         )
         await notify_project_status(app, project_id)
 
+    # One Copilot runner and one token registry for the stages and the turns.
+    runner = CopilotRunner(command=settings.copilot_command, venv_scripts=settings.venv_scripts)
     runs = RunManager(
         store=store,
         config=config,
-        runner=CopilotRunner(command=settings.copilot_command, venv_scripts=settings.venv_scripts),
+        runner=runner,
         tokens=tokens,
         base_url=settings.base_url,
         executor=executor,
         emit=on_run_change,
-    )
-    watcher = ProjectWatcher(
-        store=store,
-        projects_root=settings.projects_root,
-        # A disk edit during a run of either kind is that run's record.
-        live_run_for=lambda project, agent: (
-            runs.active_run_for(project, agent) or runs.live_script_run_for(project, agent)
-        ),
-        live_runs=runs.live_run_ids,
-        force_polling=settings.watch_force_polling,
-        poll_ms=settings.watch_poll_ms,
     )
 
     async def on_turn_change(project_id: str, view) -> None:
@@ -247,8 +237,29 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         await notify_project_status(app, project_id)
 
     assistant = AssistantService(
-        store=store, config=config, user_config=user_config, runs=runs,
-        models=models, emit=on_turn_change, on_status=on_turn_status,
+        store=store,
+        config=config,
+        runs=runs,
+        runner=runner,
+        tokens=tokens,
+        base_url=settings.base_url,
+        # The watcher is made next; a turn ends long after this is called.
+        reconcile=lambda project: watcher.reconcile_project(project),
+        emit=on_turn_change,
+        on_status=on_turn_status,
+    )
+    watcher = ProjectWatcher(
+        store=store,
+        projects_root=settings.projects_root,
+        # A disk edit during a run of either kind is that run's record.
+        live_run_for=lambda project, agent: (
+            runs.active_run_for(project, agent) or runs.live_script_run_for(project, agent)
+        ),
+        live_runs=runs.live_run_ids,
+        # Any other disk edit during a live turn is the turn's (design §8.3).
+        live_turn_for=assistant.live_turn_for,
+        force_polling=settings.watch_force_polling,
+        poll_ms=settings.watch_poll_ms,
     )
 
     @asynccontextmanager

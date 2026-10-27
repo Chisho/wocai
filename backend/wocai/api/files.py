@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
-from wocai.api.deps import current_author, get_config, get_runs, get_store
+from wocai.api.deps import current_author, get_runs, get_store
 from wocai.api.objects import MutationResponse, assert_no_live_run, respond, run
 from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position
@@ -17,9 +17,7 @@ from wocai.store.commands import (
     WriteFile,
 )
 from wocai.store.commands.files import ImportCaps, check_stamp
-from wocai.store.config import ConfigStore
 from wocai.store.paths import (
-    ASSISTANT_MEMORY,
     MAX_RELPATH_BYTES,
     PathError,
     assert_import_target,
@@ -115,15 +113,8 @@ async def write_file(
     path: str,
     body: FileText,
     store: ProjectStore = Depends(get_store),
-    config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> MutationResponse:
-    # The Assistant's project memory is an ordinary project file, but its
-    # sink is the model provider (it is read into every turn's prompt). The
-    # store cannot see the config store, so the key check lives here, the
-    # same refusal ConfigStore gives its own memory file (security M2b).
-    if normalize_relpath(path).as_posix().casefold() == ASSISTANT_MEMORY and config.contains_secret(body.text):
-        raise PathError("invalid_name", "Memory may not hold an API key")
     cmd = WriteFile(project=project_id, path=path, text=body.text, base_sha=body.base_sha)
     return await run(store, cmd, author, project_id)
 

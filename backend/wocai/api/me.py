@@ -1,5 +1,5 @@
 """The user's own settings (Phase 9, R1, R24): appearance, the
-Assistant's model, pins, panel layouts and the app-wide Assistant memory.
+Assistant's model, pins and panel layouts.
 Every route is keyed by `author.id` from `current_author()`; no route takes
 a user id from the client. Wocai has one user (`local`); the auth seam is
 inert (SPEC §16)."""
@@ -32,10 +32,6 @@ class LayoutView(BaseModel):
     layout: ProjectLayout | None
     """None: no layout is kept, or the kept file is not valid. The shell
     then opens the default layout (RF4)."""
-
-
-class MemoryText(BaseModel):
-    text: str
 
 
 @router.get("/me/settings")
@@ -132,21 +128,3 @@ async def delete_my_layout(
     """Reset layout (R1): the next GET gives `layout: null`."""
     user_config.delete_layout(author.id, project_id)
     return Response(status_code=204)
-
-
-@router.get("/me/memory")
-async def read_my_memory(
-    user_config: UserConfigStore = Depends(get_user_config),
-    author: Author = Depends(current_author),
-) -> MemoryText:
-    return MemoryText(text=user_config.read_memory(author.id))
-
-
-@router.put("/me/memory")
-async def write_my_memory(
-    body: MemoryText,
-    user_config: UserConfigStore = Depends(get_user_config),
-    author: Author = Depends(current_author),
-) -> MemoryText:
-    user_config.write_memory(author.id, body.text)
-    return MemoryText(text=user_config.read_memory(author.id))

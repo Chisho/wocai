@@ -52,7 +52,7 @@
         "type": "object"
       },
       "AppSettings": {
-        "description": "Settings shared by all users (SPEC \u00a79). The Assistant's model is a\nsetting of each user (`UserSettings.assistant_model`, R2).",
+        "description": "Settings shared by all users (SPEC \u00a79), the Copilot models and time\nlimits of stages and Assistant turns included (copilot-local design \u00a79.1).",
         "properties": {
           "defaults": {
             "$ref": "#/components/schemas/Defaults"
@@ -326,78 +326,6 @@
         "title": "Compaction",
         "type": "object"
       },
-      "CompactionRecord": {
-        "description": "One compaction attempt: the summary call that replaced a span of old\nmessages (Pass 7). Numbers and short codes only. The summary text is in\nthe log, never here.",
-        "properties": {
-          "cache_reported": {
-            "default": false,
-            "title": "Cache Reported",
-            "type": "boolean"
-          },
-          "failure": {
-            "anyOf": [
-              {
-                "pattern": "^(model_error:[a-z_]+|cut|stopped|empty|too_long)$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Failure"
-          },
-          "iteration": {
-            "title": "Iteration",
-            "type": "integer"
-          },
-          "messages": {
-            "title": "Messages",
-            "type": "integer"
-          },
-          "outcome": {
-            "enum": [
-              "done",
-              "failed"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "span_tokens": {
-            "title": "Span Tokens",
-            "type": "integer"
-          },
-          "summary_tokens": {
-            "title": "Summary Tokens",
-            "type": "integer"
-          },
-          "trigger": {
-            "enum": [
-              "estimate",
-              "provider"
-            ],
-            "title": "Trigger",
-            "type": "string"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          },
-          "usage_reported": {
-            "default": true,
-            "title": "Usage Reported",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "iteration",
-          "trigger",
-          "messages",
-          "span_tokens",
-          "summary_tokens",
-          "outcome"
-        ],
-        "title": "CompactionRecord",
-        "type": "object"
-      },
       "CopiedStage": {
         "description": "The results of one earlier stage, copied into a stage run (Pass 8).",
         "properties": {
@@ -450,7 +378,7 @@
         "type": "object"
       },
       "Defaults": {
-        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\n`agent_model` is the Copilot model of a stage whose agent names none\n(free text; None: Copilot's own default). `stage_time_limit_minutes` is\nthe time limit of one stage attempt (copilot-local design \u00a78.2). Every\nset rail is bounded (security M-5): a zero or negative rail is a rail\nthat lies \u2014 a timeout of 0 kills every script \"after the time limit\" \u2014\nso the API refuses it with the field named. There is no memory cap:\nWindows has no `setrlimit` (copilot-local design \u00a78.2).",
+        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\n`agent_model` is the Copilot model of a stage whose agent names none\n(free text; None: Copilot's own default). `stage_time_limit_minutes` is\nthe time limit of one stage attempt (copilot-local design \u00a78.2).\n`assistant_model` is the Copilot model of an Assistant turn (None:\nCopilot's own default), and `turn_time_limit_minutes` the time limit of\none turn (\u00a78.3). Every\nset rail is bounded (security M-5): a zero or negative rail is a rail\nthat lies \u2014 a timeout of 0 kills every script \"after the time limit\" \u2014\nso the API refuses it with the field named. There is no memory cap:\nWindows has no `setrlimit` (copilot-local design \u00a78.2).",
         "properties": {
           "agent_model": {
             "anyOf": [
@@ -463,6 +391,17 @@
               }
             ],
             "title": "Agent Model"
+          },
+          "assistant_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Model"
           },
           "compaction": {
             "$ref": "#/components/schemas/Compaction"
@@ -511,6 +450,13 @@
             "exclusiveMinimum": 0.0,
             "maximum": 600.0,
             "title": "Stage Time Limit Minutes",
+            "type": "integer"
+          },
+          "turn_time_limit_minutes": {
+            "default": 15,
+            "exclusiveMinimum": 0.0,
+            "maximum": 120.0,
+            "title": "Turn Time Limit Minutes",
             "type": "integer"
           }
         },
@@ -1143,19 +1089,6 @@
           }
         },
         "title": "Masking",
-        "type": "object"
-      },
-      "MemoryText": {
-        "properties": {
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "MemoryText",
         "type": "object"
       },
       "ModelListView": {
@@ -2902,24 +2835,19 @@
         "type": "object"
       },
       "Step": {
-        "description": "One loop event as the panel renders it. Live only, never persisted.",
+        "description": "One Copilot event as the panel renders it. Live only, never persisted.",
         "properties": {
           "is_error": {
             "default": false,
             "title": "Is Error",
             "type": "boolean"
           },
-          "iteration": {
-            "title": "Iteration",
-            "type": "integer"
-          },
           "kind": {
             "enum": [
               "reply",
               "tool_call",
               "tool_result",
-              "end",
-              "compact"
+              "error"
             ],
             "title": "Kind",
             "type": "string"
@@ -2942,7 +2870,6 @@
         },
         "required": [
           "kind",
-          "iteration",
           "text"
         ],
         "title": "Step",
@@ -3066,11 +2993,6 @@
             "title": "Attachments",
             "type": "array"
           },
-          "cache_reported": {
-            "default": false,
-            "title": "Cache Reported",
-            "type": "boolean"
-          },
           "changelog": {
             "default": "",
             "title": "Changelog",
@@ -3082,24 +3004,6 @@
             },
             "title": "Changes",
             "type": "array"
-          },
-          "compactions": {
-            "items": {
-              "$ref": "#/components/schemas/CompactionRecord"
-            },
-            "title": "Compactions",
-            "type": "array"
-          },
-          "context_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Context Tokens"
           },
           "created_at": {
             "title": "Created At",
@@ -3115,11 +3019,6 @@
               }
             ],
             "title": "Finished At"
-          },
-          "iterations": {
-            "default": 0,
-            "title": "Iterations",
-            "type": "integer"
           },
           "messages": {
             "items": {
@@ -3191,14 +3090,6 @@
             "title": "Turn Id",
             "type": "string"
           },
-          "usage": {
-            "$ref": "#/components/schemas/Usage"
-          },
-          "usage_known": {
-            "default": true,
-            "title": "Usage Known",
-            "type": "boolean"
-          },
           "user_text": {
             "title": "User Text",
             "type": "string"
@@ -3230,27 +3121,6 @@
           "turn_id"
         ],
         "title": "UndoTurnRequest",
-        "type": "object"
-      },
-      "Usage": {
-        "properties": {
-          "cached_tokens": {
-            "default": 0,
-            "title": "Cached Tokens",
-            "type": "integer"
-          },
-          "completion_tokens": {
-            "default": 0,
-            "title": "Completion Tokens",
-            "type": "integer"
-          },
-          "prompt_tokens": {
-            "default": 0,
-            "title": "Prompt Tokens",
-            "type": "integer"
-          }
-        },
-        "title": "Usage",
         "type": "object"
       },
       "UserSettings": {
@@ -3818,60 +3688,6 @@
           }
         },
         "summary": "Write My Layout"
-      }
-    },
-    "/api/me/memory": {
-      "get": {
-        "operationId": "read_my_memory_api_me_memory_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryText"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Read My Memory"
-      },
-      "put": {
-        "operationId": "write_my_memory_api_me_memory_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemoryText"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryText"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Write My Memory"
       }
     },
     "/api/me/pins/{project_id}": {

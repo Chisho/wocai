@@ -1,5 +1,5 @@
-"""User config (Phase 9, R1): the settings, the panel layouts and the
-app-wide Assistant memory of the user, in `config/users/<user>/`.
+"""User config (Phase 9, R1): the settings and the panel layouts of the
+user, in `config/users/<user>/`.
 
 Config, not project state, for the reasons `ConfigStore` gives: no history
 entry, never in a project folder, so nothing here is undoable. The user id
@@ -13,19 +13,12 @@ rename). Each path is checked with `validate_segment` and
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from wocai.store.config import (
-    MEMORY_HEADING_APP,
-    ConfigStore,
-    _write_atomic,
-    memory_line,
-    remove_fact,
-)
+from wocai.store.config import ConfigStore, _write_atomic
 from wocai.store.confined import replace_with_retry
 from wocai.store.paths import PathError, resolve_in_project, validate_project_id, validate_segment
 
@@ -42,7 +35,6 @@ a few KiB; a larger file is not a layout."""
 USERS_DIR = "users"
 SETTINGS_FILE = "settings.json"
 LAYOUTS_DIR = "layouts"
-MEMORY_FILE = "assistant-memory.md"
 
 
 class Appearance(BaseModel):
@@ -153,36 +145,6 @@ class UserConfigStore:
 
     def delete_layout(self, user: str, project: str) -> None:
         self._layout_path(user, project).unlink(missing_ok=True)
-
-    # -- the app-wide Assistant memory (TASK-048, moved by R1) -----------
-
-    def read_memory(self, user: str) -> str:
-        path = self._path(user, MEMORY_FILE)
-        return path.read_text(encoding="utf-8") if path.is_file() else ""
-
-    def write_memory(self, user: str, text: str) -> None:
-        self._refuse_secret(text)
-        _write_atomic(
-            self._path(user, MEMORY_FILE), text if text.endswith("\n") or not text else text + "\n"
-        )
-
-    def append_memory(self, user: str, fact: str) -> None:
-        self._refuse_secret(fact)
-        current = self.read_memory(user) or f"{MEMORY_HEADING_APP}\n\n"
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        line, _ = memory_line(fact, today)
-        self.write_memory(user, current.rstrip("\n") + "\n" + line + "\n")
-
-    def remove_memory(self, user: str, fact: str) -> str | None:
-        """The removed bullet's text, or None when no bullet matched."""
-        text, removed = remove_fact(self.read_memory(user), fact)
-        if removed is not None:
-            self.write_memory(user, text)
-        return removed
-
-    def _refuse_secret(self, text: str) -> None:
-        if self._config.contains_secret(text):
-            raise PathError("invalid_name", "Memory may not hold an API key")
 
     # -- across users ---------------------------------------------------
 

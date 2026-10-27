@@ -3,37 +3,43 @@
 Shapes only — no I/O. The `commands` package writes these files and
 `store.py` reads them, the same split `runstate.py` has with run.json.
 
-Three files under `projects/<p>/assistant/`, a store-owned folder:
+The files under `projects/<p>/assistant/`, a store-owned folder:
 
   transcript.md     the human copy: one `## Turn <n>` section per finished turn
   transcript.jsonl  the machine copy: one TurnRecord per line, what the
                     human copy cannot be parsed back into
-  assistant.log     the loop trail, in run.log's format
+  assistant.log     the trail of Copilot's events, in run.log's format
+  turns/<id>.md     the prompt file of each turn: what Copilot was told
+                    (copilot-local design §8.3); `turns/<id>-session.md` is
+                    Copilot's own record of the turn (`--share`)
 
 The same precedent as run-report.md / run.json (SPEC §3, CR-002 delta A).
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from wocai.models.types import Usage
 from wocai.store.author import Author
-from wocai.runtime.compaction import CompactionRecord, compaction_failure_words
 
 ASSISTANT_DIR = "assistant"
 TRANSCRIPT_MD = "transcript.md"
 TRANSCRIPT_JSONL = "transcript.jsonl"
 ASSISTANT_LOG = "assistant.log"
+TURNS_DIR = "turns"
 
 STEP_TEXT_CAP = 200
 """Characters of reply or tool text kept per step in a live TurnView.
 
-A turn view is broadcast whole on every loop event; forty iterations of
-uncapped tool results would put megabytes on the wire per turn. The full
-text is in assistant.log and, for replies, in the transcript."""
+A turn view is broadcast whole on every Copilot event; a turn of a hundred
+uncapped tool outputs would put megabytes on the wire. The full text is in
+assistant.log and, for replies, in the transcript."""
+
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+"""The form of `created_at` and `finished_at`."""
 
 TurnStatus = Literal["running", "finished", "failed", "cancelled", "interrupted"]
 
@@ -48,10 +54,9 @@ class Change(BaseModel):
 
 
 class Step(BaseModel):
-    """One loop event as the panel renders it. Live only, never persisted."""
+    """One Copilot event as the panel renders it. Live only, never persisted."""
 
-    kind: Literal["reply", "tool_call", "tool_result", "end", "compact"]
-    iteration: int
+    kind: Literal["reply", "tool_call", "tool_result", "error"]
     text: str
     tool: str | None = None
     is_error: bool = False
@@ -67,8 +72,8 @@ class TurnRecord(BaseModel):
     """The person who typed the message — the inert auth seam. The turn's
     own writes are authored `Author(kind="assistant", id=turn_id)`."""
     model: str | None = None
-    """The label of the model entry the turn ran on, set when the turn
-    starts (Phase 9). The model picker and the turn footer show it."""
+    """The Copilot model of the turn (`Defaults.assistant_model`), set when
+    the turn starts; None: Copilot's own default."""
     user_text: str
     attachments: list[str] = Field(default_factory=list)
     """Project-relative paths named alongside `user_text` (D11, SPEC §6 "It
@@ -86,20 +91,6 @@ class TurnRecord(BaseModel):
     the default `[]`, same as any other pydantic default."""
     changes: list[Change] = Field(default_factory=list)
     changelog: str = ""
-    usage: Usage = Field(default_factory=Usage)
-    usage_known: bool = True
-    cache_reported: bool = False
-    """True once any call of the turn reported cached tokens (Phase 8D)."""
-    context_tokens: int | None = None
-    """The prompt tokens of the last main model call of the turn that
-    reported usage (Phase 9, R6): the size of the last request. The context
-    meter shows it as a share of the model's `context_window`. A summary
-    call (Pass 7) never sets it. None while no main call of the turn has
-    reported usage."""
-    compactions: list[CompactionRecord] = Field(default_factory=list)
-    """Every compaction of the turn, in order (Pass 7). Numbers and codes
-    only; the summary text is in assistant.log."""
-    iterations: int = 0
     reason: str | None = None
 
 
@@ -134,20 +125,14 @@ def _decoded(line: bytes) -> str:
         return ""
 
 
-def assistant_dir() -> str:
-    return ASSISTANT_DIR
-
-
 def turn_section(record: TurnRecord, number: int) -> str:
     """One `## Turn <n>` section of transcript.md, in the run report's register.
 
     Rendered from `record.messages` when there is anything in it, so the
     human copy keeps every reply a turn gave — including one that never
     reached `finished` — rather than the single `reply_text` a plain finish
-    leaves behind. `reply_text` is still the fallback for an older record
-    that has no `messages` recorded. When the turn had compactions (Pass 7),
-    one line after the iterations line names them
-    (`compaction_summary_line`)."""
+    leaves behind. `reply_text` is the fallback for a turn that gave no
+    message. The last line gives how long the turn took."""
     replies = [text.strip() for text in record.messages if text.strip()]
     if replies:
         reply = "\n\n".join(replies)
@@ -157,13 +142,6 @@ def turn_section(record: TurnRecord, number: int) -> str:
         reply = record.reply_text.strip()
     else:
         reply = f"(no reply — {record.status}: {record.reason or 'no reason recorded'})"
-    spend = (
-        record.usage.figures(record.cache_reported)
-        if record.usage_known
-        else "spend unknown (this provider does not report token usage)"
-    )
-    compacted = compaction_summary_line(record.compactions)
-    compactions = f"\n{compacted}\n" if compacted is not None else ""
     changes = record.changelog.strip() or "none"
     attachments = (
         f" (attached: {', '.join(record.attachments)})" if record.attachments else ""
@@ -173,31 +151,19 @@ def turn_section(record: TurnRecord, number: int) -> str:
         f"**You:** {record.user_text.strip()}{attachments}\n\n"
         f"**Assistant:** {reply}\n\n"
         f"**Changes:** {changes}\n\n"
-        f"{record.iterations} iterations; {spend}\n"
-        f"{compactions}"
+        f"{_took(record)}\n"
     )
 
 
-def _times(count: int) -> str:
-    return f"{count} time" if count == 1 else f"{count} times"
-
-
-def compaction_summary_line(records: list[CompactionRecord]) -> str | None:
-    """The transcript.md line of a turn's compactions (Pass 7), or None when
-    the turn had none. The done ones give their count and the messages that
-    they replaced. The failed ones give their count and each failure in
-    words, in order."""
-    done = [r for r in records if r.outcome == "done"]
-    failed = [r for r in records if r.outcome == "failed"]
-    words = "; ".join(compaction_failure_words(r.failure or "") for r in failed)
-    if done:
-        line = (
-            f"Context compacted: {_times(len(done))} "
-            f"({sum(r.messages for r in done)} messages)"
-        )
-        if failed:
-            line += f"; failed {_times(len(failed))}: {words}"
-        return line + "."
-    if failed:
-        return f"Context compaction failed {_times(len(failed))}: {words}."
-    return None
+def _took(record: TurnRecord) -> str:
+    """How long the turn took, in words, from its two timestamps."""
+    if record.finished_at is None:
+        return "The turn did not end."
+    try:
+        start = datetime.strptime(record.created_at, _STAMP)
+        end = datetime.strptime(record.finished_at, _STAMP)
+    except ValueError:
+        return f"The turn ended at {record.finished_at}."
+    seconds = max(0, int((end - start).total_seconds()))
+    minutes, rest = divmod(seconds, 60)
+    return f"Took {minutes} min {rest} s." if minutes else f"Took {rest} s."

@@ -135,6 +135,23 @@ def test_options_are_typed_from_the_schema(world):
     }
 
 
+def test_a_value_that_may_be_null_takes_its_plain_type(world):
+    """update-node's 'model' is a string or null: `--model gpt-5` is a
+    string, with no JSON quotes, which PowerShell 5.1 would remove. A null
+    comes from --args-file."""
+    done = world.run("shape", "--label", "claude-sonnet-4.5", "--minutes", "5")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"label": "claude-sonnet-4.5", "minutes": 5}
+
+
+def test_a_null_comes_from_args_file(world, tmp_path):
+    arguments = tmp_path / "null.json"
+    arguments.write_text('{"label": null}', encoding="utf-8")
+    done = world.run("shape", "--args-file", str(arguments))
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"label": None}
+
+
 def test_an_option_with_an_underscore_in_its_name_uses_a_dash(world):
     done = world.run("shape", "--note-text", "x")
     assert json.loads(done.stdout) == {"note_text": "x"}

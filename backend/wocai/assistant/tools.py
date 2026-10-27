@@ -1,10 +1,14 @@
-"""The Assistant's toolset (SPEC §6): a builder's tools on the same engine.
+"""The Assistant's toolset (SPEC §6, copilot-local design §7): the commands
+that Copilot runs as `wocai <tool>` during an Assistant turn.
 
-Seventeen tools in three groups — canvas, authoring, runs. Every mutation is
-a `ProjectStore.apply(command, author)` with the SAME commands the HTTP
-routes apply, so an Assistant edit and a drag on the canvas are the same
-thing to the store, to the history log (Phase 4) and to every subscriber.
-The author is the turn: `Author(kind="assistant", id=<turn-id>)`.
+Twelve tools in two groups — canvas and runs. Copilot reads and writes text
+files (soul.md, rules.md, scripts) with its own file tools; the file watcher
+records those edits with the turn's author. Every mutation here is a
+`ProjectStore.apply(command, author)` with the SAME commands the HTTP routes
+apply, so an Assistant edit and a drag on the canvas are the same thing to
+the store, to the history log (Phase 4) and to every subscriber. The author
+is the turn: `Author(kind="assistant", id=<turn-id>)`, which the turn's call
+token names.
 
 Choices made on purpose:
 - no scope object: the Assistant is unscoped inside the project (SPEC §6),
@@ -12,7 +16,7 @@ Choices made on purpose:
 - no executor of its own: run_script starts a script run through the run
   manager, so the script runs with the venv's Python, in a run folder of
   its own. That is the same call the Run button makes;
-- mutating tools answer with a JSON object, so the model — and a scripted
+- mutating tools answer with a JSON object, so Copilot — and a scripted
   test — can read ids back from the result;
 - every mutating tool appends a `Change`, which becomes the turn's changelog.
 
@@ -25,23 +29,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
 from pathlib import PurePosixPath
-from typing import Any, Callable
+from typing import Any
 
 from pydantic import ValidationError
 
 from wocai.assistant.placement import next_position
-from wocai.runtime.masking import StubKind
 from wocai.runtime.runs import RunManager
-from wocai.runtime.tools import (
-    LINE_LIMIT,
-    LINE_OFFSET,
-    READ_CAP_CHARS,
-    READ_MAX_BYTES,
-    list_files_result,
-    read_window,
-)
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -59,13 +53,10 @@ from wocai.store.commands import (
     ReorderStages,
     RepointNode,
     UpdateAgentSettings,
-    WriteFile,
 )
-from wocai.store.config import ConfigStore, memory_line, remove_fact
-from wocai.store.paths import ASSISTANT_MEMORY, PathError, normalize_relpath, slugify
-from wocai.store.runstate import RUNTIME_OWNED, WORKFLOW_KINDS, RunState
+from wocai.store.paths import PathError, normalize_relpath, slugify
+from wocai.store.runstate import WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
-from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import Change
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
@@ -73,14 +64,11 @@ EDGE_TYPES: tuple[str, ...] = ("data_in", "chain", "attach")
 WAIT_DEFAULT_S = 300
 WAIT_CAP_S = 600
 TAIL_CHARS = 4000
-"""The last characters of stdout and stderr in a tool result; read_file
-reads the rest."""
+"""The last characters of stdout and stderr in a tool result; the files
+have the rest."""
 SCRIPT_WAIT_MARGIN_S = 30
 """run_script waits for the time limit of the script plus this margin."""
-STILL_RUNNING_NOTE = "The script is still running. Call get_run_status later."
-MEMORY_HEADING_PROJECT = "# Assistant memory (this project)"
-_SECRET_IN_MEMORY = "That looks like an API key. Memory may not hold a key, token or password."
-FORGET_NEEDLE_MIN = 3
+STILL_RUNNING_NOTE = "The script is still running. Run wocai get-run-status later."
 
 _POSITION = {
     "type": "object",
@@ -96,7 +84,7 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "status), every edge, each agent's model, time limit, stage folders and latest "
             "run, and the files on disk that no node points at ('not_on_canvas' lists the "
             "files under files/ that you can put on the canvas with add_node, type "
-            "'input'). Paths only, never file content — read a file with read_file."
+            "'input'). Paths only, never file content — read a file with your own file tool."
         ),
         parameters={"type": "object", "properties": {}},
     ),
@@ -228,79 +216,6 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
         },
     ),
     ToolSpec(
-        name="read_file",
-        description=(
-            "Read any text file in the project: souls, rules, scripts, inputs, every "
-            "agent's workspace and run folders, run reports and logs. One read returns "
-            f"at most {READ_CAP_CHARS} characters, cut at a line, with a note that gives "
-            "the file's size and the offset to read on from. 'offset' and 'limit' read "
-            "a part, by line; tail=true reads the last part instead (right for "
-            "run.log). Binary files do not come back."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "offset": LINE_OFFSET,
-                "limit": LINE_LIMIT,
-                "tail": {"type": "boolean"},
-            },
-            "required": ["path"],
-        },
-    ),
-    ToolSpec(
-        name="write_file",
-        description=(
-            "Write a text file anywhere in the project, creating or replacing it: a "
-            "soul.md, a stage's rules.md, a script, a file in an agent's workspace. Not "
-            "run.json, run-report.md or run.log inside a run folder (the runtime owns "
-            "them), and not agent.json (use update_node with 'model')."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {"path": {"type": "string"}, "text": {"type": "string"}},
-            "required": ["path", "text"],
-        },
-    ),
-    ToolSpec(
-        name="list_files",
-        description="List a folder's direct contents, project-relative, folders with a trailing slash.",
-        parameters={
-            "type": "object",
-            "properties": {"path": {"type": "string"}},
-            "required": ["path"],
-        },
-    ),
-    ToolSpec(
-        name="remember",
-        description=(
-            "Keep one fact for later turns. scope 'project': this project only, in "
-            "assistant/memory.md (undoable with your turn). scope 'app': across every "
-            "project, in the app's config folder (not undoable). One sentence; never a "
-            "key, token, password or private data; never what the files already say."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "scope": {"type": "string", "enum": ["project", "app"]},
-                "fact": {"type": "string"},
-            },
-            "required": ["scope", "fact"],
-        },
-    ),
-    ToolSpec(
-        name="forget",
-        description="Remove the first remembered fact whose text contains 'fact' (case-insensitive), in the given scope.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "scope": {"type": "string", "enum": ["project", "app"]},
-                "fact": {"type": "string"},
-            },
-            "required": ["scope", "fact"],
-        },
-    ),
-    ToolSpec(
         name="start_run",
         description=(
             "Start a run of an agent's whole workflow, or of one stage when you give "
@@ -376,7 +291,7 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "Run one Python script of an agent (a .py file under agents/<agent>/) with the venv's "
             "Python, as a script run with its own run folder, and wait for it. Returns the exit "
             "code, how it ended, the last 4,000 characters of stdout and stderr, and the paths of "
-            "stdout.txt, stderr.txt and the files the script made. Read more with read_file."
+            "stdout.txt, stderr.txt and the files the script made. Read those files for more."
         ),
         parameters={
             "type": "object",
@@ -396,20 +311,6 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
 
 _NAMES = ", ".join(sorted(spec.name for spec in ASSISTANT_TOOL_SPECS))
 
-ASSISTANT_CLEARABLE: dict[str, StubKind] = {
-    "get_canvas": "refetch",
-    "read_file": "refetch",
-    "list_files": "refetch",
-    "get_run_status": "refetch",
-    "wait_for_run": "refetch",
-    "run_script": "saved_output",
-}
-"""The Assistant tools whose old results masking may clear inside one turn
-(Phase 8D, R4), with the stub each gets. A script run keeps its full
-output in a file, so its stub names that file. The mutating tools are
-not in it: their short results are the record of what the turn changed."""
-
-
 class _BadArguments(PathError):
     """A tool called with the wrong shape, carried as a PathError so dispatch
     turns it into a tool result through the same arm as a store refusal."""
@@ -420,26 +321,14 @@ class AssistantToolset:
         self,
         *,
         store: ProjectStore,
-        config: ConfigStore,
-        user_config: UserConfigStore,
-        user: str,
         runs: RunManager,
         project: str,
         author: Author,
-        redact: Callable[[str], str],
     ) -> None:
-        """`redact` is the turn's redactor: a text is redacted whole before
-        any cut, so a cut never leaves part of a key in view. `user` is the
-        id of the person who sent the turn: `remember` and `forget` with
-        scope 'app' change that user's memory."""
         self._store = store
-        self._config = config
-        self._user_config = user_config
-        self._user = user
         self._runs = runs
         self._project = project
         self._author = author
-        self._redact = redact
         self.changes: list[Change] = []
 
     def specs(self) -> list[ToolSpec]:
@@ -773,87 +662,6 @@ class AssistantToolset:
         self._record("MoveNode", f"moved {self._node(node_id).label}", [], node_id)
         return _ok(node_id=node_id, x=position.x, y=position.y)
 
-    # -- authoring tools -------------------------------------------------
-
-    async def _tool_read_file(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "read_file")
-        tail = arguments.get("tail", False)
-        if not isinstance(tail, bool):
-            # "false" as a string is truthy: only a real boolean decides (L-5).
-            return _error("read_file's 'tail' must be true or false.")
-        content = self._store.read_file(self._project, path, max_bytes=READ_MAX_BYTES)
-        if content.binary or content.text is None:
-            return ToolResult(content=f"{path} is a binary file, so it cannot be read as text.")
-        # The whole file first: a window, or a later page, can then never
-        # return part of a key.
-        return ToolResult(
-            content=read_window(path, self._redact(content.text), arguments, tail=tail)
-        )
-
-    async def _tool_write_file(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "write_file")
-        text = _require(arguments, "text", "write_file", allow_empty=True)
-        _assert_assistant_writable(path)
-        # The memory file is read into every prompt, so it gets the same
-        # key guard `remember` has (security M-3).
-        if normalize_relpath(path).as_posix().casefold() == ASSISTANT_MEMORY and self._config.contains_secret(text):
-            return _error(_SECRET_IN_MEMORY)
-        await self._apply(WriteFile(project=self._project, path=path, text=text))
-        self._record("WriteFile", f"wrote {path}", [path])
-        return _ok(path=path, characters=len(text))
-
-    async def _tool_list_files(self, arguments: dict) -> ToolResult:
-        path = _require(arguments, "path", "list_files")
-        return list_files_result(path, self._store.list_dir(self._project, path))
-
-    async def _tool_remember(self, arguments: dict) -> ToolResult:
-        scope = _require(arguments, "scope", "remember")
-        fact = _require(arguments, "fact", "remember")
-        if scope not in ("project", "app"):
-            return _error("remember's 'scope' is 'project' or 'app'.")
-        if self._config.contains_secret(fact):
-            return _error(_SECRET_IN_MEMORY)
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        line, flat = memory_line(fact, today)
-        if scope == "app":
-            self._user_config.append_memory(self._user, fact)
-            self._record("Remember", f"remembered (app-wide, not undoable): {flat}", [])
-            return _ok(scope=scope, fact=flat)
-        current = self._store.read_file(self._project, ASSISTANT_MEMORY).text if self._store.file_exists(self._project, ASSISTANT_MEMORY) else ""
-        text = (current or f"{MEMORY_HEADING_PROJECT}\n\n").rstrip("\n") + "\n" + line + "\n"
-        await self._apply(WriteFile(project=self._project, path=ASSISTANT_MEMORY, text=text))
-        self._record("Remember", f"remembered: {flat}", [ASSISTANT_MEMORY])
-        return _ok(scope=scope, fact=flat)
-
-    async def _tool_forget(self, arguments: dict) -> ToolResult:
-        scope = _require(arguments, "scope", "forget")
-        fact = _require(arguments, "fact", "forget")
-        if scope not in ("project", "app"):
-            return _error("forget's 'scope' is 'project' or 'app'.")
-        # Security M3: every bullet holds a space and a date, so a needle
-        # that short would match the first bullet whatever it says.
-        needle = " ".join(fact.split())
-        if len(needle) < FORGET_NEEDLE_MIN:
-            return _error(
-                f"forget's 'fact' must be at least {FORGET_NEEDLE_MIN} characters of the "
-                "remembered text, so it names one fact and not the first bullet."
-            )
-        if scope == "app":
-            removed = self._user_config.remove_memory(self._user, needle)
-            if removed is None:
-                return _error(f"No app-wide memory contains {needle!r}.")
-            self._record("Forget", f"forgot (app-wide, not undoable): {removed}", [])
-            return _ok(scope=scope, fact=needle, removed=removed)
-        if not self._store.file_exists(self._project, ASSISTANT_MEMORY):
-            return _error("This project has no memory yet.")
-        current = self._store.read_file(self._project, ASSISTANT_MEMORY).text or ""
-        text, removed = remove_fact(current, needle)
-        if removed is None:
-            return _error(f"No project memory contains {needle!r}.")
-        await self._apply(WriteFile(project=self._project, path=ASSISTANT_MEMORY, text=text))
-        self._record("Forget", f"forgot: {removed}", [ASSISTANT_MEMORY])
-        return _ok(scope=scope, fact=needle, removed=removed)
-
     # -- run tools -------------------------------------------------------
 
     async def _tool_start_run(self, arguments: dict) -> ToolResult:
@@ -961,7 +769,7 @@ class AssistantToolset:
         if not self._store.file_exists(self._project, path):
             return ""
         text = self._store.read_file(self._project, path).text or ""
-        return self._redact(text)[-TAIL_CHARS:]
+        return text[-TAIL_CHARS:]
 
     async def _apply(self, cmd):
         return await self._store.apply(cmd, self._author)
@@ -1028,32 +836,3 @@ def run_summary(state: RunState) -> dict[str, Any]:
             "warnings": list(state.stage_run.warnings),
         }
     return summary
-
-
-_RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)
-
-
-def _assert_assistant_writable(path: str) -> None:
-    """CR-003 delta 2: "any project file" minus four names.
-
-    The store's own assert_writable refuses canvas.json, history/ and
-    assistant/ (store-owned). This adds the runtime-owned three inside a run
-    folder — a component that can rewrite run-report.md can edit the trail
-    (the same reasoning as CR-002 delta C) — and agent.json, whose model
-    label must pass the registry check that only update_node performs.
-    """
-    # Case-folded like the agent-side gate (security M-2): on the Windows
-    # bind mount `RUN-REPORT.MD` is `run-report.md`.
-    parts = tuple(part.casefold() for part in normalize_relpath(path).parts)
-    if len(parts) >= 5 and parts[0] == "agents" and parts[2] == "runs" and parts[-1] in _RUNTIME_OWNED_FOLDED:
-        raise PathError(
-            "store_owned",
-            f"{path!r} is written by the runtime and records what the run did; the "
-            "Assistant may not edit it. Fix the cause and resume the run instead.",
-        )
-    if len(parts) == 3 and parts[0] == "agents" and parts[2] == "agent.json":
-        raise PathError(
-            "store_owned",
-            f"{path!r} holds the agent's model and time limit — set them with update_node "
-            "so the settings are checked.",
-        )

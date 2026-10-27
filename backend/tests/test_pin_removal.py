@@ -33,7 +33,6 @@ from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError
 from wocai.store.project_import import plan_import
 from wocai.store.store import CanvasView, EdgeView, NodeView, ProjectStore, ProjectView
-from wocai.store.user_config import UserConfigStore
 from wocai.tooltypes import ToolCall
 
 USER = Author()
@@ -214,9 +213,7 @@ async def test_update_node_has_no_pinned_run_and_get_canvas_has_no_pin(store, tm
     config = ConfigStore(config_root=tmp_path / "config")
     runs = run_manager(store=store, config=config)
     toolset = AssistantToolset(
-        store=store, config=config, user_config=UserConfigStore(config), user="local",
-        runs=runs,
-        project="demo", author=Author(kind="assistant", id="20261025-120000"), redact=lambda text: text,
+        store=store, runs=runs, project="demo", author=Author(kind="assistant", id="20261025-120000")
     )
     result = await toolset.dispatch(ToolCall(id="c1", name="get_canvas", arguments="{}"))
     assert not result.is_error, result.content

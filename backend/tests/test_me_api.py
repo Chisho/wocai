@@ -1,5 +1,6 @@
-"""Phase 9 Task 2: the /me routes — the user's settings, pins, layouts and
-app-wide memory, keyed by the author id (`local` until Phase 10)."""
+"""Phase 9 Task 2: the /me routes — the user's settings, pins and layouts,
+keyed by the author id (`local` until Phase 10). The app-wide memory is gone
+(copilot-local design §9.3)."""
 
 from __future__ import annotations
 
@@ -112,19 +113,6 @@ async def test_a_layout_over_the_cap_is_refused(http, tmp_path):
     assert not (tmp_path / "config" / "users" / "local" / "layouts" / "demo.json").exists()
 
 
-async def test_the_memory_routes_round_trip_and_refuse_a_key(http, tmp_path):
-    assert (await http.get("/api/me/memory")).json() == {"text": ""}
-    saved = await http.put("/api/me/memory", json={"text": "# Assistant memory (app-wide)\n\n- 2026-10-01: hi\n"})
-    assert saved.status_code == 200 and "hi" in saved.json()["text"]
-    assert (tmp_path / "config" / "users" / "local" / "assistant-memory.md").is_file()
-    assert not (tmp_path / "config" / "assistant-memory.md").exists()
-    await http.post("/api/config/models", json=model("m"))
-    refused = await http.put("/api/me/memory", json={"text": f"- 2026-10-01: the key is {KEY}-m\n"})
-    assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_name"
-    assert f"{KEY}-m" not in refused.text
-    assert f"{KEY}-m" not in (await http.get("/api/me/memory")).json()["text"]
-
-
 async def test_renaming_and_deleting_a_project_move_and_drop_its_pin_and_layout(http, tmp_path):
     layout = {"dockview": {}, "palette": "collapsed"}
     await http.put("/api/me/pins/demo")
@@ -139,8 +127,8 @@ async def test_renaming_and_deleting_a_project_move_and_drop_its_pin_and_layout(
     assert not (tmp_path / "config" / "users" / "local" / "layouts" / "renamed.json").exists()
 
 
-async def test_app_settings_carry_no_assistant_model_and_config_memory_is_gone(http):
-    assert "assistant_model" not in (await http.get("/api/config/app")).json()
+async def test_the_memory_routes_are_gone(http):
     paths = (await http.get("/openapi.json")).json()["paths"]
-    assert "/api/config/memory" not in paths
-    assert {"/api/me/settings", "/api/me/memory"} <= set(paths)
+    assert "/api/config/memory" not in paths and "/api/me/memory" not in paths
+    assert "/api/me/settings" in paths
+    assert (await http.get("/api/me/memory")).status_code == 404

@@ -12,13 +12,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.fake_llm import ScriptedModel, say
-from tests.user_helpers import set_assistant_model
+from tests.copilot_helpers import final, use_fake_copilot
 from wocai.main import create_app, notify_project_status
-from wocai.models.manager import ModelManager
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, DeleteProject, WriteFile
-from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore
 from wocai.store.history import MAX_LOG_LINE, NEWEST_FIRST_WINDOW, LogFile
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
@@ -154,35 +152,30 @@ async def test_the_store_raises_project_not_found_for_a_missing_project(store):
 # -- the status of the Assistant turns ---------------------------------------
 
 
-class OneModel(ModelManager):
-    def __init__(self, config: ConfigStore, adapter) -> None:
-        super().__init__(config=config)
-        self._adapter = adapter
+class Gate:
+    """A file that the held turns of the fake Copilot wait for."""
 
-    def adapter_for(self, label: str):
-        return self._adapter
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def set(self) -> None:
+        self.path.write_text("go", encoding="utf-8")
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 @pytest.fixture
 async def held(tmp_path: Path, monkeypatch):
-    """An app whose Assistant turns wait for `gate` before each reply."""
+    """An app whose Assistant turns wait for `gate` before they reply."""
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
-    config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(
-        ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890")
-    )
-    set_assistant_model(config, "fake")
-    gate = asyncio.Event()
-
-    class Held(ScriptedModel):
-        async def complete(self, messages, tools):
-            await gate.wait()
-            return await super().complete(messages, tools)
-
-    app = create_app(model_manager=OneModel(config, Held([say("one"), say("two")])))
+    gate = Gate(tmp_path / "gate")
+    turn = [{"wait_for": str(gate.path)}, final("done")]
+    use_fake_copilot(monkeypatch, tmp_path, [turn, turn, turn])
+    app = create_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         await client.post("/api/projects", json={"name": "demo"})
         yield client, app, gate
@@ -494,8 +487,8 @@ async def test_a_rename_and_a_delete_over_http_do_not_fail_when_the_config_canno
 async def test_a_start_refused_after_its_claim_sends_a_not_working_status(held, monkeypatch):
     http, app, gate = held
     sent = record_status(app, monkeypatch)
-    refused = await http.post(TURNS, json={"text": "my key is fake-api-key-1234567890"})
-    assert refused.status_code == 400
+    refused = await http.post(TURNS, json={"text": "read it", "attachments": ["files/ghost.pdf"]})
+    assert refused.status_code == 404
     assert sent == [False]
     assert not app.state.assistant.has_live_turn("demo")
 
@@ -508,8 +501,8 @@ async def test_a_status_hook_that_fails_does_not_hide_the_refusal(held, monkeypa
 
     monkeypatch.setattr(app.state.assistant, "_on_status", broken)
     with caplog.at_level(logging.ERROR):
-        refused = await http.post(TURNS, json={"text": "my key is fake-api-key-1234567890"})
-    assert refused.status_code == 400
-    assert refused.json()["error"]["code"] == "invalid_name"
+        refused = await http.post(TURNS, json={"text": "read it", "attachments": ["files/ghost.pdf"]})
+    assert refused.status_code == 404
+    assert refused.json()["error"]["code"] == "not_found"
     assert "the hook failed" in caplog.text
     assert not app.state.assistant.has_live_turn("demo")

@@ -1,0 +1,367 @@
+"""Assistant turns through Copilot, end to end through the HTTP API
+(copilot-local design §8.3).
+
+Real: the app (`create_app`) under uvicorn (`live_app`), its routes and its
+error mapping, the store, the file watcher, the run manager, the Assistant
+service and toolset, the Copilot runner and its Job Object, the `wocai`
+command, real subprocesses and real files. Not real: Copilot (the fake
+Copilot). The projects root has a space and non-ASCII letters in its name
+(Review Focus 3).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.copilot_helpers import final, finish_stage, live_app, queue_runs, shell, use_fake_copilot, write
+from tests.test_copilot_runner import alive
+from wocai.main import create_app
+from wocai.store.config import AppSettings, ConfigStore, Defaults
+
+SOUL = "# Extractor\n\nYou read PDF files and list the requirements in them.\n"
+ATTACHMENT = "raport ştiinţific.txt"
+
+
+def build_actions() -> list[dict]:
+    return [
+        shell("wocai", "add-node", "--type", "agent", "--name", "extractor"),
+        write("agents/extractor/soul.md", SOUL),
+        shell("wocai", "add-node", "--type", "stage", "--agent", "extractor", "--name", "extract"),
+        final("Done."),
+    ]
+
+
+@pytest.fixture
+async def world(tmp_path: Path, monkeypatch):
+    projects = tmp_path / "Ana Maria" / "Wocai ş"
+    projects.mkdir(parents=True)
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    script = use_fake_copilot(monkeypatch, tmp_path)
+    app = create_app()
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            created = await http.post("/api/projects", json={"name": "demo"})
+            assert created.status_code == 200, created.text
+            yield http, script, projects / "demo"
+            # No turn or run may outlive the test: the server stops next.
+            await wait_idle(http)
+
+
+async def wait_idle(http: httpx.AsyncClient) -> None:
+    for _ in range(600):
+        turns = (await http.get("/api/projects/demo/assistant/turns")).json()["turns"]
+        if all(turn["status"] != "running" for turn in turns):
+            return
+        await asyncio.sleep(0.05)
+
+
+async def start_turn(http: httpx.AsyncClient, text: str, attachments: list[str] | None = None) -> str:
+    started = await http.post(
+        "/api/projects/demo/assistant/turns", json={"text": text, "attachments": attachments or []}
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["status"] == "running"
+    return started.json()["turn_id"]
+
+
+async def wait_turn(http: httpx.AsyncClient, turn_id: str, seconds: float = 60) -> dict:
+    deadline = time.monotonic() + seconds
+    while True:
+        turns = (await http.get("/api/projects/demo/assistant/turns")).json()["turns"]
+        turn = next(t for t in turns if t["turn_id"] == turn_id)
+        if turn["status"] != "running":
+            return turn
+        assert time.monotonic() < deadline, f"turn {turn_id} did not end in {seconds} s"
+        await asyncio.sleep(0.05)
+
+
+async def history(http: httpx.AsyncClient) -> list[dict]:
+    return (await http.get("/api/projects/demo/history")).json()["entries"]
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    """The files of the project that a turn can change: all but the store's
+    own (history/, assistant/) and the fake's own pid file."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and path.relative_to(root).parts[0] not in ("history", "assistant")
+    }
+
+
+def node_paths(project: dict) -> list[str]:
+    return sorted(node["path"] for node in project["canvas"]["nodes"])
+
+
+async def test_turn_builds_an_agent(world):
+    http, script, root = world
+    queue_runs(script, [build_actions()])
+    turn_id = await start_turn(http, "Make an extractor agent.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "finished", turn["reason"]
+    assert turn["reply_text"] == "Done."
+    project = (await http.get("/api/projects/demo")).json()
+    assert "agents/extractor" in node_paths(project)
+    assert "agents/extractor/workflow/10-extract" in node_paths(project)
+    assert (root / "agents/extractor/soul.md").read_text(encoding="utf-8") == SOUL
+    # The changes are the toolset's and the turn's direct edit.
+    commands = [change["command"] for change in turn["changes"]]
+    assert commands == ["CreateAgent", "CreateStage", "WriteFile"]
+    assert turn["changes"][2]["paths"] == ["agents/extractor/soul.md"]
+    assert turn["changelog"] == "added Agent 'extractor' + 1 stage, wrote soul.md"
+    # Each Copilot event is a line of assistant.log, after the turn's id.
+    trail = (root / "assistant/assistant.log").read_text(encoding="utf-8")
+    assert f"[start] {turn_id} Make an extractor agent." in trail
+    assert f"[output] {turn_id} shell:" in trail
+    assert f"[message] {turn_id} Done." in trail
+    assert f"[end] {turn_id} finished" in trail
+
+
+async def test_undo_turn_removes_all(world):
+    http, script, root = world
+    before_tree = tree(root)
+    before_nodes = node_paths((await http.get("/api/projects/demo")).json())
+    queue_runs(script, [build_actions()])
+    turn_id = await start_turn(http, "Make an extractor agent.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    undone = await http.post("/api/projects/demo/history/undo-turn", json={"turn_id": turn_id})
+    assert undone.status_code == 200, undone.text
+    assert node_paths((await http.get("/api/projects/demo")).json()) == before_nodes
+    assert not (root / "agents/extractor/soul.md").exists()
+    assert tree(root) == before_tree
+
+
+async def test_direct_edit_has_turn_author(world):
+    http, script, _root = world
+    queue_runs(script, [build_actions()])
+    turn_id = await start_turn(http, "Make an extractor agent.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    entries = await history(http)
+    soul = [e for e in entries if "agents/extractor/soul.md" in e["paths"] and e["command"] == "ReconcileDiskChange"]
+    assert len(soul) == 1, entries
+    assert soul[0]["author"] == {"kind": "assistant", "id": turn_id}
+    assert soul[0]["reversible"] is True
+    # A `wocai` call of the turn carries the turn's author too (the token's).
+    created = [e for e in entries if e["command"] == "CreateAgent"]
+    assert len(created) == 1
+    assert created[0]["author"]["kind"] == "assistant"
+    assert created[0]["author"]["id"] == turn_id
+
+
+async def test_run_workspace_edit_is_the_run(world, tmp_path):
+    http, script, root = world
+    release = tmp_path / "release-the-stage"
+    await http.post("/api/projects/demo/agents", json={"name": "a", "position": {"x": 0, "y": 0}})
+    await http.post("/api/projects/demo/agents/a/stages", json={"name": "only"})
+    queue_runs(
+        script,
+        [
+            [
+                write("{prompt_dir}/started.txt", "yes"),
+                {"wait_for": str(release)},
+                *finish_stage(report="Waited."),
+            ],
+            [write("agents/a/workspace/x.txt", "from the turn\n"), final("Wrote x.txt.")],
+        ],
+    )
+    run_id = (await http.post("/api/projects/demo/agents/a/runs")).json()["run_id"]
+    started = root / "agents/a/runs" / run_id / "10-only" / "started.txt"
+    for _ in range(600):
+        if started.exists():
+            break
+        await asyncio.sleep(0.05)
+    assert started.exists(), "the stage's Copilot did not start"
+    turn_id = await start_turn(http, "Put a note in the workspace of a.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    entries = [e for e in await history(http) if "agents/a/workspace/x.txt" in e["paths"]]
+    try:
+        assert len(entries) == 1, entries
+        assert entries[0]["author"] == {"kind": "agent_run", "id": run_id}
+    finally:
+        release.write_text("go", encoding="utf-8")
+        for _ in range(1200):
+            run = (await http.get(f"/api/projects/demo/agents/a/runs/{run_id}")).json()
+            if run["status"] not in ("running", "pending"):
+                break
+            await asyncio.sleep(0.05)
+    assert run["status"] == "finished", run["reason"]
+
+
+async def test_turn_copilot_error(world):
+    http, script, _root = world
+    message = "Error: You are not logged in. Run copilot and use /login."
+    queue_runs(script, [[{"stderr": "Starting Copilot CLI"}, {"stderr": message}, {"exit": 1}]])
+    turn_id = await start_turn(http, "Hello.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert turn["reason"] == message
+
+
+async def test_turn_copilot_not_installed(tmp_path: Path, monkeypatch):
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    monkeypatch.setenv("WOCAI_COPILOT_COMMAND", json.dumps(["no-such-copilot-here"]))
+    app = create_app()
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            turn_id = await start_turn(http, "Hello.")
+            turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert turn["reason"].startswith("Copilot CLI was not found (no-such-copilot-here).")
+    assert app.state.tokens.live_count() == 0
+
+
+async def test_turn_time_limit(tmp_path: Path, monkeypatch):
+    projects = tmp_path / "Ana Maria" / "Wocai ş"
+    projects.mkdir(parents=True)
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    use_fake_copilot(monkeypatch, tmp_path, [[{"sleep": 120}]])
+    app = create_app()
+    # The shortest limit of the settings is one minute; the test uses 1 s.
+    monkeypatch.setattr(app.state.assistant, "_time_limit_s", lambda: 1)
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            turn_id = await start_turn(http, "Hello.")
+            turn = await wait_turn(http, turn_id, seconds=30)
+    assert turn["status"] == "failed"
+    assert turn["reason"] == "The turn passed its time limit of 1 s."
+
+
+async def test_turn_stop(world):
+    http, script, root = world
+    queue_runs(script, [[{"child_sleep": 30}, {"sleep": 30}]])
+    turn_id = await start_turn(http, "Work for a long time.")
+    pid_file = root / "child.pid"
+    for _ in range(300):
+        if pid_file.exists():
+            break
+        await asyncio.sleep(0.05)
+    pid = int(pid_file.read_text())
+    assert alive(pid)
+    began = time.monotonic()
+    stopped = await http.post(f"/api/projects/demo/assistant/turns/{turn_id}/cancel")
+    assert stopped.status_code == 200, stopped.text
+    turn = await wait_turn(http, turn_id, seconds=5)
+    assert time.monotonic() - began < 5
+    assert turn["status"] == "cancelled"
+    assert not alive(pid)
+
+
+async def test_turn_prompt_has_history(world):
+    http, script, root = world
+    queue_runs(script, [[final("Alpha is ready.")], [final("It ran.")]])
+    first = await start_turn(http, "Make an agent named alpha.")
+    assert (await wait_turn(http, first))["status"] == "finished"
+    second = await start_turn(http, "Now run it.")
+    assert (await wait_turn(http, second))["status"] == "finished"
+    prompt = (root / "assistant/turns" / f"{second}.md").read_text(encoding="utf-8")
+    assert "Make an agent named alpha." in prompt
+    assert "Alpha is ready." in prompt
+    assert "Now run it." in prompt
+    # The first turn's prompt has no earlier turn, and is kept.
+    assert "Alpha is ready." not in (root / "assistant/turns" / f"{first}.md").read_text(encoding="utf-8")
+
+
+async def test_attachment_paths_in_prompt(world):
+    http, script, root = world
+    imported = await http.post(
+        "/api/projects/demo/files",
+        data={"x": "0", "y": "0"},
+        files={"uploads": (ATTACHMENT, "text\n".encode(), "text/plain")},
+    )
+    assert imported.status_code == 200, imported.text
+    queue_runs(script, [[final("I read it.")]])
+    turn_id = await start_turn(http, "Read the attached file.", [f"files/{ATTACHMENT}"])
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "finished"
+    assert turn["attachments"] == [f"files/{ATTACHMENT}"]
+    prompt = (root / "assistant/turns" / f"{turn_id}.md").read_text(encoding="utf-8")
+    assert f"files/{ATTACHMENT}" in prompt
+
+
+async def test_turn_args(world):
+    """The project folder is the working folder and the one --add-dir; the
+    deny rules are absolute; no --model when Settings name none."""
+    http, script, root = world
+    queue_runs(script, [[final("ok")]])
+    turn_id = await start_turn(http, "Hello.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    argv = json.loads((root / "assistant/turns/argv.json").read_text(encoding="utf-8"))
+    folder = str(root.resolve())
+    add_dirs = [argv[i + 1] for i, part in enumerate(argv) if part == "--add-dir"]
+    assert add_dirs == [folder]
+    denied = [argv[i + 1] for i, part in enumerate(argv) if part == "--deny-tool"]
+    assert denied == [
+        f"write({folder}\\canvas.json)",
+        f"write({folder}\\agents\\*\\agent.json)",
+        f"write({folder}\\history)",
+        f"write({folder}\\agents\\*\\runs)",
+    ]
+    assert "--model" not in argv
+    assert argv[argv.index("--share") + 1] == str(root / "assistant/turns" / f"{turn_id}-session.md")
+    assert (root / "assistant/turns" / f"{turn_id}-session.md").is_file()
+
+
+async def test_the_assistant_model_of_the_settings_is_passed(tmp_path: Path, monkeypatch):
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (tmp_path / "config").mkdir()
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    ConfigStore(config_root=tmp_path / "config").save_app_settings(
+        AppSettings(defaults=Defaults(assistant_model="claude-sonnet-4.5"))
+    )
+    use_fake_copilot(monkeypatch, tmp_path, [[final("ok")]])
+    app = create_app()
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            turn_id = await start_turn(http, "Hello.")
+            turn = await wait_turn(http, turn_id)
+    assert turn["model"] == "claude-sonnet-4.5"
+    argv = json.loads((projects / "demo/assistant/turns/argv.json").read_text(encoding="utf-8"))
+    assert argv[argv.index("--model") + 1] == "claude-sonnet-4.5"
+
+
+async def test_the_token_of_a_turn_dies_with_it(world):
+    http, script, root = world
+    keep = (
+        "import json, os; json.dump({k: os.environ[k] for k in ('WOCAI_URL', 'WOCAI_TOKEN'"
+        ", 'WOCAI_PROJECT')}, open('wocai-env.json', 'w'))"
+    )
+    queue_runs(script, [[shell("python", "-c", keep), final("ok")]])
+    turn_id = await start_turn(http, "Hello.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    kept = json.loads((root / "wocai-env.json").read_text(encoding="utf-8"))
+    assert kept["WOCAI_PROJECT"] == "demo"
+    late = await http.get("/api/copilot/tools", headers={"X-Wocai-Token": kept["WOCAI_TOKEN"]})
+    assert late.status_code == 401
+    assert late.json()["error"]["code"] == "token_expired"
+
+
+async def test_the_turns_tools_are_the_structure_and_run_commands(world):
+    http, script, root = world
+    listing = "import subprocess; open('tools.txt', 'w').write(subprocess.run(['wocai', 'tools'], capture_output=True, text=True).stdout)"
+    queue_runs(script, [[shell("python", "-c", listing), final("ok")]])
+    turn_id = await start_turn(http, "Hello.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    names = sorted(line.split()[0] for line in (root / "tools.txt").read_text().splitlines() if line.strip())
+    assert names == [
+        "add-node", "connect", "disconnect", "get-canvas", "get-run-status", "move-node",
+        "remove-node", "resume-run", "run-script", "start-run", "update-node", "wait-for-run",
+    ]
