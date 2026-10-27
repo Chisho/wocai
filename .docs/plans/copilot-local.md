@@ -10,13 +10,22 @@
 
 **Spec:** [`copilot-local-design.md`](copilot-local-design.md) (approved 2026-10-27). Read it first; section numbers below (§n) are the design's.
 
+**Amended 2026-10-27, after the build.** This plan is the record of what was planned. The build changed these points (the design's §17, "Changes after approval", has the full list; the rulings are in the ledger, `.superpowers/sdd/copilot-local/progress.md`):
+
+- The Host and Origin guards stay (the user's decision): Task 7 did not delete `api/guard.py`, the guard middleware, `test_origin_guard` or the `WOCAI_ALLOWED_HOSTS` line of `conftest.py`.
+- Script arguments: at most 32,000 characters in total (the user's decision), not 65,536.
+- R18: `finish_stage` needs no output (Task 5).
+- R19: a stage's add-dirs include `workflow/<stage>/scripts` when it exists; the deny rules are absolute paths and include that folder (Task 5).
+- R23: the default config root is `<repo>/config-copilot/`, and `app.json` is read strictly (`invalid_config`) (Task 7).
+- R29: `python -m wocai` stops within 3 s (`make_server`, Task 10).
+
 ## Global Constraints
 
 - Branch `copilot-local` only. `main` never changes. Never commit `.mcp.json`. Explicit `git add` paths. LF line endings. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Windows 11, PowerShell 5.1, Python 3.12, one venv at `<repo>\.venv`. No Docker anywhere: not in code, scripts, tests or docs.
 - Every test runs natively on Windows with `.venv\Scripts\python -m pytest` (from `backend/`) and spends no Copilot request. The fake Copilot (Task 3) stands in for `copilot`.
 - No dead code, no legacy paths, no backward compatibility (`.claude/rules/rules.md`): a replaced part is deleted, with its tests.
-- The app binds `127.0.0.1:8700` only. No Host or Origin guard (U8).
+- The app binds `127.0.0.1:8700` only. No Host or Origin guard (U8). (Amended 2026-10-27: the guards stay, the user's decision.)
 - Uvicorn never runs with `--reload` or `--workers` (the selector loop cannot start subprocesses); the app forces `asyncio.WindowsProactorEventLoopPolicy`.
 - The prompt never travels on a command line through `cmd.exe`: it is a file, and `-p` carries a short fixed text (§8.1).
 - Copilot flags live in one function (`copilot_args`), the JSON-event mapping in one module (`wocai/copilot/events.py`) (§8.1).
@@ -179,7 +188,7 @@
 - Produces:
   - `EndedBy = Literal["finish_stage", "fail_stage", "no_result", "copilot_error", "time_limit", "internal_error"]` in `runstate.py`. `Budget`, `MaskRecord`, `CompactionRecord`, `StageCompaction`, the usage, cache and masking fields of `StageState`/`RunState` are deleted. `StageState` gains `session_file: str | None` (the `--share` file, run-folder relative) and `time_limit_s: int`.
   - `AgentSettings`: `model: str | None` (the Copilot model, free text, ≤ 100 characters), `time_limit_minutes: int | None = Field(default=None, gt=0, le=600)`, `outputs`. `Budgets` deleted.
-  - `class StageToolset` in `copilot/stage.py`: `specs()` → `finish_stage(outputs: array[string], report: string)` and `fail_stage(tried: string, needed: string)`; `dispatch` records one `StageResult` (`status: Literal["finished","failed"]`, `outputs`, `report`, `reason`) with today's `finish_stage` checks (each output inside the run folder, present, at least one; a second result is refused: "The stage already has a result."). `result: StageResult | None`.
+  - `class StageToolset` in `copilot/stage.py`: `specs()` → `finish_stage(outputs: array[string], report: string)` and `fail_stage(tried: string, needed: string)`; `dispatch` records one `StageResult` (`status: Literal["finished","failed"]`, `outputs`, `report`, `reason`) with today's `finish_stage` checks (each output inside the run folder and present; a second result is refused: "The stage already has a result."). (Amended 2026-10-27, ruling R18: no output is required; `outputs` is optional, and a missing value is no file. The planned "at least one" check was deleted.) `result: StageResult | None`.
   - `def stage_prompt(*, soul, rules, agent, stage_folder, position, run_folder, manifest, previous) -> str` — Markdown with the content `build_stage_context` gives today (move `Manifest`, `Deliverable`, `PreviousAttempt` here), plus a "How to finish" part: run `wocai finish-stage --outputs <path> --outputs <path> --report @report.md` or `wocai fail-stage --tried "…" --needed "…"`, and "Do not stop before one of the two commands succeeded."
   - `async def run_copilot_stage(*, runner, tokens, base_url, project, project_root, agent, run_id, stage, prompt, model, time_limit_s, author, on_event) -> StageOutcome` where `StageOutcome(BaseModel)`: `status: Literal["finished","failed"]`, `ended_by: EndedBy`, `outputs: list[str]`, `report: str | None`, `reason: str | None`. It writes `prompt.md` into `<run folder>/<stage folder>/`, issues a stage token (author = the run's runtime author), runs Copilot with cwd = workspace, `add_dirs` = workspace, run folder, the folders of the inputs and upstream outputs, `deny_writes` = `canvas.json`, `agents/<agent>/agent.json`, `history`, and `share_file` = `<run folder>/<stage folder>/copilot-session.md`; revokes the token in `finally`. Ending: toolset result → that; else timed out → `time_limit`, reason "The stage passed its time limit of N min."; else exit code ≠ 0 → `copilot_error`, reason = stderr's last line (or "Copilot CLI exited with code N."); else → `no_result`, reason "Copilot ended without `wocai finish-stage`. Its last message: «…»" (cut at 300 characters).
   - `run.log` lines from events: `message` → kind `message`, `tool` → `tool`, `output` → `output`, `raw` → `raw`, `error` → `error`; each `<stage> <text>`, through the existing `log_line`.

@@ -2,8 +2,8 @@
 "Script runs", SPEC §11's script rails on Windows).
 
 The script runs with the Python of the repo's one venv, in the cwd the
-caller gives (a run folder or a workspace), under a time limit and an
-output cap. Windows has no `setrlimit`, so there is no memory cap. It is not
+caller gives (the run folder of a script run, ruling R12), under a time
+limit and an output cap. Windows has no `setrlimit`, so there is no memory cap. It is not
 a sandbox: the script runs as the user who started Wocai.
 
 Each process starts in a Windows Job Object of its own (`start_contained`),
@@ -494,8 +494,9 @@ def ignore_result(future: asyncio.Future) -> None:
 
 SCRIPT_ARGS_MAX = 256
 SCRIPT_ARG_MAX_CHARS = 4_096
-SCRIPT_ARGS_MAX_TOTAL_CHARS = 65_536
-"""The caps on a script's command-line arguments (SPEC §11)."""
+SCRIPT_ARGS_MAX_TOTAL_CHARS = 32_000
+"""The caps on a script's command-line arguments (SPEC §11). The total
+stays below the Windows command-line limit of 32,767 characters."""
 
 
 def refuse_oversized_arguments(args: list[str]) -> None:

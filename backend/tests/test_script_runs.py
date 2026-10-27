@@ -450,7 +450,7 @@ async def test_a_cancel_after_the_section_keeps_the_end_and_writes_no_second_sec
 # -- final review ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17])
+@pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 8])
 async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
     """The run manager's own check, for every caller (the Assistant's
     run_script too): no run folder."""
@@ -460,6 +460,17 @@ async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
         await runs.start_script(PROJECT, "a", HELLO, args, USER)
     assert refused.value.code == "arguments_too_large"
     assert store.list_runs(PROJECT, "a") == []
+
+
+def test_the_arguments_take_32000_characters_in_total_and_not_one_more():
+    """Below the Windows command-line limit of 32,767 characters."""
+    from wocai.runtime.scripts import SCRIPT_ARGS_MAX_TOTAL_CHARS, refuse_oversized_arguments
+
+    assert SCRIPT_ARGS_MAX_TOTAL_CHARS == 32_000
+    refuse_oversized_arguments(["a" * 4_000] * 8)
+    with pytest.raises(PathError, match="32,000 characters in total") as refused:
+        refuse_oversized_arguments(["a" * 4_000] * 7 + ["a" * 4_001])
+    assert refused.value.code == "arguments_too_large"
 
 
 async def test_a_nul_character_in_an_argument_refuses_the_script_run(world):

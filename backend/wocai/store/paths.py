@@ -38,7 +38,7 @@ A longer path cannot be opened by name, and it is refused before it is
 parsed, so a path of many thousand parts costs no time (security Low-3)."""
 MAX_PROJECT_ID_LENGTH = 250
 """A project id leaves room for `<id>.json`, the user's layout file of the
-project (`config/users/<user>/layouts/`), within one path segment."""
+project (`<config root>/users/<user>/layouts/`), within one path segment."""
 
 # The canvas file and the same-directory temp file write_canvas renames onto
 # it. Both live here rather than in canvas.py because canvas.py imports this

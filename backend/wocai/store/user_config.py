@@ -1,5 +1,5 @@
 """User config (Phase 9, R1): the settings and the panel layouts of the
-user, in `config/users/<user>/`.
+user, in `<config root>/users/<user>/`.
 
 Config, not project state, for the reasons `ConfigStore` gives: no history
 entry, never in a project folder, so nothing here is undoable. The user id
@@ -72,8 +72,8 @@ class UserConfigStore:
 
     def _path(self, user: str, *parts: str) -> Path:
         """A path in the user's folder. The user id and each part are one
-        safe name, and the resolved path stays in `config/users/`: a link
-        put there by hand does not take a read or a write out of it."""
+        safe name, and the resolved path stays in `<config root>/users/`:
+        a link put there by hand does not take a read or a write out of it."""
         validate_segment(user)
         for part in parts:
             validate_segment(part)
@@ -144,8 +144,8 @@ class UserConfigStore:
     # -- across users ---------------------------------------------------
 
     def users(self) -> list[str]:
-        """The ids of the real folders in `config/users/` whose name is one
-        safe name, sorted. A link or a file there is not a user."""
+        """The ids of the real folders in `<config root>/users/` whose name
+        is one safe name, sorted. A link or a file there is not a user."""
         if not self.root.is_dir():
             return []
         found: list[str] = []

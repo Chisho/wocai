@@ -2,7 +2,10 @@
 
 The branch `copilot-local` (from `main` at `7fcee50`). Brainstormed with the
 user on 2026-10-27. Status: **approved by the user on 2026-10-27.** The user answered the builder
-check on 2026-10-27 (§6, §8.1, §13, §14).
+check on 2026-10-27 (§6, §8.1, §13, §14). Amended on 2026-10-27, after the
+approval, for the user's decisions and the rulings of the build: see §17,
+"Changes after approval". The text keeps the approved design; a sentence
+that a change replaced has an "(amended …)" note.
 
 ## 1. Intent
 
@@ -73,7 +76,7 @@ merged back.
 | U5 | Wocai's own tool loop, model adapter, keys, masking, compaction and token economy go away. |
 | U6 | The `wocai` shell command is the only way Copilot changes the structure of a project. No MCP server. |
 | U7 | Copilot's own limits (`--add-dir`, deny rules) are the only protection of agent work. The user accepts this for a demo. |
-| U8 | Security is simplified: the worker container, the proxy, the Linux link checks, the key scan and the Host and Origin guards go away. |
+| U8 | Security is simplified: the worker container, the proxy, the Linux link checks and the key scan go away. (Amended 2026-10-27, the user's decision: the Host and Origin guards stay; the approved text said that they go. See §17.) |
 | U9 | One shared venv (the app's venv) with a fixed list of document packages. The per-project environments, the Environment panel and Sync go away. |
 | U10 | What stays, changes and goes in the interface, as listed in §9. |
 | U11 | The Assistant design of §8 (chat memory in the prompt, direct file edits plus `wocai` commands, no memory files). |
@@ -112,7 +115,8 @@ loop.
 
 **Default folders** (relative to the repo root, can be changed with the
 existing `WOCAI_*` variables): `projects/`, `config/`, and a temporary folder
-for exports under the repo (git-ignored).
+for exports under the repo (git-ignored). (Amended 2026-10-27, ruling R23:
+the config folder is `config-copilot/`, not `config/`; see §17.)
 
 **Development:** a second script, or documented commands, for the backend
 plus `npm run dev` on 5173, as now.
@@ -138,11 +142,14 @@ process:
 The app maps the token to its author: the stage attempt, or the Assistant
 turn (`Author(kind="assistant", id=<turn id>)`). A request with no token is
 the user (the UI), as now. Only the localhost bind protects the API (U8).
+(Amended 2026-10-27: the Host and Origin guards protect it too; see §17.)
 
 **Stage commands** (only with a stage token):
 
 - `wocai finish-stage --output <path> … --report <text>` — the same checks
   as today's `finish_stage` (each output in the run folder and present).
+  (As built: the option is `--outputs`, one for each file, and no output is
+  required, ruling R18; see §17.)
 - `wocai fail-stage --tried <text> --needed <text>`.
 
 **Assistant commands** (only with a turn token). They match today's
@@ -220,7 +227,9 @@ stop).
 - **The working folder** is the agent's workspace. `--add-dir`: the
   workspace, the run folder, and the folders of the inputs and the upstream
   outputs. Copilot cannot tell read from write per folder; that is accepted
-  (U7).
+  (U7). (Amended 2026-10-27, ruling R19: also the stage's
+  `workflow/<stage>/scripts` folder when it exists, and deny rules with
+  absolute paths; see §17.)
 - **The model** is the agent's `model` (§9.1), else the Settings default.
 - **The live view:** each event becomes a line in `run.log`, in the existing
   line forms where they fit (tool calls, command output, messages), so the
@@ -238,8 +247,10 @@ stop).
     replaces `model_error`).
   - The time limit passed → Wocai stops the process tree; `time_limit`.
 - **Script runs** (`kind: "script"`) run as a local subprocess of the venv's
-  Python in the workspace, with the existing time limit and output caps, and
-  the same `stdout.txt` and `stderr.txt`.
+  Python, with the run folder as the working folder (amended 2026-10-27,
+  ruling R12: "in the workspace" was loose wording; the cwd stays the run
+  folder, as on the main line), with the existing time limit and output
+  caps, and the same `stdout.txt` and `stderr.txt`.
 
 ### 8.3 An Assistant turn
 
@@ -338,6 +349,8 @@ setup screen for models.
   key scan), the Assistant toolset's model parts, the usage fields of the
   transcript.
 - **Guards:** the Host and Origin guards. The bind to `127.0.0.1` stays.
+  (Amended 2026-10-27, the user's decision: the guards are not deleted; see
+  §17.)
 - **The frontend parts** of §9.3, and `api/generated.ts` is generated again.
 - **Tests** of every deleted part, and the tests that need Linux (the
   worker, the link race, symlinks, FIFOs, hard links).
@@ -445,3 +458,40 @@ work (§16), before the branch goes to testers.
 3. **The connection at work (the user):** `probe-copilot.ps1` on a work
    machine, the changes to the event module and the flags that its report
    shows, and one demo workflow.
+
+## 17. Changes after approval (2026-10-27)
+
+The user's decisions and the rulings of the build changed these points of
+the approved design. The rulings are in the ledger of the build
+(`.superpowers/sdd/copilot-local/progress.md`). `Wocai/SPEC.md` describes
+the result.
+
+- **The Host and Origin guards stay** (the user's decision, 2026-10-27;
+  U8, §7, §10). Without them, any web page in the browser can start an
+  Assistant turn on `127.0.0.1`, and Copilot runs shell commands.
+  `api/guard.py`, the guard middleware in `main.py` and
+  `test_origin_guard.py` stay.
+- **Script arguments: at most 32,000 characters in total** (the user's
+  decision, 2026-10-27). The main line allowed 65,536, which is more than
+  the Windows command line of 32,767 characters.
+- **R12: a script's working folder is the run folder** (§8.2).
+- **R18: `finish_stage` needs no output.** `outputs` is optional; a
+  missing value is no file. The main line's `finish_stage` accepted an
+  empty list too, and a stage run must be able to report a stage that
+  declared no result (§7).
+- **R19: the add-dirs and deny rules of a stage** (§8.2): the workspace,
+  the run folder, the stage's `workflow/<stage>/scripts` folder when it
+  exists, and the folders of the inputs and upstream outputs. The deny
+  rules are absolute paths: `canvas.json`, the agent's `agent.json`,
+  `history`, and the scripts folder (the attached scripts are read-only to
+  the agent).
+- **R23: `config-copilot/` and a strict `app.json`** (§6). The default
+  config root is `<repo>/config-copilot/` (git-ignored), so that the main
+  line and this branch do not share one config folder on one computer
+  (the main line's `config/app.json` holds keys that this branch refuses).
+  `WOCAI_CONFIG_ROOT` changes it. `app.json` is read strictly: an unknown
+  key stops the start with `invalid_config` (409), which names the file and
+  the field. `setup.ps1` never copies `config/` into `config-copilot/`.
+- **R29: a clean stop.** `python -m wocai` stops within 3 s
+  (`timeout_graceful_shutdown=3` in `make_server`, `wocai/__main__.py`),
+  also with an open browser tab, as on the main line (BUG-007).

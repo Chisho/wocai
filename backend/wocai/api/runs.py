@@ -46,7 +46,7 @@ class ScriptRunBody(BaseModel):
     args: Annotated[
         list[Annotated[str, Field(max_length=SCRIPT_ARG_MAX_CHARS)]], Field(max_length=SCRIPT_ARGS_MAX)
     ] = []
-    """At most 256 arguments, each at most 4,096 characters, 65,536 in total."""
+    """At most 256 arguments, each at most 4,096 characters, 32,000 in total."""
 
     @field_validator("args")
     @classmethod
