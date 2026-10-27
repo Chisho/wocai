@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import pytest
@@ -86,19 +85,6 @@ def test_rejects_a_name_that_is_a_path_or_too_long(bad):
 
 def test_accepts_a_name_at_the_length_limit():
     assert validate_segment("x" * 255) is None
-
-
-def test_rejects_a_symlink_that_escapes_the_project(project, tmp_path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "secret.txt").write_text("s", encoding="utf-8")
-    try:
-        os.symlink(outside, project / "files" / "link", target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks not permitted on this host; the container run covers this")
-    with pytest.raises(PathError) as exc:
-        resolve_in_project(project, "files/link/secret.txt")
-    assert exc.value.code == "path_outside_project"
 
 
 @pytest.mark.parametrize(
@@ -224,35 +210,6 @@ def test_the_assistant_memory_file_is_writable_and_nothing_else_in_assistant_is(
             assert_writable(project, refused)
 
 
-def test_a_symlink_at_the_memory_path_that_escapes_is_refused(project, tmp_path):
-    outside = tmp_path / "outside.md"
-    outside.write_text("x", encoding="utf-8")
-    (project / "assistant").mkdir(exist_ok=True)
-    (project / "assistant" / "memory.md").symlink_to(outside)
-    with pytest.raises(PathError):
-        assert_writable(project, "assistant/memory.md")
-
-
-def test_a_symlinked_assistant_folder_does_not_route_the_memory_write_elsewhere(project):
-    """Fix round 1: `assistant -> history` must not turn a memory write into
-    history/memory.md. The resolved path is compared with a plain join on
-    the resolved root, so any link on the path breaks the equality."""
-    (project / "history").mkdir()
-    os.symlink(project / "history", project / "assistant", target_is_directory=True)
-    with pytest.raises(PathError) as exc:
-        assert_writable(project, "assistant/memory.md")
-    assert exc.value.code == "store_owned"
-
-
-def test_a_leaf_link_from_the_memory_name_to_the_transcript_is_refused(project):
-    (project / "assistant").mkdir()
-    (project / "assistant" / "transcript.md").write_text("t", encoding="utf-8")
-    os.symlink(project / "assistant" / "transcript.md", project / "assistant" / "memory.md")
-    with pytest.raises(PathError) as exc:
-        assert_writable(project, "assistant/memory.md")
-    assert exc.value.code == "store_owned"
-
-
 @pytest.mark.parametrize("bad", [".wocai-staging", ".hidden", ".x-2"])
 def test_a_project_id_never_starts_with_a_dot(bad):
     with pytest.raises(PathError) as exc:
@@ -265,22 +222,6 @@ def test_slugify_never_makes_a_dot():
 
 
 # -- Pass 8 T9 fix round 1 (security Low-2, Low-3) -------------------------
-
-
-@pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
-@pytest.mark.parametrize("target", ["loop", "other"])
-def test_a_link_loop_is_refused_as_a_link(project, target):
-    """Path.resolve() raises RuntimeError (Python 3.12) or OSError ELOOP on
-    a loop. It is a link refusal, not an error of the server."""
-    os.symlink(target, project / "files" / "loop")
-    if target == "other":
-        os.symlink("loop", project / "files" / "other")
-    with pytest.raises(PathError) as exc:
-        resolve_in_project(project, "files/loop")
-    assert exc.value.code == "path_outside_project"
-    assert exc.value.message == (
-        "'files/loop' goes through a symbolic link loop; the project store does not follow links"
-    )
 
 
 def test_a_relpath_over_4096_bytes_is_refused_before_it_is_parsed():

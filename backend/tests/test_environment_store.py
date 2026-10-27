@@ -158,19 +158,6 @@ async def test_invalid_utf8_past_the_first_block_is_seen(store, project):
     assert store.read_environment(project).txt_in_sha256 is None
 
 
-async def test_a_link_at_a_requirements_file_reads_as_no_file(store, project, tmp_path):
-    """`confined.is_file` is False for a link, so a link reads as absent —
-    never followed, and no error."""
-    target = tmp_path / "elsewhere.txt"
-    target.write_text("tinyprint\n")
-    root = store.project_root(project)
-    (root / "environment/requirements.in").unlink()
-    (root / "environment/requirements.in").symlink_to(target)
-    (root / "environment/requirements.txt").symlink_to(target)
-    env = store.read_environment(project)
-    assert env.in_sha256 is None and env.txt_sha256 is None and env.txt_in_sha256 is None
-
-
 async def test_a_file_that_vanishes_between_the_check_and_the_read_reads_as_absent(store, project, monkeypatch):
     """A Sync that rewrites the pins, or a user who deletes them, between the
     existence check and the open: absent, not an error."""

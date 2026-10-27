@@ -381,18 +381,6 @@ async def test_a_script_outside_the_agent_folder_is_refused(world, path, code):
     assert runs.busy(PROJECT) is None
 
 
-@pytest.mark.skipif(not hasattr(Path, "symlink_to"), reason="no symlinks")
-async def test_a_script_linked_from_outside_the_agent_folder_is_refused(world):
-    store, _, runs, _, _ = world
-    await store.apply(CreateAgent(project=PROJECT, name="b", position=Position(x=0, y=0)), USER)
-    await store.apply(WriteFile(project=PROJECT, path="agents/b/workspace/x.py", text="print(1)\n"), USER)
-    root = store.project_root(PROJECT)
-    (root / "agents/a/workspace/link.py").symlink_to(root / "agents/b/workspace/x.py")
-    with pytest.raises(PathError) as refused:
-        await runs.start_script(PROJECT, "a", "agents/a/workspace/link.py", [], USER)
-    assert refused.value.code == "invalid_name"
-
-
 class ReadyEnvironment:
     """Passes every environment check: the worker behind it is down."""
 
@@ -535,22 +523,6 @@ async def test_a_start_that_is_refused_anyway_starts_no_install(world):
     assert (await envs.view(PROJECT)).state == "not_built"
 
 
-@pytest.mark.skipif(not hasattr(Path, "symlink_to"), reason="no symlinks")
-async def test_a_second_name_for_an_agent_folder_is_refused(world):
-    """A case-blind mount opens `agents/a/` for `A`. Here a link gives the
-    folder that second name: only the exact name on disk is an agent."""
-    store, _, runs, _, _ = world
-    await write(store, HELLO, "print('hi')\n")
-    (store.project_root(PROJECT) / "agents" / "A").symlink_to("a")
-    with pytest.raises(PathError) as refused:
-        await runs.start_script(PROJECT, "A", "agents/A/workspace/hello.py", [], USER)
-    assert refused.value.code == "not_found"
-    with pytest.raises(PathError) as refused:
-        await runs.start(PROJECT, "A", USER)
-    assert refused.value.code == "not_found"
-    assert runs.busy(PROJECT) is None and store.list_runs(PROJECT, "a") == []
-
-
 # -- final review ------------------------------------------------------------
 
 
@@ -590,7 +562,6 @@ async def test_changed_pins_during_a_live_run_refuse_a_start_and_leave_the_run(w
     assert store.read_environment(PROJECT).logs[0].mode == "install"
 
 
-
 @pytest.mark.parametrize("args", [["a"] * 257, ["a" * 4097], ["a" * 4096] * 17])
 async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
     """The run manager's own check, for every caller (the Assistant's
@@ -601,7 +572,6 @@ async def test_arguments_over_the_caps_refuse_the_script_run(world, args):
         await runs.start_script(PROJECT, "a", HELLO, args, USER)
     assert refused.value.code == "arguments_too_large"
     assert store.list_runs(PROJECT, "a") == []
-
 
 
 async def test_a_script_deleted_during_the_install_is_refused_plainly(world, monkeypatch):

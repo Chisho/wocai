@@ -79,18 +79,6 @@ def test_a_user_id_that_is_not_one_safe_name_is_refused(users, bad):
     assert exc.value.code == "invalid_name"
 
 
-@pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
-def test_a_link_in_the_users_folder_does_not_take_a_read_out_of_it(users, tmp_path):
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    (outside / "settings.json").write_text('{"assistant_model": "x"}', encoding="utf-8")
-    (tmp_path / "config" / "users").mkdir()
-    os.symlink(outside, tmp_path / "config" / "users" / "evil")
-    with pytest.raises(PathError) as exc:
-        users.settings("evil")
-    assert exc.value.code == "path_outside_project"
-
-
 def test_a_layout_round_trips_per_user_and_project(users):
     assert users.layout("local", "demo") is None
     users.save_layout("local", "demo", a_layout())

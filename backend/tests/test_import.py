@@ -4,7 +4,6 @@ Undo removes the copies. A name that exists gets a number."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import httpx
@@ -20,7 +19,6 @@ from wocai.store.store import ProjectStore
 
 USER = Author()
 ORIGIN = Position(x=0, y=0)
-posix_only = pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
 
 
 @pytest.fixture
@@ -308,36 +306,6 @@ async def test_files_from_another_project_land_flat_and_the_source_does_not_chan
     assert entry.summary == "imported x.md, x (2).md, report.md into files from project other"
     assert [node.type for node in read_canvas(demo).nodes] == ["agent"]
     assert (source / "files" / "a" / "x.md").read_text(encoding="utf-8") == "one"
-
-
-@posix_only
-@pytest.mark.parametrize("points_at", ["outside", "a target file", "the target folder", "its own canvas"])
-async def test_a_link_in_the_source_project_is_refused_and_nothing_is_written(store, tmp_path, points_at):
-    """RF2: a link in the source project — out of it, at the target project,
-    or even inside the source — is refused, and the import writes nothing,
-    not even the files before the link."""
-    source = store.project_root("other")
-    demo = store.project_root("demo")
-    (source / "files" / "real.txt").write_text("real", encoding="utf-8")
-    (demo / "files" / "mine.txt").write_text("mine", encoding="utf-8")
-    outside = tmp_path / "outside.txt"
-    outside.write_text("secret", encoding="utf-8")
-    path = "files/link.txt"
-    if points_at == "outside":
-        os.symlink(outside, source / "files" / "link.txt")
-    elif points_at == "a target file":
-        os.symlink(demo / "files" / "mine.txt", source / "files" / "link.txt")
-    elif points_at == "the target folder":
-        os.symlink(demo / "files", source / "files" / "through")
-        path = "files/through/mine.txt"
-    else:
-        os.symlink(source / "canvas.json", source / "files" / "link.txt")
-    before = len(store.history("demo").entries)
-    with pytest.raises(PathError) as exc:
-        await store.import_from_project("demo", "other", ["files/real.txt", path], "files", USER)
-    assert exc.value.code == "path_outside_project"
-    assert names(demo / "files") == ["mine.txt"]
-    assert len(store.history("demo").entries) == before
 
 
 @pytest.mark.parametrize(

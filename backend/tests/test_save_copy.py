@@ -7,7 +7,6 @@ checks only its form. One copy is one entry of the user that Undo removes.
 from __future__ import annotations
 
 import asyncio
-import errno
 import hashlib
 import io
 import os
@@ -21,6 +20,7 @@ import pytest
 import wocai.store.commands.files as file_commands
 import wocai.store.store as store_module
 from tests.fake_llm import ScriptedModel, finish, tool
+from tests.junctions import make_junction
 from tests.phase_harness import make_world, settle, with_run_folder
 from tests.run_fixtures import make_run
 from wocai.main import create_app
@@ -45,7 +45,6 @@ USER = Author()
 STAMP = "2026-10-25-1432"
 SOURCE = "agents/a/runs/r/report.md"
 COPY = f"files/report-{STAMP}.md"
-posix_only = pytest.mark.skipif(os.name != "posix", reason="links and FIFOs; the container run covers this")
 
 
 @pytest.fixture
@@ -183,45 +182,6 @@ async def test_a_second_copy_with_the_same_stamp_gets_minus_2_and_a_name_in_anot
     assert (root / "files" / f"REPORT-{STAMP}-3.MD").read_bytes() == b"mine"
     other = await store.apply(save(stamp="2026-10-25-1433"), USER)
     assert other.changed_paths == ["files/report-2026-10-25-1433.md"]
-
-
-@posix_only
-async def test_a_link_at_the_name_counts_as_taken(store, tmp_path):
-    root = store.project_root("demo")
-    outside = tmp_path / "outside.md"
-    outside.write_text("outside", encoding="utf-8")
-    os.symlink(outside, root / COPY)
-    result = await store.apply(save(), USER)
-    assert result.changed_paths == [f"files/report-{STAMP}-2.md"]
-    assert outside.read_text(encoding="utf-8") == "outside"
-
-
-@posix_only
-async def test_a_link_at_the_source_or_at_a_folder_and_a_fifo_are_refused(store, tmp_path):
-    root = store.project_root("demo")
-    outside = tmp_path / "secret.txt"
-    outside.write_text("secret", encoding="utf-8")
-    os.symlink(outside, root / "files" / "link.txt")
-    os.symlink(root / "agents" / "a" / "runs", root / "files" / "through")
-    os.symlink(root / "files" / "real.txt", root / "files" / "inner.txt")
-    (root / "files" / "real.txt").write_text("real", encoding="utf-8")
-    os.mkfifo(root / "files" / "pipe")
-    before = (names(root / "files"), len(store.history("demo").entries))
-    for path in ("files/link.txt", "files/through/r/report.md", "files/inner.txt"):
-        with pytest.raises(PathError) as exc:
-            await store.apply(save(path), USER)
-        assert exc.value.code == "path_outside_project", path
-    for path in ("files/pipe", "files/through-not-there.md"):
-        with pytest.raises(PathError) as exc:
-            await store.apply(save(path), USER)
-        assert exc.value.code == "not_found", path
-    (root / "files" / "sub").mkdir()
-    with pytest.raises(PathError) as exc:
-        await store.apply(save("files/sub"), USER)
-    assert exc.value.code == "not_found"
-    assert (names(root / "files"), len(store.history("demo").entries)) == (
-        sorted([*before[0], "sub"]), before[1]
-    )
 
 
 async def test_over_100_mib_and_a_missing_files_folder_are_refused(store, monkeypatch):
@@ -520,12 +480,12 @@ def _names(*names: str):
     yield from names
 
 
-@posix_only
 def test_the_no_replace_write_takes_the_next_name_and_leaves_no_temp_file(tmp_path):
     root = tmp_path / "p"
     (root / "files").mkdir(parents=True)
     (root / "files" / "a.md").write_bytes(b"first")
-    os.symlink(tmp_path / "victim", root / "files" / "b.md")
+    (tmp_path / "victim").mkdir()
+    make_junction(root / "files" / "b.md", tmp_path / "victim")
     with (root / "files" / "a.md").open("rb") as handle:
         name, size, digest = confined.write_stream_new(
             root,
@@ -539,7 +499,7 @@ def test_the_no_replace_write_takes_the_next_name_and_leaves_no_temp_file(tmp_pa
     assert digest == hashlib.sha256(b"first").hexdigest()
     assert (root / "files" / "a.md").read_bytes() == b"first"
     assert (root / "files" / "c.md").read_bytes() == b"first"
-    assert not (tmp_path / "victim").exists()
+    assert list((tmp_path / "victim").iterdir()) == []
     assert sorted(os.listdir(root / "files")) == ["a.md", "b.md", "c.md"]
 
 
@@ -622,16 +582,6 @@ async def test_a_copy_runs_in_a_thread_and_an_undo_queued_behind_it_is_out_of_da
     assert names(store.project_root("demo") / "files") == ["g.md", f"report-{STAMP}.md"]
 
 
-@posix_only
-async def test_a_link_loop_at_the_source_is_400_over_http(app_client):
-    client, root = app_client
-    os.symlink("loop", root / "files" / "loop")
-    response = await client.post("/api/projects/demo/copy", json={"path": "files/loop", "stamp": STAMP})
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "path_outside_project"
-    assert "link loop" in response.json()["error"]["message"]
-
-
 async def test_a_long_path_is_refused_over_http(app_client):
     client, _ = app_client
     copy = await client.post("/api/projects/demo/copy", json={"path": "f" * 4097, "stamp": STAMP})
@@ -664,86 +614,6 @@ async def test_the_mirror_reads_the_copy_in_the_thread_of_the_copy(store, monkey
 
 
 # -- fix round 2 (the re-review of fix round 1) --------------------------
-
-
-def _temp_names(folder: Path) -> list[str]:
-    return [name for name in os.listdir(folder) if name.startswith(".wocai-")]
-
-
-@posix_only
-@pytest.mark.parametrize("swap", ["a symlink", "a hard link"])
-async def test_a_temp_file_swapped_before_the_link_is_refused_and_removed(store, tmp_path, monkeypatch, swap):
-    """Low-A: the link is made from the NAME of the temp file. A script
-    that puts a link, or another file, at that name after the write must
-    not make the copy: the inode is checked after the link."""
-    root = store.project_root("demo")
-    secret = tmp_path / "secret.txt"
-    secret.write_text("sk-secret", encoding="utf-8")
-    (root / "files" / "other.md").write_text("other", encoding="utf-8")
-    real_link = os.link
-
-    def link(src, dst, *args, **kwargs):
-        fd = kwargs["src_dir_fd"]
-        os.unlink(src, dir_fd=fd)
-        if swap == "a symlink":
-            os.symlink(str(secret), src, dir_fd=fd)
-        else:
-            real_link("other.md", src, src_dir_fd=fd, dst_dir_fd=fd)
-        return real_link(src, dst, *args, **kwargs)
-
-    monkeypatch.setattr(confined.os, "link", link)
-    before = len(store.history("demo").entries)
-    with pytest.raises(PathError) as exc:
-        await store.apply(save(), USER)
-    monkeypatch.undo()
-    assert exc.value.code == "write_conflict"
-    assert exc.value.message == (
-        f"{COPY}: the temp file of the copy changed on disk during the copy, "
-        "so the copy was removed. Try again."
-    )
-    assert names(root / "files") == ["other.md"]
-    assert (root / "files" / "other.md").read_text(encoding="utf-8") == "other"
-    assert len(store.history("demo").entries) == before
-
-
-@pytest.mark.parametrize("code", [errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK])
-async def test_a_file_system_that_cannot_make_a_link_gives_a_clear_refusal(store, monkeypatch, code):
-    """Low-C: the copy needs a hard link in files/. When the file system
-    cannot make one, the refusal says so, and no temp file stays."""
-    root = store.project_root("demo")
-
-    def link(*args, **kwargs):
-        raise OSError(code, os.strerror(code))
-
-    monkeypatch.setattr(confined.os, "link", link)
-    before = len(store.history("demo").entries)
-    with pytest.raises(PathError) as exc:
-        await store.apply(save(), USER)
-    monkeypatch.undo()
-    assert exc.value.code == "copy_not_supported"
-    assert exc.value.message == (
-        f"The file system of files/ cannot make the copy ({os.strerror(code)}). "
-        "Copy the file in VS Code."
-    )
-    assert names(root / "files") == []
-    assert len(store.history("demo").entries) == before
-
-
-async def test_a_file_system_that_cannot_make_a_link_is_507_over_http(app_client, monkeypatch):
-    client, root = app_client
-    from wocai.main import _STATUS_FOR_CODE
-
-    assert _STATUS_FOR_CODE["copy_not_supported"] == 507
-
-    def link(*args, **kwargs):
-        raise OSError(errno.EPERM, "Operation not permitted")
-
-    monkeypatch.setattr(confined.os, "link", link)
-    response = await client.post("/api/projects/demo/copy", json={"path": SOURCE, "stamp": STAMP})
-    monkeypatch.undo()
-    assert response.status_code == 507
-    assert response.json()["error"]["code"] == "copy_not_supported"
-    assert _temp_names(root / "files") == [] and names(root / "files") == []
 
 
 class Counted(Growing):

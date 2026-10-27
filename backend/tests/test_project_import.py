@@ -12,7 +12,6 @@ import hashlib
 import io
 import json
 import os
-import stat
 import struct
 import threading
 import zipfile
@@ -22,6 +21,7 @@ from typing import Callable
 
 import pytest
 
+from tests.junctions import make_junction
 from tests.transfer_fixtures import USER, demo, export_zip  # noqa: F401  (pytest fixture)
 from tests.worker_harness import worker_client
 from tests.zip_helpers import DEFAULT_MANIFEST, ZipSpec, make_zip, patch_bytes
@@ -342,33 +342,6 @@ async def test_the_import_makes_the_parts_a_project_needs(store, demo_zip):
     assert result.agents == [ImportedAgent(agent="y", model="glm")]
 
 
-async def test_files_get_0644_and_folders_0755_whatever_the_zip_says(store):
-    specs = [
-        ZipSpec("demo/", mode=0o40700, method=zipfile.ZIP_STORED),
-        ZipSpec("demo/canvas.json", CANVAS, mode=0o100777),
-        ZipSpec("demo/files/", mode=0o40700, method=zipfile.ZIP_STORED),
-        ZipSpec("demo/files/a.txt", b"a", mode=0o100777),
-        ZipSpec("demo/files/run.sh", b"#!/bin/sh\n", mode=0o104755),
-        ZipSpec("demo/agents/x/agent.json", json.dumps(SETTINGS).encode(), mode=0o100600),
-        ZipSpec("demo/agents/x/workspace/deep/", mode=0o40700, method=zipfile.ZIP_STORED),
-        ZipSpec("demo/environment/requirements.in", b"six\n", mode=0o100666),
-    ]
-    old = os.umask(0o077)  # the modes come from fchmod, not from the umask
-    try:
-        result = await store.import_project(io.BytesIO(make_zip(specs)), USER)
-    finally:
-        os.umask(old)
-    new = store.project_root(result.project_id)
-    names = tree(new)
-    assert "files/run.sh" in names and "agents/x/workspace/deep" in names
-    assert "agents/x/runs" in names
-    for relpath, what in names.items():
-        mode = stat.S_IMODE(os.lstat(new / relpath).st_mode)
-        assert mode == (0o755 if what == "dir" else 0o644), (relpath, oct(mode))
-    assert stat.S_IMODE(os.lstat(new).st_mode) == 0o755
-    assert stat.S_IMODE(os.lstat(new / "history").st_mode) == 0o755
-
-
 # -- damaged or lying entries ----------------------------------------------------
 
 
@@ -636,10 +609,10 @@ async def test_the_staging_folder_is_never_a_project_during_an_import(store, dem
     assert staging_left(store) == []
 
 
-async def test_a_link_at_the_staging_folder_refuses_the_import(store, demo_zip, tmp_path):
+async def test_a_junction_at_the_staging_folder_refuses_the_import(store, demo_zip, tmp_path):
     target = tmp_path / "target"
     target.mkdir()
-    staging_area(store).symlink_to(target, target_is_directory=True)
+    make_junction(staging_area(store), target)
 
     error = await refused(store, demo_zip, code="path_outside_project")
 
@@ -665,7 +638,7 @@ async def test_the_sweep_removes_a_staging_folder_that_a_crash_left(store, tmp_p
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "keep.txt").write_text("keep")
-    (area / ("b" * 32)).symlink_to(outside, target_is_directory=True)
+    make_junction(area / ("b" * 32), outside)
 
     assert store.sweep_staging() == 2
 
@@ -674,10 +647,10 @@ async def test_the_sweep_removes_a_staging_folder_that_a_crash_left(store, tmp_p
     assert store.project_ids() == ["demo"]
 
 
-async def test_the_sweep_follows_no_link_at_the_staging_folder(store, tmp_path):
+async def test_the_sweep_follows_no_junction_at_the_staging_folder(store, tmp_path):
     outside = tmp_path / "outside"
     (outside / ("a" * 32)).mkdir(parents=True)
-    staging_area(store).symlink_to(outside, target_is_directory=True)
+    make_junction(staging_area(store), outside)
     assert store.sweep_staging() == 0
     assert (outside / ("a" * 32)).is_dir()
 

@@ -1,5 +1,4 @@
 import asyncio
-import os
 import re
 import shutil
 from pathlib import Path
@@ -1166,34 +1165,6 @@ async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(w
         "Its message: Cancelled by the user"
     ) in resume
     assert "an old need" not in resume
-
-
-@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
-async def test_the_run_folder_list_does_not_enter_a_symlinked_folder(world):
-    """Security L-4: a symlink in the run folder to another scope would put
-    that scope's file names in the prompt. It is listed, never entered."""
-    store, config, _ = world
-    seen: list[str] = []
-
-    def look(messages):
-        seen.append(messages[1].content)
-        return finish([], "done")
-
-    def link_then_finish(run):
-        root = store.project_root("demo")
-        os.symlink(root / "files", root / run / "elsewhere", target_is_directory=True)
-        return finish([], "linked")
-
-    runner = manager(store, config, ScriptedModel([with_run_folder(link_then_finish), look]))
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-
-    listing = seen[0].split("Already in this run's folder:")[1].split("In your workspace")[0]
-    # Listed by its own name, without the folder mark: the store does not
-    # look through a link to see what it points at (security C1).
-    assert f"agents/extractor/runs/{state.run_id}/elsewhere " in listing
-    assert f"agents/extractor/runs/{state.run_id}/elsewhere/" not in listing
-    assert "input.csv" not in listing
 
 
 async def test_a_worker_failure_fails_the_run_as_infrastructure_and_a_working_worker_finishes(world):

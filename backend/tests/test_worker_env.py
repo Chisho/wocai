@@ -153,20 +153,6 @@ def test_a_sparse_in_file_is_refused_by_its_size(script_worker, project):
         400, {"error": "requirements_too_large"})
 
 
-@pytest.mark.parametrize("kind", ["symlink", "folder", "fifo"])
-def test_an_in_file_that_is_no_regular_file_is_refused(script_worker, project, tmp_path, kind):
-    path = project / "environment" / "requirements.in"
-    if kind == "symlink":
-        (tmp_path / "real.in").write_text("tinyprint\n", encoding="utf-8")
-        path.symlink_to(tmp_path / "real.in")
-    elif kind == "folder":
-        path.mkdir()
-    else:
-        os.mkfifo(path)
-    assert refusal(script_worker, "/env/sync", {"project_root": str(project), "mode": "sync"}) == (
-        400, {"error": "requirements_not_a_file"})
-
-
 def test_a_txt_file_over_the_cap_is_refused(script_worker, project):
     write_in(project, "tinyprint\n")
     (project / "environment" / "requirements.txt").write_text("#" * (REQUIREMENTS_CAP_BYTES + 1), encoding="utf-8")

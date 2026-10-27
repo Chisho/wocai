@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.junctions import make_junction
 from wocai.store import confined
 from wocai.store.author import Author
 from wocai.store.canvas import Position
@@ -97,38 +98,13 @@ async def test_the_copies_have_the_same_relative_paths_and_bytes(store):
     assert os.stat(project / T_DIR / "pages.json").st_ino != os.stat(project / S_DIR / "pages.json").st_ino
 
 
-async def test_a_link_at_the_source_or_at_a_folder_of_it_is_refused(store):
-    project = store.project_root(P)
-    # Both links point inside the source run folder: the copy still refuses them.
-    (project / S_DIR / "link.json").symlink_to("pages.json")
-    (project / S_DIR / "linkdir").symlink_to("sub", target_is_directory=True)
-    for path in (f"{T_DIR}/link.json", f"{T_DIR}/linkdir/notes.md"):
-        with pytest.raises(PathError) as exc:
-            await store.apply(_copy(f"{T_DIR}/pages.json", path), TARGET)
-        assert exc.value.code == "path_outside_project"
-        assert "S" in str(exc.value)
-    assert _target_files(store) == []  # a refusal writes nothing
-
-
-async def test_a_fifo_is_refused(store):
-    os.mkfifo(store.project_root(P) / S_DIR / "pipe")
-    with pytest.raises(PathError) as exc:
-        await asyncio.wait_for(store.apply(_copy(f"{T_DIR}/pipe"), TARGET), timeout=10)
-    assert exc.value.code == "not_found"
-    assert f"{S_DIR}/pipe" in str(exc.value)
-    assert _target_files(store) == []
-
-
 async def test_a_path_outside_the_source_run_folder_is_refused(store):
     project = store.project_root(P)
     (project / "files" / "secret.md").write_text("not a result of run S")
-    # A link that leaves the source run folder but stays in the project.
-    (project / S_DIR / "escape.md").symlink_to("../../../../files/secret.md")
     for path in (
         f"{S_DIR}/pages.json",  # not in this run's folder
         T_DIR,  # the run folder itself
         "files/secret.md",
-        f"{T_DIR}/escape.md",
         f"{T_DIR}/../S/pages.json",
     ):
         with pytest.raises(PathError) as exc:
@@ -335,27 +311,23 @@ async def test_a_cancel_during_the_copy_waits_for_the_thread_and_logs_the_entry(
     assert not lock.locked()
 
 
-async def test_regular_file_sizes_is_none_for_a_link_a_folder_and_a_missing_path(store):
+async def test_regular_file_sizes_is_none_for_a_junction_a_folder_and_a_missing_path(store):
     project = store.project_root(P)
-    (project / S_DIR / "link.json").symlink_to("pages.json")
-    (project / S_DIR / "linkdir").symlink_to("sub", target_is_directory=True)
-    os.mkfifo(project / S_DIR / "pipe")
+    make_junction(project / S_DIR / "linkdir", project / S_DIR / "sub")
     paths = [
         f"{S_DIR}/pages.json",
-        f"{S_DIR}/link.json",
+        f"{S_DIR}/linkdir",
         f"{S_DIR}/linkdir/notes.md",
         f"{S_DIR}/sub",
-        f"{S_DIR}/pipe",
         f"{S_DIR}/gone.json",
         f"{S_DIR}/gone/deeper.json",
     ]
     sizes = store.regular_file_sizes(P, paths)
     assert sizes == {
         f"{S_DIR}/pages.json": 18,
-        f"{S_DIR}/link.json": None,
+        f"{S_DIR}/linkdir": None,
         f"{S_DIR}/linkdir/notes.md": None,
         f"{S_DIR}/sub": None,
-        f"{S_DIR}/pipe": None,
         f"{S_DIR}/gone.json": None,
         f"{S_DIR}/gone/deeper.json": None,
     }
@@ -490,19 +462,6 @@ async def test_a_cancel_of_every_task_during_the_copy_keeps_the_lock_to_the_end(
         await copying
     assert store.history(P).entries[-1].command == "CopyRunFiles"
     assert not lock.locked()
-
-
-async def test_a_target_that_is_a_hard_link_of_a_run_record_is_refused(store):
-    project = store.project_root(P)
-    await store.apply(WriteRunState(project=P, agent="a", run_id="T", state=_state("T")), TARGET)
-    record = (project / T_DIR / "run.json").read_bytes()
-    # An alias of the record (an 8.3 name on a Windows mount is one more).
-    os.link(project / T_DIR / "run.json", project / T_DIR / "alias.json")
-    (project / S_DIR / "alias.json").write_text("not a record")
-    with pytest.raises(PathError) as exc:
-        await store.apply(_copy(f"{T_DIR}/alias.json"), TARGET)
-    assert exc.value.code == "out_of_scope"
-    assert (project / T_DIR / "run.json").read_bytes() == record
 
 
 async def test_a_temp_name_is_refused_as_a_target_and_as_a_source(store):

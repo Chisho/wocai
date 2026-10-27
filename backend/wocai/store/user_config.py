@@ -13,7 +13,6 @@ rename). Each path is checked with `validate_segment` and
 from __future__ import annotations
 
 import logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -27,6 +26,7 @@ from wocai.store.config import (
     memory_line,
     remove_fact,
 )
+from wocai.store.confined import replace_with_retry
 from wocai.store.paths import PathError, resolve_in_project, validate_project_id, validate_segment
 
 log = logging.getLogger(__name__)
@@ -232,7 +232,7 @@ class UserConfigStore:
                 self._repin(user, old, new)
                 source = self._layout_path(user, old)
                 if source.is_file():
-                    os.replace(source, self._layout_path(user, new))
+                    replace_with_retry(source, self._layout_path(user, new))
             except (OSError, PathError):
                 log.exception("the pin and layout of user %s did not follow %s to %s", user, old, new)
 

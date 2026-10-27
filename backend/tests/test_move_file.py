@@ -3,7 +3,6 @@ file follows it, in the same history entry, and one Undo moves both back."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -160,19 +159,6 @@ async def test_a_folder_a_missing_file_and_a_missing_target_folder_are_refused(s
     with pytest.raises(PathError) as no_parent:
         await store.apply(MoveFile(project="demo", path="files/a.txt", to="files/nope/a.txt"), USER)
     assert no_parent.value.code == "not_found"
-
-
-@pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
-async def test_a_link_is_not_moved(store, tmp_path):
-    root = store.project_root("demo")
-    outside = tmp_path / "outside.txt"
-    outside.write_text("secret", encoding="utf-8")
-    os.symlink(outside, root / "files" / "out.txt")
-    os.symlink(root / "files" / "a.txt", root / "files" / "inner.txt")
-    for name in ("out.txt", "inner.txt"):
-        with pytest.raises(PathError):
-            await store.apply(MoveFile(project="demo", path=f"files/{name}", to=f"files/moved-{name}"), USER)
-        assert (root / "files" / name).is_symlink()
 
 
 async def test_a_move_onto_a_path_another_node_owns_is_refused_even_if_its_file_is_missing(store):

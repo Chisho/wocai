@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shutil
-import stat
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -115,7 +114,7 @@ def _delete_project(projects_root: Path, cmd: DeleteProject) -> CommandResult:
     root = projects_root / validate_project_id(cmd.project)
     if not confined.folder_exists(root):
         raise PathError("project_not_found", f"No project named {cmd.project!r}")
-    # shutil's descriptor-based walk never follows a link inside the tree.
+    # shutil.rmtree removes a link or a junction inside the tree as a link.
     shutil.rmtree(root)
     return CommandResult(project_id=cmd.project)
 
@@ -187,9 +186,6 @@ def numbered_project_id(base: str, n: int) -> str:
     return base[: MAX_PROJECT_ID_LENGTH - len(suffix)].rstrip("-") + suffix
 
 
-_DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-
-
 def _staging_refused() -> PathError:
     return PathError(
         "path_outside_project", f"{STAGING_DIR} is not a folder. Remove it in VS Code."
@@ -202,24 +198,22 @@ def _staging_gone() -> PathError:
     )
 
 
-def _free_id(root_fd: int, base: str) -> str:
+def _free_id(projects_root: Path, base: str) -> str:
     """The first of `base`, `base-2`, `base-3`, … with nothing at its name
     (a link or a file included)."""
     candidate, n = base, 1
-    while True:
-        try:
-            os.stat(candidate, dir_fd=root_fd, follow_symlinks=False)
-        except FileNotFoundError:
-            return validate_project_id(candidate)
+    while os.path.lexists(projects_root / candidate):
         n += 1
         candidate = numbered_project_id(base, n)
+    return validate_project_id(candidate)
 
 
-def _move(staging_fd: int, staging: str, root_fd: int, project_id: str) -> None:
-    """The rename onto the new id. A folder that holds a name, or a file, at
-    the id now (a script made it after `_free_id`) is not replaced."""
+def _move(staging: Path, target: Path, project_id: str) -> None:
+    """The rename onto the new id. On Windows `os.rename` never replaces
+    anything: a folder or a file at the id now (another program made it
+    after `_free_id`) stays, and the import is refused."""
     try:
-        os.rename(staging, project_id, src_dir_fd=staging_fd, dst_dir_fd=root_fd)
+        os.rename(staging, target)
     except OSError as exc:
         if exc.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
             raise PathError(
@@ -238,41 +232,31 @@ def _import_project(projects_root: Path, cmd: ImportProject) -> CommandResult:
     step (L1): no `await` between the choice and the rename. Only the base
     slug is locked (`locked_projects`); a numbered id is not. That is safe
     because this handler is synchronous: no other command of the app runs
-    between the free-name check and the rename. Both folders are opened
-    O_NOFOLLOW, and the rename works relative to their descriptors, so a
-    link at the projects root's `.wocai-staging` or at the staging folder
-    refuses the import, and so does a folder that is not the one the store
-    made (`staging_identity`: a script swapped it). The root is `apply`'s `projects_root`,
-    and nothing else."""
+    between the free-name check and the rename. A link or a junction at the
+    projects root's `.wocai-staging` or at the staging folder refuses the
+    import (`confined`), and so does a folder that is not the one the store
+    made (`staging_identity`: another program swapped it). The check is by
+    name, with no race guard (decision U8). The root is `apply`'s
+    `projects_root`, and nothing else."""
     base = slugify(cmd.name)
-    root_fd = os.open(projects_root, _DIR_NOFOLLOW)
-    try:
-        try:
-            with import_os_errors(STAGING_DIR):
-                staging_fd = os.open(STAGING_DIR, _DIR_NOFOLLOW, dir_fd=root_fd)
-        except FileNotFoundError as exc:
-            raise _staging_gone() from exc
-        except OSError as exc:
-            if exc.errno not in (errno.ELOOP, errno.ENOTDIR):  # a link, a file
-                raise
-            raise _staging_refused() from exc
-        try:
-            try:
-                found = os.stat(cmd.staging, dir_fd=staging_fd, follow_symlinks=False)
-            except FileNotFoundError as exc:
-                raise _staging_gone() from exc
-            if not stat.S_ISDIR(found.st_mode) or (found.st_dev, found.st_ino) != cmd.staging_identity:
-                raise PathError(
-                    "import_blocked",
-                    "The staging folder of the import was replaced while the import ran: another "
-                    "program changed it. Nothing was imported. Import the file again.",
-                )
-            project_id = _free_id(root_fd, base)
-            _move(staging_fd, cmd.staging, root_fd, project_id)
-        finally:
-            os.close(staging_fd)
-    finally:
-        os.close(root_fd)
+    with import_os_errors(STAGING_DIR):
+        what = confined.kind(projects_root, STAGING_DIR)
+    if what is None:
+        raise _staging_gone()
+    if what != "dir":
+        raise _staging_refused()
+    staging = f"{STAGING_DIR}/{cmd.staging}"
+    found = confined.lstat(projects_root, staging)
+    if found is None:
+        raise _staging_gone()
+    if not confined.is_dir(projects_root, staging) or (found.st_dev, found.st_ino) != cmd.staging_identity:
+        raise PathError(
+            "import_blocked",
+            "The staging folder of the import was replaced while the import ran: another "
+            "program changed it. Nothing was imported. Import the file again.",
+        )
+    project_id = _free_id(projects_root, base)
+    _move(projects_root / staging, projects_root / project_id, project_id)
     return CommandResult(project_id=project_id)
 
 

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError
 
-from wocai.store.confined import temp_name_for
+from wocai.store.confined import replace_with_retry, temp_name_for
 from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError, resolve_in_project, validate_segment
 
@@ -208,8 +208,10 @@ class ModelFile(BaseModel):
 def _write_atomic(target: Path, text: str) -> None:
     """Same tmp-then-replace discipline as canvas.json, same reason.
 
-    The temp file sits beside the target so os.replace is a same-filesystem
-    rename. A reader never observes a half-written config. Its name has one
+    The temp file sits beside the target so the replace is a same-filesystem
+    rename (`replace_with_retry`: Windows refuses it for a short time while
+    another program holds the target open). A reader never observes a
+    half-written config. Its name has one
     fixed length (`temp_name_for`), so a target may use the whole name
     limit: `layouts/<project>.json` of a project id of 250 characters.
     """
@@ -221,7 +223,7 @@ def _write_atomic(target: Path, text: str) -> None:
     # on a Linux host's bind mount. Config files only; project files keep
     # the umask, they are the user's own portable folder.
     os.chmod(tmp, 0o600)
-    os.replace(tmp, target)
+    replace_with_retry(tmp, target)
 
 
 class ConfigStore:

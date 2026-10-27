@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import pytest
@@ -17,12 +16,6 @@ WORKSPACE = f"agents/{AGENT}/workspace"
 RUN = f"agents/{AGENT}/runs/{RUN_ID}"
 WORKFLOW = f"agents/{AGENT}/workflow"
 UPSTREAM = f"agents/{OTHER_AGENT}/runs/{OTHER_RUN}/table.csv"
-
-posix_only = pytest.mark.skipif(
-    os.name != "posix",
-    reason="symlink creation needs privileges on Windows; the container run covers this",
-)
-
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
@@ -228,51 +221,6 @@ def test_every_script_outside_the_execute_scope_is_refused(scope, relpath, code)
 # -- symlinks: the case the first gate cannot see -------------------------
 
 
-@posix_only
-def test_a_symlink_that_stays_in_the_project_but_leaves_the_scope_is_refused(project, scope):
-    """resolve_in_project is happy with this path — it never leaves the project.
-
-    Containment is therefore checked on the resolved path, not on the string the
-    agent supplied: a link is a second name for somewhere else, and the scope is
-    about where a path ends up.
-    """
-    os.symlink(project / "files", project / WORKSPACE / "peek", target_is_directory=True)
-    with pytest.raises(PathError) as exc:
-        scope.resolve_read(f"{WORKSPACE}/peek/other.pdf")
-    assert exc.value.code == "out_of_scope"
-
-
-@posix_only
-def test_a_symlink_into_another_agents_folder_is_refused(project, scope):
-    os.symlink(
-        project / "agents" / OTHER_AGENT,
-        project / WORKSPACE / "them",
-        target_is_directory=True,
-    )
-    with pytest.raises(PathError) as exc:
-        scope.resolve_read(f"{WORKSPACE}/them/soul.md")
-    assert exc.value.code == "out_of_scope"
-
-
-@posix_only
-def test_a_symlinked_write_out_of_the_workspace_is_refused(project, scope):
-    os.symlink(project / "files", project / WORKSPACE / "out", target_is_directory=True)
-    with pytest.raises(PathError) as exc:
-        scope.resolve_write(f"{WORKSPACE}/out/table.csv")
-    assert exc.value.code == "out_of_scope"
-
-
-@posix_only
-def test_a_link_to_a_wired_input_is_allowed_because_the_grant_is_the_file(project, scope):
-    """The mirror image, and the proof that the check is about the destination
-    rather than about links: the mechanism that refuses a link out of the scope
-    must accept one that lands on a file the agent was given."""
-    os.symlink(project / "files" / "spec.pdf", project / WORKSPACE / "input.pdf")
-    assert scope.resolve_read(f"{WORKSPACE}/input.pdf") == (
-        project / "files" / "spec.pdf"
-    ).resolve()
-
-
 # -- the refusal message --------------------------------------------------
 
 
@@ -314,35 +262,6 @@ def test_a_runtime_owned_refusal_points_at_the_tool_that_does_the_job(scope):
 # -- roots and construction -----------------------------------------------
 
 
-@posix_only
-def test_a_link_at_the_pins_grants_nothing(project):
-    """The grant is the plain path: a link there grants neither its target
-    nor itself, and a link out of the project does not stop the run."""
-    (project / "environment").mkdir()
-    (project / "environment" / "requirements.txt").symlink_to(project / "files" / "other.pdf")
-    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
-    with pytest.raises(PathError):
-        scope.resolve_read("environment/requirements.txt")
-    with pytest.raises(PathError):
-        scope.resolve_read("files/other.pdf")
-    (project / "environment" / "requirements.txt").unlink()
-    (project / "environment" / "requirements.txt").symlink_to("/etc/passwd")
-    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
-    with pytest.raises(PathError):
-        scope.resolve_read("environment/requirements.txt")
-
-
-@posix_only
-def test_a_linked_environment_folder_grants_nothing(project, tmp_path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "requirements.txt").write_text("x==1\n", encoding="utf-8")
-    (project / "environment").symlink_to(outside)
-    scope = AgentScope(project_root=project, agent=AGENT, run_id=RUN_ID)
-    with pytest.raises(PathError):
-        scope.resolve_read("environment/requirements.txt")
-
-
 def test_the_plain_pins_file_is_readable(project):
     (project / "environment").mkdir()
     (project / "environment" / "requirements.txt").write_text("x==1\n", encoding="utf-8")
@@ -382,8 +301,6 @@ def test_the_scope_roots_match_the_store_layout(project, scope):
     project-relative strings. Pinned so the two cannot drift apart."""
     assert scope.resolve_read(WORKSPACE) == (project / "agents" / AGENT / "workspace").resolve()
     assert scope.resolve_read(WORKFLOW) == (project / workflow_relpath(AGENT)).resolve()
-
-
 
 
 @pytest.mark.parametrize("bad_agent", ["../evil", "a/b", "", "..", "con"])

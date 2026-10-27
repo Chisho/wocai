@@ -3,7 +3,6 @@ follows no link. The observable surface is a real project folder on disk."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -20,8 +19,6 @@ from wocai.store.transfer_format import (
     root_refusal,
     segment_refusal,
 )
-
-posix_only = pytest.mark.skipif(os.name != "posix", reason="links and FIFOs; the container run covers this")
 
 
 def put(root: Path, relpath: str, content: bytes = b"x") -> None:
@@ -100,33 +97,6 @@ async def test_a_name_the_app_cannot_use_is_left_out_and_counted(demo):
     root = demo.project_root("demo")
     put(root, "files/a:b.txt")
     assert plan_export(root, "demo").left_out == 1
-
-
-@posix_only
-@pytest.mark.parametrize("make", ["link_to_config", "link_to_other_project", "folder_link", "fifo"])
-async def test_a_link_or_a_special_file_is_left_out_and_never_entered(demo, tmp_path, make):
-    root = demo.project_root("demo")
-    config = tmp_path / "config"
-    config.mkdir()
-    (config / "models.json").write_text('{"key": "secret"}')
-    other = tmp_path / "projects" / "other" / "files"
-    other.mkdir(parents=True)
-    (other / "o.txt").write_text("o")
-    if make == "link_to_config":
-        (root / "agents/x/workspace/keys").symlink_to(config / "models.json")
-    elif make == "link_to_other_project":
-        (root / "files/other").symlink_to(other)
-    elif make == "folder_link":
-        (root / "agents/x/workspace").rmdir()
-        (root / "agents/x/workspace").symlink_to(config)
-    else:
-        os.mkfifo(root / "files/pipe")
-    plan = plan_export(root, "demo")
-    assert plan.left_out == 1
-    assert all("keys" not in e.relpath and "other" not in e.relpath for e in plan.entries)
-    if make == "folder_link":
-        assert not any(e.relpath.startswith("agents/x/workspace") for e in plan.entries)
-        assert not any("models.json" in e.relpath for e in plan.entries)
 
 
 async def test_a_folder_that_goes_away_during_the_walk_is_left_out(demo, monkeypatch):

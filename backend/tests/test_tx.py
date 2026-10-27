@@ -1,5 +1,4 @@
 import hashlib
-import sys
 from pathlib import Path
 
 import pytest
@@ -145,22 +144,3 @@ def test_blobs_are_content_addressed_and_deduplicated(root):
     assert a == b == sha(b"same")
     assert blobs.get(a) == b"same" and blobs.has(a)
     assert len(list((root / "history" / "blobs").iterdir())) == 1
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="symlink creation needs privileges on Windows")
-def test_rmtree_records_a_symlink_under_its_own_path_and_leaves_the_target_alone(root):
-    (root / "files" / "target.txt").write_bytes(b"keep")
-    (root / "agents" / "x").mkdir(parents=True)
-    (root / "agents" / "x" / "link.txt").symlink_to(root / "files" / "target.txt")
-    (root / "agents" / "x" / "dirlink").symlink_to(root / "files", target_is_directory=True)
-    t = tx(root)
-    t.rmtree("agents/x")
-    assert [(op.op, op.path) for op in t.ops] == [
-        ("write", "agents/x/dirlink"),
-        ("write", "agents/x/link.txt"),
-        ("dir", "agents/x"),
-    ]
-    assert all(op.before is None and op.captured for op in t.ops if op.op == "write")
-    assert (root / "files" / "target.txt").read_bytes() == b"keep"
-    assert not (root / "agents" / "x").exists()
-    assert not any((root / "history" / "blobs").glob("*"))

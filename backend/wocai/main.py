@@ -112,8 +112,6 @@ _STATUS_FOR_CODE = {
     # Pass 8 (CR-019).
     "copy_too_large": 413,
     "copy_source": 400,
-    # Pass 8 Task 9 (security Low-C): the file system cannot make a hard link.
-    "copy_not_supported": 507,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto

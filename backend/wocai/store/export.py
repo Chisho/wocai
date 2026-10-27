@@ -12,7 +12,7 @@ The writer makes the zip from the bytes it reads through `confined`, never
 from a path (H3). The same read feeds the key scan (M3). It writes
 `canvas.json` and each `agent.json` again from the parsed model, so a field
 the model does not know never goes out. The export area holds the zip files
-in the app container only (L2)."""
+in a folder outside every project (L2)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import stat
 import tempfile
 import zipfile
 from collections.abc import Iterable, Iterator
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Literal, NamedTuple
@@ -426,22 +427,23 @@ def write_export(
 # -- the export area (L2) ------------------------------------------------------
 
 _EXPORT_NAME = re.compile(r"^export-[a-z0-9_]+\.zip$")
-_AREA_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_AREA_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def _area_is_a_link(root: Path) -> PathError:
+    return PathError(
+        "path_outside_project",
+        f"The export folder {root} is a link or a junction; the app does not follow links",
+    )
 
 
 class ExportArea:
-    """The folder of the export zip files: in the app container only, never
-    a shared volume. Each file comes from `mkstemp` (0600) and lives until
-    its download ends, its token expires, or the startup sweep. A link is
-    never followed: not at the root and not at a name."""
+    """The folder of the export zip files, outside every project. Each file
+    comes from `mkstemp` and lives until its download ends, its token
+    expires, or the startup sweep. A link or a junction is never followed:
+    not at the root and not at a name (`confined`)."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
-
-    def _folder(self) -> int:
-        """The area's descriptor. A link at the root fails with ELOOP."""
-        return os.open(self.root, _AREA_DIR)
 
     @staticmethod
     def _name(name: str) -> str:
@@ -451,30 +453,20 @@ class ExportArea:
 
     def create(self) -> tuple[str, BinaryIO]:
         """A new empty export file, open for writing, and its name."""
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        folder = self._folder()
-        try:
-            os.fchmod(folder, 0o700)
-        finally:
-            os.close(folder)
+        self.root.mkdir(parents=True, exist_ok=True)
+        if not confined.folder_exists(self.root):
+            raise _area_is_a_link(self.root)
         fd, path = tempfile.mkstemp(dir=self.root, prefix="export-", suffix=".zip")
         return os.path.basename(path), os.fdopen(fd, "w+b")
 
     def open(self, name: str) -> BinaryIO:
+        """The export file, open for reading. Nothing at the name raises
+        FileNotFoundError; a link, a junction or a folder there raises
+        PathError."""
         self._name(name)
-        folder = self._folder()
-        try:
-            fd = os.open(name, _AREA_READ, dir_fd=folder)
-        finally:
-            os.close(folder)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise PathError("not_found", f"{name} is not an export file")
-            os.set_blocking(fd, True)
-            return os.fdopen(fd, "rb")
-        except BaseException:
-            os.close(fd)
-            raise
+        if confined.kind(self.root, name) not in (None, "file"):
+            raise PathError("not_found", f"{name} is not an export file")
+        return open(self.root / name, "rb")
 
     def size(self, name: str) -> int:
         with self.open(name) as handle:
@@ -484,16 +476,8 @@ class ExportArea:
         """Remove one export file. A missing file is fine. A link is removed
         itself, never its target."""
         self._name(name)
-        try:
-            folder = self._folder()
-        except FileNotFoundError:
-            return
-        try:
-            os.unlink(name, dir_fd=folder)
-        except FileNotFoundError:
-            pass
-        finally:
-            os.close(folder)
+        with suppress(FileNotFoundError):
+            confined.unlink(self.root, name)
 
     def free_bytes(self) -> int:
         """The free space where the export files go. Before the first export
@@ -507,20 +491,17 @@ class ExportArea:
         """Remove every export file (at startup: the files a crash left).
         Gives the count removed."""
         try:
-            folder = self._folder()
+            found = confined.listdir(self.root, ".")
         except FileNotFoundError:
             return 0
         removed = 0
-        try:
-            for name in os.listdir(folder):
-                if _EXPORT_NAME.fullmatch(name):
-                    try:
-                        os.unlink(name, dir_fd=folder)
-                    except FileNotFoundError:
-                        continue
-                    removed += 1
-        finally:
-            os.close(folder)
+        for name, _kind in found:
+            if _EXPORT_NAME.fullmatch(name):
+                try:
+                    confined.unlink(self.root, name)
+                except FileNotFoundError:
+                    continue
+                removed += 1
         return removed
 
 

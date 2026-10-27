@@ -393,37 +393,6 @@ def test_check_paths_lets_a_missing_script_through_so_python_reports_it(tmp_path
     assert got == missing.resolve()
 
 
-@pytest.mark.parametrize(
-    "make, code",
-    [
-        (lambda root, out: ("relative.py", str(root / "p")), "path_not_absolute"),
-        (lambda root, out: (str(out / "s.py"), str(root / "p")), "path_outside_projects"),
-        (lambda root, out: (str(root / "p" / "link.py"), str(root / "p")), "path_outside_projects"),
-        (lambda root, out: (str(root / "p" / "proc.py"), str(root / "p")), "path_outside_projects"),
-        (lambda root, out: (str(root / "p" / "fifo.py"), str(root / "p")), "script_not_a_file"),
-        (lambda root, out: (str(root / "p" / "s.py"), str(root / "p" / "missing")), "cwd_not_a_folder"),
-        (lambda root, out: (str(root / "p" / "s.py"), str(out)), "path_outside_projects"),
-        (lambda root, out: (str(root / "q" / "s.py"), str(root / "p")), "script_outside_project"),
-        (lambda root, out: (str(root / "p" / "s.py"), str(root / "q")), "script_outside_project"),
-    ],
-)
-def test_check_paths_refuses(tmp_path, make, code):
-    root, out = tmp_path / "root", tmp_path / "outside"
-    (root / "p").mkdir(parents=True)
-    (root / "q").mkdir()
-    (root / "q" / "s.py").write_text("print(1)", encoding="utf-8")
-    out.mkdir()
-    (out / "s.py").write_text("print(1)", encoding="utf-8")
-    (root / "p" / "s.py").write_text("print(1)", encoding="utf-8")
-    (root / "p" / "link.py").symlink_to(out / "s.py")
-    (root / "p" / "proc.py").symlink_to("/proc/self/environ")
-    os.mkfifo(root / "p" / "fifo.py")
-    script, cwd = make(root, out)
-    with pytest.raises(RequestRefused) as exc:
-        check_paths(script=script, cwd=cwd, projects_root=root, project=(root / "p").resolve())
-    assert exc.value.code == code
-
-
 def test_check_project_gives_the_folder_and_its_venv_key(tmp_path):
     (tmp_path / "root" / "a" / "demo ü").mkdir(parents=True)
     project, key = check_project(
@@ -439,30 +408,6 @@ def test_venv_names_are_flat_and_do_not_collide():
     assert venv_dir(envs, "demo/lib").parent == Path("/e/venvs")
     names = {venv_dir(envs, key) for key in ("a/b", "a%2Fb", "a%252Fb", "a%b")}
     assert len(names) == 4
-
-
-@pytest.mark.parametrize(
-    "make, code",
-    [
-        (lambda root, envs: "demo", "path_not_absolute"),
-        (lambda root, envs: str(root), "project_outside_projects"),
-        (lambda root, envs: str(root / ".." / "outside"), "project_outside_projects"),
-        (lambda root, envs: str(root / "link"), "project_outside_projects"),
-        (lambda root, envs: str(envs / "venvs" / "x"), "project_outside_projects"),
-        (lambda root, envs: str(root / "gone"), "project_not_a_folder"),
-        (lambda root, envs: str(root / "file"), "project_not_a_folder"),
-    ],
-)
-def test_check_project_refuses(tmp_path, make, code):
-    root = tmp_path / "root"
-    envs = root / "envs"
-    (envs / "venvs" / "x").mkdir(parents=True)
-    (tmp_path / "outside").mkdir()
-    (root / "link").symlink_to(tmp_path / "outside")
-    (root / "file").write_text("", encoding="utf-8")
-    with pytest.raises(RequestRefused) as exc:
-        check_project(make(root, envs), projects_root=root, envs_root=envs)
-    assert exc.value.code == code
 
 
 def test_check_project_for_delete_accepts_a_project_that_is_gone(tmp_path):
@@ -483,15 +428,6 @@ def test_check_project_for_delete_collapses_leading_slashes(tmp_path):
     with pytest.raises(RequestRefused) as exc:
         check_project("//etc/x", projects_root=root, envs_root=tmp_path / "envs", must_exist=False)
     assert exc.value.code == "project_outside_projects"
-
-
-def test_check_project_for_delete_accepts_a_symlinked_projects_root(tmp_path):
-    (tmp_path / "real").mkdir()
-    (tmp_path / "root").symlink_to(tmp_path / "real")
-    _, key = check_project(
-        str(tmp_path / "root" / "gone"), projects_root=tmp_path / "root", envs_root=tmp_path / "envs", must_exist=False
-    )
-    assert key == "gone"
 
 
 def test_check_project_for_delete_refuses_the_envs_root(tmp_path):

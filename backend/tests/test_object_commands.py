@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -176,7 +177,10 @@ async def test_a_failed_reorder_leaves_the_workflow_exactly_as_it_was(store, mon
     (an editor or virus scanner holding a handle is enough). Without rollback, a
     mid-reorder failure strands every stage under a .reorder-N name whose mapping
     back exists only in local variables — and canvas.json, never written because
-    the handler raised, then points at folders that no longer exist."""
+    the handler raised, then points at folders that no longer exist.
+
+    `replace_with_retry` tries each move 10 times, so the fifth move fails
+    here on all its tries: calls 5 to 14 (part-way through the second pass)."""
     await make_agent(store)
     for name in ("extract", "classify", "report"):
         await store.apply(CreateStage(project="demo", agent="extractor", name=name), USER)
@@ -187,11 +191,12 @@ async def test_a_failed_reorder_leaves_the_workflow_exactly_as_it_was(store, mon
 
     def flaky_replace(src, dst, **fds):
         calls["n"] += 1
-        if calls["n"] == 5:  # part-way through the second pass
+        if 5 <= calls["n"] < 15:
             raise PermissionError(32, "The process cannot access the file")
         return real_replace(src, dst, **fds)
 
     monkeypatch.setattr(os, "replace", flaky_replace)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     with pytest.raises(PermissionError):
         await store.apply(
             ReorderStages(

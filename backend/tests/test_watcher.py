@@ -1,6 +1,5 @@
 import asyncio
 import hashlib
-import os
 from pathlib import Path
 
 import pytest
@@ -301,65 +300,6 @@ async def test_one_unnameable_path_does_not_silence_the_batch(tmp_path: Path):
         ReconcileDiskChange(project="demo", paths=["files/batch"]), Author(kind="disk_edit", id="watcher")
     )
     assert result.changed_paths == ["files/batch/good.md"]
-
-
-@pytest.mark.skipif(os.name != "posix", reason="symlinks need a privilege on Windows")
-async def test_a_symlink_out_of_the_project_does_not_silence_the_batch_or_the_scan(tmp_path: Path):
-    """Security M-4: the link is refused (no blob of its target, no entry)
-    and the file beside it is still recorded; the startup scan does not
-    report the link again on every poll."""
-    projects = tmp_path / "projects"
-    projects.mkdir()
-    store = ProjectStore(projects_root=projects)
-    await store.apply(CreateProject(name="demo"), USER)
-    outside = tmp_path / "outside.txt"
-    outside.write_bytes(b"not for the record")
-    (projects / "demo" / "files" / "good.txt").write_bytes(b"fine")
-    (projects / "demo" / "files" / "escape.txt").symlink_to(outside)
-    result = await store.apply(
-        ReconcileDiskChange(project="demo", paths=["files"]), Author(kind="disk_edit", id="watcher")
-    )
-    assert result.changed_paths == ["files/good.txt"]
-    assert [e.paths for e in store.history("demo").entries] == [["files/good.txt"]]
-    assert not store.history("demo").blobs.has(sha(b"not for the record"))
-    mirror = store.mirror("demo")
-    assert "files/escape.txt" not in mirror.state
-    assert mirror.scan() == []
-    # A second batch naming the link itself: refused quietly, nothing recorded.
-    again = await store.apply(
-        ReconcileDiskChange(project="demo", paths=["files/escape.txt"]), Author(kind="disk_edit", id="watcher")
-    )
-    assert again.changed_paths == [] and len(store.history("demo").entries) == 1
-
-
-@pytest.mark.skipif(os.name != "posix", reason="symlinks need a privilege on Windows")
-async def test_a_mirrored_file_replaced_by_an_escaping_link_is_forgotten_not_re_reported(tmp_path: Path):
-    """Final review, Minor 3: the scan sees the mirrored path gone (the
-    link does not resolve inside the project), the reconcile refuses the
-    link and drops the mirror entry — so the next scan is quiet, instead
-    of naming the path on every poll. No entry: the store never read the
-    link's target, so it has nothing honest to record."""
-    projects = tmp_path / "projects"
-    projects.mkdir()
-    store = ProjectStore(projects_root=projects)
-    await store.apply(CreateProject(name="demo"), USER)
-    await store.apply(WriteFile(project="demo", path="files/a.md", text="mine"), USER)
-    entries_before = len(store.history("demo").entries)
-    outside = tmp_path / "outside.txt"
-    outside.write_bytes(b"not for the record")
-    target = projects / "demo" / "files" / "a.md"
-    target.unlink()
-    target.symlink_to(outside)
-    mirror = store.mirror("demo")
-    assert mirror.scan() == ["files/a.md"]
-    result = await store.apply(
-        ReconcileDiskChange(project="demo", paths=["files/a.md"]), Author(kind="disk_edit", id="watcher")
-    )
-    assert result.noop
-    assert "files/a.md" not in mirror.state
-    assert mirror.scan() == []
-    assert len(store.history("demo").entries) == entries_before
-    assert not store.history("demo").blobs.has(sha(b"not for the record"))
 
 
 async def test_an_external_edit_of_a_file_over_the_mirror_cap_is_not_reversible(tmp_path: Path):

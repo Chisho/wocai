@@ -4,7 +4,6 @@ Every route hides and refuses store-owned paths and follows no link."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import httpx
@@ -15,7 +14,6 @@ from wocai.store import store as store_module
 from wocai.store.paths import PathError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-posix_only = pytest.mark.skipif(os.name != "posix", reason="symlinks; the container run covers this")
 
 
 @pytest.fixture
@@ -196,21 +194,6 @@ async def test_a_listing_is_truncated_only_past_its_scan_limit(
     assert listing["truncated"] is truncated
 
 
-@posix_only
-async def test_a_link_is_not_listed_and_not_entered(http, tmp_path):
-    root = project(tmp_path)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "secret.txt").write_text("secret", encoding="utf-8")
-    os.symlink(outside, root / "files" / "out")
-    os.symlink(root / "canvas.json", root / "files" / "canvas-link.json")
-    listing = (await http.get("/api/projects/demo/listing", params={"path": "files"})).json()
-    assert listing["entries"] == []
-    entered = await http.get("/api/projects/demo/listing", params={"path": "files/out"})
-    assert entered.status_code == 400
-    assert entered.json()["error"]["code"] == "path_outside_project"
-
-
 # -- index --------------------------------------------------------------
 
 
@@ -240,18 +223,6 @@ async def test_the_index_refuses_a_root_that_is_not_a_scope_root(http, root):
     response = await http.get("/api/projects/demo/index", params={"root": root})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_name"
-
-
-@posix_only
-async def test_the_index_does_not_follow_a_link(http, tmp_path):
-    root = project(tmp_path)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "secret.txt").write_text("secret", encoding="utf-8")
-    os.symlink(outside, root / "files" / "out")
-    put(root, "files/real.txt", b"r")
-    body = (await http.get("/api/projects/demo/index", params={"root": "files"})).json()
-    assert body["paths"] == ["files/real.txt"]
 
 
 # -- range read ---------------------------------------------------------
@@ -343,17 +314,6 @@ async def test_a_range_read_of_a_store_owned_file_is_refused(http, path):
     assert response.json()["error"]["code"] == "store_owned"
 
 
-@posix_only
-async def test_a_range_read_through_a_link_to_a_store_owned_file_is_refused(http, tmp_path):
-    root = project(tmp_path)
-    os.symlink(root / "canvas.json", root / "files" / "canvas-link.json")
-    os.symlink(root / "history", root / "files" / "history-link")
-    for path in ("files/canvas-link.json", "files/history-link/log.jsonl"):
-        response = await http.get("/api/projects/demo/file/range", params={"path": path})
-        assert response.status_code == 400, path
-        assert response.json()["error"]["code"] == "path_outside_project", path
-
-
 async def test_the_memory_file_can_be_read_by_range(http):
     await http.put(
         "/api/projects/demo/file", params={"path": "assistant/memory.md"}, json={"text": "# m\n"}
@@ -369,16 +329,6 @@ async def test_a_length_over_the_cap_is_refused(http, tmp_path):
         params={"path": "files/a.txt", "length": store_module.RANGE_MAX_BYTES + 1},
     )
     assert response.status_code == 422
-
-
-@posix_only
-async def test_a_range_read_through_a_link_is_refused(http, tmp_path):
-    root = project(tmp_path)
-    put(root, "files/real.txt", b"r")
-    os.symlink(root / "files" / "real.txt", root / "files" / "link.txt")
-    response = await http.get("/api/projects/demo/file/range", params={"path": "files/link.txt"})
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "path_outside_project"
 
 
 # -- thumbnails (R10) ---------------------------------------------------

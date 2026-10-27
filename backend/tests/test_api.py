@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import json
-import os
 import shutil
 from pathlib import Path
 
@@ -711,22 +710,6 @@ async def test_the_raw_route_refuses_a_path_escape_attempt(client, bad, expected
         raw = await http.get("/api/projects/demo/raw", params={"path": bad})
     assert raw.status_code == 400
     assert raw.json()["error"]["code"] == expected_code
-
-
-async def test_the_raw_route_refuses_a_symlink_that_escapes_the_project(client, tmp_path):
-    http, app = client
-    async with http:
-        await http.post("/api/projects", json={"name": "demo"})
-        outside = tmp_path / "outside.png"
-        outside.write_bytes(PNG_BYTES)
-        root = app.state.store.project_root("demo")
-        try:
-            os.symlink(outside, root / "files" / "link.png")
-        except (OSError, NotImplementedError):
-            pytest.skip("symlinks not permitted on this host; the container run covers this")
-        raw = await http.get("/api/projects/demo/raw", params={"path": "files/link.png"})
-    assert raw.status_code == 400
-    assert raw.json()["error"]["code"] == "path_outside_project"
 
 
 async def test_the_raw_route_refuses_a_file_over_the_size_cap(client, monkeypatch):

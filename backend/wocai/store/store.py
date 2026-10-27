@@ -9,12 +9,11 @@ import logging
 import os
 import re
 import secrets
-import shutil
 import stat
 import threading
 import zipfile
 from collections import defaultdict
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Awaitable, BinaryIO, Callable, Iterator, Literal, NamedTuple, TypeVar
@@ -1780,7 +1779,7 @@ class ProjectStore:
 
     def _new_staging(self) -> tuple[str, Path, tuple[int, int]]:
         """A new staging folder, `.wocai-staging/<128-bit hex>/` in the
-        projects root (H2): an exclusive `mkdir`, 0755. A project id never
+        projects root (H2): an exclusive `mkdir`. A project id never
         starts with a dot, so neither the watcher nor the API nor the picker
         takes it as a project. Gives its name, its path and its
         `(st_dev, st_ino)`, which the final move checks."""
@@ -1791,76 +1790,56 @@ class ProjectStore:
                 "path_outside_project", f"{STAGING_DIR} is not a folder. Remove it in VS Code."
             )
         name = secrets.token_hex(16)
-        # `make_folder` opens .wocai-staging with O_NOFOLLOW: a link put
-        # there after the check above is refused.
         made = confined.make_folder(self.projects_root, f"{STAGING_DIR}/{name}")
         return name, self.projects_root / STAGING_DIR / name, (made.st_dev, made.st_ino)
 
-    @contextmanager
-    def _staging_fd(self) -> Iterator[int | None]:
-        """A descriptor of `.wocai-staging`, opened O_NOFOLLOW; None when
-        there is none, or when a link or a file is at its name (never
-        followed)."""
-        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        root_fd = os.open(self.projects_root, flags)
-        fd: int | None
-        try:
-            fd = os.open(STAGING_DIR, flags, dir_fd=root_fd)
-        except OSError:  # missing, a link (ELOOP) or a file (ENOTDIR)
-            fd = None
-        finally:
-            os.close(root_fd)
-        try:
-            yield fd
-        finally:
-            if fd is not None:
-                os.close(fd)
+    def _staging_exists(self) -> bool:
+        """`.wocai-staging` is a real folder: not missing, not a file, not
+        a link or a junction (never followed)."""
+        return confined.is_dir(self.projects_root, STAGING_DIR)
 
     def _remove_staging(self, name: str) -> None:
-        """Remove one staging folder; a missing one is fine. shutil's
-        descriptor-based walk never follows a link. It runs in a `finally`
-        or after an error, so a failed removal is logged, not raised: the
-        error of the import is what the caller must see, and the startup
-        sweep removes what stays."""
+        """Remove one staging folder; a missing one is fine. `confined`
+        follows no link and no junction. It runs in a `finally` or after an
+        error, so a failed removal is logged, not raised: the error of the
+        import is what the caller must see, and the startup sweep removes
+        what stays."""
         try:
-            with self._staging_fd() as fd:
-                if fd is None:
-                    return
-                with suppress(FileNotFoundError):
-                    shutil.rmtree(name, dir_fd=fd)
-        except OSError:
+            if not self._staging_exists():
+                return
+            with suppress(FileNotFoundError):
+                confined.rmtree(self.projects_root, f"{STAGING_DIR}/{name}")
+        except (OSError, PathError):
             log.exception("could not remove the staging folder %s of an import", name)
 
     def sweep_staging(self) -> int:
         """At startup: remove what a crash left in `.wocai-staging` (every
-        name in it), and give how many names went. A link there is removed
-        as a link, never followed. A name that it cannot remove is logged
-        and stays; the sweep goes on. It never raises an OSError: it runs at
-        startup. Does nothing while an import runs."""
+        name in it), and give how many names went. A link or a junction
+        there is removed itself, never followed. A name that it cannot
+        remove is logged and stays; the sweep goes on. It never raises an
+        OSError: it runs at startup. Does nothing while an import runs."""
         if self._importing:
             return 0
         removed = 0
         try:
-            with self._staging_fd() as fd:
-                if fd is None:
-                    return 0
-                with os.scandir(fd) as entries:
-                    found = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
-                for name, is_folder in found:
-                    try:
-                        if is_folder:
-                            shutil.rmtree(name, dir_fd=fd)
-                        else:
-                            os.unlink(name, dir_fd=fd)
-                    except FileNotFoundError:
-                        continue
-                    except OSError:
-                        # A script can make a folder that the app cannot
-                        # empty (mode 0555): the app must start all the same.
-                        log.exception("the sweep could not remove %s/%r", STAGING_DIR, name)
-                        continue
-                    removed += 1
-        except OSError:
+            if not self._staging_exists():
+                return 0
+            for name, what in confined.listdir(self.projects_root, STAGING_DIR):
+                relpath = f"{STAGING_DIR}/{name}"
+                try:
+                    if what == "dir":
+                        confined.rmtree(self.projects_root, relpath)
+                    else:
+                        confined.unlink(self.projects_root, relpath)
+                except FileNotFoundError:
+                    continue
+                except (OSError, PathError):
+                    # A folder that the app cannot empty (a file another
+                    # program holds open): the app must start all the same.
+                    log.exception("the sweep could not remove %s/%r", STAGING_DIR, name)
+                    continue
+                removed += 1
+        except (OSError, PathError):
             log.exception("the sweep of %s failed", STAGING_DIR)
         return removed
 

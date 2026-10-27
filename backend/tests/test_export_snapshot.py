@@ -8,12 +8,12 @@ import asyncio
 import io
 import json
 import os
-import stat
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
+from tests.junctions import make_junction
 from tests.transfer_fixtures import USER, demo, exported_demo_zip  # noqa: F401  (pytest fixtures)
 from wocai.store import transfer_format
 from wocai.store.canvas import canvas_text, read_canvas
@@ -26,8 +26,6 @@ from wocai.store.store import ProjectStore
 from wocai.store.transfer_format import ExportManifest
 
 KEY = "sk-test-0123456789abcdefKEY"
-
-posix_only = pytest.mark.skipif(os.name != "posix", reason="links and modes; the container run covers this")
 
 
 def put(root: Path, relpath: str, content: bytes = b"x") -> None:
@@ -364,15 +362,12 @@ async def test_the_shared_fixture_gives_a_real_export(exported_demo_zip):
 # -- the export area (L2) --------------------------------------------------------
 
 
-@posix_only
-def test_the_export_file_is_0600_in_a_0700_folder(tmp_path):
+def test_an_export_file_is_made_read_and_removed(tmp_path):
     area = ExportArea(tmp_path / "exports")
     assert not (tmp_path / "exports").exists()  # __init__ makes nothing
     name, handle = area.create()
     with handle:
         handle.write(b"zip")
-    assert stat.S_IMODE((tmp_path / "exports").stat().st_mode) == 0o700
-    assert stat.S_IMODE((tmp_path / "exports" / name).stat().st_mode) == 0o600
     assert area.size(name) == 3
     with area.open(name) as reader:
         assert reader.read() == b"zip"
@@ -390,25 +385,13 @@ def test_a_name_that_is_not_an_export_name_is_refused(tmp_path, name):
             call(name)
 
 
-@posix_only
-def test_a_link_in_the_export_area_is_not_followed(tmp_path):
-    area = ExportArea(tmp_path / "exports")
-    area.create()[1].close()
-    (tmp_path / "secret").write_bytes(b"s")
-    os.symlink(tmp_path / "secret", tmp_path / "exports" / "export-link.zip")
-    with pytest.raises(OSError):
-        area.open("export-link.zip")
-    area.remove("export-link.zip")  # removes the link, never its target
-    assert (tmp_path / "secret").read_bytes() == b"s"
-
-
-@posix_only
-def test_a_link_at_the_area_root_is_refused(tmp_path):
+def test_a_junction_at_the_area_root_is_refused(tmp_path):
     (tmp_path / "elsewhere").mkdir()
-    os.symlink(tmp_path / "elsewhere", tmp_path / "exports")
+    make_junction(tmp_path / "exports", tmp_path / "elsewhere")
     area = ExportArea(tmp_path / "exports")
-    with pytest.raises(OSError):
+    with pytest.raises(PathError) as exc:
         area.create()
+    assert exc.value.code == "path_outside_project"
     assert list((tmp_path / "elsewhere").iterdir()) == []
 
 

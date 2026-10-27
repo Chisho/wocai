@@ -74,7 +74,12 @@ async def test_the_line_bound_applies_to_the_content_not_the_newline(store, tmp_
     assert len(exact) == MAX_LOG_LINE
     over = json.dumps(dict(padded, seq=3, id="e3", summary=padded["summary"] + "y"))
     last = json.dumps(dict(line, seq=4, id="e4"))
-    log.write_text(log.read_text(encoding="utf-8") + exact + "\n" + over + "\n" + last + "\n", encoding="utf-8")
+    # newline="\n": the app writes the log with LF; Windows text mode would add a CR.
+    log.write_text(
+        log.read_text(encoding="utf-8") + exact + "\n" + over + "\n" + last + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     assert [e.seq for e in LogFile(tmp_path / "projects" / "demo").read()] == [1, 2, 4]
 
 

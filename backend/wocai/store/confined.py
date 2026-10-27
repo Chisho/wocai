@@ -1,20 +1,26 @@
 """Confined disk access: every store read and write of a project path.
 
-A check by name followed by an open by name is a race (security C1, Phase
-8B final review). Scripts in the worker change the project folders while
-the store reads and writes them, so a script can put a symlink on a path
-after the store checked the path and before the store opens it. Then the
-open follows the link out of the project — to `/data/config`, for example.
+Windows, path-based (copilot-local design §11). Each function first checks
+the project-relative path with `store/paths.py`: no `..`, not absolute, no
+drive letter, and only names that Windows can use. Then it joins the path
+to the project folder and refuses it when the project folder, or a
+component of the path that exists, is a link: a symbolic link or any other
+reparse point, such as a junction. Such a path fails closed with
+`PathError("path_outside_project")`. Where a function says so, a link at
+the last component is reported or removed, not refused: it is never
+followed.
 
-The functions here never open a project path by name. They open the
-project folder as a folder descriptor and open each component relative to
-the descriptor of the folder before it, with O_NOFOLLOW. A symlink at any
-component fails closed with `PathError("path_outside_project")`. A write
-creates its temp file in the verified parent folder and renames it onto
-the name relative to the same descriptor. Deletes, renames and new folders
-also work relative to a verified parent descriptor.
+A write goes into a temp file beside the target (`temp_name_for`), then
+`replace_with_retry` moves it onto the name, so a reader never sees half a
+file. Windows refuses `os.replace` while another program (an editor, a
+virus scanner, the search indexer) holds the target open, so the move is
+tried again for a short time.
 
-Linux only (O_NOFOLLOW and `dir_fd`): the store runs in the container.
+The link check is made by name, and the open by name comes after it.
+Another program can put a link at the path between the two. The Linux
+build closed that race with folder descriptors (`O_NOFOLLOW`, `dir_fd`),
+which Windows does not have. The race guard went with decision U8: the
+security of this build is simplified for a demo with one local user.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ import hashlib
 import os
 import shutil
 import stat as st
+import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterable, Iterator, Literal
@@ -33,18 +40,8 @@ from wocai.store.sizes import size_text
 
 Kind = Literal["file", "dir", "link", "other"]
 
-_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-# O_NONBLOCK: a FIFO that a script puts at a name must not block the open
-# (and the event loop). The fstat check below then refuses it.
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-_APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-_CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-_PATH_MAX = os.pathconf("/", "PC_PATH_MAX")
-_FILE_MODE = 0o644
-_NO_HARD_LINK = frozenset({errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK})
-"""The errors of `link` from a file system that cannot make a hard link
-here (a FUSE or network mount, a different device, too many links)."""
-_DIR_MODE = 0o755
+_REPLACE_TRIES = 10
+_REPLACE_DELAY_SECONDS = 0.05
 
 
 def _link_refused(relpath: str) -> PathError:
@@ -54,71 +51,60 @@ def _link_refused(relpath: str) -> PathError:
     )
 
 
-def _is_link(dir_fd: int | None, name: str) -> bool:
-    try:
-        return st.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
-    except OSError:
-        return False
+def _is_link(info: os.stat_result) -> bool:
+    """A symbolic link or any other reparse point (a junction, a mount
+    point). Python gives a junction the mode of a folder, so the mode alone
+    is not enough."""
+    return st.S_ISLNK(info.st_mode) or bool(info.st_file_attributes & st.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _open_at(dir_fd: int | None, name: str, flags: int, relpath: str) -> int:
-    """`os.open` of one component. A link there is refused by name: Linux
-    gives ELOOP for O_NOFOLLOW, but ENOTDIR first when O_DIRECTORY is set."""
-    try:
-        return os.open(name, flags, _FILE_MODE, dir_fd=dir_fd)
-    except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR) and _is_link(dir_fd, name):
-            raise _link_refused(relpath) from None
-        raise
-
-
-def _open_folder(root: Path, parts: tuple[str, ...], relpath: str) -> int:
-    """A descriptor of the folder `root/parts…`. The caller closes it."""
-    fd = _open_at(None, os.fspath(root), _DIR, relpath)
-    try:
-        for part in parts:
-            child = _open_at(fd, part, _DIR, relpath)
-            os.close(fd)
-            fd = child
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-def _parts(root: Path, relpath: str) -> tuple[str, ...]:
-    """The checked components of `relpath`. A path whose full length is
-    over the system limit is refused like an open by name refuses it:
-    descriptors would accept it, but the watcher, the worker and an editor
-    open files by name and could not reach it."""
-    parts = normalize_relpath(relpath).parts
-    if len(os.fspath(root)) + 1 + len(relpath) >= _PATH_MAX:
-        raise OSError(errno.ENAMETOOLONG, "The path is longer than the system allows", relpath)
-    return parts
-
-
-@contextmanager
-def _parent(root: Path, relpath: str) -> Iterator[tuple[int, str]]:
-    """The verified descriptor of the folder that holds `relpath`, and the
-    last component's name."""
-    parts = _parts(root, relpath)
-    if not parts:
-        raise PathError("invalid_name", "The project folder itself is not a file")
-    fd = _open_folder(root, parts[:-1], relpath)
-    try:
-        yield fd, parts[-1]
-    finally:
-        os.close(fd)
-
-
-def _kind(mode: int) -> Kind:
-    if st.S_ISLNK(mode):
+def _kind(info: os.stat_result) -> Kind:
+    if _is_link(info):
         return "link"
-    if st.S_ISDIR(mode):
+    if st.S_ISDIR(info.st_mode):
         return "dir"
-    if st.S_ISREG(mode):
+    if st.S_ISREG(info.st_mode):
         return "file"
     return "other"
+
+
+def _lstat_or_none(path: Path) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _parts(relpath: str) -> tuple[str, ...]:
+    """The checked components of `relpath` (`normalize_relpath`)."""
+    return normalize_relpath(relpath).parts
+
+
+def _checked(root: Path, relpath: str, *, leaf: bool) -> Path:
+    """`root / relpath` after the name checks. The project folder and each
+    component of the path that exists must be no link; with `leaf=False`
+    the last component (the project folder itself for ".") is not checked.
+    The first component that does not exist ends the check: nothing below
+    it exists."""
+    parts = _parts(relpath)
+    steps = [root]
+    for part in parts:
+        steps.append(steps[-1] / part)
+    for path in steps if leaf else steps[:-1]:
+        info = _lstat_or_none(path)
+        if info is None:
+            break
+        if _is_link(info):
+            raise _link_refused(relpath)
+    return steps[-1]
+
+
+def _target(root: Path, relpath: str) -> Path:
+    """The checked path of a file to make or change, never the project
+    folder itself. A link at the last component is not checked here."""
+    if not _parts(relpath):
+        raise PathError("invalid_name", "The project folder itself is not a file")
+    return _checked(root, relpath, leaf=False)
 
 
 # -- questions ---------------------------------------------------------
@@ -128,18 +114,13 @@ def lstat(root: Path, relpath: str) -> os.stat_result | None:
     """What is at `relpath`, never through a link; None when nothing is.
     A link at the last component is reported (as a link), not followed. A
     link before it raises."""
-    try:
-        if not _parts(root, relpath):
-            return os.stat(root, follow_symlinks=False)
-        with _parent(root, relpath) as (fd, name):
-            return os.stat(name, dir_fd=fd, follow_symlinks=False)
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+    path = _checked(root, relpath, leaf=False)
+    return _lstat_or_none(path)
 
 
 def kind(root: Path, relpath: str) -> Kind | None:
     found = lstat(root, relpath)
-    return None if found is None else _kind(found.st_mode)
+    return None if found is None else _kind(found)
 
 
 def is_file(root: Path, relpath: str) -> bool:
@@ -148,7 +129,8 @@ def is_file(root: Path, relpath: str) -> bool:
 
 
 def is_dir(root: Path, relpath: str) -> bool:
-    """A real folder. A link is not a folder here, whatever it points at."""
+    """A real folder. A link or a junction is not a folder here, whatever
+    it points at."""
     return kind(root, relpath) == "dir"
 
 
@@ -159,21 +141,20 @@ def exists(root: Path, relpath: str) -> bool:
 
 def folder_exists(path: Path) -> bool:
     """A real folder at an absolute path the app owns (a project folder in
-    the projects root). A link there is not a project."""
-    try:
-        return st.S_ISDIR(os.stat(path, follow_symlinks=False).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
+    the projects root). A link or a junction there is not a project."""
+    found = _lstat_or_none(path)
+    return found is not None and _kind(found) == "dir"
+
+
+def _folder(root: Path, relpath: str) -> Path:
+    """The checked path of a folder to read: no link at any component."""
+    return _checked(root, relpath, leaf=True)
 
 
 def listdir(root: Path, relpath: str) -> list[tuple[str, Kind]]:
     """A folder's direct children, sorted by name, each with its kind. A
     link is listed as a link and never entered."""
-    fd = _open_folder(root, _parts(root, relpath), relpath)
-    try:
-        return _scan(fd)
-    finally:
-        os.close(fd)
+    return _scan(_folder(root, relpath))
 
 
 def scan_capped(
@@ -187,27 +168,23 @@ def scan_capped(
     counts too, with the flag set), so a folder of a million files, or of a
     million hidden names, costs a fixed number of steps: which ones are
     named then depends on the folder's own order."""
-    fd = _open_folder(root, _parts(root, relpath), relpath)
     found: list[tuple[str, Kind, os.stat_result]] = []
-    try:
-        with os.scandir(fd) as entries:
-            looked = 0
-            for entry in entries:
-                looked += 1
-                if looked > examine:
-                    return sorted(found, key=lambda item: item[0]), True
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except FileNotFoundError:
-                    continue  # gone between the listing and the stat
-                what = _kind(info.st_mode)
-                if not keep(entry.name, what):
-                    continue
-                if len(found) == limit:
-                    return sorted(found, key=lambda item: item[0]), True
-                found.append((entry.name, what, info))
-    finally:
-        os.close(fd)
+    with os.scandir(_folder(root, relpath)) as entries:
+        looked = 0
+        for entry in entries:
+            looked += 1
+            if looked > examine:
+                return sorted(found, key=lambda item: item[0]), True
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue  # gone between the listing and the stat
+            what = _kind(info)
+            if not keep(entry.name, what):
+                continue
+            if len(found) == limit:
+                return sorted(found, key=lambda item: item[0]), True
+            found.append((entry.name, what, info))
     return sorted(found, key=lambda item: item[0]), False
 
 
@@ -218,42 +195,34 @@ def count_capped(
     up to `limit` and no further, and from the first `examine` children
     only: a folder of a million files, or of a million hidden names, costs a
     fixed number of steps."""
-    fd = _open_folder(root, _parts(root, relpath), relpath)
     count = 0
     looked = 0
-    try:
-        with os.scandir(fd) as entries:
-            for entry in entries:
-                looked += 1
-                if looked > examine:
+    with os.scandir(_folder(root, relpath)) as entries:
+        for entry in entries:
+            looked += 1
+            if looked > examine:
+                break
+            try:
+                what = _kind(entry.stat(follow_symlinks=False))
+            except FileNotFoundError:
+                continue  # gone between the listing and the stat
+            if keep(entry.name, what):
+                count += 1
+                if count == limit:
                     break
-                try:
-                    what = _kind(entry.stat(follow_symlinks=False).st_mode)
-                except FileNotFoundError:
-                    continue  # gone between the listing and the stat
-                if keep(entry.name, what):
-                    count += 1
-                    if count == limit:
-                        break
-    finally:
-        os.close(fd)
     return count
 
 
-def _scan_stat(fd: int) -> list[tuple[str, Kind, os.stat_result]]:
-    found: list[tuple[str, Kind, os.stat_result]] = []
-    with os.scandir(fd) as entries:
+def _scan(folder: Path) -> list[tuple[str, Kind]]:
+    found: list[tuple[str, Kind]] = []
+    with os.scandir(folder) as entries:
         for entry in entries:
             try:
                 info = entry.stat(follow_symlinks=False)
             except FileNotFoundError:
                 continue  # gone between the listing and the stat
-            found.append((entry.name, _kind(info.st_mode), info))
-    return sorted(found, key=lambda item: item[0])
-
-
-def _scan(fd: int) -> list[tuple[str, Kind]]:
-    return [(name, what) for name, what, _ in _scan_stat(fd)]
+            found.append((entry.name, _kind(info)))
+    return sorted(found)
 
 
 def files_capped(
@@ -265,54 +234,40 @@ def files_capped(
     scan stops at the first file past the limit, so a folder of a million
     files costs `limit` entries, not a million: which ones are named then
     depends on the folder's own order."""
-    fd = _open_folder(root, _parts(root, relpath), relpath)
     found: list[str] = []
-    try:
-        with os.scandir(fd) as entries:
-            for entry in entries:
-                try:
-                    if _kind(entry.stat(follow_symlinks=False).st_mode) != "file":
-                        continue
-                except FileNotFoundError:
-                    continue  # gone between the listing and the stat
-                if skip(entry.name):
+    with os.scandir(_folder(root, relpath)) as entries:
+        for entry in entries:
+            try:
+                if _kind(entry.stat(follow_symlinks=False)) != "file":
                     continue
-                if len(found) == limit:
-                    return sorted(found), True
-                found.append(entry.name)
-    finally:
-        os.close(fd)
+            except FileNotFoundError:
+                continue  # gone between the listing and the stat
+            if skip(entry.name):
+                continue
+            if len(found) == limit:
+                return sorted(found), True
+            found.append(entry.name)
     return sorted(found), False
 
 
 def walk(root: Path, relpath: str) -> list[tuple[str, Kind]]:
     """Every entry below `relpath`, project-relative, parents before their
-    children. A link is listed and never entered. A folder that turns into
-    a link or goes away during the walk is listed and not entered."""
+    children. A link is listed and never entered. A folder that goes away
+    during the walk is listed and not entered."""
     top = normalize_relpath(relpath).as_posix()
-    fd = _open_folder(root, _parts(root, relpath), relpath)
     found: list[tuple[str, Kind]] = []
-    try:
-        _walk_fd(fd, top, found)
-    finally:
-        os.close(fd)
+    _walk(_folder(root, relpath), top, found)
     return found
 
 
-def _walk_fd(fd: int, prefix: str, found: list[tuple[str, Kind]]) -> None:
-    for name, what in _scan(fd):
+def _walk(folder: Path, prefix: str, found: list[tuple[str, Kind]]) -> None:
+    for name, what in _scan(folder):
         rel = name if prefix == "." else f"{prefix}/{name}"
         found.append((rel, what))
         if what != "dir":
             continue
-        try:
-            child = _open_at(fd, name, _DIR, rel)
-        except (PathError, FileNotFoundError, NotADirectoryError):
-            continue
-        try:
-            _walk_fd(child, rel, found)
-        finally:
-            os.close(child)
+        with suppress(FileNotFoundError, NotADirectoryError):
+            _walk(folder / name, rel, found)
 
 
 def walk_files(root: Path, relpath: str) -> list[str]:
@@ -327,22 +282,18 @@ def walk_files_capped(
     `limit`; the flag says there are more. A path for which `skip` is true
     is left out and, for a folder, not entered. The walk stops at the first
     file past the limit, so a run folder of a million files costs `limit`
-    entries. A link is never entered; a folder that turns into a link or
-    goes away during the walk is not entered."""
+    entries. A link is never entered; a folder that goes away during the
+    walk is not entered."""
     top = normalize_relpath(relpath).as_posix()
-    fd = _open_folder(root, _parts(root, relpath), relpath)
     found: list[str] = []
-    try:
-        more = _walk_capped(fd, top, found, limit, skip)
-    finally:
-        os.close(fd)
+    more = _walk_capped(_folder(root, relpath), top, found, limit, skip)
     return sorted(found), more
 
 
 def _walk_capped(
-    fd: int, prefix: str, found: list[str], limit: int, skip: Callable[[str], bool]
+    folder: Path, prefix: str, found: list[str], limit: int, skip: Callable[[str], bool]
 ) -> bool:
-    for name, what in _scan(fd):
+    for name, what in _scan(folder):
         rel = name if prefix == "." else f"{prefix}/{name}"
         if skip(rel):
             continue
@@ -352,36 +303,37 @@ def _walk_capped(
             found.append(rel)
         elif what == "dir":
             try:
-                child = _open_at(fd, name, _DIR, rel)
-            except (PathError, FileNotFoundError, NotADirectoryError):
-                continue
-            try:
-                if _walk_capped(child, rel, found, limit, skip):
+                if _walk_capped(folder / name, rel, found, limit, skip):
                     return True
-            finally:
-                os.close(child)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
     return False
 
 
 # -- reads -------------------------------------------------------------
 
 
+def _file_at(root: Path, relpath: str) -> Path:
+    """The checked path of a regular file, or of nothing yet. A link at
+    any component raises; anything else that is not a regular file (a
+    folder) raises PathError("not_found")."""
+    path = _target(root, relpath)
+    found = _lstat_or_none(path)
+    if found is not None and _is_link(found):
+        raise _link_refused(relpath)
+    if found is not None and not st.S_ISREG(found.st_mode):
+        raise PathError("not_found", f"{relpath!r} is not a file in this project")
+    return path
+
+
 @contextmanager
 def open_file(root: Path, relpath: str) -> Iterator[BinaryIO]:
     """A regular file opened for reading. A link at any component raises
     PathError("path_outside_project"); anything but a regular file at the
-    name (a folder, a FIFO, a device) raises PathError("not_found")."""
-    with _parent(root, relpath) as (dir_fd, name):
-        fd = _open_at(dir_fd, name, _READ, relpath)
-    try:
-        if not st.S_ISREG(os.fstat(fd).st_mode):
-            raise PathError("not_found", f"{relpath!r} is not a file in this project")
-        os.set_blocking(fd, True)
-        handle = os.fdopen(fd, "rb")
-    except BaseException:
-        os.close(fd)
-        raise
-    with handle:
+    name (a folder) raises PathError("not_found"); nothing at the name
+    raises FileNotFoundError."""
+    path = _file_at(root, relpath)
+    with open(path, "rb") as handle:
         yield handle
 
 
@@ -397,20 +349,42 @@ def read_text(root: Path, relpath: str) -> str:
 # -- writes ------------------------------------------------------------
 
 
-def _refuse_link(dir_fd: int, name: str, relpath: str) -> None:
-    if _is_link(dir_fd, name):
+def replace_with_retry(src: Path, dst: Path) -> None:
+    """`os.replace(src, dst)`. Windows refuses it with PermissionError while
+    another program holds `dst` (or `src`) open, so it is tried up to 10
+    times, 50 ms apart. The last PermissionError raises. Any other error
+    raises at once."""
+    for attempt in range(1, _REPLACE_TRIES + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_TRIES:
+                raise
+            time.sleep(_REPLACE_DELAY_SECONDS)
+
+
+def _writable_target(root: Path, relpath: str) -> Path:
+    """The checked path of a whole-file write. A link at the name is
+    refused, not replaced; a folder at the name raises IsADirectoryError
+    (`os.replace` would give PermissionError on Windows, after every try)."""
+    path = _target(root, relpath)
+    found = _lstat_or_none(path)
+    if found is not None and _is_link(found):
         raise _link_refused(relpath)
+    if found is not None and st.S_ISDIR(found.st_mode):
+        raise IsADirectoryError(errno.EISDIR, "Is a folder", relpath)
+    return path
 
 
-def _create_exclusive(dir_fd: int, name: str, relpath: str) -> int:
-    """O_EXCL | O_NOFOLLOW: never writes through something already there.
-    A leftover temp file (a crash, or a name a script put there) is
-    removed once — `unlink` removes a link itself, never its target."""
+def _open_new(tmp: Path) -> BinaryIO:
+    """The temp file, made new ("x"). A leftover temp file of a crash is
+    removed once, then made again."""
     try:
-        return _open_at(dir_fd, name, _CREATE, relpath)
+        return open(tmp, "xb")
     except FileExistsError:
-        os.unlink(name, dir_fd=dir_fd)
-        return _open_at(dir_fd, name, _CREATE, relpath)
+        os.unlink(tmp)
+        return open(tmp, "xb")
 
 
 def temp_name_for(name: str) -> str:
@@ -423,45 +397,40 @@ def temp_name_for(name: str) -> str:
 
 
 def write_bytes(root: Path, relpath: str, data: bytes, *, tmp_name: str | None = None) -> None:
-    """A whole-file write: a temp file in the verified parent folder, fsync,
-    then a rename onto the name, both relative to the parent descriptor. A
-    link at the name is refused, not replaced. `tmp_name` defaults to
-    `temp_name_for(name)`, a name the watcher skips."""
-    with _parent(root, relpath) as (dir_fd, name):
-        _refuse_link(dir_fd, name, relpath)
-        tmp = tmp_name or temp_name_for(name)
-        fd = _create_exclusive(dir_fd, tmp, relpath)
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        except BaseException:
-            with suppress(OSError):
-                os.unlink(tmp, dir_fd=dir_fd)
-            raise
+    """A whole-file write: a temp file beside the target, fsync, then
+    `replace_with_retry` onto the name. A link at the name is refused, not
+    replaced. `tmp_name` defaults to `temp_name_for(name)`, a name the
+    watcher skips."""
+    path = _writable_target(root, relpath)
+    tmp = path.parent / (tmp_name or temp_name_for(path.name))
+    try:
+        with _open_new(tmp) as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        replace_with_retry(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def _stream_to_temp(
-    dir_fd: int,
-    tmp: str,
-    relpath: str,
+    tmp: Path,
     source: BinaryIO,
     *,
     max_bytes: int,
     too_large: Callable[[int], PathError],
     block: int,
-) -> tuple[int, str, tuple[int, int]]:
+) -> tuple[int, str]:
     """`source` into the new temp file `tmp`, in blocks of `block` bytes,
     with fsync. The read stops at `max_bytes` plus one byte (SPEC §11):
     more than `max_bytes` raises `too_large(bytes read)`. The caller
-    removes the temp file when this raises. Gives the bytes written, their
-    sha256 and the (device, inode) of the temp file, from its descriptor."""
-    fd = _create_exclusive(dir_fd, tmp, relpath)
+    removes the temp file when this raises. Gives the bytes written and
+    their sha256."""
     digest = hashlib.sha256()
     size = 0
-    with os.fdopen(fd, "wb") as handle:
+    with _open_new(tmp) as handle:
         while chunk := source.read(min(block, max_bytes + 1 - size)):
             size += len(chunk)
             if size > max_bytes:
@@ -470,15 +439,14 @@ def _stream_to_temp(
             handle.write(chunk)
         handle.flush()
         os.fsync(handle.fileno())
-        made = os.fstat(handle.fileno())
-    return size, digest.hexdigest(), (made.st_dev, made.st_ino)
+    return size, digest.hexdigest()
 
 
 def write_stream(
     root: Path, relpath: str, source: BinaryIO, *, max_bytes: int, block: int = 1_048_576
 ) -> tuple[int, str]:
     """A whole-file write from `source`, as `write_bytes` does it (a temp
-    file in the verified parent folder, fsync, a rename; a link at the name
+    file beside the target, fsync, `replace_with_retry`; a link at the name
     is refused), but in blocks of `block` bytes: a large file is never held
     in memory. More than `max_bytes` raises PathError("copy_too_large") and
     removes the temp file. Gives the bytes written and their sha256."""
@@ -490,18 +458,15 @@ def write_stream(
             "this copy. Nothing was written at this name.",
         )
 
-    with _parent(root, relpath) as (dir_fd, name):
-        _refuse_link(dir_fd, name, relpath)
-        tmp = temp_name_for(name)
-        try:
-            size, digest, _made = _stream_to_temp(
-                dir_fd, tmp, relpath, source, max_bytes=max_bytes, too_large=too_large, block=block
-            )
-            os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        except BaseException:
-            with suppress(OSError):
-                os.unlink(tmp, dir_fd=dir_fd)
-            raise
+    path = _writable_target(root, relpath)
+    tmp = path.parent / temp_name_for(path.name)
+    try:
+        size, digest = _stream_to_temp(tmp, source, max_bytes=max_bytes, too_large=too_large, block=block)
+        replace_with_retry(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp)
+        raise
     return size, digest
 
 
@@ -520,16 +485,12 @@ def write_stream_new(
     checked first: more than `max_bytes` raises `too_large(size)` before a
     temp file is made. Then the bytes go into a temp file in blocks, as for
     `write_stream`, also with `too_large` for a file that grows. The end is
-    a hard link from the temp file to the first of `names` that nothing
-    holds: `link` never replaces a file or a link, and a name that is taken
-    when the link is made (EEXIST) goes on to the next name. `link` takes
-    what is at the temp NAME at that time, so the new name must then be the
-    same regular file (device and inode) that this function wrote; else the
-    new name is removed and `write_conflict` is raised. A file system that
-    cannot make a hard link raises `copy_not_supported`. The temp file is
-    always removed. Each name is checked as a path segment when its turn
-    comes; the first one before the temp file is made. Gives the name, the
-    bytes written and their sha256."""
+    `os.rename` of the temp file onto the first of `names` that nothing
+    holds: on Windows `os.rename` never replaces a file, a folder or a
+    link, and a name that is taken (FileExistsError) goes on to the next
+    name. The temp file is always removed. Each name is checked as a path
+    segment when its turn comes; the first one before the temp file is
+    made. Gives the name, the bytes written and their sha256."""
     on_disk = os.fstat(source.fileno()).st_size
     if on_disk > max_bytes:
         raise too_large(on_disk)
@@ -539,56 +500,25 @@ def write_stream_new(
         name = next(choices, None)
         if name is None:
             raise PathError("name_conflict", f"No name is free in {folder}/")
-        validate_segment(name)  # one name: a link is made in `folder` only
-        _parts(root, f"{folder}/{name}")
+        validate_segment(name)  # one name: the file is made in `folder` only
+        _parts(f"{folder}/{name}")
         return name
 
     name = next_name()
-    fd = _open_folder(root, _parts(root, folder), folder)
+    place = _folder(root, folder)
+    tmp = place / temp_name_for(name)
     try:
-        tmp = temp_name_for(name)
-        try:
-            size, digest, made = _stream_to_temp(
-                fd, tmp, f"{folder}/{name}", source,
-                max_bytes=max_bytes, too_large=too_large, block=block,
-            )
-            while True:
-                try:
-                    os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-                except FileExistsError:
-                    name = next_name()
-                    continue
-                except OSError as exc:
-                    if exc.errno not in _NO_HARD_LINK:
-                        raise
-                    raise PathError(
-                        "copy_not_supported",
-                        f"The file system of {folder}/ cannot make the copy ({exc.strerror}). "
-                        "Copy the file in VS Code.",
-                    ) from None
-                _check_linked(fd, name, made, f"{folder}/{name}")
-                return name, size, digest
-        finally:
-            with suppress(OSError):
-                os.unlink(tmp, dir_fd=fd)
+        size, digest = _stream_to_temp(tmp, source, max_bytes=max_bytes, too_large=too_large, block=block)
+        while True:
+            try:
+                os.rename(tmp, place / name)
+            except FileExistsError:
+                name = next_name()
+                continue
+            return name, size, digest
     finally:
-        os.close(fd)
-
-
-def _check_linked(dir_fd: int, name: str, made: tuple[int, int], relpath: str) -> None:
-    """After `link`: the new name must be the regular file that was written
-    (`made` is its device and inode). Something put at the temp name after
-    the write (a link, another file) is removed from the new name again,
-    and the copy is refused."""
-    found = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    if st.S_ISREG(found.st_mode) and (found.st_dev, found.st_ino) == made:
-        return
-    os.unlink(name, dir_fd=dir_fd)
-    raise PathError(
-        "write_conflict",
-        f"{relpath}: the temp file of the copy changed on disk during the copy, "
-        "so the copy was removed. Try again.",
-    )
+        with suppress(OSError):
+            os.unlink(tmp)
 
 
 def write_text(root: Path, relpath: str, text: str, *, tmp_name: str | None = None) -> None:
@@ -598,97 +528,70 @@ def write_text(root: Path, relpath: str, text: str, *, tmp_name: str | None = No
 
 def append_bytes(root: Path, relpath: str, data: bytes) -> None:
     """Append to a regular file, creating it when it is not there."""
-    with _parent(root, relpath) as (dir_fd, name):
-        fd = _open_at(dir_fd, name, _APPEND, relpath)
-    try:
-        if not st.S_ISREG(os.fstat(fd).st_mode):
-            raise PathError("not_found", f"{relpath!r} is not a file in this project")
-        os.set_blocking(fd, True)
-        handle = os.fdopen(fd, "ab")
-    except BaseException:
-        os.close(fd)
-        raise
-    with handle:
+    path = _file_at(root, relpath)
+    with open(path, "ab") as handle:
         handle.write(data)
 
 
 def mkdir(root: Path, relpath: str) -> None:
     """One new folder; its parent must exist. Raises FileExistsError when
     anything (a link included) is at the name."""
-    with _parent(root, relpath) as (dir_fd, name):
-        os.mkdir(name, _DIR_MODE, dir_fd=dir_fd)
+    os.mkdir(_target(root, relpath))
 
 
 def ensure_folder(root: Path, relpath: str) -> None:
-    """Every folder on `relpath` that is missing, made one level at a time
-    relative to the verified folder before it. A link on the way raises."""
-    fd = _open_at(None, os.fspath(root), _DIR, relpath)
-    try:
-        for part in _parts(root, relpath):
-            with suppress(FileExistsError):
-                os.mkdir(part, _DIR_MODE, dir_fd=fd)
-            child = _open_at(fd, part, _DIR, relpath)
-            os.close(fd)
-            fd = child
-    finally:
-        os.close(fd)
+    """Every folder on `relpath` that is missing, made one level at a time.
+    A link on the way raises; so does a missing project folder."""
+    parts = _parts(relpath)
+    path = root
+    if _is_link(os.lstat(path)):
+        raise _link_refused(relpath)
+    for part in parts:
+        path = path / part
+        with suppress(FileExistsError):
+            os.mkdir(path)
+        found = os.lstat(path)
+        if _is_link(found):
+            raise _link_refused(relpath)
+        if not st.S_ISDIR(found.st_mode):
+            raise NotADirectoryError(errno.ENOTDIR, "Not a folder", relpath)
 
 
 @contextmanager
 def create_file(root: Path, relpath: str) -> Iterator[BinaryIO]:
-    """A new regular file, opened for writing in the verified parent folder
-    (Pass 5 import). O_EXCL | O_NOFOLLOW: it never replaces anything and
-    never writes through a link. The mode is 0644 from `fchmod`, not from
-    the umask or the caller."""
-    with _parent(root, relpath) as (dir_fd, name):
-        fd = _open_at(dir_fd, name, _CREATE, relpath)
-    try:
-        os.fchmod(fd, _FILE_MODE)
-        handle = os.fdopen(fd, "wb")
-    except BaseException:
-        os.close(fd)
-        raise
-    with handle:
+    """A new regular file, opened for writing (Pass 5 import). Made new
+    ("x"): it never replaces anything, a link included."""
+    with open(_target(root, relpath), "xb") as handle:
         yield handle
 
 
 def make_folder(root: Path, relpath: str) -> os.stat_result:
-    """One new folder in the verified parent folder, with the mode 0755 from
-    `fchmod` (Pass 5 import), and its stat from the same descriptor (the
-    caller can keep `st_dev` and `st_ino` to see later whether the folder
-    was replaced). Raises FileExistsError when anything (a link included)
-    is at the name."""
-    with _parent(root, relpath) as (dir_fd, name):
-        os.mkdir(name, _DIR_MODE, dir_fd=dir_fd)
-        fd = _open_at(dir_fd, name, _DIR, relpath)
-    try:
-        os.fchmod(fd, _DIR_MODE)
-        return os.fstat(fd)
-    finally:
-        os.close(fd)
+    """One new folder (Pass 5 import), and its stat (the caller can keep
+    `st_dev` and `st_ino` to see later whether the folder was replaced).
+    Raises FileExistsError when anything (a link included) is at the
+    name."""
+    path = _target(root, relpath)
+    os.mkdir(path)
+    return os.lstat(path)
 
 
 def unlink(root: Path, relpath: str) -> None:
-    """Remove the name. A link at the name is removed itself; its target
-    is never touched."""
-    with _parent(root, relpath) as (dir_fd, name):
-        os.unlink(name, dir_fd=dir_fd)
+    """Remove the name. A link or a junction at the name is removed itself;
+    its target is never touched."""
+    os.unlink(_target(root, relpath))
 
 
 def rmdir(root: Path, relpath: str) -> None:
-    with _parent(root, relpath) as (dir_fd, name):
-        os.rmdir(name, dir_fd=dir_fd)
+    os.rmdir(_target(root, relpath))
 
 
 def rmtree(root: Path, relpath: str) -> None:
-    """A folder and everything in it. shutil's descriptor-based walk never
-    follows a link and refuses a link at the top."""
-    with _parent(root, relpath) as (dir_fd, name):
-        shutil.rmtree(name, dir_fd=dir_fd)
+    """A folder and everything in it. shutil refuses a link or a junction
+    at the top, and removes one below it as a link, never entering it."""
+    shutil.rmtree(_target(root, relpath))
 
 
 def rename(root: Path, old: str, new: str) -> None:
-    """Move `old` onto `new`, both relative to verified parent descriptors.
-    A link at `old` moves as a link; nothing is followed."""
-    with _parent(root, old) as (old_fd, old_name), _parent(root, new) as (new_fd, new_name):
-        os.replace(old_name, new_name, src_dir_fd=old_fd, dst_dir_fd=new_fd)
+    """Move `old` onto `new` with `replace_with_retry`. A link at `old`
+    moves as a link; nothing is followed."""
+    replace_with_retry(_target(root, old), _target(root, new))

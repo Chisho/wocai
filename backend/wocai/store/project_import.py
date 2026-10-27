@@ -28,9 +28,9 @@ Every name in a message goes through `printable_cut`. One error names the
 first problem.
 
 `stage_import` writes the plan into a staging folder (H2) that only the
-import knows: through `confined` only, each file new (O_EXCL, O_NOFOLLOW),
-files 0644 and folders 0755 from `fchmod` (L3), each entry streamed in
-blocks, counted and read to its end (CRC). It writes `canvas.json` and each
+import knows: through `confined` only, each file and folder new (it
+replaces nothing and follows no link), each entry streamed in blocks,
+counted and read to its end (CRC). It writes `canvas.json` and each
 `agent.json` again from the parsed model, and never trusts the pins header
 of `requirements.txt` (H1). It fills the mirror, so the watcher records no
 entry for the import (I1)."""
