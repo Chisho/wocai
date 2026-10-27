@@ -277,3 +277,15 @@ async def test_the_tokens_of_the_app_do_not_reach_a_script(executor, project, mo
     )
     result = await run(executor, project, path)
     assert result.stdout.splitlines() == ["[]", "kept"]
+
+
+async def test_start_contained_fails_closed_when_no_thread_is_found(monkeypatch, tmp_path):
+    """A process that cannot be resumed must not stay suspended: the start
+    fails with an error, and the process is ended."""
+    from wocai.runtime import scripts
+
+    monkeypatch.setattr(scripts, "_Thread32First", lambda *args: 0)
+    with pytest.raises(OSError, match="no thread"):
+        await scripts.start_contained(
+            str(VENV_SCRIPTS / "python.exe"), "-c", "pass", cwd=str(tmp_path), stdin=subprocess.DEVNULL
+        )

@@ -1,0 +1,257 @@
+"""The Copilot runner (copilot-local design §8.1): start `copilot -p` as a
+contained process, hand each JSON line it prints to the caller as an event,
+and end the whole process tree on a cancel, on the time limit and after a
+normal exit.
+
+Two uses share it: an agent stage and an Assistant turn. The prompt never
+goes on a command line: the caller writes it to a file, and `-p` carries
+one short fixed text that tells Copilot to read that file. So the 8,191
+character limit of cmd.exe and its quoting do not matter.
+
+The Copilot flags are in `copilot_args`, and only there. The format of the
+lines is in `wocai.copilot.events`, and only there. A flag or a line format
+that a work machine shows to be wrong changes in one place.
+
+The runner uses the Job Object functions of `wocai.runtime.scripts`
+(`start_contained`, `kill_tree`), so no process of Copilot outlives a run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from wocai.copilot.events import CopilotEvent, parse_line
+from wocai.runtime.scripts import _Capture, _ended_in_time, _ignore_result, _pump, kill_tree, start_contained
+
+PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
+"""The only prompt text on the command line."""
+
+_STDERR_CAP_BYTES = 64 * 1024
+_MAX_LINE_BYTES = 16 * 1024 * 1024
+"""The longest line of standard output that the runner reads. A longer line
+is dropped, and a raw event says so."""
+_STOP_GRACE_S = 10.0
+_SHIM_INDEX = re.compile(r'"%dp0%\\([^"]+\.js)"', re.IGNORECASE)
+"""The line of an npm `.cmd` shim that starts the program: `node` and a
+`.js` file next to the shim."""
+
+
+class CopilotUnavailable(Exception):
+    """Copilot cannot start. The message says why and what to do."""
+
+
+class CopilotMissing(CopilotUnavailable):
+    """No Copilot CLI was found."""
+
+
+class CopilotRun(BaseModel):
+    """What happened. Every field is an observation."""
+
+    exit_code: int | None
+    """None when the time limit stopped Copilot: there was no exit of its own."""
+    final: str | None
+    """The text of the last non-empty `final` event, or None."""
+    last_message: str | None
+    """The text of the last non-empty `message` event, or None."""
+    stderr: str
+    """Standard error, at most 64 KiB."""
+    timed_out: bool
+    cancelled: bool
+    """False in every run that returns: a cancel raises CancelledError after
+    the process tree has ended. The callers that stop a run keep their own
+    record of it."""
+
+
+def copilot_args(
+    *, prompt_file: Path, model: str | None, add_dirs: list[Path], deny_writes: list[str], share_file: Path
+) -> list[str]:
+    """Every Copilot flag, in one place. `deny_writes` are paths: each one
+    becomes a `--deny-tool write(<path>)` rule."""
+    args = [
+        "-p", PROMPT_POINTER.format(path=prompt_file),
+        "--output-format", "json",
+        "--no-ask-user",
+        "--no-color",
+        "--allow-all-tools",
+    ]
+    for folder in add_dirs:
+        args += ["--add-dir", str(folder)]
+    for path in deny_writes:
+        args += ["--deny-tool", f"write({path})"]
+    args += ["--share", str(share_file)]
+    if model:
+        args += ["--model", model]
+    return args
+
+
+def _shim_command(shim: Path) -> list[str]:
+    """`[node, index.js]` for an npm `.cmd` shim. A shim is never run: cmd.exe
+    would change the quotes of the arguments."""
+    refusal = CopilotUnavailable(
+        "Copilot CLI is installed as a script that Wocai cannot start safely; set its path in Settings."
+    )
+    match = _SHIM_INDEX.search(shim.read_text(encoding="utf-8", errors="replace"))
+    if match is None:
+        raise refusal
+    index = shim.parent / match.group(1)
+    if not index.is_file():
+        raise refusal
+    local_node = shim.parent / "node.exe"
+    node = str(local_node) if local_node.is_file() else shutil.which("node")
+    if node is None:
+        raise CopilotUnavailable("Copilot CLI needs Node.js, and Node.js was not found on PATH.")
+    return [node, str(index)]
+
+
+def resolve_command(command: tuple[str, ...] | None) -> list[str]:
+    """The argv start of the Copilot process. `command` is the configured
+    command; None means `copilot` on PATH. A first part that is a `.cmd` or
+    `.bat` file is replaced by what the file runs (`_shim_command`)."""
+    program = command[0] if command else "copilot"
+    found = shutil.which(program)
+    if found is None:
+        raise CopilotMissing(
+            f"Copilot CLI was not found ({program}). Install it, or set its path in Settings."
+        )
+    rest = list(command[1:]) if command else []
+    if Path(found).suffix.lower() in (".cmd", ".bat"):
+        return [*_shim_command(Path(found)), *rest]
+    return [found, *rest]
+
+
+class _Reading:
+    """What the reader of standard output keeps."""
+
+    def __init__(self) -> None:
+        self.final: str | None = None
+        self.last_message: str | None = None
+        self.callback_error: BaseException | None = None
+
+
+async def _read_events(
+    stream: asyncio.StreamReader, reading: _Reading, on_event: Callable[[CopilotEvent], Awaitable[None]]
+) -> None:
+    """Read standard output line by line until it closes. It always reads
+    to the end, so Copilot never blocks on a full pipe, even when `on_event`
+    failed; the first failure is raised by the runner after the run."""
+    while True:
+        try:
+            raw = await stream.readline()
+        except ValueError:
+            event = CopilotEvent(kind="raw", text=f"[wocai: a line over {_MAX_LINE_BYTES} bytes was dropped]")
+        else:
+            if not raw:
+                return
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            event = parse_line(line)
+            if event.kind == "message" and event.text:
+                reading.last_message = event.text
+            elif event.kind == "final" and event.text:
+                reading.final = event.text
+        if reading.callback_error is None:
+            try:
+                await on_event(event)
+            except Exception as exc:
+                reading.callback_error = exc
+
+
+class CopilotRunner:
+    def __init__(self, *, command: tuple[str, ...] | None, venv_scripts: Path) -> None:
+        self.command = command
+        self.venv_scripts = venv_scripts
+
+    def _env(self, env: dict[str, str]) -> dict[str, str]:
+        """The environment of the app, with `env` added and the venv's
+        Scripts folder first on PATH, so `python` and `wocai` are the venv's.
+        The tokens of the app stay: Copilot needs them to sign in."""
+        full = {**os.environ, **env}
+        full["PATH"] = os.pathsep.join([str(self.venv_scripts), full.get("PATH", "")])
+        full["PYTHONUTF8"] = "1"
+        return full
+
+    async def run(
+        self,
+        *,
+        cwd: Path,
+        args: list[str],
+        env: dict[str, str],
+        time_limit_s: float,
+        on_event: Callable[[CopilotEvent], Awaitable[None]],
+    ) -> CopilotRun:
+        """Run Copilot with `args` in `cwd` and report what happened.
+
+        Raises CopilotUnavailable (CopilotMissing, when it is not installed)
+        when Copilot cannot start. A non-zero exit, a message on stderr and
+        the time limit are each a `CopilotRun`, never an exception. No
+        process of the run is left when this returns or is cancelled: the
+        job ends in each case. An exception of `on_event` is raised after
+        the run ended."""
+        argv = [*resolve_command(self.command), *args]
+        try:
+            proc = await start_contained(
+                *argv,
+                cwd=str(cwd),
+                env=self._env(env),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+                limit=_MAX_LINE_BYTES,
+            )
+        except OSError as exc:
+            raise CopilotUnavailable(f"Copilot CLI did not start: {exc}") from exc
+        assert proc.stdout is not None and proc.stderr is not None  # PIPE was requested
+
+        reading = _Reading()
+        err = _Capture(_STDERR_CAP_BYTES)
+        pumps = asyncio.gather(
+            _read_events(proc.stdout, reading, on_event), _pump(proc.stderr, err), return_exceptions=True
+        )
+        pumps.add_done_callback(_ignore_result)
+
+        timed_out = False
+        try:
+            timed_out = not await _ended_in_time(proc, time_limit_s)
+            # Ends what is left (nothing, when Copilot and all it started
+            # ended), and releases the job.
+            await kill_tree(proc, grace_s=_STOP_GRACE_S)
+            try:
+                await asyncio.wait_for(asyncio.shield(pumps), _STOP_GRACE_S)
+            except TimeoutError:
+                # No process of the job can hold the pipes now; the limit
+                # keeps the promise that the runner never hangs.
+                pumps.cancel()
+        except BaseException:
+            # A cancel, the app that stops, or a failure here. Kill first,
+            # then go on with it; a second cancel does not stop the kill.
+            stop = asyncio.ensure_future(kill_tree(proc, grace_s=_STOP_GRACE_S))
+            stop.add_done_callback(_ignore_result)
+            try:
+                await asyncio.shield(stop)
+            except asyncio.CancelledError:
+                pass
+            pumps.cancel()
+            raise
+
+        if reading.callback_error is not None:
+            raise reading.callback_error
+        return CopilotRun(
+            # At the time limit the exit code is the one the kill gave, and
+            # it reads like Copilot's own.
+            exit_code=None if timed_out else proc.returncode,
+            final=reading.final,
+            last_message=reading.last_message,
+            stderr=err.text(),
+            timed_out=timed_out,
+            cancelled=False,
+        )

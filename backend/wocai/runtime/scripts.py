@@ -219,10 +219,12 @@ def _assign(job: int, pid: int) -> None:
 
 
 def _resume(pid: int) -> None:
-    """Resume the threads of a process that was made suspended."""
+    """Resume the threads of a process that was made suspended. Raises
+    OSError when it resumes no thread: the process would stay suspended."""
     snapshot = _CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
     if snapshot == _INVALID_HANDLE:
         raise _failed("CreateToolhelp32Snapshot")
+    resumed = 0
     try:
         entry = _ThreadEntry()
         entry.dwSize = ctypes.sizeof(entry)
@@ -235,11 +237,14 @@ def _resume(pid: int) -> None:
                 try:
                     if _ResumeThread(thread) == 0xFFFFFFFF:
                         raise _failed("ResumeThread")
+                    resumed += 1
                 finally:
                     _CloseHandle(thread)
             found = _Thread32Next(snapshot, ctypes.byref(entry))
     finally:
         _CloseHandle(snapshot)
+    if resumed == 0:
+        raise OSError(f"no thread of process {pid} was found to resume")
 
 
 def _active_processes(proc: asyncio.subprocess.Process) -> int:
