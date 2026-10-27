@@ -170,19 +170,6 @@ async def test_agent_settings_round_trip(store):
     assert settings.time_limit_minutes == 45
 
 
-async def test_agents_using_a_model_are_found_across_projects(store):
-    await store.apply(CreateProject(name="other"), USER)
-    await store.apply(CreateAgent(project="other", name="summarizer", position=ORIGIN), USER)
-    await store.apply(
-        UpdateAgentSettings(project="demo", agent="extractor", model="glm"), USER
-    )
-    await store.apply(
-        UpdateAgentSettings(project="other", agent="summarizer", model="glm"), USER
-    )
-    assert sorted(store.agents_using_model("glm")) == ["demo/extractor", "other/summarizer"]
-    assert store.agents_using_model("absent") == []
-
-
 async def test_a_running_stage_of_an_interrupted_run_reads_as_interrupted(store):
     state = RunState(
         run_id="r2",

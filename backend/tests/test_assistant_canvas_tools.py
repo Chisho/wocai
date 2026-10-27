@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.copilot_helpers import write_script
-from tests.local_runs import run_manager
+from tests.local_runs import run_manager, toolset_changes
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.store.canvas import Position, read_canvas
 from wocai.store.commands import (
@@ -70,9 +70,9 @@ async def test_add_agent_places_it_and_records_the_change(world):
     canvas = read_canvas(store.project_root("demo"))
     agent = canvas.node(out["node_id"])
     assert agent is not None and agent.position == Position(x=0, y=0)
-    assert [c.command for c in toolset.changes] == ["CreateAgent"]
-    assert toolset.changes[0].summary == "added Agent 'extractor'"
-    assert toolset.changes[0].node_id == out["node_id"]
+    assert [c.command for c in toolset_changes(toolset)] == ["CreateAgent"]
+    assert toolset_changes(toolset)[0].summary == "added Agent 'extractor'"
+    assert toolset_changes(toolset)[0].node_id == out["node_id"]
 
 
 async def test_add_stage_numbers_with_gaps(world):
@@ -121,7 +121,7 @@ async def test_update_node_sets_the_output_template(world):
     )
     assert declared["outputs"] == [{"name": "report.md", "description": "The report."}]
     assert store.agent_settings("demo", "extractor").outputs[0].name == "report.md"
-    assert toolset.changes[-1].command == "UpdateAgentSettings"
+    assert toolset_changes(toolset)[-1].command == "UpdateAgentSettings"
     out_id = f"out:{agent['node_id']}:report.md"
     snap = json.loads((await call(toolset, "get_canvas")).content)
     node = next(n for n in snap["nodes"] if n["id"] == out_id)
@@ -223,7 +223,7 @@ async def test_connect_disconnect_and_move(world):
     agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
     edge = payload(await call(toolset, "connect", source=input_id, target=agent["node_id"], type="data_in"))
     assert edge["edge_id"].startswith("e_")
-    assert toolset.changes[-1].summary == "wired source.pdf → extractor"
+    assert toolset_changes(toolset)[-1].summary == "wired source.pdf → extractor"
     bad = await call(toolset, "connect", source=agent["node_id"], target=input_id, type="data_in")
     assert bad.is_error and "data_in" in bad.content
     payload(await call(toolset, "move_node", node_id=agent["node_id"], x=640, y=80))
@@ -426,8 +426,8 @@ async def test_add_input_puts_files_on_the_canvas_with_the_type_of_their_place(w
     first, second, third = (canvas.node(o["node_id"]) for o in (one, two, script))
     assert first.position != second.position  # a free place for each
     assert third.position.x > canvas.node(agent["node_id"]).position.x
-    assert [c.command for c in toolset.changes[1:]] == ["PlaceFile"] * 3
-    assert toolset.changes[1].paths == ["files/a.csv"] and toolset.changes[1].node_id == one["node_id"]
+    assert [c.command for c in toolset_changes(toolset)[1:]] == ["PlaceFile"] * 3
+    assert toolset_changes(toolset)[1].paths == ["files/a.csv"] and toolset_changes(toolset)[1].node_id == one["node_id"]
 
     edge = payload(await call(toolset, "connect", source=one["node_id"], target=agent["node_id"], type="data_in"))
     assert edge["ok"]

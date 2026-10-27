@@ -74,7 +74,6 @@ from wocai.store.history import (
     sha256,
     undone_ids,
 )
-from wocai.store.keyscan import KeyScanner
 from wocai.store.layout import WORKFLOW_DIR, parse_stage_folder
 from wocai.store.mirror import Mirror, is_temp_path
 from wocai.store.outputs import StaleNote, output_run, stale_note
@@ -1217,25 +1216,6 @@ class ProjectStore:
     def agent_settings(self, project_id: str, agent: str) -> AgentSettings:
         return read_agent_settings(self.project_root(project_id), agent)
 
-    def agents_using_model(self, label: str) -> list[str]:
-        """`<project>/<agent>` for every agent referencing this model label.
-
-        Read-only, across every project: SPEC §8 says deleting a model in use
-        prompts for a replacement, and it cannot prompt without knowing who. A
-        project whose agent.json is unreadable is skipped rather than crashing
-        the delete — one broken project must not make the registry unusable.
-        """
-        using: list[str] = []
-        for project_id in self.project_ids():
-            root = self.projects_root / project_id
-            for slug in self._agent_slugs(root):
-                try:
-                    if self.agent_settings(project_id, slug).model == label:
-                        using.append(f"{project_id}/{slug}")
-                except PathError:
-                    continue
-        return sorted(using)
-
     def stage_folders(self, project_id: str, agent: str) -> list[str]:
         """Stage folder names in execution order.
 
@@ -1518,18 +1498,16 @@ class ProjectStore:
             ImportFiles(project=target, into=into, files=files, source=source), author
         )
 
-    async def export_snapshot(
-        self, project_id: str, scanner: KeyScanner, *, app_version: str
-    ) -> ExportSnapshot:
+    async def export_snapshot(self, project_id: str, *, app_version: str) -> ExportSnapshot:
         """Write the export zip of a project into the export area (SPEC §3,
         Pass 5) and give its file name and facts. The zip is one moment of
         the project: it is written under the project lock, so no command of
-        the app changes the project during it. Raises export_refused (a key,
-        a user-info URL, a content an import would refuse) or
-        export_no_space; then no export file stays."""
+        the app changes the project during it. Raises export_refused (a
+        content an import would refuse) or export_no_space; then no export
+        file stays."""
         async with self._hold((project_id,)):
             # The _hold rule (I2): nothing below suspends. The walk, the
-            # free-space check, the reads, the key scan and the zip write
+            # free-space check, the reads and the zip write
             # are synchronous, so no other command waits at this lock and
             # no undo or redo works from a stale read.
             root = self.project_root(project_id)
@@ -1549,7 +1527,7 @@ class ProjectStore:
             try:
                 with out:
                     facts = write_export(
-                        root, project_id, plan, out, scanner, app_version=app_version, now=_now()
+                        root, project_id, plan, out, app_version=app_version, now=_now()
                     )
             except BaseException:
                 self.exports.remove(name)

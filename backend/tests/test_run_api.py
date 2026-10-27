@@ -9,7 +9,6 @@ import pytest
 
 from tests.copilot_helpers import fake_command, finish_stage, say, wocai_calls, write, write_script
 from wocai.main import create_app
-from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.runstate import RunState
 
 EACH_STAGE = [write("{run_dir}/{stage}.md", "done\n"), *finish_stage("{run_dir}/{stage}.md", report="Stage done.")]
@@ -28,9 +27,6 @@ async def running_app(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
-    config = ConfigStore(config_root=tmp_path / "config")
-    # A configured key: the redactor of the plan route knows it.
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key="fake-api-key-1234567890"))
     use_copilot(monkeypatch, tmp_path, EACH_STAGE)
     app = create_app()
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -120,19 +116,6 @@ async def test_cancelling_a_run_that_is_not_running_is_a_404(running_app):
     await settle(app)
     response = await http.post(f"/api/projects/demo/agents/extractor/runs/{run_id}/cancel")
     assert response.status_code == 404
-
-
-async def test_no_run_response_ever_carries_a_key_or_a_base_url(running_app):
-    """A run record names the model that ran it (CR-002 delta A) and nothing
-    else about the provider — a project folder is portable and carries no
-    secrets."""
-    http, app = running_app
-    await http.post("/api/projects/demo/agents/extractor/runs")
-    await settle(app)
-    body = (await http.get("/api/projects/demo/runs")).text
-    assert "api_key" not in body
-    assert "base_url" not in body
-    assert "http://mock" not in body
 
 
 async def test_the_app_stopping_cancels_a_live_run_which_then_reads_back_interrupted(
@@ -256,17 +239,6 @@ async def test_the_plan_route_gives_the_source_and_a_refusal_in_the_body(running
         "code": "not_found",
         "message": "Agent 'extractor' has no stage '25-x'",
     }
-
-
-async def test_the_plan_route_redacts_a_key_in_its_text(running_app):
-    http, _ = running_app
-    key = "fake-api-key-1234567890"
-    response = await http.get(
-        "/api/projects/demo/agents/extractor/stage-runs/plan", params={"stage": key}
-    )
-    assert response.status_code == 200, response.text
-    assert key not in response.text
-    assert response.json()["refusal"]["code"] == "not_found"
 
 
 def test_the_stage_run_codes_are_mapped():

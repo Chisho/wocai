@@ -28,6 +28,8 @@ The actions:
 - {"stderr": "text"}
 - {"exit": code}: stop with this exit code
 
+`--version` alone prints `1.2.3` and exits 0 (the check of Settings).
+
 It checks that `-p` is there and that the file that the `-p` text names
 exists, and writes its argv to `argv.json` next to that file (in its cwd
 when the check fails). So a stage's argv stays in the stage's folder of the
@@ -46,6 +48,7 @@ import sys
 import time
 from pathlib import Path
 
+VERSION = "1.2.3"
 POINTER = re.compile(r"^Read the file (?P<path>.+) and do the job it describes\. Follow it exactly\.$")
 
 
@@ -101,6 +104,9 @@ def main() -> None:
     argv = sys.argv[1:]
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
+    if argv == ["--version"]:
+        print(VERSION)
+        sys.exit(0)
     if "-p" not in argv or argv.index("-p") + 1 >= len(argv):
         Path("argv.json").write_text(json.dumps(argv), encoding="utf-8")
         print("fake copilot: -p is missing", file=sys.stderr)

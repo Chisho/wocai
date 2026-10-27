@@ -25,7 +25,6 @@ import ctypes
 import os
 import subprocess
 import time
-from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
 
@@ -44,8 +43,7 @@ script ended (a child that exits at the same time, a console host)."""
 
 TRUNCATION_NOTE_START = "\n[wocai: output truncated — "
 """How the note starts that the executor adds at the end of a stream that
-the output cap cut. The app splits the note off before it redacts the
-stream: a key that the cap cut is at the end of the stream's own text."""
+the output cap cut."""
 LEFT_OVER_NOTE = (
     "\n[wocai: a process that the script started was still running after the script ended; "
     "Wocai killed it]\n"
@@ -524,13 +522,3 @@ def refuse_nul_arguments(args: list[str]) -> None:
             "A script argument may not hold a NUL character (\\x00). Remove it, or write "
             "the data to a file and give its path.",
         )
-
-
-def refuse_secret_arguments(
-    holds_secret: Callable[[str], bool], path: str, args: list[str]
-) -> None:
-    """Refuse a script command line that holds a configured key. Redaction
-    is not enough: the command line reaches the script's argv, which any
-    process of the user can read."""
-    if any(holds_secret(text) for text in (path, *args)):
-        raise PathError("invalid_name", "A script argument may not hold an API key.")

@@ -24,7 +24,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent
-from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_failure, run_with_grant
+from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_end, run_with_grant
 from wocai.copilot.tokens import Grant, TokenRegistry
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
@@ -469,11 +469,10 @@ def _outcome(
             reason=result.reason,
             session_file=session_file,
         )
-    failure = copilot_failure(ran, unavailable, time_limit_s, "stage")
-    if failure is not None:
-        return _failed(*failure, session_file)
-    assert ran is not None  # no failure: Copilot ran and exited with code 0
-    last = ran.final or ran.last_message
+    ended = copilot_end(ran, unavailable, time_limit_s, "stage")
+    if not isinstance(ended, CopilotRun):
+        return _failed(*ended, session_file)
+    last = ended.final or ended.last_message
     if last is None:
         said = "It gave no message."
     else:

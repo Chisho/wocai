@@ -31,10 +31,10 @@ from wocai.runtime.report import (
 from wocai.runtime.scripts import (
     LocalScriptExecutor,
     ScriptLimits,
+    ScriptResult,
     ScriptStartError,
     refuse_nul_arguments,
     refuse_oversized_arguments,
-    refuse_secret_arguments,
 )
 from wocai.runtime.stage_run import (
     Refusal,
@@ -74,7 +74,6 @@ from wocai.store.runstate import (
 )
 from wocai.store.sizes import files_text, size_text
 from wocai.store.store import FolderNames, FolderWalk, ProjectStore
-from wocai.tooltypes import ScriptStreams
 
 log = logging.getLogger(__name__)
 
@@ -126,11 +125,11 @@ def _seconds(started_at: str | None, finished_at: str | None) -> int | None:
     return int((datetime.strptime(finished_at, form) - datetime.strptime(started_at, form)).total_seconds())
 
 
-def _stream_block(streams: ScriptStreams) -> str:
+def _stream_block(result: ScriptResult) -> str:
     """The continuation lines of one script's streams in run.log (Phase 9,
-    R4): stdout first, then stderr. The streams are redacted already."""
-    return stream_lines("stdout", streams.stdout, streams.stdout_truncated) + stream_lines(
-        "stderr", streams.stderr, streams.stderr_truncated
+    R4): stdout first, then stderr."""
+    return stream_lines("stdout", result.stdout, result.stdout_truncated) + stream_lines(
+        "stderr", result.stderr, result.stderr_truncated
     )
 
 
@@ -333,7 +332,6 @@ class RunManager:
         try:
             stages = self._require_stages(project, agent)
             run_id = self._mint_run_id(project, agent, "agent")
-            redact = self._config.redactor()
             # Every write this run makes is authored by the RUN, not by the person
             # who pressed the button. SPEC §7 makes undoability follow the author:
             # files an agent produced are records of something that happened and
@@ -366,7 +364,7 @@ class RunManager:
                     agent=agent,
                     model=state.model,
                     created_at=state.created_at,
-                    warnings=[redact(line) for line in _upstream_warnings(wiring)],
+                    warnings=_upstream_warnings(wiring),
                 ),
                 author,
             )
@@ -381,10 +379,8 @@ class RunManager:
         """What a stage run of `stage` would use, or why it cannot start: the
         checks of `start_stage` (design §8, steps 1–6) with no claim and no
         write. A refusal of a check is in the plan (P8); only a missing
-        project raises. The plan goes to the frontend,
-        so its text is redacted, as `start_stage` redacts what it records."""
+        project raises."""
         self._store.project_root(project)
-        redact = self._config.redactor()
         try:
             checked = self._check_stage_run(project, agent, stage, claim=False)
         except PathError as exc:
@@ -400,17 +396,7 @@ class RunManager:
                 checked.choice,
                 checked.totals,
             )
-        return plan.model_copy(
-            update={
-                "stage": redact(plan.stage),
-                "warnings": [redact(line) for line in plan.warnings],
-                "refusal": (
-                    Refusal(code=plan.refusal.code, message=redact(plan.refusal.message))
-                    if plan.refusal is not None
-                    else None
-                ),
-            }
-        )
+        return plan
 
     async def start_stage(
         self, project: str, agent: str, stage: str, requested_by: Author
@@ -422,18 +408,11 @@ class RunManager:
 
         A refusal leaves nothing (no folder, no claim)."""
         self._store.project_root(project)
-        try:
-            checked = self._check_stage_run(project, agent, stage, claim=True)
-        except PathError as exc:
-            # The refusal goes to the caller, so it is redacted as the plan's is.
-            redact = self._config.redactor()
-            detail = redact(exc.detail) if exc.detail is not None else None
-            raise PathError(exc.code, redact(exc.message), detail) from None
+        checked = self._check_stage_run(project, agent, stage, claim=True)
         run_id = checked.run_id
         try:
             assert isinstance(checked.totals, tuple)  # with the claim, a refusal raises
             author = _runtime_author(run_id)
-            redact = self._config.redactor()
             choice = checked.choice
             record = StageRunRecord(
                 stage=stage,
@@ -442,7 +421,7 @@ class RunManager:
                 source=choice.source.run_id if choice.source is not None else None,
                 copied=choice.copied,
                 copy_done=choice.source is None,
-                warnings=[redact(line) for line in choice.warnings],
+                warnings=list(choice.warnings),
             )
             state = RunState(
                 run_id=run_id,
@@ -475,7 +454,7 @@ class RunManager:
                     if record.source is not None
                     else {},
                     sizes_total=checked.totals[1],
-                    warnings=[redact(line) for line in _upstream_warnings(checked.wiring)],
+                    warnings=_upstream_warnings(checked.wiring),
                 ),
                 author,
             )
@@ -494,11 +473,8 @@ class RunManager:
         its own (copilot-local design §8.2). `path` is a `.py` file under
         `agents/<agent>/`; the script's cwd is the new run folder. Returns
         when the run folder and run.json exist; the script runs on."""
-        # A key in the command line would reach run.json, every run view,
-        # the report and the script's argv, which any process can read.
         refuse_oversized_arguments(args)
         refuse_nul_arguments(args)
-        refuse_secret_arguments(self._config.contains_secret, path, args)
         script = self._script_file(project, agent, path)
         self._refuse_while_stopping()
         run_id = self._mint_run_id(project, agent, "script")
@@ -971,12 +947,7 @@ class RunManager:
                 # that lies, so the last thing this task does is make the file
                 # say something true.
                 try:
-                    await self._finish(
-                        state,
-                        "failed",
-                        self._config.redactor()(f"{type(exc).__name__}: {exc}"),
-                        author,
-                    )
+                    await self._finish(state, "failed", f"{type(exc).__name__}: {exc}", author)
                 except Exception:
                     # If even that write fails the disk is the problem; the
                     # run folder is still on disk for a human to read.
@@ -1048,9 +1019,7 @@ class RunManager:
                 )
             except (PathError, OSError) as exc:
                 detail = exc.message if isinstance(exc, PathError) else exc.strerror or str(exc)
-                reason = self._config.redactor()(
-                    f"The copy from run {record.source} failed: {_sentence(detail)}"
-                )
+                reason = f"The copy from run {record.source} failed: {_sentence(detail)}"
                 await self._finish(state, "failed", reason, author)
                 return False
             sizes = self._store.regular_file_sizes(state.project, result.changed_paths)
@@ -1074,15 +1043,12 @@ class RunManager:
         self, state: RunState, wiring: Wiring, author: Author, from_index: int
     ) -> None:
         await self._notify(state)
-        # Resolved once for the run: every log line, report section and
-        # stored reason below goes through it.
-        redact = self._config.redactor()
         # A stale upstream Output does not stop the run (C12): each start
         # and each resume says so, from the wiring it resolved.
         for line in _upstream_warnings(wiring):
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,
-                log_line(_now(), "warn", redact(line)), author,
+                log_line(_now(), "warn", line), author,
             )
         # A stage run's earlier results are its copies (Pass 8); it has no
         # stage of its own before `from_index`.
@@ -1136,7 +1102,7 @@ class RunManager:
 
             try:
                 outcome = await self._run_stage(
-                    state, wiring, stage, index, produced, author, settings, previous, redact, model
+                    state, wiring, stage, index, produced, author, settings, previous, model
                 )
             except Exception as exc:  # noqa: BLE001 — see below
                 # A Copilot that fails is an outcome, never an exception
@@ -1150,7 +1116,7 @@ class RunManager:
                 stage.status = "failed"
                 stage.ended_by = "internal_error"
                 stage.finished_at = _now()
-                stage.reason = redact(f"{type(exc).__name__}: {exc}")
+                stage.reason = f"{type(exc).__name__}: {exc}"
                 await self._write_section(
                     state, stage, "The run hit an internal error and stopped here.", author
                 )
@@ -1160,7 +1126,7 @@ class RunManager:
             stage.finished_at = _now()
             stage.ended_by = outcome.ended_by
             stage.session_file = outcome.session_file
-            reason = redact(outcome.reason) if outcome.reason is not None else None
+            reason = outcome.reason
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,
                 log_line(
@@ -1176,15 +1142,13 @@ class RunManager:
                 stage.status = "finished"
                 stage.outputs = outcome.outputs
                 produced.extend(outcome.outputs)
-                await self._write_section(state, stage, redact(outcome.report or ""), author)
+                await self._write_section(state, stage, outcome.report or "", author)
                 await self._persist(state, author)
                 continue
 
             stage.status = "failed"
             stage.reason = reason
-            await self._write_section(
-                state, stage, redact(outcome.report or outcome.reason or ""), author
-            )
+            await self._write_section(state, stage, outcome.report or outcome.reason or "", author)
             await self._finish(state, "failed", stage.reason, author)
             return
 
@@ -1193,14 +1157,13 @@ class RunManager:
     async def _run_stage(
         self, state: RunState, wiring: Wiring, stage: StageState, index: int,
         produced: list[str], author: Author, settings: AgentSettings,
-        previous: PreviousAttempt | None, redact: Callable[[str], str], model: str | None,
+        previous: PreviousAttempt | None, model: str | None,
     ) -> StageOutcome:
         """One attempt of one stage: its prompt, then one Copilot process
         (copilot-local design §8.2). `settings` is the agent's settings
         `_drive` already read for this stage — passed in rather than re-read,
         so one stage is driven by one version of `agent.json` (TASK-052
-        review finding). `redact` is the run's redactor; each Copilot event
-        becomes one run.log line through it."""
+        review finding). Each Copilot event becomes one run.log line."""
         root = self._store.project_root(state.project)
         folder = f"agents/{state.agent}/workflow/{stage.folder}"
         run_folder = run_dir(state.agent, state.run_id)
@@ -1248,7 +1211,7 @@ class RunManager:
             kind, detail = event_log(stage.folder, event)
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,
-                log_line(_now(), kind, redact(detail)), author,
+                log_line(_now(), kind, detail), author,
             )
 
         assert stage.time_limit_s is not None  # set by `_drive` at the attempt's start
@@ -1277,12 +1240,11 @@ class RunManager:
         breakage, named as such."""
         record = state.script
         assert record is not None and state.script_limits is not None
-        redact = self._config.redactor()
         root = self._store.project_root(state.project)
         folder = run_dir(state.agent, state.run_id)
         await self._append(
             state.project, state.agent, state.run_id, RUN_LOG_FILE,
-            log_line(_now(), "script", redact(self._command(record))),
+            log_line(_now(), "script", self._command(record)),
             author,
         )
         try:
@@ -1295,20 +1257,19 @@ class RunManager:
             )
         except ScriptStartError as exc:
             record.ended = "infrastructure"
-            await self._finish(state, "failed", redact(str(exc)), author)
+            await self._finish(state, "failed", str(exc), author)
             return
         # Whole streams, not the tool result's excerpt: stdout.txt and
         # stderr.txt are the record. Written, not appended, so each holds
         # the stream only, even if the script made a file of that name.
-        streams = ScriptStreams.from_result(result).redacted(redact)
-        for name, text in (("stdout.txt", streams.stdout), ("stderr.txt", streams.stderr)):
+        for name, text in (("stdout.txt", result.stdout), ("stderr.txt", result.stderr)):
             await self._store.apply(
                 WriteFile(project=state.project, path=f"{folder}/{name}", text=text),
                 author,
             )
         # The end of each stream in run.log too, under the [script] line (R4).
         # The executor does not stream, so they come one time, at the end.
-        block = _stream_block(streams)
+        block = _stream_block(result)
         if block:
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE, block, author
@@ -1352,17 +1313,16 @@ class RunManager:
         self._script_sections.add(key)
         await self._append(
             state.project, state.agent, state.run_id, RUN_REPORT_FILE,
-            "\n" + self._config.redactor()(
-                script_section(
-                    when=_today(),
-                    command=self._command(record),
-                    exit_code=record.exit_code,
-                    ended=record.ended,
-                    duration_s=record.duration_s,
-                    made=record.made,
-                    made_truncated=record.made_truncated,
-                    made_hidden=record.made_hidden,
-                )
+            "\n"
+            + script_section(
+                when=_today(),
+                command=self._command(record),
+                exit_code=record.exit_code,
+                ended=record.ended,
+                duration_s=record.duration_s,
+                made=record.made,
+                made_truncated=record.made_truncated,
+                made_hidden=record.made_hidden,
             ),
             author,
         )

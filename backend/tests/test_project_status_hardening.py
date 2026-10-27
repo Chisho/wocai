@@ -446,17 +446,19 @@ def test_a_slug_is_cut_to_250_characters_without_a_trailing_dash():
 
 
 def test_a_config_write_uses_a_temp_name_of_one_fixed_length(tmp_path, monkeypatch):
+    import os
+
     from wocai.store import config as config_module
     from wocai.store.confined import temp_name_for
 
     made: list[str] = []
-    replace = config_module.os.replace
+    replace = os.replace
 
     def recorded(source, target):
         made.append(Path(source).name)
         replace(source, target)
 
-    monkeypatch.setattr(config_module.os, "replace", recorded)
+    monkeypatch.setattr(os, "replace", recorded)
     target = tmp_path / ("c" * 250 + ".json")
     config_module._write_atomic(target, "{}\n")
     assert made == [temp_name_for(target.name)]

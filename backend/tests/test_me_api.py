@@ -11,9 +11,6 @@ import pytest
 
 from wocai.main import create_app
 
-KEY = "sk-me-api-must-never-land-0001"
-
-
 @pytest.fixture
 async def http(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
@@ -26,37 +23,26 @@ async def http(tmp_path: Path, monkeypatch):
         yield client
 
 
-def model(label: str) -> dict:
-    return {"label": label, "base_url": "http://mock", "model": "fake-1", "api_key": f"{KEY}-{label}"}
-
-
 async def test_settings_have_defaults_and_a_patch_keeps_what_it_does_not_send(http):
     assert (await http.get("/api/me/settings")).json() == {
         "version": 1,
         "appearance": {"theme": "auto", "accent": "blue", "text_size": "default"},
-        "assistant_model": None,
         "pins": [],
     }
-    await http.post("/api/config/models", json=model("glm"))
-    chosen = await http.patch("/api/me/settings", json={"assistant_model": "glm"})
-    assert chosen.status_code == 200, chosen.text
-    assert chosen.json()["assistant_model"] == "glm"
+    await http.put("/api/me/pins/demo")
     themed = await http.patch(
         "/api/me/settings", json={"appearance": {"theme": "dark", "accent": "pink", "text_size": "larger"}}
     )
-    assert themed.json()["assistant_model"] == "glm"
+    assert themed.status_code == 200, themed.text
     assert themed.json()["appearance"] == {"theme": "dark", "accent": "pink", "text_size": "larger"}
-    cleared = await http.patch("/api/me/settings", json={"assistant_model": None})
-    assert cleared.json()["assistant_model"] is None
-    assert cleared.json()["appearance"]["theme"] == "dark"
+    kept = await http.patch("/api/me/settings", json={})
+    assert kept.json()["appearance"]["theme"] == "dark" and kept.json()["pins"] == ["demo"]
 
 
-async def test_an_unknown_model_or_a_bad_appearance_is_refused(http):
-    unknown = await http.patch("/api/me/settings", json={"assistant_model": "ghost"})
-    assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "not_found"
+async def test_a_bad_appearance_is_refused(http):
     bad = await http.patch("/api/me/settings", json={"appearance": {"accent": "neon"}})
     assert bad.status_code == 422
-    assert (await http.get("/api/me/settings")).json()["assistant_model"] is None
+    assert (await http.get("/api/me/settings")).json()["appearance"]["accent"] == "blue"
 
 
 async def test_a_corrupt_settings_file_is_a_named_error_on_every_route_that_reads_it(http, tmp_path):
@@ -66,7 +52,7 @@ async def test_a_corrupt_settings_file_is_a_named_error_on_every_route_that_read
     (folder / "settings.json").write_text("{", encoding="utf-8")
     for response in (
         await http.get("/api/me/settings"),
-        await http.patch("/api/me/settings", json={"assistant_model": None}),
+        await http.patch("/api/me/settings", json={}),
         await http.put("/api/me/pins/demo"),
     ):
         assert response.status_code == 409, response.text

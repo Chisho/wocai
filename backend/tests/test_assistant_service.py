@@ -617,20 +617,3 @@ async def test_the_turn_time_limit_of_the_settings_reaches_the_run(world, tmp_pa
     await service.start("demo", "x", USER)
     await settle(service)
     assert spy.seen == [seconds]
-
-
-async def test_a_configured_key_is_redacted_in_assistant_log(world, tmp_path):
-    """The turn redacts each assistant.log line as a run redacts run.log
-    (until Task 7 deletes the keys)."""
-    from wocai.store.config import ModelEntry
-
-    store, tokens, gate, make = world
-    key = "sk-turn-log-must-not-land-0001"
-    ConfigStore(config_root=tmp_path / "config").save_model(
-        ModelEntry(label="m", base_url="http://mock", model="m", api_key=key)
-    )
-    service = make([say(f"the key is {key}"), final("ok")])
-    await service.start("demo", f"use {key}", USER)
-    await settle(service)
-    log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
-    assert key not in log and "[redacted]" in log

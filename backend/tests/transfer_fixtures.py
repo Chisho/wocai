@@ -13,7 +13,6 @@ import pytest
 
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateStage
-from wocai.store.keyscan import KeyScanner
 from wocai.store.store import ProjectStore
 
 USER = Author()
@@ -32,7 +31,7 @@ async def demo(tmp_path: Path) -> ProjectStore:
 
 async def export_zip(store: ProjectStore, project_id: str = "demo") -> bytes:
     """The bytes of a real export of `project_id`. The temp file is removed."""
-    snap = await store.export_snapshot(project_id, KeyScanner([]), app_version="0.1.0")
+    snap = await store.export_snapshot(project_id, app_version="0.1.0")
     try:
         with store.exports.open(snap.name) as handle:
             return handle.read()

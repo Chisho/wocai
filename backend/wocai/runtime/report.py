@@ -215,8 +215,7 @@ def stream_lines(stream: Literal["stdout", "stderr"], text: str, truncated: bool
     `<ISO time> [<kind>] <detail>` (`log_line`); a line that starts with
     four spaces and `stdout | ` or `stderr | ` continues the event above it.
 
-    `text` must be redacted already. This function cuts, and a key is
-    redacted whole before any cut. Empty text gives "". Else the last
+    Empty text gives "". Else the last
     RUN_LOG_STREAM_CAP characters, one line for each line of the stream.
     `str.splitlines` breaks on every line boundary that a reader can use
     (CR, LF, CRLF, U+2028 and the others), so no line of a script can start

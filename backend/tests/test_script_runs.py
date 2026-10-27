@@ -26,13 +26,12 @@ from wocai.store.commands import (
     UpdateAgentSettings,
     WriteFile,
 )
-from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 
 USER = Author()
 PROJECT = "p"
-KEY = "sk-script-run-leak-0123456789"
 
 
 class Gate:
@@ -54,7 +53,6 @@ async def world(tmp_path: Path, monkeypatch):
     (tmp_path / "config").mkdir()
     store = ProjectStore(projects_root=projects)
     config = ConfigStore(config_root=tmp_path / "config")
-    config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
     await store.apply(CreateProject(name=PROJECT), USER)
     await store.apply(CreateAgent(project=PROJECT, name="a", position=Position(x=0, y=0)), USER)
     await store.apply(CreateStage(project=PROJECT, agent="a", name="work"), USER)
@@ -67,13 +65,6 @@ async def world(tmp_path: Path, monkeypatch):
         yield store, config, runs, gate
         gate.set()
         await settle(runs)
-
-
-def spelled(key: str) -> str:
-    """A Python expression that makes `key` at run time, so the script's
-    own text does not hold it."""
-    half = len(key) // 2
-    return f"{key[:half]!r} + {key[half:]!r}"
 
 
 async def settle(runs: RunManager) -> None:
@@ -135,22 +126,21 @@ async def test_a_crashing_script_is_a_failed_but_complete_record(world):
 async def test_a_script_runs_streams_are_in_its_run_log_once_under_the_script_line(world):
     """R4: the executor does not stream. So a script run's run.log gets the
     end of each stream one time, when the script ends: after its [script]
-    line, before its [end] line, redacted."""
+    line, before its [end] line."""
     store, _, runs, _ = world
     path = "agents/a/workspace/crash.py"
-    await write(store, path, f"print('token:', {spelled(KEY)})\nraise ValueError('deliberate crash')\n")
+    await write(store, path, "print('token:', 'abc')\nraise ValueError('deliberate crash')\n")
     state = await run_script(runs, path)
     assert state.status == "failed"
     log = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run.log").text
-    assert KEY not in log
     lines = log.splitlines()
     start = next(index for index, line in enumerate(lines) if " [script] " in line)
     end = next(index for index, line in enumerate(lines) if " [end] " in line)
     between = lines[start + 1 : end]
-    assert between[0] == "    stdout | token: [redacted]"
+    assert between[0] == "    stdout | token: abc"
     assert between[-1] == "    stderr | ValueError: deliberate crash"
     assert all(line.startswith(("    stdout | ", "    stderr | ")) for line in between)
-    assert lines.count("    stdout | token: [redacted]") == 1
+    assert lines.count("    stdout | token: abc") == 1
 
 
 async def test_a_script_with_no_output_adds_no_stream_line(world):
@@ -184,30 +174,17 @@ async def test_the_script_runs_with_the_venvs_python(world):
     assert Path(out.strip()) == runs._executor.venv_scripts.parent
 
 
-async def test_a_key_the_script_prints_is_redacted_in_its_streams(world):
-    store, _, runs, _ = world
-    await write(
-        store, HELLO, f"import sys\nkey = {spelled(KEY)}\nprint(key)\nprint(key, file=sys.stderr)\n"
-    )
-    state = await run_script(runs, HELLO)
-    folder = f"agents/a/runs/{state.run_id}"
-    for name in ("stdout.txt", "stderr.txt"):
-        assert KEY not in store.read_file(PROJECT, f"{folder}/{name}").text
-
-
-async def test_a_key_cut_by_the_output_cap_is_redacted_and_the_note_kept(world):
+async def test_a_stream_cut_by_the_output_cap_keeps_the_note(world):
     store, config, runs, _ = world
     settings = config.app_settings()
     config.save_app_settings(
         settings.model_copy(update={"defaults": settings.defaults.model_copy(update={"script_output_cap_bytes": 1024})})
     )
-    # The cap cuts inside the key: the redactor must see the stream's own
-    # end, not the executor's note after it.
-    await write(store, HELLO, f"import sys\nsys.stdout.write('x' * 1010 + {spelled(KEY)})\n")
+    await write(store, HELLO, "import sys\nsys.stdout.write('x' * 2000)\n")
     state = await run_script(runs, HELLO)
     out = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/stdout.txt").text
-    assert KEY[:12] not in out
-    assert "[wocai: output truncated" in out
+    assert out.startswith("x" * 900)
+    assert out.endswith("[wocai: output truncated — 2000 bytes produced, the cap is 1024 bytes]\n")
 
 
 async def test_a_helper_left_running_is_killed_and_the_record_says_so(world):
@@ -396,23 +373,6 @@ async def test_a_script_run_whose_python_does_not_start_fails_as_infrastructure(
 
 
 # -- fix round 1 ------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "path,args",
-    [(HELLO, ["--token", KEY]), (HELLO, [f"x{KEY}y"]), (f"agents/a/workspace/{KEY}.py", [])],
-)
-async def test_a_key_in_the_command_line_refuses_the_script_run(world, path, args):
-    """Refused, not redacted: the command line reaches run.json, the run
-    views, the report and the script's argv."""
-    store, _, runs, _ = world
-    await write(store, HELLO, "print('hi')\n")
-    with pytest.raises(PathError, match="may not hold an API key") as refused:
-        await runs.start_script(PROJECT, "a", path, args, USER)
-    assert refused.value.code == "invalid_name"
-    assert KEY not in refused.value.message
-    assert store.list_runs(PROJECT, "a") == []
-    assert store.list_dir(PROJECT, "agents/a/runs").paths == []
 
 
 async def test_the_files_a_script_made_are_capped_and_say_there_are_more(world):

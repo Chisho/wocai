@@ -9,9 +9,8 @@ imported again (`export_refused`), also when the project id cannot be the
 zip's root folder (`transfer_format.root_refusal`, ruling R9).
 
 The writer makes the zip from the bytes it reads through `confined`, never
-from a path (H3). The same read feeds the key scan (M3). It writes
-`canvas.json` and each `agent.json` again from the parsed model, so a field
-the model does not know never goes out. The export area holds the zip files
+from a path (H3). It writes `canvas.json` and each `agent.json` again from
+the parsed model, so a field the model does not know never goes out. The export area holds the zip files
 in a folder outside every project (L2)."""
 
 from __future__ import annotations
@@ -34,7 +33,6 @@ from wocai.store import confined, transfer_format
 from wocai.store.canvas import Canvas, canvas_text
 from wocai.store.commands.agents import AgentSettings, settings_text
 from wocai.store.commands.base import shapes_the_canvas
-from wocai.store.keyscan import FileScan, KeyScanner
 from wocai.store.paths import CANVAS_FILE, PathError, printable_cut
 
 
@@ -226,14 +224,6 @@ def import_warnings(*, files: int, entries: int) -> list[str]:
     return found
 
 
-def _key_found(relpath: str) -> PathError:
-    # Names the file, never the key.
-    return _refused(
-        f"{printable_cut(relpath)} holds a configured API key. "
-        "Remove the key from the file, then export."
-    )
-
-
 def _read_capped(root: Path, relpath: str, cap: int) -> bytes:
     with confined.open_file(root, relpath) as handle:
         data = handle.read(cap + 1)
@@ -245,20 +235,10 @@ def _read_capped(root: Path, relpath: str, cap: int) -> bytes:
     return data
 
 
-def _scanned(relpath: str, data: bytes, scanner: KeyScanner) -> bytes:
-    """The raw bytes go through the key scan before they are parsed, so no
-    message about a file that holds a key can show a part of it."""
-    if scanner.new_file().feed(data):
-        raise _key_found(relpath)
-    return data
-
-
-def _not_valid(relpath: str, what: str, exc: ValidationError, scanner: KeyScanner) -> PathError:
+def _not_valid(relpath: str, what: str, exc: ValidationError) -> PathError:
     first = exc.errors()[0]
     location = ".".join(str(part) for part in first["loc"])
     detail = f"{location}: {first['msg']}" if location else first["msg"]
-    if scanner.new_file().feed(detail.encode("utf-8", "surrogatepass")):
-        detail = location  # the pydantic message shows a decoded key
     return PathError(
         "export_refused",
         f"{printable_cut(relpath)} is not valid {what}. Correct the file, then export.",
@@ -266,21 +246,21 @@ def _not_valid(relpath: str, what: str, exc: ValidationError, scanner: KeyScanne
     )
 
 
-def _canvas_bytes(root: Path, scanner: KeyScanner) -> bytes:
+def _canvas_bytes(root: Path) -> bytes:
     raw = _read_capped(root, CANVAS_FILE, transfer_format.PARSED_FILE_MAX_BYTES)
     try:
-        canvas = Canvas.model_validate_json(_scanned(CANVAS_FILE, raw, scanner))
+        canvas = Canvas.model_validate_json(raw)
     except ValidationError as exc:
-        raise _not_valid(CANVAS_FILE, "canvas data", exc, scanner) from exc
+        raise _not_valid(CANVAS_FILE, "canvas data", exc) from exc
     return canvas_text(canvas).encode("utf-8")
 
 
-def _settings_bytes(root: Path, relpath: str, scanner: KeyScanner) -> bytes:
+def _settings_bytes(root: Path, relpath: str) -> bytes:
     raw = _read_capped(root, relpath, transfer_format.PARSED_FILE_MAX_BYTES)
     try:
-        settings = AgentSettings.model_validate_json(_scanned(relpath, raw, scanner))
+        settings = AgentSettings.model_validate_json(raw)
     except ValidationError as exc:
-        raise _not_valid(relpath, "settings", exc, scanner) from exc
+        raise _not_valid(relpath, "settings", exc) from exc
     return settings_text(settings).encode("utf-8")
 
 
@@ -296,11 +276,8 @@ def _put(
     stamp: tuple[int, int, int, int, int, int],
     size: int,
     blocks: Iterable[bytes],
-    scan: FileScan,
-    relpath: str,
 ) -> int:
-    """Write one file entry from `blocks`. Each block goes to the key scan
-    before it goes to the zip. Gives the count of bytes written."""
+    """Write one file entry from `blocks`. Gives the count of bytes written."""
     info = zipfile.ZipInfo(name, stamp)
     info.external_attr = _FILE_ATTR
     info.compress_type = zipfile.ZIP_DEFLATED
@@ -312,8 +289,6 @@ def _put(
     written = 0
     with zf.open(info, "w", force_zip64=size >= _ZIP64_AT) as sink:
         for block in blocks:
-            if scan.feed(block):
-                raise _key_found(relpath)
             sink.write(block)
             written += len(block)
     return written
@@ -324,15 +299,14 @@ def write_export(
     project_id: str,
     plan: ExportPlan,
     out: BinaryIO,
-    scanner: KeyScanner,
     *,
     app_version: str,
     now: str,
 ) -> ExportFacts:
     """Write the zip of `plan` to `out`: the manifest first, then one entry
     `<project_id>/<relpath>` per entry of the plan, all stamped `now`.
-    Raises PathError("export_refused") for a key in a file, or a content
-    that an import would refuse (a file or a total over the size limits, a
+    Raises PathError("export_refused") for a content that an import would
+    refuse (a file or a total over the size limits, a
     zip over the body limit)."""
     stamp = datetime.strptime(now, _STAMP).timetuple()[:6]
     manifest = transfer_format.ExportManifest(
@@ -351,8 +325,6 @@ def write_export(
             stamp,
             len(manifest_bytes),
             [manifest_bytes],
-            scanner.new_file(),
-            transfer_format.EXPORT_MANIFEST,
         )
         for entry in plan.entries:
             name = f"{project_id}/{entry.relpath}"
@@ -364,16 +336,16 @@ def write_export(
                 zf.mkdir(info)
                 continue
             if entry.relpath == CANVAS_FILE:
-                data: bytes | None = _canvas_bytes(root, scanner)
+                data: bytes | None = _canvas_bytes(root)
             elif shapes_the_canvas(entry.relpath):
-                data = _settings_bytes(root, entry.relpath, scanner)
+                data = _settings_bytes(root, entry.relpath)
             else:
                 data = None
             if data is None:
                 size, blocks = entry.size, _file_blocks(root, entry.relpath)
             else:
                 size, blocks = len(data), iter([data])
-            written = _put(zf, name, stamp, size, blocks, scanner.new_file(), entry.relpath)
+            written = _put(zf, name, stamp, size, blocks)
             content_bytes += written
             # The canvas and each agent.json are written again, so the
             # bytes written can differ from the plan's sizes.

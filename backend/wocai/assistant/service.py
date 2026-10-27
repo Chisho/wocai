@@ -31,7 +31,7 @@ from wocai.assistant.changelog import summarize
 from wocai.assistant.prompt import INSTRUCTIONS, turn_prompt
 from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.events import CopilotEvent, event_log
-from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_failure, run_with_grant
+from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_end, run_with_grant
 from wocai.copilot.tokens import Grant, TokenRegistry
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 from wocai.runtime.runs import RunManager
@@ -115,11 +115,10 @@ def _outcome(
     ran: CopilotRun | None, unavailable: str | None, time_limit_s: int
 ) -> tuple[str, str | None, str | None]:
     """(status, reason, reply) of a turn from how Copilot ended."""
-    failure = copilot_failure(ran, unavailable, time_limit_s, "turn")
-    if failure is not None:
-        return "failed", failure[1], None
-    assert ran is not None  # no failure: Copilot ran and exited with code 0
-    reply = ran.final or ran.last_message
+    ended = copilot_end(ran, unavailable, time_limit_s, "turn")
+    if not isinstance(ended, CopilotRun):
+        return "failed", ended[1], None
+    reply = ended.final or ended.last_message
     if reply is None:
         return "finished", "Copilot ended and gave no message.", None
     return "finished", None, reply
@@ -345,7 +344,7 @@ class AssistantService:
         await self._store.apply(
             AppendAssistantLog(
                 project=project,
-                text=_log_line(_now(), "start", self._config.redactor()(f"{turn_id} {text}")),
+                text=_log_line(_now(), "start", f"{turn_id} {text}"),
             ),
             author,
         )
@@ -456,14 +455,11 @@ class AssistantService:
         root = self._store.project_root(project)
         await self._store.apply(WriteTurnPrompt(project=project, turn_id=view.turn_id, text=prompt), author)
 
-        # Resolved once for the turn, as a run resolves it for a stage: each
-        # Copilot event becomes one assistant.log line through it.
-        redact = self._config.redactor()
-
         async def observe(event: CopilotEvent) -> None:
+            # Each Copilot event becomes one assistant.log line.
             kind, detail = event_log(view.turn_id, event)
             await self._store.apply(
-                AppendAssistantLog(project=project, text=_log_line(_now(), kind, redact(detail))), author
+                AppendAssistantLog(project=project, text=_log_line(_now(), kind, detail)), author
             )
             step = _step_for(event)
             if step is not None:
@@ -576,11 +572,7 @@ class AssistantService:
         await self._store.apply(
             AppendAssistantLog(
                 project=view.project,
-                text=_log_line(
-                    _now(),
-                    "end",
-                    self._config.redactor()(f"{view.turn_id} {status}" + (f": {reason}" if reason else "")),
-                ),
+                text=_log_line(_now(), "end", f"{view.turn_id} {status}" + (f": {reason}" if reason else "")),
             ),
             author,
         )

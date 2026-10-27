@@ -29,7 +29,6 @@ from wocai.store.commands import (
     read_agent_settings,
 )
 from wocai.store.config import ConfigStore
-from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError
 from wocai.store.project_import import plan_import
 from wocai.store.store import CanvasView, EdgeView, NodeView, ProjectStore, ProjectView
@@ -164,7 +163,7 @@ async def test_an_agent_json_with_a_pin_key_reads_and_the_next_write_drops_it(st
 async def test_the_export_writes_agent_json_with_no_pin_key_also_from_a_file_that_holds_one(store):
     write_old_settings(store)
     source = settings_path(store).read_bytes()
-    snap = await store.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+    snap = await store.export_snapshot("demo", app_version="0.1.0")
     with store.exports.open(snap.name) as handle:
         zf = ZipFile(io.BytesIO(handle.read()))
     out = json.loads(zf.read("demo/agents/extractor/agent.json"))

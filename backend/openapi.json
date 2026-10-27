@@ -52,7 +52,8 @@
         "type": "object"
       },
       "AppSettings": {
-        "description": "Settings shared by all users (SPEC \u00a79), the Copilot models and time\nlimits of stages and Assistant turns included (copilot-local design \u00a79.1).",
+        "additionalProperties": false,
+        "description": "Settings shared by all users (SPEC \u00a79), the Copilot settings\nincluded (copilot-local design \u00a79.1).",
         "properties": {
           "defaults": {
             "$ref": "#/components/schemas/Defaults"
@@ -294,38 +295,6 @@
         "title": "Change",
         "type": "object"
       },
-      "Compaction": {
-        "description": "The compaction rails (Pass 7). The tool loop reads these to find out when\nto replace old messages of a request with a model-written summary.\n\nAn `app.json` with no `compaction` key gets these values through the\npydantic default on `Defaults.compaction`. The rule that `trigger_ratio`\nis at least the masking trigger is a check at save\n(`Defaults.compaction_conflict`), not a rule at load: Settings must open\non a file that breaks it, to fix it.",
-        "properties": {
-          "enabled": {
-            "default": true,
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "keep_recent": {
-            "default": 4,
-            "minimum": 1.0,
-            "title": "Keep Recent",
-            "type": "integer"
-          },
-          "max_per_attempt": {
-            "default": 3,
-            "maximum": 20.0,
-            "minimum": 1.0,
-            "title": "Max Per Attempt",
-            "type": "integer"
-          },
-          "trigger_ratio": {
-            "default": 0.8,
-            "exclusiveMinimum": 0.0,
-            "maximum": 0.95,
-            "title": "Trigger Ratio",
-            "type": "number"
-          }
-        },
-        "title": "Compaction",
-        "type": "object"
-      },
       "CopiedStage": {
         "description": "The results of one earlier stage, copied into a stage run (Pass 8).",
         "properties": {
@@ -358,6 +327,48 @@
         "title": "CopiedStage",
         "type": "object"
       },
+      "CopilotCheck": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "found",
+          "path",
+          "version",
+          "message"
+        ],
+        "title": "CopilotCheck",
+        "type": "object"
+      },
       "CopyBody": {
         "properties": {
           "path": {
@@ -378,7 +389,8 @@
         "type": "object"
       },
       "Defaults": {
-        "description": "App-level rails (SPEC \u00a711). `agent.json` may override the first two.\n\n`agent_model` is the Copilot model of a stage whose agent names none\n(free text; None: Copilot's own default). `stage_time_limit_minutes` is\nthe time limit of one stage attempt (copilot-local design \u00a78.2).\n`assistant_model` is the Copilot model of an Assistant turn (None:\nCopilot's own default), and `turn_time_limit_minutes` the time limit of\none turn (\u00a78.3). Every\nset rail is bounded (security M-5): a zero or negative rail is a rail\nthat lies \u2014 a timeout of 0 kills every script \"after the time limit\" \u2014\nso the API refuses it with the field named. There is no memory cap:\nWindows has no `setrlimit` (copilot-local design \u00a78.2).",
+        "additionalProperties": false,
+        "description": "App-level rails (SPEC \u00a711) and the Copilot settings (copilot-local\ndesign \u00a79.1). `agent.json` may override the model and the stage time\nlimit of its agent.\n\n`copilot_path` is the program that starts Copilot CLI (None: `copilot`\non PATH); `WOCAI_COPILOT_COMMAND` comes before it (ruling R5).\n`agent_model` is the Copilot model of a stage whose agent names none,\nand `assistant_model` the Copilot model of an Assistant turn (free\ntext; None: Copilot's own default). `stage_time_limit_minutes` is the\ntime limit of one stage attempt (\u00a78.2), `turn_time_limit_minutes` the\ntime limit of one turn (\u00a78.3). Every set rail is bounded (security\nM-5): a zero or negative rail is a rail that lies \u2014 a timeout of 0\nkills every script \"after the time limit\" \u2014 so the API refuses it with\nthe field named. There is no memory cap: Windows has no `setrlimit`\n(\u00a78.2). A key that is not a field here is refused (`extra=\"forbid\"`).",
         "properties": {
           "agent_model": {
             "anyOf": [
@@ -395,6 +407,7 @@
           "assistant_model": {
             "anyOf": [
               {
+                "maxLength": 100,
                 "type": "string"
               },
               {
@@ -403,8 +416,16 @@
             ],
             "title": "Assistant Model"
           },
-          "compaction": {
-            "$ref": "#/components/schemas/Compaction"
+          "copilot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copilot Path"
           },
           "history_blob_cap_bytes": {
             "default": 8388608,
@@ -429,9 +450,6 @@
             "exclusiveMinimum": 0.0,
             "title": "History Mirror Cap Bytes",
             "type": "integer"
-          },
-          "masking": {
-            "$ref": "#/components/schemas/Masking"
           },
           "script_output_cap_bytes": {
             "default": 65536,
@@ -961,10 +979,6 @@
             "title": "Agent",
             "type": "string"
           },
-          "configured": {
-            "title": "Configured",
-            "type": "boolean"
-          },
           "model": {
             "anyOf": [
               {
@@ -979,8 +993,7 @@
         },
         "required": [
           "agent",
-          "model",
-          "configured"
+          "model"
         ],
         "title": "ImportedAgentView",
         "type": "object"
@@ -1058,273 +1071,6 @@
           "items"
         ],
         "title": "ListingEntry",
-        "type": "object"
-      },
-      "Masking": {
-        "description": "The masking rails (R12). The tool loop reads these to find out when to\nclear old tool results from a request sent to the model.\n\nAn `app.json` written before this field existed loads these values\nthrough the pydantic default below \u2014 not through a legacy path.",
-        "properties": {
-          "enabled": {
-            "default": true,
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "keep_recent": {
-            "default": 5,
-            "minimum": 1.0,
-            "title": "Keep Recent",
-            "type": "integer"
-          },
-          "min_clear_tokens": {
-            "default": 20000,
-            "minimum": 0.0,
-            "title": "Min Clear Tokens",
-            "type": "integer"
-          },
-          "trigger_ratio": {
-            "default": 0.6,
-            "exclusiveMinimum": 0.0,
-            "maximum": 0.95,
-            "title": "Trigger Ratio",
-            "type": "number"
-          }
-        },
-        "title": "Masking",
-        "type": "object"
-      },
-      "ModelListView": {
-        "properties": {
-          "models": {
-            "items": {
-              "$ref": "#/components/schemas/ModelView"
-            },
-            "title": "Models",
-            "type": "array"
-          }
-        },
-        "required": [
-          "models"
-        ],
-        "title": "ModelListView",
-        "type": "object"
-      },
-      "ModelRequest": {
-        "description": "What a client may send. `api_key` is write-only: it exists here and in\nno response model anywhere in the app.\n\nOn PATCH, an ABSENT `api_key` means \"keep the stored one\" \u2014 distinguished\nfrom an explicit null by `model_fields_set`, because a UI that renders the\nmasked view and submits the form back must not blank the key it was never\nshown. `context_window` (R12), `prices` (Phase 9, R3) and\n`reasoning_effort` (CR-014) follow the same rule: absent keeps the stored\nvalue, an explicit null clears it. `send_reasoning` is a plain flag:\nabsent keeps it (null is the same as absent).",
-        "properties": {
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Key"
-          },
-          "api_key_file": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Key File"
-          },
-          "base_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Url"
-          },
-          "context_window": {
-            "anyOf": [
-              {
-                "minimum": 1024.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Context Window"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "max_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Tokens"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "prices": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Prices"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "pattern": "^[a-z]{1,16}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          },
-          "send_reasoning": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Send Reasoning"
-          },
-          "temperature": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Temperature"
-          }
-        },
-        "title": "ModelRequest",
-        "type": "object"
-      },
-      "ModelView": {
-        "description": "What the frontend may see: everything except the key, and no fragment of it.\n\nSPEC \u00a78 says keys are \"masked in the UI and never sent to the frontend\".\nA conventional last-4 hint would still put four real characters on the\nwire for no functional gain \u2014 the UI only needs to know whether a key is\nset and where it came from, so that is all this carries.",
-        "properties": {
-          "base_url": {
-            "title": "Base Url",
-            "type": "string"
-          },
-          "context_window": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Context Window"
-          },
-          "key_file": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Key File"
-          },
-          "key_set": {
-            "title": "Key Set",
-            "type": "boolean"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "max_tokens": {
-            "title": "Max Tokens",
-            "type": "integer"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          },
-          "prices": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Prices"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          },
-          "send_reasoning": {
-            "title": "Send Reasoning",
-            "type": "boolean"
-          },
-          "temperature": {
-            "title": "Temperature",
-            "type": "number"
-          }
-        },
-        "required": [
-          "label",
-          "base_url",
-          "model",
-          "key_set",
-          "key_file",
-          "temperature",
-          "max_tokens",
-          "context_window",
-          "prices",
-          "send_reasoning",
-          "reasoning_effort"
-        ],
-        "title": "ModelView",
         "type": "object"
       },
       "MoveBody": {
@@ -1700,39 +1446,6 @@
           "y"
         ],
         "title": "Position",
-        "type": "object"
-      },
-      "Prices": {
-        "description": "What a model costs, in US dollars per million tokens (Phase 9, R3).\nThe frontend calculates the cost of a run or a turn from its token\ncounts and these prices when it shows the cost. No cost is stored, and a\nbudget stays in tokens.",
-        "properties": {
-          "cached_input": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cached Input"
-          },
-          "input": {
-            "minimum": 0.0,
-            "title": "Input",
-            "type": "number"
-          },
-          "output": {
-            "minimum": 0.0,
-            "title": "Output",
-            "type": "number"
-          }
-        },
-        "required": [
-          "input",
-          "output"
-        ],
-        "title": "Prices",
         "type": "object"
       },
       "ProjectDeletedPayload": {
@@ -2875,45 +2588,6 @@
         "title": "Step",
         "type": "object"
       },
-      "TestConnectionResult": {
-        "properties": {
-          "latency_ms": {
-            "title": "Latency Ms",
-            "type": "integer"
-          },
-          "message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Message"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "sample": {
-            "title": "Sample",
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "latency_ms",
-          "model",
-          "sample"
-        ],
-        "title": "TestConnectionResult",
-        "type": "object"
-      },
       "TurnPage": {
         "properties": {
           "has_more": {
@@ -3128,17 +2802,6 @@
           "appearance": {
             "$ref": "#/components/schemas/Appearance"
           },
-          "assistant_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Model"
-          },
           "pins": {
             "items": {
               "type": "string"
@@ -3156,7 +2819,7 @@
         "type": "object"
       },
       "UserSettingsPatch": {
-        "description": "An absent field keeps the stored value. `appearance` is replaced\nwhole. `assistant_model` sent as null clears it (`model_fields_set`,\nthe `context_window` rule).",
+        "description": "An absent field keeps the stored value. `appearance` is replaced\nwhole.",
         "properties": {
           "appearance": {
             "anyOf": [
@@ -3167,17 +2830,6 @@
                 "type": "null"
               }
             ]
-          },
-          "assistant_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Model"
           }
         },
         "title": "UserSettingsPatch",
@@ -3307,192 +2959,23 @@
         "summary": "Write App Settings"
       }
     },
-    "/api/config/models": {
+    "/api/copilot/check": {
       "get": {
-        "operationId": "list_models_api_config_models_get",
+        "description": "Settings' \"Check Copilot\" (copilot-local design \u00a79.1): the Copilot\nthat the next stage or turn starts, asked for its version only.",
+        "operationId": "check_the_copilot_api_copilot_check_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelListView"
+                  "$ref": "#/components/schemas/CopilotCheck"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "List Models"
-      },
-      "post": {
-        "operationId": "create_model_api_config_models_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Model"
-      }
-    },
-    "/api/config/models/{label}": {
-      "delete": {
-        "operationId": "delete_model_api_config_models__label__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "label",
-            "required": true,
-            "schema": {
-              "title": "Label",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "replacement",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Replacement"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Model"
-      },
-      "patch": {
-        "operationId": "update_model_api_config_models__label__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "label",
-            "required": true,
-            "schema": {
-              "title": "Label",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Model"
-      }
-    },
-    "/api/config/models/{label}/test": {
-      "post": {
-        "operationId": "test_model_api_config_models__label__test_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "label",
-            "required": true,
-            "schema": {
-              "title": "Label",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestConnectionResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Test Model"
+        "summary": "Check The Copilot"
       }
     },
     "/api/exports/{token}": {

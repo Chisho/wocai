@@ -20,13 +20,9 @@ from wocai.store.canvas import canvas_text, read_canvas
 from wocai.store.commands import WriteFile
 from wocai.store.commands import files as file_commands
 from wocai.store.export import ExportArea, import_warnings, plan_export, write_export
-from wocai.store.keyscan import KeyScanner
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 from wocai.store.transfer_format import ExportManifest
-
-KEY = "sk-test-0123456789abcdefKEY"
-
 
 def put(root: Path, relpath: str, content: bytes = b"x") -> None:
     target = root / relpath
@@ -34,8 +30,8 @@ def put(root: Path, relpath: str, content: bytes = b"x") -> None:
     target.write_bytes(content)
 
 
-async def export(store: ProjectStore, keys: list[str] | None = None) -> ZipFile:
-    snap = await store.export_snapshot("demo", KeyScanner(keys or []), app_version="0.1.0")
+async def export(store: ProjectStore) -> ZipFile:
+    snap = await store.export_snapshot("demo", app_version="0.1.0")
     with store.exports.open(snap.name) as handle:
         return ZipFile(io.BytesIO(handle.read()))
 
@@ -127,36 +123,10 @@ async def test_the_bytes_of_a_file_go_out_unchanged(demo):
 # -- the refusals --------------------------------------------------------------
 
 
-async def test_a_file_that_holds_a_key_refuses_the_export_and_leaves_no_temp_file(demo, tmp_path):
-    put(demo.project_root("demo"), "files/notes.md", f"the key is {KEY}\n".encode())
-    with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([KEY]), app_version="0.1.0")
-    assert exc.value.code == "export_refused" and "files/notes.md" in exc.value.message
-    assert KEY not in exc.value.message and KEY not in (exc.value.detail or "")
-    assert list((tmp_path / "exports").iterdir()) == []
-
-
-async def test_a_key_across_a_block_edge_is_found(demo, tmp_path):
-    put(demo.project_root("demo"), "files/big.txt", b"a" * 65_531 + KEY.encode())
-    with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([KEY]), app_version="0.1.0")
-    assert exc.value.code == "export_refused" and "files/big.txt" in exc.value.message
-    assert list((tmp_path / "exports").iterdir()) == []
-
-
-async def test_a_key_in_agent_json_is_found_in_the_bytes_that_go_out(demo):
-    root = demo.project_root("demo")
-    put(root, "agents/x/agent.json", json.dumps({"model": KEY}).encode())
-    with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([KEY]), app_version="0.1.0")
-    assert exc.value.code == "export_refused" and "agents/x/agent.json" in exc.value.message
-    assert KEY not in exc.value.message
-
-
 async def test_an_agent_json_that_does_not_parse_refuses_the_export(demo, tmp_path):
     put(demo.project_root("demo"), "agents/x/agent.json", b'{"outputs": [{"name": "../x"}]}')
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_refused"
     assert "agents/x/agent.json" in exc.value.message
     assert exc.value.detail and "outputs.0.name" in exc.value.detail
@@ -166,7 +136,7 @@ async def test_an_agent_json_that_does_not_parse_refuses_the_export(demo, tmp_pa
 async def test_a_canvas_json_that_does_not_parse_refuses_the_export(demo):
     put(demo.project_root("demo"), "canvas.json", b'{"version": 1}')
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_refused"
     assert "canvas.json" in exc.value.message
     assert exc.value.detail and "version" in exc.value.detail
@@ -175,7 +145,7 @@ async def test_a_canvas_json_that_does_not_parse_refuses_the_export(demo):
 async def test_a_parsed_file_over_its_cap_refuses_the_export(demo, monkeypatch):
     monkeypatch.setattr(transfer_format, "PARSED_FILE_MAX_BYTES", 16)
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_refused"
     # The walk is in name order: agents/ comes before canvas.json.
     assert exc.value.message.startswith("agents/x/agent.json is larger than 16 bytes.")
@@ -184,7 +154,7 @@ async def test_a_parsed_file_over_its_cap_refuses_the_export(demo, monkeypatch):
 async def test_too_little_free_space_refuses_with_export_no_space(demo, monkeypatch, tmp_path):
     monkeypatch.setattr(demo.exports, "free_bytes", lambda: 64 * 1024 * 1024)
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_no_space"
     assert exc.value.message == (
         "There is not enough free space for the export file. "
@@ -200,7 +170,7 @@ async def test_the_facts_of_a_normal_export(demo):
     root = demo.project_root("demo")
     put(root, "files/a.txt", b"12345")
     put(root, "files/.env", b"SECRET=1")
-    snap = await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+    snap = await demo.export_snapshot("demo", app_version="0.1.0")
     facts = snap.facts
     assert facts.importable is True and facts.warnings == []
     assert facts.left_out == 1
@@ -218,7 +188,7 @@ async def test_the_facts_warn_when_the_counts_pass_an_import_limit(demo, monkeyp
     put(root, "files/b.txt", b"123456")
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_MAX_FILES", 1)
     monkeypatch.setattr(transfer_format, "ZIP_MAX_ENTRIES", 2)
-    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    facts = (await demo.export_snapshot("demo", app_version="0.1.0")).facts
     assert facts.importable is False
     assert facts.warnings == [
         "This project holds more than 1 files. Another Wocai cannot import it.",
@@ -239,15 +209,15 @@ def test_the_warnings_name_the_count_limits_of_an_import():
 
 
 async def test_a_project_over_the_total_limit_refuses_the_export(demo, monkeypatch, tmp_path):
-    first = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    first = (await demo.export_snapshot("demo", app_version="0.1.0")).facts
     demo.exports.remove(exports_of(demo)[0].name)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", first.content_bytes)
-    assert (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts.importable
+    assert (await demo.export_snapshot("demo", app_version="0.1.0")).facts.importable
     for left in exports_of(demo):
         demo.exports.remove(left.name)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", first.content_bytes - 1)
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_refused"
     assert "is larger than" in exc.value.message and "the limit for an export" in exc.value.message
     assert exports_of(demo) == []
@@ -257,7 +227,7 @@ async def test_a_file_over_the_file_limit_refuses_the_export(demo, monkeypatch):
     put(demo.project_root("demo"), "files/zbig.bin", b"x" * 100_001)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_refused"
     assert exc.value.message.startswith("files/zbig.bin is larger than 100,000 bytes")
     assert exports_of(demo) == []
@@ -265,13 +235,13 @@ async def test_a_file_over_the_file_limit_refuses_the_export(demo, monkeypatch):
 
 async def test_a_zip_over_the_import_body_limit_refuses_the_export(demo, monkeypatch):
     # The files pass, but the zip's own records push it over the body limit.
-    first = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    first = (await demo.export_snapshot("demo", app_version="0.1.0")).facts
     for left in exports_of(demo):
         demo.exports.remove(left.name)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", first.content_bytes)
     monkeypatch.setattr(transfer_format, "ZIP_MARGIN_BYTES", 0)
     with pytest.raises(PathError) as exc:
-        await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")
+        await demo.export_snapshot("demo", app_version="0.1.0")
     assert exc.value.code == "export_refused"
     assert exc.value.message == (
         f"The export file is larger than {first.content_bytes:,} bytes, the limit for an import. "
@@ -289,14 +259,14 @@ async def test_the_writer_checks_the_bytes_it_wrote_against_the_limits(demo, mon
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
     with pytest.raises(PathError) as exc:
         write_export(
-            root, "demo", plan, io.BytesIO(), KeyScanner([]), app_version="0.1.0", now="2026-01-01T00:00:00Z"
+            root, "demo", plan, io.BytesIO(), app_version="0.1.0", now="2026-01-01T00:00:00Z"
         )
     assert exc.value.code == "export_refused" and "files/zbig.bin" in exc.value.message
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 1_000_000)
     monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_TOTAL_MAX_BYTES", plan.content_bytes - 1)
     with pytest.raises(PathError) as exc:
         write_export(
-            root, "demo", plan, io.BytesIO(), KeyScanner([]), app_version="0.1.0", now="2026-01-01T00:00:00Z"
+            root, "demo", plan, io.BytesIO(), app_version="0.1.0", now="2026-01-01T00:00:00Z"
         )
     assert exc.value.code == "export_refused" and "the limit for an export" in exc.value.message
 
@@ -305,7 +275,7 @@ async def test_the_files_panel_import_limits_do_not_limit_the_export(demo, monke
     put(demo.project_root("demo"), "files/zbig.bin", b"x" * 100_001)
     monkeypatch.setattr(file_commands, "IMPORT_FILE_MAX_BYTES", 10)
     monkeypatch.setattr(file_commands, "IMPORT_TOTAL_MAX_BYTES", 10)
-    facts = (await demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0")).facts
+    facts = (await demo.export_snapshot("demo", app_version="0.1.0")).facts
     assert facts.importable is True and facts.warnings == []
 
 
@@ -313,7 +283,7 @@ async def test_the_files_panel_import_limits_do_not_limit_the_export(demo, monke
 
 
 async def test_the_snapshot_never_suspends_inside_the_project_lock(demo):
-    task = asyncio.ensure_future(demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0"))
+    task = asyncio.ensure_future(demo.export_snapshot("demo", app_version="0.1.0"))
     await asyncio.sleep(0)
     assert task.done()  # I2: one loop step, no await inside
     task.result()
@@ -322,7 +292,7 @@ async def test_the_snapshot_never_suspends_inside_the_project_lock(demo):
 async def test_a_write_that_comes_after_the_snapshot_is_not_in_it(demo):
     await demo.apply(WriteFile(project="demo", path="files/a.txt", text="old"), USER)
     snap, _ = await asyncio.gather(
-        demo.export_snapshot("demo", KeyScanner([]), app_version="0.1.0"),
+        demo.export_snapshot("demo", app_version="0.1.0"),
         demo.apply(WriteFile(project="demo", path="files/a.txt", text="new"), USER),
     )
     with demo.exports.open(snap.name) as handle:

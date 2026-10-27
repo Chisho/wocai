@@ -25,7 +25,6 @@ from wocai.assistant.service import AssistantService
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub, user_topic
-from wocai.models.manager import ModelManager
 from wocai.runtime.runs import RunManager
 from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.settings import load_settings
@@ -64,10 +63,8 @@ _STATUS_FOR_CODE = {
     # Phase 2. A code missing from this table silently becomes a 400, so each
     # one is added in the task that first raises it.
     "out_of_scope": 403,
-    "model_in_use": 409,
     "run_in_progress": 409,
     "upstream_not_produced": 409,
-    "model_unreachable": 502,
     # Phase 3.
     "turn_in_progress": 409,
     # Phase 4.
@@ -82,8 +79,6 @@ _STATUS_FOR_CODE = {
     "write_conflict": 409,
     "unsupported_media_type": 415,
     "file_too_large": 413,
-    # Phase 7 (BUG-025).
-    "invalid_base_url": 400,
     # Phase 7 (BUG-027 review W3): no run starts while the backend stops.
     "backend_stopping": 503,
     # Phase 8C.
@@ -147,13 +142,8 @@ STATUS_AUTHOR = {"kind": "agent_run", "id": "project-status"}
 project does, as a run's progress is — no person wrote it."""
 
 
-def create_app(model_manager: ModelManager | None = None) -> FastAPI:
-    """Build the app.
-
-    `model_manager` is the test seam: it is how the mock provider drives
-    the real app's model routes without patching module globals. It
-    defaults to the real thing, so production behavior is unchanged.
-    """
+def create_app() -> FastAPI:
+    """Build the app from the settings of the environment (`load_settings`)."""
     configure_logging()
     settings = load_settings()
     hub = EventHub()
@@ -164,7 +154,6 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         projects_root=settings.projects_root, defaults=defaults, exports_root=settings.exports_root
     )
     exports = ExportTickets(store.exports)
-    models = model_manager or ModelManager(config=config)
     executor = LocalScriptExecutor(venv_scripts=settings.venv_scripts)
     tokens = TokenRegistry()
 
@@ -211,7 +200,12 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
         await notify_project_status(app, project_id)
 
     # One Copilot runner and one token registry for the stages and the turns.
-    runner = CopilotRunner(command=settings.copilot_command, venv_scripts=settings.venv_scripts)
+    # The path to Copilot of Settings is read at each start (ruling R5).
+    runner = CopilotRunner(
+        command=settings.copilot_command,
+        venv_scripts=settings.venv_scripts,
+        settings_path=lambda: config.app_settings().defaults.copilot_path,
+    )
     runs = RunManager(
         store=store,
         config=config,
@@ -293,10 +287,6 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
             # as interrupted (BUG-027); the cancel ends each Copilot process
             # tree. Both waits share one 5 s bound.
             await asyncio.gather(runs.stop(timeout_s=5), asyncio.wait([task], timeout=5))
-            # One shared httpx client for the process, so it is closed once
-            # here rather than per request. Lifespan rather than the
-            # deprecated on_event hook, so the test suite's output stays clean.
-            await models.aclose()
 
     app = FastAPI(title="Wocai", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
@@ -304,7 +294,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.hub = hub
     app.state.config = config
     app.state.user_config = user_config
-    app.state.models = models
+    app.state.runner = runner
     app.state.runs = runs
     app.state.watcher = watcher
     app.state.assistant = assistant
@@ -353,7 +343,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     ) -> JSONResponse:
         """FastAPI's own 422, with one change: each error keeps `loc`, `msg`
         and `type`, and never the `input` or the `ctx`. The input is what the
-        client sent: a mis-shaped `api_key` would come back in the response
+        client sent: a mis-shaped value would come back in the response
         (security L2), and `Infinity` or `NaN` is a number that no JSON
         response can write. The error still names the field (`loc`). A
         validator's own message loses pydantic's "Value error, " prefix: the

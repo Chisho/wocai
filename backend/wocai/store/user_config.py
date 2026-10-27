@@ -4,10 +4,9 @@ user, in `config/users/<user>/`.
 Config, not project state, for the reasons `ConfigStore` gives: no history
 entry, never in a project folder, so nothing here is undoable. The user id
 is `current_author().id` — always `local`: Wocai has one user and the auth
-seam is inert (SPEC §16). Each
-file is written with `_write_atomic` (owner-only; a temp file, then a
-rename). Each path is checked with `validate_segment` and
-`resolve_in_project` before it is used.
+seam is inert (SPEC §16). Each file is written with `_write_atomic` (a
+temp file, then a rename). Each path is checked with `validate_segment`
+and `resolve_in_project` before it is used.
 """
 
 from __future__ import annotations
@@ -46,8 +45,6 @@ class Appearance(BaseModel):
 class UserSettings(BaseModel):
     version: int = 1
     appearance: Appearance = Field(default_factory=Appearance)
-    assistant_model: str | None = None
-    """The label of the model this user's Assistant turns run on (R2)."""
     pins: list[str] = Field(default_factory=list)
     """Project ids, in the order the user pinned them."""
 
@@ -97,7 +94,7 @@ class UserConfigStore:
     def settings(self, user: str) -> UserSettings:
         """The defaults when the file is not there. A file that does not
         parse is named, never read as the defaults: a save over it would
-        lose the pins and the model the user chose (RF4)."""
+        lose the pins the user chose (RF4)."""
         path = self._path(user, SETTINGS_FILE)
         if not path.is_file():
             return UserSettings()
@@ -161,19 +158,6 @@ class UserConfigStore:
             if entry.is_dir() and not entry.is_symlink():
                 found.append(entry.name)
         return found
-
-    def users_of_model(self, label: str) -> list[str]:
-        """The users whose Assistant runs on `label` (RF5). A user whose
-        settings do not parse is skipped and logged: one broken file must
-        not stop a model delete."""
-        using: list[str] = []
-        for user in self.users():
-            try:
-                if self.settings(user).assistant_model == label:
-                    using.append(user)
-            except PathError as exc:
-                log.warning("the model check skipped user %s: %s", user, exc.message)
-        return using
 
     def rename_project(self, old: str, new: str) -> None:
         """Every user: the pin of `old` becomes `new`, in its place, and the

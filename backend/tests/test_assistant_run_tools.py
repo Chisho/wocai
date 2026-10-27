@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.copilot_helpers import call_server, fail_stage, finish_stage, queue_runs, write
-from tests.local_runs import run_manager
+from tests.local_runs import run_manager, toolset_changes
 from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.runs import RunManager
@@ -80,7 +80,7 @@ async def test_start_wait_and_status_round_trip(world):
     runs, toolset = make(REPORTED)
     started = payload(await call(toolset, "start_run", agent="extractor"))
     assert started["status"] == "running"
-    assert toolset.changes[-1].command == "start_run"
+    assert toolset_changes(toolset)[-1].command == "start_run"
     done = payload(await call(toolset, "wait_for_run", agent="extractor", run_id=started["run_id"], timeout_s=30))
     assert done["status"] == "finished"
     assert done["stages"] == [

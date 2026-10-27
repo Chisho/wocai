@@ -120,8 +120,7 @@ def event_log(prefix: str, event: CopilotEvent) -> tuple[str, str]:
     """The kind and the detail of the log line of one Copilot event:
     `<prefix> <text>`. The prefix names who ran Copilot: the stage folder in
     run.log, the turn id in assistant.log. A tool call adds its arguments, a
-    tool's output names the tool. The caller redacts the detail and writes
-    it as one line."""
+    tool's output names the tool. The caller writes it as one line."""
     text = _cut(event.text)
     if event.kind == "tool" and event.detail:
         detail = f"{prefix} {text} {_cut(event.detail)}"

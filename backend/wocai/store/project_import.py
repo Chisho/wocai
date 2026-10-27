@@ -102,10 +102,10 @@ class ImportPlan(NamedTuple):
     """In the order of the zip, without the manifest and the root folder
     entry. A folder that only the names imply has no entry."""
     agents: dict[str, str | None]
-    """Each agent with an `agent.json`: its slug and its model label."""
+    """Each agent with an `agent.json`: its slug and its Copilot model."""
     checked: dict[str, bytes]
-    """The bytes of `canvas.json`, each `agent.json` and the requirements
-    files, already read and checked, by relpath."""
+    """The bytes of `canvas.json` and each `agent.json`, already read and
+    checked, by relpath."""
 
 
 # -- forbid_unknown ------------------------------------------------------------
@@ -530,7 +530,7 @@ class ImportCancelled(Exception):
 class ImportedAgent(BaseModel):
     agent: str
     model: str | None
-    """The model label in the agent's `agent.json`, as the sender wrote it."""
+    """The Copilot model in the agent's `agent.json`, as the sender wrote it."""
 
 
 class ImportResult(BaseModel):

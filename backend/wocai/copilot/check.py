@@ -1,0 +1,135 @@
+"""The Copilot check of Settings (copilot-local design §9.1): is Copilot CLI
+there, and which version is it?
+
+The check runs `<copilot> --version` and nothing else. It never sends a
+prompt, so it never spends a Copilot request. The process is contained in a
+job (`start_contained`) and its whole tree ends after the answer or at the
+time limit (`kill_tree`). A login check comes after the probe of a work
+machine shows a way that spends no request; until then, the check gives the
+version only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import subprocess
+
+from pydantic import BaseModel
+
+from wocai.copilot.runner import CopilotMissing, CopilotUnavailable, locate, resolve_command
+from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
+
+VERSION_TIMEOUT_S = 20.0
+INSTALL_STEPS = (
+    "Install it with `winget install GitHub.Copilot` or `npm install -g @github/copilot`, "
+    "then check again. Or set the path to Copilot CLI in Settings."
+)
+_OUTPUT_CAP_BYTES = 16 * 1024
+_STOP_GRACE_S = 5.0
+_VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?")
+_LINE_CAP = 300
+
+
+class CopilotCheck(BaseModel):
+    found: bool
+    """True when Copilot CLI answered `--version` with exit code 0."""
+    path: str | None
+    """The program file that the check started; None when none was found."""
+    version: str | None
+    message: str
+    """What the check found, or what is wrong and what to do."""
+
+
+def _last_line(text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:_LINE_CAP] if lines else None
+
+
+def _version(stdout: str) -> str | None:
+    """The version number in the answer, else its first line."""
+    match = _VERSION.search(stdout)
+    if match is not None:
+        return match.group(0)
+    lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+    return lines[0][:_LINE_CAP] if lines else None
+
+
+async def check_copilot(
+    command: tuple[str, ...] | None, *, timeout_s: float = VERSION_TIMEOUT_S
+) -> CopilotCheck:
+    """Run `<command> --version` and say what it showed. `command` is the
+    configured command (`CopilotRunner.configured_command`); None means
+    `copilot` on PATH. Never raises for a Copilot that is missing, broken
+    or slow: each of these is a `CopilotCheck` with `found=False`."""
+    try:
+        path = str(locate(command))
+        argv = resolve_command(command)
+    except CopilotMissing as exc:
+        return CopilotCheck(found=False, path=None, version=None, message=f"{exc} {INSTALL_STEPS}")
+    except CopilotUnavailable as exc:
+        return CopilotCheck(found=False, path=None, version=None, message=str(exc))
+    try:
+        proc = await start_contained(
+            *argv,
+            "--version",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    except OSError as exc:
+        return CopilotCheck(
+            found=False, path=path, version=None, message=f"Copilot CLI at {path} did not start: {exc}"
+        )
+    assert proc.stdout is not None and proc.stderr is not None  # PIPE was requested
+    out, err = Capture(_OUTPUT_CAP_BYTES), Capture(_OUTPUT_CAP_BYTES)
+    pumps = asyncio.gather(pump(proc.stdout, out), pump(proc.stderr, err), return_exceptions=True)
+    pumps.add_done_callback(ignore_result)
+    try:
+        answered = await ended_in_time(proc, timeout_s)
+        await kill_tree(proc, grace_s=_STOP_GRACE_S)
+        try:
+            await asyncio.wait_for(asyncio.shield(pumps), _STOP_GRACE_S)
+        except TimeoutError:
+            pumps.cancel()
+    except BaseException:
+        # A cancel of the request: the tree ends all the same.
+        stop = asyncio.ensure_future(kill_tree(proc, grace_s=_STOP_GRACE_S))
+        stop.add_done_callback(ignore_result)
+        try:
+            await asyncio.shield(stop)
+        except asyncio.CancelledError:
+            pass
+        pumps.cancel()
+        raise
+
+    if not answered:
+        return CopilotCheck(
+            found=False,
+            path=path,
+            version=None,
+            message=(
+                f"Copilot CLI at {path} did not answer in {timeout_s:g} s. Wocai stopped it. "
+                "Start `copilot --version` in a terminal to see what it waits for."
+            ),
+        )
+    if proc.returncode != 0:
+        said = _last_line(err.text()) or _last_line(out.text()) or "It gave no message."
+        return CopilotCheck(
+            found=False,
+            path=path,
+            version=None,
+            message=f"Copilot CLI at {path} stopped with exit code {proc.returncode}: {said}",
+        )
+    version = _version(out.text())
+    if version is None:
+        return CopilotCheck(
+            found=True, path=path, version=None, message=f"Copilot CLI at {path} gave no version."
+        )
+    return CopilotCheck(
+        found=True,
+        path=path,
+        version=version,
+        message=f"Copilot CLI {version} is at {path}. This check does not examine the sign-in.",
+    )

@@ -5,7 +5,6 @@ state: no history entry."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -45,13 +44,12 @@ def test_settings_have_defaults_before_any_file_exists(users, tmp_path):
 def test_settings_round_trip_in_the_users_folder(users, tmp_path):
     saved = UserSettings(
         appearance=Appearance(theme="dark", accent="green", text_size="large"),
-        assistant_model="glm",
         pins=["beta", "alpha"],
     )
     users.save_settings("local", saved)
     assert users.settings("local") == saved
     on_disk = json.loads((tmp_path / "config" / "users" / "local" / "settings.json").read_text(encoding="utf-8"))
-    assert on_disk["pins"] == ["beta", "alpha"] and on_disk["assistant_model"] == "glm"
+    assert on_disk["pins"] == ["beta", "alpha"]
 
 
 @pytest.mark.parametrize(
@@ -119,32 +117,13 @@ def test_a_layout_for_a_project_id_that_is_not_one_safe_name_is_refused(users, b
         users.save_layout("local", bad, a_layout())
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
-def test_user_config_files_are_owner_only(users, tmp_path):
+def test_users_are_the_safe_folders_of_the_users_folder(users, tmp_path):
     users.save_settings("local", UserSettings())
-    users.save_layout("local", "demo", a_layout())
-    folder = tmp_path / "config" / "users" / "local"
-    for path in (folder / "settings.json", folder / "layouts" / "demo.json"):
-        assert path.stat().st_mode & 0o777 == 0o600, path
-
-
-def test_users_and_the_users_of_a_model(users, tmp_path):
-    users.save_settings("local", UserSettings(assistant_model="glm"))
-    users.save_settings("ana", UserSettings(assistant_model="backup"))
+    users.save_settings("ana", UserSettings())
     # 90 characters of 3 bytes each: a folder Windows holds, a name the app refuses.
     (tmp_path / "config" / "users" / ("\u65e5" * 90)).mkdir()
     (tmp_path / "config" / "users" / "stray.txt").write_text("x", encoding="utf-8")
     assert users.users() == ["ana", "local"]
-    assert users.users_of_model("glm") == ["local"]
-    assert users.users_of_model("ghost") == []
-
-
-def test_a_user_whose_settings_do_not_parse_is_skipped_by_the_model_check(users, tmp_path):
-    users.save_settings("local", UserSettings(assistant_model="glm"))
-    broken = tmp_path / "config" / "users" / "broken"
-    broken.mkdir()
-    (broken / "settings.json").write_text("{", encoding="utf-8")
-    assert users.users_of_model("glm") == ["local"]
 
 
 def test_renaming_a_project_moves_its_pin_and_its_layout(users):

@@ -1,5 +1,5 @@
-"""The user's own settings (Phase 9, R1, R24): appearance, the
-Assistant's model, pins and panel layouts.
+"""The user's own settings (Phase 9, R1, R24): appearance, pins and panel
+layouts.
 Every route is keyed by `author.id` from `current_author()`; no route takes
 a user id from the client. Wocai has one user (`local`); the auth seam is
 inert (SPEC §16)."""
@@ -9,9 +9,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from wocai.api.deps import current_author, get_config, get_store, get_user_config
+from wocai.api.deps import current_author, get_store, get_user_config
 from wocai.store.author import Author
-from wocai.store.config import ConfigStore
 from wocai.store.paths import validate_project_id
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import Appearance, ProjectLayout, UserConfigStore, UserSettings
@@ -21,11 +20,9 @@ router = APIRouter()
 
 class UserSettingsPatch(BaseModel):
     """An absent field keeps the stored value. `appearance` is replaced
-    whole. `assistant_model` sent as null clears it (`model_fields_set`,
-    the `context_window` rule)."""
+    whole."""
 
     appearance: Appearance | None = None
-    assistant_model: str | None = None
 
 
 class LayoutView(BaseModel):
@@ -46,17 +43,12 @@ async def read_my_settings(
 async def patch_my_settings(
     body: UserSettingsPatch,
     user_config: UserConfigStore = Depends(get_user_config),
-    config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> UserSettings:
     current = user_config.settings(author.id)
     update: dict = {}
     if body.appearance is not None:
         update["appearance"] = body.appearance
-    if "assistant_model" in body.model_fields_set:
-        if body.assistant_model is not None:
-            config.entry(body.assistant_model)  # 404 rather than a dangling label
-        update["assistant_model"] = body.assistant_model
     saved = current.model_copy(update=update)
     user_config.save_settings(author.id, saved)
     return saved

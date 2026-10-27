@@ -40,13 +40,12 @@ from wocai.store.commands import (
     UpdateAgentSettings,
     WriteRunState,
 )
-from wocai.store.config import ConfigStore, ModelEntry
+from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.runstate import RunState, StageState
 from wocai.store.store import ProjectStore
 
 USER = Author()
-KEY = "sk-run-manager-leak-0123456789"
 
 
 def finished(name: str = "out.md", report: str = "Done.") -> list[dict]:
@@ -846,41 +845,3 @@ async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(w
         "Its message: Cancelled by the user"
     ) in resume
     assert "an old need" not in resume
-
-
-async def test_a_key_that_copilot_prints_never_reaches_the_log_or_the_report(world):
-    """Phase 8B security I-4, for Copilot: a configured key in a message of
-    Copilot, in a command's output and in the stage's own report is
-    `[redacted]` in run.log and in run-report.md."""
-    world.config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    world.queue(
-        [
-            say(f"I found {KEY} in a file."),
-            shell("python", "-c", f"print({KEY!r})"),
-            *finished(report=f"printed {KEY} and moved on"),
-        ],
-        finished(),
-    )
-    runner = world.manager()
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-
-    assert world.read(state.run_id).status == "finished"
-    log = world.text(state.run_id, "run.log")
-    report = world.text(state.run_id, "run-report.md")
-    assert KEY not in log and KEY not in report
-    assert "[redacted]" in log and "[redacted]" in report
-
-
-async def test_a_key_in_copilots_error_is_not_stored_in_the_run_records(world):
-    world.config.save_model(ModelEntry(label="fake", base_url="http://mock", model="fake-1", api_key=KEY))
-    world.queue([{"stderr": f"Error: the server echoed {KEY} back"}, {"exit": 1}])
-    runner = world.manager()
-    state = await runner.start("demo", "extractor", USER)
-    await settle(runner)
-    final = world.read(state.run_id)
-    assert final.status == "failed"
-    assert final.stages[0].ended_by == "copilot_error"
-    assert "[redacted]" in (final.reason or "")
-    for name in ("run.json", "run.log", "run-report.md"):
-        assert KEY not in world.text(state.run_id, name), name

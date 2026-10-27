@@ -23,6 +23,7 @@ from typing import NamedTuple
 import pytest
 
 from tests.copilot_helpers import fail_stage, finish_stage, shell, write
+from tests.local_runs import toolset_changes
 from tests.phase_harness import copilot_starts, make_world, settle
 from wocai.assistant.tools import AssistantToolset, run_summary
 from wocai.runtime import runs as runs_module
@@ -413,20 +414,16 @@ async def test_an_agent_with_no_model_runs_a_stage_on_the_default_of_copilot(wor
     assert_nothing_held(world)
 
 
-async def test_a_refusal_of_the_check_with_the_claim_is_redacted(world, monkeypatch):
-    """The source file is gone: the check with the claim refuses (R-gone).
-    Its text goes to the caller, so it gets the redactor of the plan (final
-    wave, M3)."""
+async def test_a_refusal_of_the_check_with_the_claim_names_the_stage_to_run(world):
+    """The source file is gone: the check with the claim refuses (R-gone)
+    and the refusal goes to the caller as the check gives it."""
     full = await full_run(world)
     (world.project / run_dir(A, full.run_id) / "pages.json").unlink()
-    monkeypatch.setattr(
-        world.runs._config, "redactor", lambda: lambda text: text.replace("pages.json", "[KEY]")
-    )
     with pytest.raises(PathError) as refused:
         await world.runs.start_stage(P, A, "20-classify", USER)
     assert refused.value.code == "upstream_not_produced"
     assert refused.value.message == (
-        f"Run {full.run_id} declared {run_dir(A, full.run_id)}/[KEY] for stage 10-extract, but "
+        f"Run {full.run_id} declared {run_dir(A, full.run_id)}/pages.json for stage 10-extract, but "
         f"the file is gone or is not a regular file. Run stage 10-extract again, or delete run "
         f"{full.run_id}."
     )
@@ -1006,7 +1003,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     not_text = await call_tool(toolset, agent=A, stage=20)
     assert not_text.is_error
     assert not_text.content == "start_run's 'stage' must be a stage folder, like 20-classify."
-    assert run_folders(world) == [] and toolset.changes == []
+    assert run_folders(world) == [] and toolset_changes(toolset) == []
     assert_nothing_held(world)
 
     full = await full_run(world)
@@ -1017,8 +1014,8 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     assert summary["kind"] == "stage"
     assert summary["stage_run"] == {"stage": "20-classify", "source": full.run_id, "warnings": []}
     assert [stage["folder"] for stage in summary["stages"]] == ["20-classify"]
-    assert toolset.changes[-1].command == "start_run"
-    assert toolset.changes[-1].summary == (
+    assert toolset_changes(toolset)[-1].command == "start_run"
+    assert toolset_changes(toolset)[-1].summary == (
         f"started stage run {summary['run_id']} of 'a' (20-classify)"
     )
     await settle(world.app)
@@ -1028,7 +1025,7 @@ async def test_the_assistant_starts_a_stage_run_and_a_refusal_is_a_tool_error(wo
     copilot_starts(world.tmp_path, *(work(stage) for stage in ("10-extract", "20-classify", "30-report")))
     whole = json.loads((await call_tool(toolset, agent=A)).content)
     assert whole["kind"] == "agent" and "stage_run" not in whole
-    assert toolset.changes[-1].summary == f"started run {whole['run_id']} of 'a'"
+    assert toolset_changes(toolset)[-1].summary == f"started run {whole['run_id']} of 'a'"
     await settle(world.app)
 
 

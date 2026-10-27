@@ -5,9 +5,8 @@ from collections import defaultdict
 
 CLOSE_SENTINEL = None
 """Put into every subscriber queue at shutdown. A socket loop that reads it
-ends; without it the loop blocks on `queue.get()` forever, which is what
-wedged uvicorn's reloader and would make `docker stop` wait out its grace
-period (BUG-007)."""
+ends; without it the loop blocks on `queue.get()` forever, and the app
+does not stop until uvicorn gives up on it (BUG-007)."""
 
 
 def user_topic(user_id: str) -> str:

@@ -3,9 +3,8 @@
 Never in the image (it lives in tests/). It serves two ASGI apps in one
 process: the mock OpenAI-compatible endpoint on 127.0.0.1:8702, playing the
 agent with a stateless policy, and `create_app()` on 0.0.0.0:8701 with a
-temporary projects root and a temporary config root that hold one model
-entry pointing at the mock. It refuses to start on the real /data roots.
-No token is spent: the only key string is `e2e-not-a-real-key`.
+temporary projects root and a temporary config root. It refuses to start
+on the real /data roots. No token is spent.
 
 Run inside the dev container (frontend/e2e/run.mjs does this):
   docker compose -f docker-compose.dev.yml run --rm --no-deps --name wocai-e2e \
@@ -26,12 +25,9 @@ from pathlib import Path
 import uvicorn
 
 from tests.mock_openai import MockOpenAI, ok_text, ok_tool_call
-from tests.user_helpers import set_assistant_model
-from wocai.store.config import ConfigStore, ModelEntry
 
 MOCK_PORT = 8702
 APP_PORT = 8701
-KEY = "e2e-not-a-real-key"
 _RUN_FOLDER = re.compile(r"run folder for this run is (\S+)")
 
 
@@ -69,11 +65,6 @@ def prepare(projects: Path, config: Path) -> None:
     for root in (projects, config):
         shutil.rmtree(root, ignore_errors=True)
         root.mkdir(parents=True)
-    store = ConfigStore(config_root=config)
-    store.save_model(
-        ModelEntry(label="e2e-fake", base_url=f"http://127.0.0.1:{MOCK_PORT}", model="fake-1", api_key=KEY)
-    )
-    set_assistant_model(store, "e2e-fake")
 
 
 async def serve() -> None:

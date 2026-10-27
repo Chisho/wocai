@@ -153,21 +153,6 @@ async def test_an_export_is_refused_during_an_assistant_turn(client, app, monkey
     assert _area(tmp_path) == []
 
 
-@pytest.mark.parametrize("content", [b"{not json", b'{"models": []}\xff\xfe'], ids=["not JSON", "not UTF-8"])
-async def test_an_unreadable_model_settings_file_refuses_the_export(client, app, tmp_path, content):
-    await _project(app)
-    (tmp_path / "config" / "models.json").write_bytes(content)
-    response = await client.post("/api/projects/demo/export")
-    assert response.status_code == 409
-    error = response.json()["error"]
-    assert error["code"] == "export_refused"
-    assert error["message"] == (
-        "The model settings cannot be read, so the export cannot check the files for keys. "
-        "Correct the models in Settings, then export."
-    )
-    assert _area(tmp_path) == []
-
-
 async def test_a_project_over_the_size_limits_refuses_the_export_with_409(client, app, tmp_path, monkeypatch):
     from wocai.store import transfer_format
 
@@ -192,21 +177,17 @@ async def test_a_project_over_the_size_limits_refuses_the_export_with_409(client
     assert _area(tmp_path) == []
 
 
-async def test_a_refused_snapshot_frees_its_slot(client, app, tmp_path):
-    """A key in a file refuses the export (Task 4); the reservation is
+async def test_a_refused_snapshot_frees_its_slot(client, app, tmp_path, monkeypatch):
+    """A file over the limit refuses the export; the reservation is
     released, so two other exports still fit in the app."""
+    from wocai.store import transfer_format
+
     for name in ("a", "b", "c"):
         await _project(app, name)
-    (tmp_path / "config" / "models.json").write_text(
-        '{"models": [{"label": "m", "base_url": "https://api.example/v1", '
-        '"model": "m", "api_key": "sk-test-0123456789abcdef"}]}',
-        encoding="utf-8",
-    )
-    leak = app.state.store.project_root("a") / "files" / "leak.txt"
-    leak.write_text("key: sk-test-0123456789abcdef\n", encoding="utf-8")
+    monkeypatch.setattr(transfer_format, "PROJECT_IMPORT_FILE_MAX_BYTES", 100_000)
+    (app.state.store.project_root("a") / "files" / "big.bin").write_bytes(b"x" * 100_001)
     refused = await client.post("/api/projects/a/export")
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "export_refused"
-    assert "sk-test" not in refused.text
     await _export(client, "b")
     await _export(client, "c")
     assert len(_area(tmp_path)) == 2

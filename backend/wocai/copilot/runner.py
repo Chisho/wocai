@@ -5,7 +5,7 @@ normal exit.
 
 Two uses share it: an agent stage and an Assistant turn. Both start
 Copilot through `run_with_grant` (the call token and the `WOCAI_*`
-environment) and read how it failed from `copilot_failure`. The prompt never
+environment) and read how it ended from `copilot_end`. The prompt never
 goes on a command line: the caller writes it to a file, and `-p` carries
 one short fixed text that tells Copilot to read that file. So the 8,191
 character limit of cmd.exe and its quoting do not matter.
@@ -79,20 +79,24 @@ def _error_line(ran: CopilotRun) -> str:
     return lines[-1] if lines else f"Copilot CLI exited with code {ran.exit_code}."
 
 
-def copilot_failure(
+CopilotFailure = tuple[Literal["copilot_error", "time_limit"], str]
+"""How a Copilot run failed: (code, reason)."""
+
+
+def copilot_end(
     ran: CopilotRun | None, unavailable: str | None, time_limit_s: int, unit: str
-) -> tuple[Literal["copilot_error", "time_limit"], str] | None:
-    """How a Copilot run failed, as (code, reason), or None when Copilot
-    ended by itself with exit code 0. `ran` is None when Copilot did not
-    start (`unavailable` says why). `unit` names what has the time limit:
-    "stage" or "turn". A stage and a turn give these same texts."""
+) -> CopilotRun | CopilotFailure:
+    """How a Copilot run ended: the run itself when Copilot ended by itself
+    with exit code 0, else a `CopilotFailure`. `ran` is None when Copilot
+    did not start (`unavailable` says why). `unit` names what has the time
+    limit: "stage" or "turn". A stage and a turn give these same texts."""
     if ran is None:
         return "copilot_error", unavailable or "Copilot CLI did not start."
     if ran.timed_out:
         return "time_limit", f"The {unit} passed its time limit of {limit_text(time_limit_s)}."
     if ran.exit_code != 0:
         return "copilot_error", _error_line(ran)
-    return None
+    return ran
 
 
 def copilot_args(
@@ -140,20 +144,27 @@ def _shim_command(shim: Path) -> list[str]:
     return [node, str(index)]
 
 
-def resolve_command(command: tuple[str, ...] | None) -> list[str]:
-    """The argv start of the Copilot process. `command` is the configured
-    command; None means `copilot` on PATH. A first part that is a `.cmd` or
-    `.bat` file is replaced by what the file runs (`_shim_command`)."""
+def locate(command: tuple[str, ...] | None) -> Path:
+    """The program file that `command` starts; None means `copilot` on
+    PATH. Raises CopilotMissing when there is no such program."""
     program = command[0] if command else "copilot"
     found = shutil.which(program)
     if found is None:
         raise CopilotMissing(
             f"Copilot CLI was not found ({program}). Install it, or set its path in Settings."
         )
+    return Path(found)
+
+
+def resolve_command(command: tuple[str, ...] | None) -> list[str]:
+    """The argv start of the Copilot process. `command` is the configured
+    command; None means `copilot` on PATH. A first part that is a `.cmd` or
+    `.bat` file is replaced by what the file runs (`_shim_command`)."""
+    found = locate(command)
     rest = list(command[1:]) if command else []
-    if Path(found).suffix.lower() in (".cmd", ".bat"):
-        return [*_shim_command(Path(found)), *rest]
-    return [found, *rest]
+    if found.suffix.lower() in (".cmd", ".bat"):
+        return [*_shim_command(found), *rest]
+    return [str(found), *rest]
 
 
 class _Reading:
@@ -195,9 +206,28 @@ async def _read_events(
 
 
 class CopilotRunner:
-    def __init__(self, *, command: tuple[str, ...] | None, venv_scripts: Path) -> None:
+    def __init__(
+        self,
+        *,
+        command: tuple[str, ...] | None,
+        venv_scripts: Path,
+        settings_path: Callable[[], str | None] = lambda: None,
+    ) -> None:
+        """`command` is `WOCAI_COPILOT_COMMAND` (`Settings.copilot_command`).
+        `settings_path` gives the path to Copilot of Settings
+        (`Defaults.copilot_path`); it is read at each start of Copilot, so a
+        change in Settings applies to the next stage or turn."""
         self.command = command
         self.venv_scripts = venv_scripts
+        self._settings_path = settings_path
+
+    def configured_command(self) -> tuple[str, ...] | None:
+        """The command that starts Copilot now (ruling R5): the environment's
+        command, else the path of Settings, else None (`copilot` on PATH)."""
+        if self.command:
+            return self.command
+        path = self._settings_path()
+        return (path,) if path else None
 
     def _env(self, env: dict[str, str]) -> dict[str, str]:
         """The environment of the app, with `env` added and the venv's
@@ -225,7 +255,7 @@ class CopilotRunner:
         process of the run is left when this returns or is cancelled: the
         job ends in each case. An exception of `on_event` is raised after
         the run ended."""
-        argv = [*resolve_command(self.command), *args]
+        argv = [*resolve_command(self.configured_command()), *args]
         try:
             proc = await start_contained(
                 *argv,

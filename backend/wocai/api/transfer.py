@@ -40,7 +40,6 @@ from starlette.types import Receive, Scope, Send
 from wocai.api.deps import (
     current_author,
     get_assistant,
-    get_config,
     get_exports,
     get_runs,
     get_settings,
@@ -52,7 +51,6 @@ from wocai.assistant.service import AssistantService
 from wocai.runtime.runs import RunManager
 from wocai.settings import Settings
 from wocai.store.commands import Author
-from wocai.store.config import ConfigStore
 from wocai.store.export import ExportArea
 from wocai.store.paths import PathError, printable_cut
 from wocai.store.store import ProjectStore
@@ -220,7 +218,6 @@ async def export_project(
     store: ProjectStore = Depends(get_store),
     runs: RunManager = Depends(get_runs),
     assistant: AssistantService = Depends(get_assistant),
-    config: ConfigStore = Depends(get_config),
     tickets: ExportTickets = Depends(get_exports),
     author: Author = Depends(current_author),
 ) -> ProjectExportView:
@@ -235,19 +232,9 @@ async def export_project(
             f"Run {run} is in progress. Export the project when the run has ended.",
         )
     _refuse_during_turn(assistant, project_id, action="Export it")
-    try:
-        scanner = config.key_scanner()
-    except PathError as exc:
-        raise PathError(
-            "export_refused",
-            "The model settings cannot be read, so the export cannot check the files for keys. "
-            "Correct the models in Settings, then export.",
-        ) from exc
     tickets.reserve(project_id, author.id)
     try:
-        snapshot = await store.export_snapshot(
-            project_id, scanner, app_version=request.app.version
-        )
+        snapshot = await store.export_snapshot(project_id, app_version=request.app.version)
     except BaseException:
         tickets.release(project_id)
         raise
@@ -391,10 +378,8 @@ async def cancel_export(
 class ImportedAgentView(BaseModel):
     agent: str
     model: str | None
-    """The model label in the agent's `agent.json`, as the sender wrote it;
-    None: the agent has no model."""
-    configured: bool
-    """True when a model of this label is configured here (M5)."""
+    """The Copilot model in the agent's `agent.json`, as the sender wrote
+    it; None: the agent uses the default of Settings."""
 
 
 class ProjectImportView(BaseModel):
@@ -404,35 +389,19 @@ class ProjectImportView(BaseModel):
     """Sorted by agent."""
 
 
-def _configured_labels(config: ConfigStore) -> set[str]:
-    """The labels of the configured models. Model settings that cannot be
-    read give none: the import never stops because of a model, and each
-    agent then reads as not configured."""
-    try:
-        return {model.label for model in config.list_models()}
-    except PathError:
-        return set()
-
-
 @router.post("/project-imports")
 async def import_project(
     upload: UploadFile = File(...),
     store: ProjectStore = Depends(get_store),
-    config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> ProjectImportView:
     """Import an export zip as a new project, and name each agent's model.
     The import writes no history entry (H1)."""
     result = await store.import_project(upload.file, author)
-    labels = _configured_labels(config)
     return ProjectImportView(
         id=result.project_id,
         agents=[
-            ImportedAgentView(
-                agent=imported.agent,
-                model=imported.model,
-                configured=imported.model is not None and imported.model in labels,
-            )
+            ImportedAgentView(agent=imported.agent, model=imported.model)
             for imported in result.agents
         ],
     )

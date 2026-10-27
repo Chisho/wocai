@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from tests.copilot_helpers import VENV_SCRIPTS, fake_command
 from wocai.assistant.service import AssistantService
+from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.runs import RunManager
@@ -18,6 +19,7 @@ from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.settings import load_settings
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
+from wocai.store.transcript import Change
 from wocai.store.watcher import ProjectWatcher
 
 NO_APP_URL = "http://127.0.0.1:9"
@@ -27,6 +29,12 @@ NO_APP_URL = "http://127.0.0.1:9"
 def local_executor() -> LocalScriptExecutor:
     """The executor of the app, with the venv that the settings name."""
     return LocalScriptExecutor(venv_scripts=load_settings().venv_scripts)
+
+
+def toolset_changes(toolset: AssistantToolset) -> list[Change]:
+    """Every change the toolset made, in order (`marked_changes` without the
+    sequence numbers)."""
+    return [change for _, change in toolset.marked_changes()]
 
 
 def fake_runner() -> CopilotRunner:

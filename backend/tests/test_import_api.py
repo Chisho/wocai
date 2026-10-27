@@ -1,8 +1,7 @@
 """The import API (Pass 5, security L5, I6, H1, M5): `POST
 /api/project-imports` takes one export zip and makes a new project from it.
-The answer names the new id and, for each agent, its model label and if a
-model of that label is configured. The tests look at the real folders
-in a temp projects root."""
+The answer names the new id and, for each agent, its Copilot model. The
+tests look at the real folders in a temp projects root."""
 
 from __future__ import annotations
 
@@ -19,12 +18,6 @@ from wocai.store.commands import CreateAgent, CreateProject, CreateStage, Update
 from wocai.store.paths import STAGING_DIR
 from wocai.store.store import ProjectStore
 
-MODELS = (
-    '{"models": [{"label": "glm", "base_url": "https://api.example/v1", '
-    '"model": "glm-5", "api_key": "sk-test-0123456789abcdef"}]}'
-)
-
-
 @pytest.fixture
 def app(tmp_path: Path, monkeypatch):
     from wocai.main import create_app
@@ -34,7 +27,6 @@ def app(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WOCAI_EXPORTS_ROOT", str(tmp_path / "exports"))
     (tmp_path / "projects").mkdir()
     (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "models.json").write_text(MODELS, encoding="utf-8")
     return create_app()
 
 
@@ -46,8 +38,8 @@ async def client(app):
 
 async def sender_zip(tmp_path: Path, agents: dict[str, str | None] | None = None) -> bytes:
     """A real export of the sender's project `demo`, made in a second store
-    that the app does not know. Each agent gets the stage `a` and the model
-    label given (None: no model)."""
+    that the app does not know. Each agent gets the stage `a` and the
+    Copilot model given (None: no model)."""
     root = tmp_path / "sender"
     root.mkdir()
     store = ProjectStore(projects_root=root, exports_root=tmp_path / "sender-exports")
@@ -78,23 +70,12 @@ async def test_an_import_answers_the_new_id_and_each_agents_model(client, app, t
     r = await post_import(client, data)
     assert r.status_code == 200, r.text
     assert r.json() == {"id": "demo", "agents": [
-        {"agent": "x", "model": "glm", "configured": True},
-        {"agent": "y", "model": "gone", "configured": False},
-        {"agent": "z", "model": None, "configured": False}]}
+        {"agent": "x", "model": "glm"},
+        {"agent": "y", "model": "gone"},
+        {"agent": "z", "model": None}]}
     root = tmp_path / "projects" / "demo"
     assert (root / "agents" / "y" / "workflow").is_dir()
     assert staging_left(tmp_path) == []
-
-
-@pytest.mark.parametrize("content", [b"{not json", b'{"models": []}\xff\xfe'], ids=["not JSON", "not UTF-8"])
-async def test_an_import_with_unreadable_model_settings_names_no_model_as_configured(
-    client, app, tmp_path, content
-):
-    data = await sender_zip(tmp_path, {"x": "glm"})
-    (tmp_path / "config" / "models.json").write_bytes(content)
-    r = await post_import(client, data)
-    assert r.status_code == 200, r.text
-    assert r.json()["agents"] == [{"agent": "x", "model": "glm", "configured": False}]
 
 
 async def test_a_refused_zip_is_400_import_refused_with_the_first_problem(client, app, tmp_path):

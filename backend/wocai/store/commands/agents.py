@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from wocai.store import confined
 from wocai.store.canvas import Canvas, Node, Position, new_id, output_id
 from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree
+from wocai.store.config import COPILOT_MODEL_MAX_CHARS
 from wocai.store.layout import (
     WORKFLOW_DIR,
     insert_stage_number,
@@ -404,7 +405,7 @@ class AgentSettings(BaseModel):
     `Defaults.stage_time_limit_minutes` is. `outputs` is the output
     template: the only source of the agent's Output nodes, in this order."""
 
-    model: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=COPILOT_MODEL_MAX_CHARS)
     time_limit_minutes: int | None = Field(default=None, gt=0, le=600)
     outputs: list[OutputEntry] = Field(default_factory=list)
 

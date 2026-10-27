@@ -331,11 +331,6 @@ class AssistantToolset:
         self._author = author
         self._marked: list[tuple[int, Change]] = []
 
-    @property
-    def changes(self) -> list[Change]:
-        """Every change the toolset made, in order."""
-        return [change for _, change in self._marked]
-
     def marked_changes(self) -> list[tuple[int, Change]]:
         """Each change with the history sequence number that came next after
         it: the place of the change among the history entries of the turn."""
