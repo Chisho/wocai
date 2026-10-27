@@ -29,7 +29,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent, parse_line
-from wocai.runtime.scripts import _Capture, _ended_in_time, _ignore_result, _pump, kill_tree, start_contained
+from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
 """The only prompt text on the command line."""
@@ -53,7 +53,9 @@ class CopilotMissing(CopilotUnavailable):
 
 
 class CopilotRun(BaseModel):
-    """What happened. Every field is an observation."""
+    """What happened. Every field is an observation. A cancel is not a
+    field: it raises CancelledError after the process tree has ended, and
+    the caller keeps its own record of the stop."""
 
     exit_code: int | None
     """None when the time limit stopped Copilot: there was no exit of its own."""
@@ -64,10 +66,6 @@ class CopilotRun(BaseModel):
     stderr: str
     """Standard error, at most 64 KiB."""
     timed_out: bool
-    cancelled: bool
-    """False in every run that returns: a cancel raises CancelledError after
-    the process tree has ended. The callers that stop a run keep their own
-    record of it."""
 
 
 def copilot_args(
@@ -98,7 +96,11 @@ def _shim_command(shim: Path) -> list[str]:
     refusal = CopilotUnavailable(
         "Copilot CLI is installed as a script that Wocai cannot start safely; set its path in Settings."
     )
-    match = _SHIM_INDEX.search(shim.read_text(encoding="utf-8", errors="replace"))
+    try:
+        text = shim.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise CopilotUnavailable(f"Copilot CLI shim {shim} cannot be read: {exc}. Set its path in Settings.") from exc
+    match = _SHIM_INDEX.search(text)
     if match is None:
         raise refusal
     index = shim.parent / match.group(1)
@@ -213,15 +215,15 @@ class CopilotRunner:
         assert proc.stdout is not None and proc.stderr is not None  # PIPE was requested
 
         reading = _Reading()
-        err = _Capture(_STDERR_CAP_BYTES)
+        err = Capture(_STDERR_CAP_BYTES)
         pumps = asyncio.gather(
-            _read_events(proc.stdout, reading, on_event), _pump(proc.stderr, err), return_exceptions=True
+            _read_events(proc.stdout, reading, on_event), pump(proc.stderr, err), return_exceptions=True
         )
-        pumps.add_done_callback(_ignore_result)
+        pumps.add_done_callback(ignore_result)
 
         timed_out = False
         try:
-            timed_out = not await _ended_in_time(proc, time_limit_s)
+            timed_out = not await ended_in_time(proc, time_limit_s)
             # Ends what is left (nothing, when Copilot and all it started
             # ended), and releases the job.
             await kill_tree(proc, grace_s=_STOP_GRACE_S)
@@ -235,7 +237,7 @@ class CopilotRunner:
             # A cancel, the app that stops, or a failure here. Kill first,
             # then go on with it; a second cancel does not stop the kill.
             stop = asyncio.ensure_future(kill_tree(proc, grace_s=_STOP_GRACE_S))
-            stop.add_done_callback(_ignore_result)
+            stop.add_done_callback(ignore_result)
             try:
                 await asyncio.shield(stop)
             except asyncio.CancelledError:
@@ -253,5 +255,4 @@ class CopilotRunner:
             last_message=reading.last_message,
             stderr=err.text(),
             timed_out=timed_out,
-            cancelled=False,
         )

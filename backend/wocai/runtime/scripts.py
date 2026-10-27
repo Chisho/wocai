@@ -307,12 +307,12 @@ async def kill_tree(proc: asyncio.subprocess.Process, *, grace_s: float = 10.0) 
 # -- the executor --------------------------------------------------------------
 
 
-class _Capture:
+class Capture:
     """Keep at most `cap` bytes of one stream while it is read to its end.
 
-    The pump always reads, so a script that writes much never fills its
+    The pump always reads, so a process that writes much never fills its
     pipe and stops; what is kept stops at the cap. The bytes live here, not
-    in the pump, so the output that a script wrote before it was killed
+    in the pump, so the output that a process wrote before it was killed
     stays.
     """
 
@@ -342,7 +342,8 @@ class _Capture:
         return self._kept[:room].decode("utf-8", errors="replace") + note
 
 
-async def _pump(stream: asyncio.StreamReader, capture: _Capture) -> None:
+async def pump(stream: asyncio.StreamReader, capture: Capture) -> None:
+    """Read `stream` to its end into `capture`."""
     while chunk := await stream.read(_CHUNK_BYTES):
         capture.feed(chunk)
 
@@ -364,8 +365,8 @@ def _child_env(venv_scripts: Path) -> dict[str, str]:
     return env
 
 
-async def _ended_in_time(proc: asyncio.subprocess.Process, timeout_s: float) -> bool:
-    """True when the script ended within `timeout_s`. It looks at the exit
+async def ended_in_time(proc: asyncio.subprocess.Process, timeout_s: float) -> bool:
+    """True when the process ended within `timeout_s`. It looks at the exit
     of the process only: its pipes can stay open in a process it started."""
     deadline = time.monotonic() + timeout_s
     while proc.returncode is None:
@@ -430,14 +431,14 @@ class LocalScriptExecutor:
             raise ScriptStartError(f"{self.python} did not start: {exc}") from exc
         assert proc.stdout is not None and proc.stderr is not None  # PIPE was requested
 
-        out = _Capture(limits.output_cap_bytes)
-        err = _Capture(limits.output_cap_bytes)
-        pumps = asyncio.gather(_pump(proc.stdout, out), _pump(proc.stderr, err), return_exceptions=True)
-        pumps.add_done_callback(_ignore_result)
+        out = Capture(limits.output_cap_bytes)
+        err = Capture(limits.output_cap_bytes)
+        pumps = asyncio.gather(pump(proc.stdout, out), pump(proc.stderr, err), return_exceptions=True)
+        pumps.add_done_callback(ignore_result)
 
         timed_out = left_over = False
         try:
-            if await _ended_in_time(proc, limits.timeout_s):
+            if await ended_in_time(proc, limits.timeout_s):
                 left_over = await _left_over(proc)
             else:
                 timed_out = True
@@ -454,7 +455,7 @@ class LocalScriptExecutor:
             # A run cancel, the app that stops, or a failure here. Kill first,
             # then go on with it; a second cancel does not stop the kill.
             stop = asyncio.ensure_future(kill_tree(proc, grace_s=_STOP_GRACE_S))
-            stop.add_done_callback(_ignore_result)
+            stop.add_done_callback(ignore_result)
             try:
                 await asyncio.shield(stop)
             except asyncio.CancelledError:
@@ -480,9 +481,9 @@ class LocalScriptExecutor:
         )
 
 
-def _ignore_result(future: asyncio.Future) -> None:
+def ignore_result(future: asyncio.Future) -> None:
     """Read the end of a future that nobody awaits (the pumps after a
     cancel, a kill that runs on after a second cancel): the result is in
-    the executor's record, not in a warning about an exception nobody read."""
+    the caller's record, not in a warning about an exception nobody read."""
     if not future.cancelled():
         future.exception()

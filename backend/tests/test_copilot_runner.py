@@ -103,7 +103,7 @@ async def test_events_in_order(project, tmp_path):
     ]
     run = await run_fake(project, tmp_path, actions, on_event=seen)
     assert [e.kind for e in seen.events] == ["message", "tool", "final"]
-    assert run.exit_code == 0 and not run.timed_out and not run.cancelled
+    assert run.exit_code == 0 and not run.timed_out
     assert run.final == "All done." and run.last_message == "Reading the input."
     assert run.stderr == ""
 
@@ -240,4 +240,16 @@ def test_a_cmd_shim_without_an_index_is_refused(tmp_path, monkeypatch):
     (tmp_path / "copilot.cmd").write_text("@echo off\r\necho hi\r\n", encoding="utf-8")
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(CopilotUnavailable, match="set its path in Settings"):
+        resolve_command(None)
+
+
+def test_a_cmd_shim_that_cannot_be_read_is_unavailable(tmp_path, monkeypatch):
+    (tmp_path / "copilot.cmd").write_text(SHIM, encoding="utf-8")
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    def unreadable(self, *args, **kwargs):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(CopilotUnavailable, match="cannot be read.*access denied"):
         resolve_command(None)
