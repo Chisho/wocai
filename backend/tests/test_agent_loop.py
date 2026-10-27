@@ -7,14 +7,15 @@ from tests.mock_openai import MockOpenAI, ok_tool_call
 from tests.fake_llm import ScriptedModel, batch, boom, fail, finish, say, tool, unmetered
 from tests.local_runs import local_executor
 from wocai.models.openai_compat import OpenAICompatAdapter
-from wocai.models.types import Message, ModelError, ToolSpec
+from wocai.models.types import Message, ModelError
 from wocai.runtime.loop import Budget, run_loop
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.tools import AgentToolset, ScriptStreams, ToolResult
+from wocai.runtime.tools import AgentToolset
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
 from wocai.store.store import ProjectStore
 from wocai.runtime.scripts import ScriptLimits
+from wocai.tooltypes import ScriptStreams, ToolResult, ToolSpec
 
 RUN = "agents/extractor/runs/r1"
 START = [Message(role="user", content="Run stage 10.")]

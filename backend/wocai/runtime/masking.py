@@ -22,7 +22,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from wocai.models.types import Message, ToolSpec
+from wocai.models.types import Message
+from wocai.tooltypes import ToolSpec
 
 StubKind = Literal["refetch", "rerun_agent", "saved_output"]
 """What the stub tells the model to do to get the content again."""

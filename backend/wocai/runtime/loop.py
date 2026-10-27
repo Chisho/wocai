@@ -33,10 +33,11 @@ from wocai.runtime.masking import (
     build_request_view,
     describe,
 )
-from wocai.runtime.tools import ScriptStreams, Toolset
+from wocai.runtime.tools import Toolset
 # Budget is re-exported: `run_loop`'s signature uses it, and
 # `from wocai.runtime.loop import Budget` keeps working for every caller.
 from wocai.store.runstate import Budget, CompactionRecord, CompactionTrigger
+from wocai.tooltypes import ScriptStreams
 
 LoopStatus = Literal[
     "finished", "failed", "budget_exhausted", "iterations_exhausted", "model_error"

@@ -1,24 +1,16 @@
 from __future__ import annotations
 
 import json
-from typing import Callable, Literal, Protocol
+from typing import Callable, Protocol
 
-from pydantic import BaseModel, Field
-
-from wocai.models.types import ToolCall, ToolSpec
 from wocai.runtime.masking import StubKind
 from wocai.runtime.scope import AgentScope
-from wocai.runtime.scripts import (
-    LEFT_OVER_NOTE,
-    TRUNCATION_NOTE_START,
-    LocalScriptExecutor,
-    ScriptLimits,
-    ScriptResult,
-)
+from wocai.runtime.scripts import LocalScriptExecutor, ScriptLimits
 from wocai.store.commands import Author, WriteFile
 from wocai.store.paths import PathError
 from wocai.store.runstate import run_dir
 from wocai.store.store import FolderNames, ProjectStore, hidden_note
+from wocai.tooltypes import ScriptStreams, ToolCall, ToolResult, ToolSpec
 
 # A read that fills the context window becomes a provider 400 the agent cannot
 # recover from, and a large read stays in every later prompt of the stage: one
@@ -30,52 +22,6 @@ READ_CAP_CHARS = 20_000
 # before a window of it is cut (security M-1). Larger is a job for a script.
 READ_MAX_BYTES = 50_000_000
 SCRIPT_OUTPUT_IN_RESULT = 8_000
-
-
-class ScriptStreams(BaseModel):
-    """The two streams of one script that ran, whole, for run.log (Phase 9,
-    R4). The model does not get these: it gets the excerpt in
-    `ToolResult.content`. Each stream ends with the notes of the executor, as
-    `redact_stream` keeps them."""
-
-    stdout: str
-    stderr: str
-    stdout_truncated: bool
-    """True when the output cap cut stdout."""
-    stderr_truncated: bool
-    """True when the output cap cut stderr."""
-
-    @classmethod
-    def from_result(cls, result: ScriptResult) -> ScriptStreams:
-        return cls(
-            stdout=result.stdout,
-            stderr=result.stderr,
-            stdout_truncated=result.stdout_truncated,
-            stderr_truncated=result.stderr_truncated,
-        )
-
-    def redacted(self, redact: Callable[[str], str]) -> ScriptStreams:
-        """Each stream redacted whole, before any cut (`redact_stream`).
-        Redacting a redacted stream again changes nothing."""
-        return self.model_copy(
-            update={
-                "stdout": redact_stream(self.stdout, self.stdout_truncated, redact),
-                "stderr": redact_stream(self.stderr, self.stderr_truncated, redact),
-            }
-        )
-
-
-class ToolResult(BaseModel):
-    content: str
-    """What the model sees. Errors are phrased as instructions, not verdicts."""
-    is_error: bool = False
-    terminal: Literal["finish", "fail"] | None = None
-    outputs: list[str] = Field(default_factory=list)
-    report: str | None = None
-    streams: ScriptStreams | None = None
-    """For run.log only, never for the model (Phase 9, R4): the redacted
-    streams of the script that this call ran. None for every other tool,
-    and for a run_script call that ran no script (a refusal)."""
 
 
 class Toolset(Protocol):
@@ -614,18 +560,3 @@ def _streams(streams: ScriptStreams) -> str:
     if streams.stderr:
         parts.append(f"stderr:\n{streams.stderr[:SCRIPT_OUTPUT_IN_RESULT]}")
     return "\n".join(parts) if parts else "(no output)"
-
-
-def redact_stream(text: str, truncated: bool, redact: Callable[[str], str]) -> str:
-    """One stream of a script, whole and redacted. The executor's notes are
-    split off first, so the stream's own text ends where the executor's
-    output cap cut it — the place a cut key is — and the redactor sees that
-    end. For a tool result and for a script run's stdout.txt and stderr.txt."""
-    body, notes = text, ""
-    if body.endswith(LEFT_OVER_NOTE):
-        body, notes = body[: -len(LEFT_OVER_NOTE)], LEFT_OVER_NOTE
-    if truncated:
-        start = body.rfind(TRUNCATION_NOTE_START)
-        if start != -1:
-            body, notes = body[:start], body[start:] + notes
-    return redact(body) + notes

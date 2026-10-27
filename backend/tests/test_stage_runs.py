@@ -26,7 +26,6 @@ import pytest
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from tests.phase_harness import make_world, settle, with_run_folder
 from wocai.assistant.tools import AssistantToolset, run_summary
-from wocai.models.types import ToolCall
 from wocai.runtime import runs as runs_module
 from wocai.runtime import stage_run as planner
 from wocai.runtime.runs import RunManager
@@ -50,6 +49,7 @@ from wocai.store.paths import PathError
 from wocai.store.runstate import RunState, run_dir
 from wocai.store.sizes import size_text
 from wocai.store.store import NodeView
+from wocai.tooltypes import ToolCall
 
 USER = Author()
 P = "demo"

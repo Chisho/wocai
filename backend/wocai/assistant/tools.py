@@ -32,7 +32,6 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from wocai.assistant.placement import next_position
-from wocai.models.types import ToolCall, ToolSpec
 from wocai.runtime.masking import StubKind
 from wocai.runtime.runs import RunManager
 from wocai.runtime.tools import (
@@ -40,7 +39,6 @@ from wocai.runtime.tools import (
     LINE_OFFSET,
     READ_CAP_CHARS,
     READ_MAX_BYTES,
-    ToolResult,
     list_files_result,
     read_window,
 )
@@ -70,6 +68,7 @@ from wocai.store.runstate import RUNTIME_OWNED, WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
 from wocai.store.user_config import UserConfigStore
 from wocai.store.transcript import Change
+from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 EDGE_TYPES: tuple[str, ...] = ("data_in", "chain", "attach")
 WAIT_DEFAULT_S = 300

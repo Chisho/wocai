@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from wocai.models.types import Message, ToolCall, ToolSpec
+from wocai.models.types import Message
 from wocai.runtime.masking import (
     FLAT_TRIGGER_TOKENS,
     SAVED_PATH_FIELDS,
@@ -20,6 +20,7 @@ from wocai.runtime.masking import (
     stub,
     trigger_tokens,
 )
+from wocai.tooltypes import ToolCall, ToolSpec
 
 AGENT_CLEARABLE = {"read_file": "refetch", "list_files": "refetch", "run_script": "rerun_agent"}
 TOOLS = [

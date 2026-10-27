@@ -29,14 +29,15 @@ from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
 from wocai.models.manager import ModelManager
 from wocai.models.openai_compat import OpenAICompatAdapter
-from wocai.models.types import ChatResponse, Message, ModelError, ToolCall, ToolSpec, Usage
+from wocai.models.types import ChatResponse, Message, ModelError, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings, estimate
-from wocai.runtime.tools import CLEARABLE, ToolResult
+from wocai.runtime.tools import CLEARABLE
 from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateStage, UpdateAgentSettings
 from wocai.store.config import AppSettings, Compaction, ConfigStore, Defaults, ModelEntry
 from wocai.store.store import ProjectStore
+from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 USER = Author()
 KEY = "fake-api-key-1234567890"

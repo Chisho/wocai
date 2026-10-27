@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 
 from wocai.assistant.tools import AssistantToolset
-from wocai.models.types import ToolCall
 from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, CreateProject, WriteFile
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
+from wocai.tooltypes import ToolCall
 from tests.local_runs import run_manager
 from tests.test_config_store import SECRET, entry
 from tests.local_runs import local_executor

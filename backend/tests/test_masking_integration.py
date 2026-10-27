@@ -20,7 +20,7 @@ from tests.loop_helpers import RESULT_CHARS, SizedToolset, canonical, metered, s
 from tests.user_helpers import set_assistant_model
 from tests.local_runs import local_executor
 from wocai.assistant.service import AssistantService
-from wocai.models.types import Message, ToolCall, Usage
+from wocai.models.types import Message, Usage
 from wocai.runtime.loop import Budget, LoopEvent, run_loop
 from wocai.runtime.masking import MaskingSettings
 from wocai.runtime.tools import CLEARABLE
@@ -37,6 +37,7 @@ from wocai.store.config import AppSettings, ConfigStore, Defaults, Masking, Mode
 from wocai.store.runstate import MaskRecord, RunState
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
+from wocai.tooltypes import ToolCall
 
 USER = Author()
 STUB_OPENING = "[Old tool result cleared:"

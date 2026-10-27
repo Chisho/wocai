@@ -10,7 +10,6 @@ from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, fail, finish, tool
 from tests.local_runs import local_executor
 from wocai.assistant.tools import AssistantToolset
-from wocai.models.types import ToolCall
 from wocai.runtime.runs import RunManager
 from wocai.runtime.tools import READ_CAP_CHARS
 from wocai.store.canvas import Position
@@ -24,6 +23,7 @@ from wocai.store.commands import (
 from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
+from wocai.tooltypes import ToolCall
 
 USER = Author()
 TURN = Author(kind="assistant", id="20260916-120000")

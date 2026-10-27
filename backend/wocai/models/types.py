@@ -4,6 +4,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from wocai.tooltypes import ToolCall, ToolSpec
+
 ErrorKind = Literal[
     "auth",           # the key is wrong or lacks access — never retried
     "rate_limited",   # 429 — retried
@@ -18,25 +20,6 @@ human nothing they can act on; "the provider was unreachable, after 4
 attempts" tells them to check the network. `ModelError.attempts` carries the
 "we tried" part without eating the "why".
 """
-
-
-class ToolSpec(BaseModel):
-    name: str
-    description: str
-    parameters: dict  # JSON Schema for the tool's arguments
-
-
-class ToolCall(BaseModel):
-    id: str
-    name: str
-    arguments: str
-    """Raw JSON text, exactly as the provider sent it.
-
-    Not a parsed dict, deliberately. A model that emits `{not json` has made
-    the same kind of mistake as calling a tool with a bad path — recoverable,
-    and the loop must be able to hand it back as a tool error. Parsing here
-    would raise inside the adapter and end the run as infrastructure failure.
-    """
 
 
 class Message(BaseModel):

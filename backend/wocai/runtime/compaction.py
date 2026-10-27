@@ -21,9 +21,10 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel
 
-from wocai.models.types import Message, ToolSpec, window_text
+from wocai.models.types import Message, window_text
 from wocai.runtime.masking import call_name, estimate, message_chars
 from wocai.store.runstate import compaction_failure_words
+from wocai.tooltypes import ToolSpec
 
 MIN_SPAN_SHARE = 0.25
 """A proactive compaction needs a span of at least this share of the

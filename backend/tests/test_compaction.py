@@ -12,7 +12,7 @@ import pytest
 
 from tests.fake_llm import ScriptedModel, batch, cut, finish, say, tool
 from tests.loop_helpers import assert_paired, reachable_prefixes
-from wocai.models.types import Message, ToolCall, ToolSpec, window_text
+from wocai.models.types import Message, window_text
 from wocai.runtime.compaction import (
     ARGUMENTS_CAP,
     MIN_SPAN_SHARE,
@@ -39,7 +39,7 @@ from wocai.runtime.compaction import (
 )
 from wocai.runtime.loop import CUT_NOTICE, NUDGE, Budget, run_loop
 from wocai.runtime.masking import estimate, message_chars, stub
-from wocai.runtime.tools import ToolResult
+from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 HEAD = [
     Message(role="system", content="You are the agent. Do the stage."),

@@ -8,9 +8,9 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from wocai.models.types import ChatResponse, Message, ToolCall, ToolSpec, Usage
+from wocai.models.types import ChatResponse, Message, Usage
 from wocai.runtime.masking import message_chars
-from wocai.runtime.tools import ToolResult
+from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 TERMINAL_TOOLS = ("finish_stage", "fail_stage")
 RESULT_CHARS = 6_000

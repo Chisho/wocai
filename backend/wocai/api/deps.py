@@ -6,6 +6,7 @@ from fastapi import Request
 from starlette.requests import HTTPConnection
 
 from wocai.assistant.service import AssistantService
+from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub
 from wocai.models.manager import ModelManager
 from wocai.runtime.runs import RunManager
@@ -61,6 +62,11 @@ def get_assistant(request: Request) -> AssistantService:
 def get_exports(request: Request) -> ExportTickets:
     """The export tickets (Pass 5, M2): app memory, not state."""
     return request.app.state.exports
+
+
+def get_tokens(request: Request) -> TokenRegistry:
+    """The live call tokens of the `wocai` command (design §7)."""
+    return request.app.state.tokens
 
 
 def get_hub(connection: HTTPConnection) -> EventHub:

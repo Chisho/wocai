@@ -14,8 +14,9 @@ from __future__ import annotations
 import json
 from typing import Callable
 
-from wocai.models.types import ChatResponse, Message, ModelError, ToolCall, ToolSpec, Usage
+from wocai.models.types import ChatResponse, Message, ModelError, Usage
 from wocai.runtime.compaction import SUMMARY_PROMPT
+from wocai.tooltypes import ToolCall, ToolSpec
 
 Reply = ChatResponse | ModelError | Callable[[list[Message]], "Reply"]
 

@@ -19,7 +19,6 @@ from tests.local_runs import local_executor
 from tests.zip_helpers import DEFAULT_MANIFEST, ZipSpec, make_zip
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
 from wocai.main import create_app
-from wocai.models.types import ToolCall
 from wocai.runtime.wiring import resolve_wiring
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -36,6 +35,7 @@ from wocai.store.paths import PathError
 from wocai.store.project_import import plan_import
 from wocai.store.store import CanvasView, EdgeView, NodeView, ProjectStore, ProjectView
 from wocai.store.user_config import UserConfigStore
+from wocai.tooltypes import ToolCall
 
 USER = Author()
 ORIGIN = Position(x=0, y=0)

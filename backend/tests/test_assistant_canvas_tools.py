@@ -7,7 +7,6 @@ from tests.local_runs import run_manager
 from tests.fake_llm import ScriptedModel, finish
 from tests.local_runs import local_executor
 from wocai.assistant.tools import ASSISTANT_TOOL_SPECS, AssistantToolset
-from wocai.models.types import ToolCall
 from wocai.store.canvas import Position, read_canvas
 from wocai.store.commands import (
     Author,
@@ -23,6 +22,7 @@ from wocai.store.config import ConfigStore, ModelEntry
 from wocai.store.runstate import RunState, StageRunRecord, StageState
 from wocai.store.store import ProjectStore
 from wocai.store.user_config import UserConfigStore
+from wocai.tooltypes import ToolCall
 
 from tests.run_fixtures import make_run
 

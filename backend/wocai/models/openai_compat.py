@@ -5,7 +5,8 @@ from typing import Awaitable, Callable
 
 import httpx
 
-from wocai.models.types import ChatResponse, Message, ModelError, ToolCall, ToolSpec, Usage
+from wocai.models.types import ChatResponse, Message, ModelError, Usage
+from wocai.tooltypes import ToolCall, ToolSpec
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 AUTH_STATUS = {401, 403}

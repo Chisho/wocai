@@ -3,7 +3,8 @@ import pytest
 
 from tests.mock_openai import MockOpenAI, cut_text, ok_text, ok_tool_call, usageless
 from wocai.models.openai_compat import OpenAICompatAdapter
-from wocai.models.types import Message, ModelError, ToolSpec, Usage
+from wocai.models.types import Message, ModelError, Usage
+from wocai.tooltypes import ToolSpec
 
 KEY = "sk-do-not-leak-me-9876"
 

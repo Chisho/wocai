@@ -37,7 +37,6 @@ from wocai.runtime.stage_run import (
 from wocai.runtime.tools import (
     CLEARABLE,
     AgentToolset,
-    ScriptStreams,
     refuse_nul_arguments,
     refuse_oversized_arguments,
     refuse_secret_arguments,
@@ -73,6 +72,7 @@ from wocai.store.runstate import (
 )
 from wocai.store.sizes import files_text, size_text
 from wocai.store.store import FolderNames, FolderWalk, ProjectStore
+from wocai.tooltypes import ScriptStreams
 
 log = logging.getLogger(__name__)
 

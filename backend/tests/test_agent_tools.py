@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from tests.local_runs import local_executor
-from wocai.models.types import ToolCall
 from wocai.runtime.scope import AgentScope
 from wocai.runtime import tools as tools_module
 from wocai.runtime.tools import READ_CAP_CHARS, TOOL_SPECS, AgentToolset, read_window
@@ -14,6 +13,7 @@ from wocai.store.canvas import Position
 from wocai.store.commands import Author, CreateAgent, CreateProject, CreateRunFolder
 from wocai.store.store import ProjectStore
 from wocai.runtime.scripts import ScriptLimits
+from wocai.tooltypes import ToolCall
 
 RUNNER = Author(kind="agent_run", id="r1")
 USER = Author()

@@ -22,6 +22,7 @@ from wocai.api.runs import run_view
 from wocai.api.transfer import ExportTickets
 from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
+from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub, user_topic
 from wocai.models.manager import ModelManager
 from wocai.runtime.runs import RunManager
@@ -108,6 +109,9 @@ _STATUS_FOR_CODE = {
     # Pass 8 (CR-019).
     "copy_too_large": 413,
     "copy_source": 400,
+    # copilot-local 4 (design §7): the call tokens of the `wocai` command.
+    "token_expired": 401,
+    "token_missing": 401,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -290,6 +294,7 @@ def create_app(model_manager: ModelManager | None = None) -> FastAPI:
     app.state.watcher = watcher
     app.state.assistant = assistant
     app.state.exports = exports
+    app.state.tokens = TokenRegistry()
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)
