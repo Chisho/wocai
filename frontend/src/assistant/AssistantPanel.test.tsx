@@ -142,7 +142,7 @@ describe('AssistantPanel', () => {
 
     expect(screen.getByRole('button', { name: 'report.md' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'photo.png' })).toBeTruthy()
-    expect(screen.getByText('the model sees the file name, not the image')).toBeTruthy()
+    expect(screen.getByText("the Assistant gets the file's path")).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'report.md' }))
     expect(useWindowStore.getState().windows['files/report.md']).toBeDefined()

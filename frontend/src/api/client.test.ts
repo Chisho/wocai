@@ -201,9 +201,15 @@ it('sends the import as the form field upload, with the signal that can stop it'
   expect((init.body as FormData).get('upload')).toBeInstanceOf(File)
 })
 
-it('uses the message of the first validation error of a 422 as the message', async () => {
+it('uses the first validation error of a 422 as the message, with the field it names', async () => {
   const msg = 'Input should be less than or equal to 600'
   respondWith(JSON.stringify({ detail: [{ loc: ['body', 'defaults', 'stage_time_limit_minutes'], msg, type: 'less_than_equal' }] }), 422)
   const failure = await api.createProject('x').catch((e) => e)
-  expect(failure).toMatchObject({ status: 422, code: 'http_422', message: msg })
+  expect(failure).toMatchObject({ status: 422, code: 'http_422', message: `stage_time_limit_minutes: ${msg}` })
+})
+
+it('gives only the message when the loc of a 422 names only the part of the request', async () => {
+  respondWith(JSON.stringify({ detail: [{ loc: ['body'], msg: 'Field required', type: 'missing' }] }), 422)
+  const failure = await api.createProject('x').catch((e) => e)
+  expect(failure.message).toBe('Field required')
 })

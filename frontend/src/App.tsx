@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, Settings as SettingsIcon } from 'lucide-react'
 
 import { api } from './api/client'
+import type { CopilotCheckResult } from './api/runTypes'
 import { connectCanvasSocket, connectUserSocket } from './api/ws'
 import { useFilesStore } from './files/filesStore'
 import { HistoryControls } from './history/HistoryControls'
@@ -37,9 +38,10 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SectionId>('appearance')
-  // The first-run check (SPEC §14): shown until the first check of Copilot
-  // finds it, or until the user creates a project or skips. Once per session.
-  const [setupDone, setSetupDone] = useState(false)
+  // The first check of Copilot (SPEC §14, copilot-local design §9.1): it runs
+  // in the background, once per session, while the projects show. Its result
+  // when it found no Copilot CLI opens the check page; null keeps it closed.
+  const [copilotMissing, setCopilotMissing] = useState<CopilotCheckResult | null>(null)
   const connection = useCanvasStore((s) => s.connection)
   const reset = useCanvasStore((s) => s.reset)
   const resyncFromServer = useCanvasStore((s) => s.resync)
@@ -57,8 +59,8 @@ export function App() {
   const settingsRef = useRef<HTMLDivElement>(null)
   // Where focus was when Settings opened, so closing it can put focus back.
   const settingsOpener = useRef<HTMLElement | null>(null)
-  // Stable: `CopilotCheck` starts its first check once, with this callback.
-  const markSetupDone = useCallback(() => setSetupDone(true), [])
+  // Stable: `CopilotCheck` closes itself with this from an effect.
+  const closeCheck = useCallback(() => setCopilotMissing(null), [])
   // Stable across renders (`setShowSettings` itself is, per React's own
   // guarantee) so `Layout`'s `components` map — memoized on this — is not
   // rebuilt, and every dockview panel's content remounted, on every render
@@ -86,6 +88,22 @@ export function App() {
     void loadApp()
     void loadUser()
   }, [loadApp, loadUser])
+
+  // The check waits for nothing and blocks nothing: a slow `copilot
+  // --version` (up to 20 s) never holds the picker back. A failed request
+  // opens no page: the picker already reports an outage.
+  useEffect(() => {
+    let gone = false
+    api.checkCopilot().then(
+      (result) => {
+        if (!gone && !result.found) setCopilotMissing(result)
+      },
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
+  }, [])
 
   // `resync`, not `replaceFromServer`: this runs on every fresh socket, and a
   // fresh socket may be talking to a restarted backend whose sequence has gone
@@ -173,19 +191,21 @@ export function App() {
   )
 
   if (!projectId) {
-    // SPEC §14, copilot-local design §9.1: the check page shows when Copilot
-    // CLI is not found; when the first check finds it, the projects show.
-    if (!setupDone) {
+    // The check page, only when the first check found no Copilot CLI.
+    if (copilotMissing) {
       return (
         <>
-          <CopilotCheck
-            onFound={markSetupDone}
-            onOpen={(id) => {
-              setSetupDone(true)
-              setProjectId(id)
-            }}
-            onSkip={markSetupDone}
-          />
+          <div className="picker-shell" inert={showSettings}>
+            <CopilotCheck
+              initial={copilotMissing}
+              onOpen={(id) => {
+                setCopilotMissing(null)
+                setProjectId(id)
+              }}
+              onDone={closeCheck}
+              onOpenSettings={openSettings}
+            />
+          </div>
           {settingsOverlay}
           <Toasts />
         </>

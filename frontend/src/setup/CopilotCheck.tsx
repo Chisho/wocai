@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check } from 'lucide-react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { CopilotCheckResult } from '../api/runTypes'
+import type { SectionId } from '../settings/SettingsSheet'
+import { useProjectsStore } from '../store/projectsStore'
 import { useToastStore } from '../store/toastStore'
 
 /** The two ways to install Copilot CLI on Windows (copilot-local design §6):
@@ -41,39 +43,39 @@ function Step({
   )
 }
 
-/** What the screen knows: the check runs, it found Copilot, it did not, or
- *  the request itself failed. */
+/** What the screen knows: a check runs, a check gave a result, or the
+ *  request itself failed. */
 type Checked =
   | { kind: 'checking' }
   | { kind: 'result'; result: CopilotCheckResult }
   | { kind: 'failed'; message: string }
 
 /**
- * The first-run screen (SPEC §14, copilot-local design §9.1): Wocai needs
- * Copilot CLI, and nothing else. The screen checks Copilot when it opens
- * (`GET /copilot/check`, `copilot --version` only, no request spent). When
- * that first check finds it, the screen is not necessary: `onFound`, and
- * the app shows the projects. Else it shows what is wrong, the install
- * commands and "Check again"; when a check then finds Copilot, step 2
- * creates the first project and opens it (`onOpen`). "Skip setup" goes to
- * the projects at any time (`onSkip`).
+ * The Copilot check page (SPEC §14, copilot-local design §9.1). The app
+ * opens it only when its first check, which runs in the background while
+ * the projects show, did not find Copilot CLI (`initial`). The page shows
+ * what is wrong, the install commands, a link to Settings → Copilot (the
+ * path to Copilot CLI) and "Check again". When a later check finds Copilot
+ * and the user has no project yet, step 2 creates the first project and
+ * opens it (`onOpen`); with projects, the page closes (`onDone`).
+ * "Skip setup" closes it at any time (`onDone`).
  */
 export function CopilotCheck({
-  onFound,
+  initial,
   onOpen,
-  onSkip,
+  onDone,
+  onOpenSettings,
 }: {
-  onFound: () => void
+  initial: CopilotCheckResult
   onOpen: (projectId: string) => void
-  onSkip: () => void
+  onDone: () => void
+  onOpenSettings: (section?: SectionId) => void
 }) {
   const pushToast = useToastStore((s) => s.push)
-  const [checked, setChecked] = useState<Checked>({ kind: 'checking' })
+  const projects = useProjectsStore((s) => s.projects)
+  const [checked, setChecked] = useState<Checked>({ kind: 'result', result: initial })
   const [projectName, setProjectName] = useState('first-project')
-  // True once a check showed a problem: from then on the screen stays, so
-  // that a Copilot found later leads to the first project.
-  const [problemShown, setProblemShown] = useState(false)
-  // The answer of a screen that has gone (a skip during the check) changes nothing.
+  // The answer of a page that has gone (a skip during a check) changes nothing.
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -82,33 +84,33 @@ export function CopilotCheck({
     }
   }, [])
 
-  const check = useCallback(() => {
+  // Step 2 is for a first run: the list of projects says whether there is one.
+  useEffect(() => {
+    useProjectsStore
+      .getState()
+      .load()
+      .catch(() => {
+        // With no list, step 2 shows: a create is never wrong.
+      })
+  }, [])
+
+  const found = checked.kind === 'result' && checked.result.found
+  const hasProjects = projects.length > 0
+  useEffect(() => {
+    if (found && hasProjects) onDone()
+  }, [found, hasProjects, onDone])
+
+  const check = () => {
     setChecked({ kind: 'checking' })
     api.checkCopilot().then(
       (result) => {
-        if (!mounted.current) return
-        if (result.found && !problemShown) {
-          onFound()
-          return
-        }
-        if (!result.found) setProblemShown(true)
-        setChecked({ kind: 'result', result })
+        if (mounted.current) setChecked({ kind: 'result', result })
       },
       (failure: unknown) => {
-        if (!mounted.current) return
-        setProblemShown(true)
-        setChecked({ kind: 'failed', message: errorMessage(failure) })
+        if (mounted.current) setChecked({ kind: 'failed', message: errorMessage(failure) })
       },
     )
-  }, [onFound, problemShown])
-
-  // One check when the screen opens; the next ones come from "Check again".
-  const started = useRef(false)
-  useEffect(() => {
-    if (started.current) return
-    started.current = true
-    check()
-  }, [check])
+  }
 
   const createProject = async () => {
     try {
@@ -117,25 +119,6 @@ export function CopilotCheck({
     } catch (failure) {
       pushToast({ kind: 'error', message: errorMessage(failure) })
     }
-  }
-
-  const found = checked.kind === 'result' && checked.result.found
-  const skip = (
-    <button type="button" className="link setup-skip" onClick={onSkip}>
-      Skip setup
-    </button>
-  )
-
-  if (checked.kind === 'checking' && !problemShown) {
-    return (
-      <main className="setup">
-        <h1 className="setup-heading">Set up Wocai</h1>
-        <p className="setup-lead" role="status">
-          Checking Copilot CLI…
-        </p>
-        {skip}
-      </main>
-    )
   }
 
   return (
@@ -173,12 +156,15 @@ export function CopilotCheck({
             ))}
           </ul>
           <p className="setup-summary">
-            Then start <code>copilot</code> one time in a terminal and sign in. If Copilot CLI is not on the PATH, set
-            its path in Settings → Copilot.
+            Then start <code>copilot</code> one time in a terminal and sign in. If Copilot CLI is not on the PATH,
+            set its path in Settings.
           </p>
           <div className="setup-actions">
             <button type="button" className="wc-btn primary lg" disabled={checked.kind === 'checking'} onClick={check}>
               Check again
+            </button>
+            <button type="button" className="link" onClick={() => onOpenSettings('copilot')}>
+              Set the path in Settings
             </button>
           </div>
         </Step>
@@ -198,13 +184,15 @@ export function CopilotCheck({
             >
               Create and open
             </button>
-            <button type="button" className="link" onClick={onSkip}>
+            <button type="button" className="link" onClick={onDone}>
               Open an existing project
             </button>
           </div>
         </Step>
       </ol>
-      {skip}
+      <button type="button" className="link setup-skip" onClick={onDone}>
+        Skip setup
+      </button>
     </main>
   )
 }

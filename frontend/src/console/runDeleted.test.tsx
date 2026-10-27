@@ -32,7 +32,6 @@ beforeEach(() => {
   Object.assign(disk, { [LOG]: `${T} [tool] 10-x view {"path": "files/a.csv"}\n` })
   Object.assign(folders, {
     files: [],
-    environment: [],
     agents: [dir('agents/a')],
     'agents/a': [dir('agents/a/runs')],
     'agents/a/runs': [dir(FOLDER)],

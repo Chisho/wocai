@@ -23,6 +23,14 @@ describe('vscodeFileLink', () => {
     )
   })
 
+  it('keeps the two leading slashes of a UNC path, and encodes the server, the share and each segment', () => {
+    expect(vscodeFileLink('\\\\server\\share\\Ana Maria\\x.md')).toBe('vscode://file//server/share/Ana%20Maria/x.md')
+    expect(vscodeFileLink('\\\\file server\\my#share\\p')).toBe('vscode://file//file%20server/my%23share/p')
+    expect(vscodeFileLink(projectPath('\\\\nas\\wocai\\projects', 'demo', 'files/a.csv'))).toBe(
+      'vscode://file//nas/wocai/projects/demo/files/a.csv',
+    )
+  })
+
   it('drops ., .. and empty segments', () => {
     expect(vscodeFileLink('D:\\\\p\\.\\..\\a\\\\b.md')).toBe('vscode://file/D:/p/a/b.md')
   })

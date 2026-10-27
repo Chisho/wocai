@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../api/client'
 import type { CopilotCheckResult } from '../api/runTypes'
+import type { ProjectSummary } from '../api/types'
+import { useProjectsStore } from '../store/projectsStore'
 import { CopilotCheck } from './CopilotCheck'
 
 const MISSING: CopilotCheckResult = {
@@ -19,59 +21,85 @@ const FOUND: CopilotCheckResult = {
   message: 'Copilot CLI 0.0.354 is at C:\\Users\\Ana Maria\\AppData\\Roaming\\npm\\copilot.cmd.',
 }
 
+const PROJECT = { id: 'demo', status: { kind: 'idle' }, changed_at: null } as unknown as ProjectSummary
+
+/** The projects store with this list; its load changes nothing. */
+function setProjects(projects: ProjectSummary[]) {
+  useProjectsStore.setState({ projects, loaded: true, load: vi.fn().mockResolvedValue(undefined) })
+}
+
+beforeEach(() => setProjects([]))
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
 
 function renderCheck() {
-  const handlers = { onFound: vi.fn(), onOpen: vi.fn(), onSkip: vi.fn() }
-  render(<CopilotCheck {...handlers} />)
+  const handlers = { onOpen: vi.fn(), onDone: vi.fn(), onOpenSettings: vi.fn() }
+  render(<CopilotCheck initial={MISSING} {...handlers} />)
   return handlers
 }
 
 describe('CopilotCheck', () => {
-  it('says that it checks, then leaves at once when the first check finds Copilot', async () => {
-    vi.spyOn(api, 'checkCopilot').mockResolvedValue(FOUND)
-    const { onFound } = renderCheck()
-    expect(screen.getByRole('status').textContent).toBe('Checking Copilot CLI…')
-    await waitFor(() => expect(onFound).toHaveBeenCalledTimes(1))
-  })
-
-  it('not found: shows what is wrong, both install commands and a "Check again" button', async () => {
-    const check = vi.spyOn(api, 'checkCopilot').mockResolvedValue(MISSING)
-    const { onFound } = renderCheck()
-    expect(await screen.findByText('Copilot CLI is not on the PATH.')).toBeTruthy()
+  it('shows what the first check found, both install commands and a "Check again" button, and runs no check of its own', () => {
+    const check = vi.spyOn(api, 'checkCopilot')
+    renderCheck()
+    expect(screen.getByText('Copilot CLI is not on the PATH.')).toBeTruthy()
     expect(screen.getByText('winget install GitHub.Copilot')).toBeTruthy()
     expect(screen.getByText('npm install -g @github/copilot')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    await waitFor(() => expect(check).toHaveBeenCalledTimes(2))
-    expect(onFound).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
+    expect(check).not.toHaveBeenCalled()
   })
 
-  it('found after "Check again": the first project is the next step', async () => {
-    vi.spyOn(api, 'checkCopilot').mockResolvedValueOnce(MISSING).mockResolvedValueOnce(FOUND)
+  it('"Check again" checks, and says that it checks while it waits', async () => {
+    const check = vi.spyOn(api, 'checkCopilot').mockResolvedValue(MISSING)
+    renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(screen.getByRole('status').textContent).toBe('Checking Copilot CLI…')
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Copilot CLI is not on the PATH.'))
+    expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens Settings at the Copilot section, where the path to Copilot CLI is', () => {
+    const { onOpenSettings } = renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: 'Set the path in Settings' }))
+    expect(onOpenSettings).toHaveBeenCalledWith('copilot')
+  })
+
+  it('found after "Check again" with no project: the first project is the next step', async () => {
+    vi.spyOn(api, 'checkCopilot').mockResolvedValue(FOUND)
     const create = vi.spyOn(api, 'createProject').mockResolvedValue({ id: 'first-project' })
-    const { onFound, onOpen } = renderCheck()
-    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    const { onDone, onOpen } = renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(await screen.findByText(FOUND.message)).toBeTruthy()
-    expect(onFound).not.toHaveBeenCalled()
+    expect(onDone).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Create and open' }))
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('first-project'))
     expect(create).toHaveBeenCalledWith('first-project')
   })
 
+  it('found after "Check again" when projects exist: the page closes', async () => {
+    setProjects([PROJECT])
+    vi.spyOn(api, 'checkCopilot').mockResolvedValue(FOUND)
+    const { onDone } = renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+  })
+
   it('a failed request says why and offers "Check again"', async () => {
     vi.spyOn(api, 'checkCopilot').mockRejectedValue(new Error('Network request failed'))
     renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(await screen.findByText(/Network request failed/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
   })
 
-  it('"Skip setup" goes to the projects at once, also while the check runs', () => {
+  it('"Skip setup" closes the page, also while a check runs', () => {
     vi.spyOn(api, 'checkCopilot').mockReturnValue(new Promise(() => {}))
-    const { onSkip } = renderCheck()
+    const { onDone } = renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
-    expect(onSkip).toHaveBeenCalledTimes(1)
+    expect(onDone).toHaveBeenCalledTimes(1)
   })
 })

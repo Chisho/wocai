@@ -22,13 +22,16 @@ class ResizeObserverStub {
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 
-// The picker's own fetch/create/rename flow is exercised by its own tests
-// were they to exist; this smoke test only needs a project selected so the
-// canvas screen — the thing TASK-055 changes — renders.
+// The picker's own fetch/create/rename flow is exercised by its own tests;
+// this smoke test only needs a project selected so the canvas screen — the
+// thing TASK-055 changes — renders. With `autoOpen` off, the picker stays.
+const picker = vi.hoisted(() => ({ autoOpen: true }))
 vi.mock('./projects/ProjectPicker', () => ({
   ProjectPicker: ({ onOpen }: { onOpen: (id: string) => void }) => {
-    useEffect(() => onOpen('demo'), [onOpen])
-    return null
+    useEffect(() => {
+      if (picker.autoOpen) onOpen('demo')
+    }, [onOpen])
+    return <p data-testid="picker">picker</p>
   },
 }))
 
@@ -88,19 +91,55 @@ function mockAppLoad() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  picker.autoOpen = true
   for (const name of ['data-theme', 'data-accent', 'data-text-size']) document.documentElement.removeAttribute(name)
 })
 
 describe('App', () => {
-  it('shows the Copilot check page, not the projects, when the first check finds no Copilot', async () => {
-    mockAppLoad()
-    vi.spyOn(api, 'checkCopilot').mockResolvedValue({ found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.' })
-    render(<App />)
-    expect(await screen.findByText('Copilot CLI is not on the PATH.')).toBeTruthy()
-    expect(screen.queryByTestId('canvas')).toBeNull()
-    // "Skip setup" goes to the projects; the mocked picker opens "demo".
-    fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
-    await vi.waitFor(() => expect(screen.getByTestId('canvas')).toBeTruthy())
+  describe('the first check of Copilot', () => {
+    const MISSING = { found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.' }
+
+    it('found: the picker shows, and no check page', async () => {
+      picker.autoOpen = false
+      mockAppLoad()
+      render(<App />)
+      expect(screen.getByTestId('picker')).toBeTruthy()
+      await vi.waitFor(() => expect(api.checkCopilot).toHaveBeenCalled())
+      await act(async () => {})
+      expect(screen.getByTestId('picker')).toBeTruthy()
+      expect(screen.queryByText('Set up Wocai')).toBeNull()
+    })
+
+    it('a slow check does not block the picker, and shows no "Set up" while it waits', () => {
+      picker.autoOpen = false
+      mockAppLoad()
+      vi.spyOn(api, 'checkCopilot').mockReturnValue(new Promise(() => {}))
+      render(<App />)
+      expect(screen.getByTestId('picker')).toBeTruthy()
+      expect(screen.queryByText('Set up Wocai')).toBeNull()
+      expect(screen.queryByText(/Checking Copilot/)).toBeNull()
+    })
+
+    it('not found: the check page opens in place of the picker; "Skip setup" goes back to the picker', async () => {
+      picker.autoOpen = false
+      mockAppLoad()
+      vi.spyOn(api, 'checkCopilot').mockResolvedValue(MISSING)
+      render(<App />)
+      expect(await screen.findByText('Copilot CLI is not on the PATH.')).toBeTruthy()
+      expect(screen.queryByTestId('picker')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
+      expect(screen.getByTestId('picker')).toBeTruthy()
+    })
+
+    it('not found: the link on the check page opens Settings at Copilot', async () => {
+      picker.autoOpen = false
+      mockAppLoad()
+      vi.spyOn(api, 'checkCopilot').mockResolvedValue(MISSING)
+      render(<App />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Set the path in Settings' }))
+      const dialog = screen.getByRole('dialog', { name: 'Settings' })
+      expect(within(dialog).getByRole('heading', { level: 1, name: 'Copilot' })).toBeTruthy()
+    })
   })
 
   it('waits for the user settings before the canvas mounts, so its first fit reads the saved text size', async () => {

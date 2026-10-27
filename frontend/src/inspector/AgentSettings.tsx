@@ -18,7 +18,7 @@ import { useCanvasStore } from '../store/canvasStore'
 import { isWorkflowRun, runsForAgent, stageSummary, useRunStore } from '../store/runStore'
 import { useToastStore } from '../store/toastStore'
 import { COPILOT_MODEL_MAX_CHARS } from '../settings/sharedSettings'
-import { modelPatch, parseTimeLimit, timeLimitPatch } from './agentSettingsForm'
+import { modelPatch, parseTimeLimit, timeLimitPatch, TIME_LIMIT_MAX_MINUTES } from './agentSettingsForm'
 import { OutputsEditor } from './OutputsEditor'
 
 export function AgentSettings({
@@ -136,11 +136,16 @@ export function AgentSettings({
     if (model !== settings.model) saveField(modelPatch(model))
   }
 
-  const commitTimeLimit = (raw: string) => {
+  // A number field gives '' for text that it cannot hold ("1e"), with
+  // `validity.badInput` set: that is not a blank field (`railInput` in the
+  // Settings sheet reads it the same way).
+  const commitTimeLimit = (field: Pick<HTMLInputElement, 'value' | 'validity'>) => {
     if (!settings) return
-    const minutes = parseTimeLimit(raw)
+    const minutes = field.validity.badInput ? 'invalid' : parseTimeLimit(field.value)
     if (minutes === 'invalid') {
-      setValidation('The time limit must be a whole number of minutes from 1 to 600. Leave it blank to use the app default.')
+      setValidation(
+        `The time limit must be a whole number of minutes from 1 to ${TIME_LIMIT_MAX_MINUTES}. Leave it blank to use the app default.`,
+      )
       return
     }
     setValidation(null)
@@ -185,12 +190,12 @@ export function AgentSettings({
         <input
           type="number"
           min={1}
-          max={600}
+          max={TIME_LIMIT_MAX_MINUTES}
           step={1}
           value={limitText}
           onChange={(event) => setLimitText(event.target.value)}
           placeholder={defaults ? String(defaults.stage_time_limit_minutes) : 'app default'}
-          onBlur={(event) => commitTimeLimit(event.target.value)}
+          onBlur={(event) => commitTimeLimit(event.target)}
           onKeyDown={blurOnEnter}
         />
       </label>

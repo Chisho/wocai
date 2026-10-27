@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { AppSettings } from '../api/runTypes'
 import type { UserSettings } from '../api/userTypes'
+import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
 import { SettingsSheet, type SectionId } from './SettingsSheet'
 
@@ -111,6 +112,33 @@ describe('SettingsSheet', () => {
     fireEvent.click(saveButton())
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
     expect(save.mock.calls[0][0].defaults.stage_time_limit_minutes).toBe(45)
+  })
+})
+
+describe('SettingsSheet, a save that the server refuses', () => {
+  it('shows the 422 of the server in a toast, with the field that it names', async () => {
+    useToastStore.getState().reset()
+    const msg = 'String should have at most 100 characters'
+    const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+      expect(path).toBe('/api/config/app')
+      expect(init?.method).toBe('PUT')
+      const body = { detail: [{ loc: ['body', 'defaults', 'agent_model'], msg, type: 'string_too_long' }] }
+      return new Response(JSON.stringify(body), { status: 422, headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      render(<SettingsSheet initialSection="copilot" onClose={() => {}} />)
+      fireEvent.change(await screen.findByLabelText(/^Model for agents/), { target: { value: 'gpt-5' } })
+      fireEvent.click(saveButton())
+      await vi.waitFor(() =>
+        expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([`agent_model: ${msg}`]),
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      // The draft stays, so the user can correct it.
+      expect(saveButton()).toHaveProperty('disabled', false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

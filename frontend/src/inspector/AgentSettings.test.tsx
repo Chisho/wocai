@@ -98,6 +98,21 @@ describe('AgentSettings', () => {
     )
   })
 
+  it('refuses text that the number field cannot hold ("1e"): it is not a blank field, and nothing is sent', async () => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue({ model: null, time_limit_minutes: 30, outputs: [], append_output: null })
+    const update = renderSettings()
+    const field = (await screen.findByLabelText('Time limit (minutes)')) as HTMLInputElement
+    await vi.waitFor(() => expect(field.value).toBe('30'))
+    // A number field reports text it cannot take as '' with `badInput` set.
+    Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.change(field, { target: { value: '' } })
+    fireEvent.blur(field)
+    expect(update).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The time limit must be a whole number of minutes from 1 to 600. Leave it blank to use the app default.',
+    )
+  })
+
   it('Run needs no model: an agent with no model runs with the default', async () => {
     renderSettings()
     const run = (await screen.findByTestId('run-button')) as HTMLButtonElement

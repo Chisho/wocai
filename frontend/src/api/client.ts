@@ -78,14 +78,19 @@ function toError(status: number, statusText: string, body: unknown): ApiError {
   return new ApiError(status, `http_${status}`, validationMessage(body) ?? statusText)
 }
 
-/** The `msg` of the first error in FastAPI's validation shape, or null, so
- *  a screen shows the rule that the server applied and not "Unprocessable
- *  Entity". */
+/** The first error in FastAPI's validation shape as "<field>: <msg>", or
+ *  null, so a screen shows the rule that the server applied, and on which
+ *  field, and not "Unprocessable Entity". The field is the last item of
+ *  `loc` (`["body", "defaults", "stage_time_limit_minutes"]`); a `loc` of
+ *  one item names only the part of the request, so it is left out. */
 function validationMessage(body: unknown): string | null {
   const detail = (body as { detail?: unknown } | null)?.detail
   if (!Array.isArray(detail)) return null
-  const msg = (detail[0] as { msg?: unknown } | undefined)?.msg
-  return typeof msg === 'string' && msg !== '' ? msg : null
+  const first = detail[0] as { msg?: unknown; loc?: unknown } | undefined
+  const msg = first?.msg
+  if (typeof msg !== 'string' || msg === '') return null
+  const loc = Array.isArray(first?.loc) ? first.loc : []
+  return loc.length > 1 ? `${String(loc[loc.length - 1])}: ${msg}` : msg
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
