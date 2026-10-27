@@ -10,7 +10,8 @@ prompt file and plays the stage or the Assistant turn. No Copilot request
 is spent.
 
 It refuses to start when a root is relative, or is (or is in) the repo's
-own config/, config-copilot/ or projects/ folder.
+own config/, config-copilot/ or projects/ folder, or the default projects
+root of the app (<user home>/Wocai/projects).
 
 frontend/e2e/run.mjs starts it, from backend/:
 
@@ -36,13 +37,14 @@ from pathlib import Path
 import uvicorn
 
 from wocai.__main__ import make_server
-from wocai.settings import REPO
+from wocai.settings import DEFAULT_PROJECTS_ROOT, REPO
 
 APP_PORT = 8701
 VENV_PYTHON = REPO / ".venv" / "Scripts" / "python.exe"
 FAKE_COPILOT = Path(__file__).with_name("fake_copilot.py")
-REAL_ROOTS = tuple(REPO / name for name in ("config", "config-copilot", "projects"))
-"""The repo's own folders of real state. The e2e backend never writes in them."""
+REAL_ROOTS = (*(REPO / name for name in ("config", "config-copilot", "projects")), DEFAULT_PROJECTS_ROOT)
+"""The folders of real state: the repo's own, and the default projects
+root. The e2e backend never writes in them."""
 ROOT_VARIABLES = ("WOCAI_PROJECTS_ROOT", "WOCAI_CONFIG_ROOT", "WOCAI_EXPORTS_ROOT")
 
 

@@ -50,6 +50,7 @@ HEADINGS = [
     "### 8.6 Absolute * patterns, as the Assistant uses them",
     "### 8.7 A change to a file that exists",
     "### 8.8 A shell command that writes a denied file",
+    "### 8.9 A path with a space and parentheses",
     "## 9. A read from a second --add-dir folder",
     "## 10. A shell command",
     "## 11. An image named in the prompt",
@@ -61,9 +62,10 @@ HEADINGS = [
     "## 17. The share files",
     "## 18. All runs",
     "## 19. Checklist",
+    "## 20. Custom instructions: AGENTS.md in a git folder",
 ]
 """The headings of the report. .docs/copilot-connection.md names them, so
-they do not change."""
+they do not change; a new part comes after the checklist."""
 
 GH_TOKEN_VALUE = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 PAT_VALUE = "github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnop"
@@ -430,8 +432,13 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
     assert "--model gpt-5" in report
     assert "COPILOT_GITHUB_TOKEN=invalid" in report
 
-    checklist = report[places[-1]:]
+    checklist = report[places[HEADINGS.index("## 19. Checklist")]:places[-1]]
     assert _checklist_items(checklist.splitlines()) == _expected_items()
+    assert "--no-custom-instructions` (not a flag of Wocai; see section 20) is in the help text" in report
+    assert "write(" in report[places[HEADINGS.index("### 8.9 A path with a space and parentheses")]:]
+    assert "Wocai (EU) test" in report
+    agents_md = report[places[-1]:]
+    assert "AGENTS.md" in agents_md and "WOCAI-MARKER" in agents_md
     assert "backend/wocai/copilot/events.py" in checklist
     assert "backend/wocai/copilot/stage.py" in checklist
     assert "backend/wocai/assistant/service.py" in checklist
@@ -461,6 +468,8 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
         "$env:GITHUB_TOKEN abc",
         json.dumps({"content": "Name    Value\nGH_TOKEN    abc"}),
         "GH_TOKEN is not set",
+        "GH_ENTERPRISE_TOKEN=abc",
+        "GITHUB_ENTERPRISE_TOKEN: abc",
     ],
 )
 def test_redact_removes_each_line_with_a_token(line: str) -> None:
@@ -541,6 +550,29 @@ def _events_item(lines: list[str]) -> str:
     probe = _probe_module()
     state = SimpleNamespace(facts={"events": probe.event_summary(lines)}, missing="", start_note="")
     return _suggestion(probe.checklist(state), "19.5")
+
+
+@pytest.mark.parametrize(
+    "obeyed, flag, mark",
+    [(True, True, "CHANGE"), (True, False, "LOOK"), (False, True, "OK"), (False, False, "OK"), (None, True, "LOOK")],
+)
+def test_the_agents_md_item_asks_for_the_flag_only_when_copilot_obeys_and_the_flag_exists(obeyed, flag, mark) -> None:
+    """Ruling R34, F1: the flag goes into `copilot_args` only when the probe
+    shows both that Copilot obeys an AGENTS.md and that the flag exists."""
+    probe = _probe_module()
+    state = SimpleNamespace(facts={"agents_md_marker": obeyed, "no_custom_flag": flag}, missing="", start_note="")
+    number = probe.CHECKLIST_TITLES.index("Custom instructions from AGENTS.md (sections 3, 20)") + 1
+    assert _suggestion(probe.checklist(state), f"19.{number}") == f"- Suggestion: {mark}"
+
+
+def test_the_new_items_come_after_the_old_ones() -> None:
+    """The numbers 19.1 to 19.24 do not change (ruling R34)."""
+    probe = _probe_module()
+    assert probe.CHECKLIST_TITLES[23] == "Processes and time (section 18)"
+    assert probe.CHECKLIST_TITLES[24:] == (
+        "Custom instructions from AGENTS.md (sections 3, 20)",
+        "A path with a space and parentheses (section 8.9)",
+    )
 
 
 def test_a_known_event_with_an_empty_text_asks_for_a_look() -> None:

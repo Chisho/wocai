@@ -742,6 +742,12 @@ class ProjectStore:
         stamp at that moment. A cache of files, never a source of truth —
         dropping it changes nothing but speed."""
 
+    def make_projects_root(self) -> None:
+        """Make the projects root when it is not there, at the start of the
+        app: the file watcher watches only a folder that exists, and the
+        default root (`<user home>/Wocai/projects`) is new on a machine."""
+        self.projects_root.mkdir(parents=True, exist_ok=True)
+
     def project_root(self, project_id: str) -> Path:
         root = self.projects_root / validate_project_id(project_id)
         if not confined.folder_exists(root):

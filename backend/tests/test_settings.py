@@ -1,5 +1,6 @@
 """The settings of the app on Windows (copilot-local design §6): the default
-folders are under the repo, and each `WOCAI_*` variable changes one."""
+folders are under the repo, but for the projects root, which is under the
+user's home folder (ruling R34, F1); each `WOCAI_*` variable changes one."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import wocai
+from tests.junctions import make_junction
 from wocai.settings import load_settings
 
 REPO = Path(wocai.__file__).parents[2]
@@ -23,9 +25,12 @@ def clean_env(monkeypatch):
     return monkeypatch
 
 
-def test_defaults_are_under_the_repo(clean_env):
+def test_defaults_are_under_the_repo_but_the_projects_root(clean_env):
     settings = load_settings()
-    assert settings.projects_root == REPO / "projects"
+    assert settings.projects_root == (Path.home() / "Wocai" / "projects").resolve()
+    # Outside the git work tree of the repo: Copilot must not read the
+    # AGENTS.md of the developers in a stage or a turn.
+    assert REPO.resolve() not in settings.projects_root.parents
     assert settings.config_root == REPO / "config-copilot"
     assert settings.exports_root == REPO / ".tmp" / "exports"
     dist = REPO / "frontend" / "dist"
@@ -62,6 +67,16 @@ def test_each_folder_has_its_variable(clean_env, tmp_path):
     assert settings.exports_root == tmp_path / "e"
     assert settings.static_root == tmp_path / "s"
     assert settings.venv_scripts == tmp_path / "v"
+
+
+def test_the_projects_root_is_resolved_one_time(clean_env, tmp_path):
+    """A junction gives the folder that it points to (ruling R34, F3): every
+    path that the app makes from the root then has one spelling."""
+    target = tmp_path / "real projects"
+    target.mkdir()
+    make_junction(tmp_path / "link", target)
+    clean_env.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "link"))
+    assert load_settings().projects_root == target.resolve()
 
 
 def test_an_empty_static_root_serves_no_interface(clean_env):

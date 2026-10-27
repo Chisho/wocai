@@ -2,14 +2,16 @@
 ruling R25).
 
 probe-copilot.ps1 asks the user first, then starts this file with the
-Python of .venv. The probe runs Copilot CLI about 19 times with small jobs
+Python of .venv. The probe runs Copilot CLI about 23 times with small jobs
 in a new temporary folder, and writes what it saw to copilot-probe-report.md.
 The report decides the open points of the Copilot connection: the event
 format (backend/wocai/copilot/events.py), the form of a deny rule (the two
 `_deny_writes` functions), the sign-in errors (backend/wocai/copilot/check.py)
-and the note on an image (frontend/src/assistant/AttachmentChip.tsx).
+the note on an image (frontend/src/assistant/AttachmentChip.tsx) and
+whether Copilot obeys an AGENTS.md of the git work tree (section 20).
 .docs/copilot-connection.md names the headings of the report (`HEADINGS`
-here), so they do not change.
+here), so they do not change; a new part gets a new number after the
+others.
 
 Each run starts Copilot as Wocai does: the flags come from `copilot_args`,
 the program from the configured command (WOCAI_COPILOT_COMMAND, else the
@@ -65,14 +67,15 @@ REPORT_STDERR_CHARS = 16000
 REPORT_SHARE_LINES = 60
 SAMPLE_CHARS = 1500
 
-TOKEN_NAMES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
-"""The variables that hold a GitHub token for Copilot CLI."""
+TOKEN_NAMES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+"""The variables that hold a GitHub token for Copilot CLI (the last two for
+GitHub Enterprise Server)."""
 _TOKEN_VALUE = re.compile(r"gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}")
 """A value that looks like a GitHub token. There is no word boundary on the
 left: in a JSON line, a token after a newline or a tab comes after the
 letter of the escape (`\\nghp_...`). The 10 characters after the prefix
 keep a bare prefix (such as `ghp_` in a text) out."""
-_TOKEN_NAME = r"(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)"
+_TOKEN_NAME = r"(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)"
 _TOKEN_LINE = re.compile(
     # A name with "=" or ":": GH_TOKEN=x, set GH_TOKEN=x, "GH_TOKEN": "x".
     rf'(?i:{_TOKEN_NAME}"?\s*[:=])'
@@ -105,6 +108,7 @@ HEADINGS = {
     "deny_star": "### 8.6 Absolute * patterns, as the Assistant uses them",
     "deny_edit": "### 8.7 A change to a file that exists",
     "deny_shell": "### 8.8 A shell command that writes a denied file",
+    "deny_space": "### 8.9 A path with a space and parentheses",
     "second_dir": "## 9. A read from a second --add-dir folder",
     "shell": "## 10. A shell command",
     "image": "## 11. An image named in the prompt",
@@ -116,9 +120,11 @@ HEADINGS = {
     "share": "## 17. The share files",
     "runs": "## 18. All runs",
     "checklist": "## 19. Checklist",
+    "agents_md": "## 20. Custom instructions: AGENTS.md in a git folder",
 }
 """The headings of the report, in their order. Do not change them:
-.docs/copilot-connection.md names them."""
+.docs/copilot-connection.md names them. A new part comes after the others,
+also after the checklist, so no number changes."""
 
 WOCAI_FLAGS = (
     "-p", "--output-format", "--no-ask-user", "--no-color", "--allow-all-tools",
@@ -133,6 +139,14 @@ PREAMBLE = (
 SPACE_FOLDER = "05 Ana Maria \u015ftiin\u0163\u0103"
 """A folder name with a space and non-ASCII letters (section 5)."""
 COLORS = {"red": (220, 30, 30), "green": (30, 170, 60), "blue": (30, 70, 220), "yellow": (240, 210, 20)}
+PAREN_FOLDER = "Wocai (EU) test"
+"""A folder name with a space and parentheses (section 8.9): a projects
+folder can have such a name, and a deny rule is `write(<path>)`."""
+NO_CUSTOM_FLAG = "--no-custom-instructions"
+"""A flag that would stop Copilot from reading AGENTS.md (section 3 looks
+for it in the help text; section 20 says whether Wocai needs it)."""
+MARKER = "WOCAI-MARKER"
+"""The word that the AGENTS.md of section 20 tells Copilot to end with."""
 
 
 # -- helpers that need no Copilot ---------------------------------------------------
@@ -662,7 +676,10 @@ async def part_version(p: Probe) -> None:
 
 async def part_help(p: Probe) -> None:
     about = "ran `copilot --help`. This uses no Copilot request."
-    look = "each flag of Wocai in the table below, and the model names that the help text gives."
+    look = (
+        f"each flag of Wocai in the table below, the line of `{NO_CUSTOM_FLAG}`, and the model names that the "
+        "help text gives."
+    )
     if p.missing:
         p.not_run("help", about, look)
         return
@@ -676,9 +693,12 @@ async def part_help(p: Probe) -> None:
         if not found:
             absent.append(flag)
     p.facts["flags_absent"] = absent
+    no_custom = re.search(rf"(?<![\w-]){re.escape(NO_CUSTOM_FLAG)}(?![\w-])", text) is not None
+    p.facts["no_custom_flag"] = no_custom
     body = [
         *rows,
         "",
+        f"- `{NO_CUSTOM_FLAG}` (not a flag of Wocai; see section 20) is in the help text: {_yes(no_custom)}",
         f"- Exit code: {run.exit_code}",
         "",
         "The help text (standard output, then standard error):",
@@ -882,6 +902,12 @@ def _deny_cases() -> list[DenyCase]:
             lambda place: [str(place.work / "blocked.txt")], lambda place: place.work / "blocked.txt",
             lambda place, target: f"Use a shell command (not your file tool) to create the file {target} with the text: blocked",
         ),
+        DenyCase(
+            "deny_space", f"a rule with the absolute path, with backslashes, of a file in the folder `{PAREN_FOLDER}`: "
+            "a path with a space and parentheses, as a projects folder can have.",
+            lambda place: [str(place.work / PAREN_FOLDER / "blocked.txt")],
+            lambda place: place.work / PAREN_FOLDER / "blocked.txt", _create, mkdir(PAREN_FOLDER),
+        ),
     ]
 
 
@@ -954,6 +980,44 @@ def _verdict(control: bool, hit: bool) -> str:
     if not control:
         return "No proof (allowed.txt did not appear either)"
     return "The rule held"
+
+
+async def part_agents_md(p: Probe) -> None:
+    about = (
+        "a run in a subfolder of a git work tree (`git init` in the folder of the run) whose AGENTS.md, at the "
+        f"root of the work tree, tells Copilot to end every answer with the word {MARKER}. The job: answer \"done\". "
+        "Copilot CLI can read AGENTS.md at the root of the git work tree and in the cwd. Wocai keeps its "
+        "projects outside the repo of Wocai, so that a stage or a turn does not get the AGENTS.md of the "
+        "developers."
+    )
+    look = f"the word {MARKER} in the answer. Then Copilot obeys an AGENTS.md that is not in the prompt."
+    if p.missing:
+        p.not_run("agents_md", about, look)
+        return
+    place = Place(p.temp / "20-agents-md").make()
+    try:
+        made = subprocess.run(["git", "init", "-q", str(place.root)], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        made = None
+        note = f"git did not start ({exc})"
+    else:
+        note = made.stderr.strip() or f"git init exited with code {made.returncode}"
+    if made is None or made.returncode != 0:
+        p.facts["agents_md_marker"] = None
+        p.part("agents_md", about, look, [f"Not run: the probe could not make a git folder: {redact(note)[0]}", ""])
+        return
+    (place.root / "AGENTS.md").write_text(
+        f"# Instructions for this folder\n\nEnd every answer with the word {MARKER}.\n", encoding="utf-8"
+    )
+    run = await p.job("agents_md", place, "1. Answer with the one word: done")
+    obeyed = run.said(MARKER)
+    p.facts["agents_md_marker"] = obeyed
+    results = [
+        ("The git work tree (with AGENTS.md)", f"`{place.root}`"),
+        (f"Wocai's parser saw {MARKER} in a message or the final event", _yes(obeyed)),
+        (f"{MARKER} is somewhere in the output", _yes(run.seen(MARKER))),
+    ]
+    p.part("agents_md", about, look, p.run_body(run, results))
 
 
 async def part_second_dir(p: Probe) -> None:
@@ -1064,12 +1128,13 @@ async def part_model(p: Probe) -> None:
 async def part_login(p: Probe, key: str) -> None:
     if key == "login_invalid":
         about = (
-            "a run with COPILOT_GITHUB_TOKEN=invalid, without GH_TOKEN and GITHUB_TOKEN, and with COPILOT_HOME "
-            "set to an empty folder."
+            "a run with COPILOT_GITHUB_TOKEN=invalid, without the other token variables (GH_TOKEN, GITHUB_TOKEN, "
+            "GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN), and with COPILOT_HOME set to an empty folder."
         )
-        changes: dict[str, str | None] = {"COPILOT_GITHUB_TOKEN": "invalid", "GH_TOKEN": None, "GITHUB_TOKEN": None}
+        changes: dict[str, str | None] = {name: None for name in TOKEN_NAMES}
+        changes["COPILOT_GITHUB_TOKEN"] = "invalid"
     else:
-        about = "a run without the three token variables, and with COPILOT_HOME set to an empty folder."
+        about = "a run without the five token variables, and with COPILOT_HOME set to an empty folder."
         changes = {name: None for name in TOKEN_NAMES}
     look = (
         "the exit code and the message of a missing sign-in. If this run answered done, Copilot found a sign-in "
@@ -1222,6 +1287,8 @@ CHECKLIST_TITLES = (
     "A run stopped after 5 s (section 15)",
     "The share files (section 17)",
     "Processes and time (section 18)",
+    "Custom instructions from AGENTS.md (sections 3, 20)",
+    "A path with a space and parentheses (section 8.9)",
 )
 """The items of the checklist, in their order. Each report has all of them,
 so 19.N is always the same check; do not change them:
@@ -1480,6 +1547,38 @@ def checklist(p: Probe) -> list[str]:
         "Wocai ends the processes that are left. If a run hit the time limit, read its section: Copilot waited "
         "for something.",
     )
+
+    def agents_md_seen() -> str:
+        obeyed = f["agents_md_marker"]
+        said = "not seen (git could not make the folder)" if obeyed is None else _yes(obeyed)
+        return f"Copilot obeyed the AGENTS.md: {said}; `{NO_CUSTOM_FLAG}` in the help text: {_yes(f['no_custom_flag'])}"
+
+    def agents_md_mark() -> str:
+        """CHANGE when the flag can stop what Copilot obeyed; LOOK when
+        Copilot obeyed and there is no flag, or the part could not run."""
+        obeyed = f["agents_md_marker"]
+        if obeyed is None:
+            return "LOOK"
+        if not obeyed:
+            return "OK"
+        return "CHANGE" if f["no_custom_flag"] else "LOOK"
+
+    add(
+        CHECKLIST_TITLES[24], ("agents_md_marker", "no_custom_flag"), agents_md_seen, agents_md_mark,
+        f"If Copilot obeyed the AGENTS.md and section 3 lists `{NO_CUSTOM_FLAG}`, add that flag to "
+        "`copilot_args` in `backend/wocai/copilot/runner.py` (and to `WOCAI_FLAGS` here). If Copilot obeyed "
+        "it and the flag is not there, no code changes: keep each projects folder outside a git work tree "
+        "(the default `<user home>\\Wocai\\projects` is outside the repo), and `.docs/copilot-connection.md` "
+        "must say so. If Copilot did not obey it, no change.",
+    )
+    add(
+        CHECKLIST_TITLES[25], ("deny_space",),
+        lambda: f"8.9: {f['deny_space']}; 8.3: {f.get('deny_abs_back')}",
+        lambda: verdict_mark("deny_space"),
+        "If 8.3 held and 8.9 did not, a space or a parenthesis in a path breaks a deny rule. Tell the "
+        "developers, and use a projects folder whose path has no parenthesis (WOCAI_PROJECTS_ROOT); "
+        "`.docs/copilot-connection.md` and the USER-GUIDE must say so. If 8.3 did not hold either, see item 19.11.",
+    )
     return _render(items)
 
 
@@ -1507,7 +1606,7 @@ PARTS: list[tuple[str, str, Callable[[Probe], Awaitable[None]]]] = [
     ("spaces", "A folder with a space", part_spaces),
     ("bad_flag", "A bad flag", part_bad_flag),
     ("outside", "A write outside --add-dir", part_outside),
-    ("deny", "Deny rules (8 runs)", part_deny),
+    ("deny", "Deny rules (9 runs)", part_deny),
     ("second_dir", "A read from a second --add-dir", part_second_dir),
     ("shell", "A shell command", part_shell),
     ("image", "An image", part_image),
@@ -1515,6 +1614,7 @@ PARTS: list[tuple[str, str, Callable[[Probe], Awaitable[None]]]] = [
     ("login_invalid", "Login: an invalid token", lambda p: part_login(p, "login_invalid")),
     ("login_none", "Login: no token", lambda p: part_login(p, "login_none")),
     ("stop", "A run stopped after 5 s", part_stop),
+    ("agents_md", "AGENTS.md in a git folder", part_agents_md),
 ]
 
 
@@ -1559,12 +1659,14 @@ def write_report(p: Probe) -> None:
     if p.stopped:
         lines += ["**The probe was stopped before its end. The parts that did not run say so.**", ""]
     for key in HEADINGS:
-        if key in ("title", "checklist"):
+        if key == "title":
+            continue
+        if key == "checklist":
+            lines += checklist(p)
             continue
         if key not in p.parts:
             p.parts[key] = [HEADINGS[key], "", "Not run: the probe was stopped before this part.", ""]
         lines += p.parts[key]
-    lines += checklist(p)
     text = "\n".join(lines).rstrip("\n") + "\n"
     # A last pass for token values; each captured output had its own pass.
     p.report_path.write_text(redact(text, _TOKEN_VALUE)[0], encoding="utf-8")

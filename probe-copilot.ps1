@@ -4,7 +4,7 @@
 #   .\probe-copilot.ps1
 #
 # Run it one time on a computer where Copilot CLI is installed and signed in.
-# It starts Copilot CLI about 19 times with small jobs in a new temporary
+# It starts Copilot CLI about 23 times with small jobs in a new temporary
 # folder, and writes everything it sees to copilot-probe-report.md in this
 # folder. The report tells the developers which parts of Wocai to change.
 #
@@ -40,7 +40,7 @@ if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
     exit 1
 }
 
-Write-Host "The probe starts GitHub Copilot CLI about 19 times with small jobs."
+Write-Host "The probe starts GitHub Copilot CLI about 23 times with small jobs."
 Write-Host "It writes the results to $report"
 # Write-Host shows the question also when the answer comes from a pipe.
 Write-Host "This uses a few Copilot requests. Continue? (y/n) " -NoNewline

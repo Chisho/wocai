@@ -9,13 +9,24 @@ import wocai
 
 REPO = Path(wocai.__file__).parents[2]
 """The repo folder: `backend/wocai/__init__.py` is two folders below it. The
-default folders of the app are under it (copilot-local design §6)."""
+default folders of the app are under it (copilot-local design §6), but for
+the projects root (`DEFAULT_PROJECTS_ROOT`)."""
+
+DEFAULT_PROJECTS_ROOT = Path.home() / "Wocai" / "projects"
+"""The projects root when `WOCAI_PROJECTS_ROOT` is not set. It is not in the
+repo: Copilot CLI reads AGENTS.md at the root of the git work tree of its
+working folder, and the AGENTS.md of the repo is for the developers of
+Wocai, not for a stage or a turn (ruling R34, F1)."""
 
 
 @dataclass(frozen=True)
 class Settings:
     projects_root: Path
-    """`WOCAI_PROJECTS_ROOT`; default `<repo>/projects`."""
+    """`WOCAI_PROJECTS_ROOT`; default `<user home>/Wocai/projects`. Resolved
+    one time here (ruling R34, F3): through a junction, a subst drive or a
+    mapped drive, a second spelling of the same folder would make a deny
+    rule of Copilot miss a path that the app gives in another spelling. So
+    every path that the app makes from it has the same spelling."""
     config_root: Path
     """`WOCAI_CONFIG_ROOT`; default `<repo>/config-copilot`. Not `<repo>/config`:
     that is the folder of the main line of Wocai, whose `app.json` holds keys
@@ -61,7 +72,7 @@ def load_settings() -> Settings:
     """The settings from the environment. Raises ValueError, with the name
     of the variable, for a value that the app cannot use."""
     return Settings(
-        projects_root=_path("WOCAI_PROJECTS_ROOT", REPO / "projects"),
+        projects_root=_path("WOCAI_PROJECTS_ROOT", DEFAULT_PROJECTS_ROOT).resolve(),
         config_root=_path("WOCAI_CONFIG_ROOT", REPO / "config-copilot"),
         watch_force_polling=os.environ.get("WOCAI_WATCH_FORCE_POLLING", "") in ("1", "true", "yes"),
         watch_poll_ms=int(os.environ.get("WOCAI_WATCH_POLL_MS", "2000")),

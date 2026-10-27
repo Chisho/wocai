@@ -49,6 +49,13 @@ def test_the_e2e_backend_refuses_the_real_roots_of_the_repo(tmp_path, name):
         e2e_backend.check_roots(REPO / "backend" / ".." / name)
 
 
+def test_the_e2e_backend_refuses_the_default_projects_root(tmp_path):
+    from wocai.settings import DEFAULT_PROJECTS_ROOT
+
+    with pytest.raises(SystemExit):
+        e2e_backend.check_roots(DEFAULT_PROJECTS_ROOT / "e2e", tmp_path / "config")
+
+
 def test_the_e2e_backend_accepts_temporary_roots(tmp_path):
     e2e_backend.check_roots(tmp_path / "projects", tmp_path / "config", tmp_path / "exports")
     # A folder of the repo whose name only starts with a real root's name is not in it.
@@ -93,6 +100,7 @@ def _stage_prompt(run_folder: Path) -> str:
         run_folder=str(run_folder),
         manifest=Manifest(workspace=str(run_folder.parent.parent / "workspace")),
         previous=None,
+        attempt=1,
     )
 
 
@@ -110,7 +118,10 @@ def test_the_policy_writes_out_md_and_finishes_a_stage():
 
 
 def _turn_prompt(text: str) -> str:
-    return turn_prompt(instructions=INSTRUCTIONS, snapshot={"canvas": {}}, prior=[], user_text=text, attachments=[])
+    return turn_prompt(
+        instructions=INSTRUCTIONS, snapshot={"canvas": {}}, prior=[], user_text=text, attachments=[],
+        time_limit_s=900,
+    )
 
 
 def test_the_policy_adds_the_stage_that_a_turn_asks_for():
