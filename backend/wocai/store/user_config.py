@@ -69,7 +69,6 @@ def _first_error(exc: ValidationError | UnicodeDecodeError) -> str:
 
 class UserConfigStore:
     def __init__(self, config: ConfigStore) -> None:
-        self._config = config
         self.root = config.config_root / USERS_DIR
 
     # -- paths ----------------------------------------------------------

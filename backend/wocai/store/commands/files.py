@@ -663,7 +663,7 @@ def _append_file(tx: Tx, cmd: "AppendFile") -> CommandResult:
 
 def _append_assistant_log(tx: Tx, cmd: "AppendAssistantLog") -> CommandResult:
     """The Assistant's loop trail. assistant/ is store-owned, so this does
-    not go through assert_writable — it is one of the two commands that may
+    not go through assert_writable — it is one of the three commands that may
     write there, the way _write_run_state writes run.json."""
     relpath = f"{ASSISTANT_DIR}/{ASSISTANT_LOG}"
     tx.append_text(relpath, cmd.text)

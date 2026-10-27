@@ -25,14 +25,13 @@ from tests.copilot_helpers import (
     write,
     write_script,
 )
-from wocai.copilot.events import CopilotEvent
+from wocai.copilot.events import CopilotEvent, event_log
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.stage import (
     Deliverable,
     Manifest,
     PreviousAttempt,
     StageToolset,
-    event_log,
     run_copilot_stage,
     stage_prompt,
 )

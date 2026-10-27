@@ -8,15 +8,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from wocai.copilot.events import CopilotEvent
+from wocai.copilot.events import CopilotEvent, event_log, limit_text
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.stage import (
     Deliverable,
     Manifest,
     PreviousAttempt,
     StageOutcome,
-    event_log,
-    limit_text,
     run_copilot_stage,
     stage_prompt,
 )

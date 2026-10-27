@@ -3,7 +3,9 @@ contained process, hand each JSON line it prints to the caller as an event,
 and end the whole process tree on a cancel, on the time limit and after a
 normal exit.
 
-Two uses share it: an agent stage and an Assistant turn. The prompt never
+Two uses share it: an agent stage and an Assistant turn. Both start
+Copilot through `run_with_grant` (the call token and the `WOCAI_*`
+environment) and read how it failed from `copilot_failure`. The prompt never
 goes on a command line: the caller writes it to a file, and `-p` carries
 one short fixed text that tells Copilot to read that file. So the 8,191
 character limit of cmd.exe and its quoting do not matter.
@@ -25,10 +27,12 @@ import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 
-from wocai.copilot.events import CopilotEvent, parse_line
+from wocai.copilot.events import CopilotEvent, limit_text, parse_line
+from wocai.copilot.tokens import Grant, TokenRegistry
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
@@ -68,11 +72,27 @@ class CopilotRun(BaseModel):
     timed_out: bool
 
 
-def error_line(ran: CopilotRun) -> str:
+def _error_line(ran: CopilotRun) -> str:
     """Why a Copilot that exited with an error failed: the last line of its
-    standard error, else its exit code. A stage and a turn give this text."""
+    standard error, else its exit code."""
     lines = [line.strip() for line in ran.stderr.splitlines() if line.strip()]
     return lines[-1] if lines else f"Copilot CLI exited with code {ran.exit_code}."
+
+
+def copilot_failure(
+    ran: CopilotRun | None, unavailable: str | None, time_limit_s: int, unit: str
+) -> tuple[Literal["copilot_error", "time_limit"], str] | None:
+    """How a Copilot run failed, as (code, reason), or None when Copilot
+    ended by itself with exit code 0. `ran` is None when Copilot did not
+    start (`unavailable` says why). `unit` names what has the time limit:
+    "stage" or "turn". A stage and a turn give these same texts."""
+    if ran is None:
+        return "copilot_error", unavailable or "Copilot CLI did not start."
+    if ran.timed_out:
+        return "time_limit", f"The {unit} passed its time limit of {limit_text(time_limit_s)}."
+    if ran.exit_code != 0:
+        return "copilot_error", _error_line(ran)
+    return None
 
 
 def copilot_args(
@@ -263,3 +283,37 @@ class CopilotRunner:
             stderr=err.text(),
             timed_out=timed_out,
         )
+
+
+async def run_with_grant(
+    runner: CopilotRunner,
+    tokens: TokenRegistry,
+    grant: Grant,
+    *,
+    base_url: str,
+    cwd: Path,
+    args: list[str],
+    time_limit_s: float,
+    on_event: Callable[[CopilotEvent], Awaitable[None]],
+) -> tuple[CopilotRun | None, str | None]:
+    """Run Copilot with a call token for `grant`: a stage attempt or a turn.
+
+    The environment gives the `wocai` command its context: `WOCAI_URL` (the
+    bare base address), `WOCAI_TOKEN` and `WOCAI_PROJECT`. Gives (the run,
+    None), or (None, the reason) when Copilot cannot start. The token dies
+    in every case, also on a cancel, which this raises after Copilot's
+    process tree ended."""
+    token = tokens.issue(grant)
+    try:
+        ran = await runner.run(
+            cwd=cwd,
+            args=args,
+            env={"WOCAI_URL": base_url, "WOCAI_TOKEN": token, "WOCAI_PROJECT": grant.project},
+            time_limit_s=time_limit_s,
+            on_event=on_event,
+        )
+    except CopilotUnavailable as exc:
+        return None, str(exc)
+    finally:
+        tokens.revoke(token)
+    return ran, None

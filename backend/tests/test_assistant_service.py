@@ -15,7 +15,7 @@ from tests.local_runs import assistant_service
 from wocai.assistant.service import ATTACHMENTS_CAP, AssistantService
 from wocai.copilot.tokens import TokenRegistry
 from wocai.store.commands import Author, CreateProject, RecordAssistantTurn, WriteFile
-from wocai.store.config import ConfigStore
+from wocai.store.config import AppSettings, ConfigStore, Defaults
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 from wocai.store.transcript import TurnRecord
@@ -242,10 +242,11 @@ async def test_an_error_event_is_an_error_step(world):
     assert [(s.text, s.is_error) for s in errors] == [("rate limited", True)]
 
 
-async def test_intermediate_replies_are_persisted_as_they_happen_in_order(world):
-    """D10: a message given between tool calls must be on disk, in order,
-    before the turn even finishes — checked here by reading the store while
-    the turn is held on its gate."""
+async def test_intermediate_replies_are_live_in_order_and_on_disk_at_the_end(world):
+    """D10 and fix round 1 (M7): a message given between tool calls is in
+    the live view at once, so a reload during the turn (`list_turns`) has
+    it, and in assistant.log. transcript.jsonl gets no line for it: one line
+    at the start and one at the end, with every message."""
     store, tokens, gate, make = world
     service = make(
         [
@@ -256,10 +257,15 @@ async def test_intermediate_replies_are_persisted_as_they_happen_in_order(world)
         ]
     )
     view = await service.start("demo", "x", USER)
-    await wait_until(lambda: store.list_turns("demo", live={view.turn_id})[0].messages)
-    mid = store.list_turns("demo", live={view.turn_id})[0]
+    await wait_until(lambda: service.list_turns("demo")[0].messages)
+    mid = service.list_turns("demo")[0]
     assert mid.status == "running"
     assert mid.messages == ["Looking at the canvas first."]
+    assert [s.kind for s in mid.steps] == ["reply"]
+    jsonl = store.project_root("demo") / "assistant" / "transcript.jsonl"
+    assert len(jsonl.read_text(encoding="utf-8").splitlines()) == 1
+    log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
+    assert f"[message] {view.turn_id} Looking at the canvas first." in log
     gate.write_text("go", encoding="utf-8")
     await settle(service)
     done = service.list_turns("demo")[0]
@@ -267,6 +273,7 @@ async def test_intermediate_replies_are_persisted_as_they_happen_in_order(world)
     assert done.messages == ["Looking at the canvas first.", "Now adding the agent.", "Done."]
     md = (store.project_root("demo") / "assistant" / "transcript.md").read_text(encoding="utf-8")
     assert "Looking at the canvas first.\n\nNow adding the agent.\n\nDone." in md
+    assert len(jsonl.read_text(encoding="utf-8").splitlines()) == 2
 
 
 async def test_a_failed_turn_keeps_the_replies_it_gave(world):
@@ -352,7 +359,7 @@ async def test_a_cancelled_turn_keeps_the_reply_it_gave_before_the_cancel(world)
     store, tokens, gate, make = world
     service = make([say("Adding it now."), held(gate), final("never")])
     view = await service.start("demo", "x", USER)
-    await wait_until(lambda: store.list_turns("demo", live={view.turn_id})[0].messages)
+    await wait_until(lambda: service.list_turns("demo")[0].messages)
     cancelled = await service.cancel("demo", view.turn_id, USER)
     assert cancelled.status == "cancelled"
     assert cancelled.messages == ["Adding it now."]
@@ -566,3 +573,64 @@ async def test_an_edit_made_before_the_turn_is_not_the_turns(world):
     assert by_path["files/late.md"] == Author(kind="assistant", id=view.turn_id)
     turn = service.list_turns("demo")[0]
     assert [c.paths for c in turn.changes] == [["files/late.md"]]
+
+
+async def test_the_live_view_keeps_the_newest_steps_only(world):
+    """Fix round 1 (M7): the view is sent whole on each event, so it keeps
+    the last LIVE_STEPS steps; assistant.log has them all."""
+    from wocai.assistant.service import LIVE_STEPS
+
+    store, tokens, gate, make = world
+    events = []
+    service = make([*(say(f"step {i}") for i in range(LIVE_STEPS + 10)), final("ok")], events=events)
+    view = await service.start("demo", "x", USER)
+    await settle(service)
+    assert max(len(e.steps) for e in events) == LIVE_STEPS
+    assert [s.text for s in events[-1].steps][-1] == f"step {LIVE_STEPS + 9}"
+    assert events[-1].steps[0].text == "step 10"
+    log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
+    assert f"[message] {view.turn_id} step 0" in log
+
+
+class TimeLimits:
+    """A runner that records the time limit of each run it starts."""
+
+    def __init__(self, runner) -> None:
+        self._runner = runner
+        self.seen: list[float] = []
+
+    async def run(self, **fields):
+        self.seen.append(fields["time_limit_s"])
+        return await self._runner.run(**fields)
+
+
+@pytest.mark.parametrize(("minutes", "seconds"), [(None, 900), (2, 120)])
+async def test_the_turn_time_limit_of_the_settings_reaches_the_run(world, tmp_path, minutes, seconds):
+    store, tokens, gate, make = world
+    if minutes is not None:
+        ConfigStore(config_root=tmp_path / "config").save_app_settings(
+            AppSettings(defaults=Defaults(turn_time_limit_minutes=minutes))
+        )
+    service = make([final("ok")])
+    spy = TimeLimits(service._runner)
+    service._runner = spy
+    await service.start("demo", "x", USER)
+    await settle(service)
+    assert spy.seen == [seconds]
+
+
+async def test_a_configured_key_is_redacted_in_assistant_log(world, tmp_path):
+    """The turn redacts each assistant.log line as a run redacts run.log
+    (until Task 7 deletes the keys)."""
+    from wocai.store.config import ModelEntry
+
+    store, tokens, gate, make = world
+    key = "sk-turn-log-must-not-land-0001"
+    ConfigStore(config_root=tmp_path / "config").save_model(
+        ModelEntry(label="m", base_url="http://mock", model="m", api_key=key)
+    )
+    service = make([say(f"the key is {key}"), final("ok")])
+    await service.start("demo", f"use {key}", USER)
+    await settle(service)
+    log = (store.project_root("demo") / "assistant" / "assistant.log").read_text(encoding="utf-8")
+    assert key not in log and "[redacted]" in log

@@ -13,9 +13,10 @@ Copilot runner. Copilot changes the structure and starts runs with the
 edits text files with its own file tools (the file watcher makes the turn
 the author of each such edit, `live_turn_for`). The project is reconciled
 before the turn is live, so an older edit that the watcher has not recorded
-yet stays the watcher's, and again before the turn ends, so every edit of
-the turn is in its history entries; "Undo this turn" reverts them all. The
-token dies when the turn ends.
+yet stays the watcher's, before each `wocai` call of the turn, so the
+history is in the order that Copilot worked, and again before the turn
+ends, so every edit of the turn is in its history entries; "Undo this turn"
+reverts them all. The token dies when the turn ends.
 """
 
 from __future__ import annotations
@@ -29,18 +30,28 @@ from pathlib import Path
 from wocai.assistant.changelog import summarize
 from wocai.assistant.prompt import INSTRUCTIONS, turn_prompt
 from wocai.assistant.tools import AssistantToolset
-from wocai.copilot.events import CopilotEvent
-from wocai.copilot.runner import CopilotRun, CopilotRunner, CopilotUnavailable, copilot_args, error_line
-from wocai.copilot.stage import event_log, limit_text
+from wocai.copilot.events import CopilotEvent, event_log
+from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_failure, run_with_grant
 from wocai.copilot.tokens import Grant, TokenRegistry
+from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt
 from wocai.store.commands.files import turn_prompt_path
-from wocai.store.config import ConfigStore
+from wocai.store.config import ConfigStore, Defaults
 from wocai.store.paths import CANVAS_FILE, PathError, normalize_relpath, resolve_in_project
 from wocai.store.store import ProjectStore
-from wocai.store.transcript import STEP_TEXT_CAP, Change, Step, TurnRecord, TurnView
+from wocai.store.transcript import (
+    ASSISTANT_DIR,
+    ASSISTANT_LOG,
+    STEP_TEXT_CAP,
+    TRANSCRIPT_JSONL,
+    TRANSCRIPT_MD,
+    Change,
+    Step,
+    TurnRecord,
+    TurnView,
+)
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +60,11 @@ ATTACHMENTS_CAP = 20
 """Attachments one turn may carry (D11). Named like `PRIOR_TURNS`: an
 unbounded list would make every later turn's prompt longer for no benefit
 a single message plausibly needs."""
+
+LIVE_STEPS = 50
+"""The steps that the live view of a turn keeps: the newest ones. The view
+is sent whole on each Copilot event, and the panel shows the current step
+(copilot-local design §8.3); the full trail is in assistant.log."""
 
 
 def _now() -> str:
@@ -71,15 +87,26 @@ def _session_path(turn_id: str) -> str:
 
 def _deny_writes(root: Path) -> list[str]:
     """The paths that Copilot may not write, absolute as they resolve: the
-    files of the project store (canvas.json, history), each agent's settings
-    and each agent's run records. If Copilot does not keep to a rule, the
-    watcher records the edit as part of the turn, and "Undo this turn"
-    removes it (copilot-local design §8.3)."""
+    files of the project store (canvas.json, history, the transcript and the
+    log of the Assistant), each agent's settings and each agent's run
+    records. assistant/turns/ stays writable: Copilot writes its session
+    there (`--share`). If Copilot does not keep to a rule, an edit of
+    canvas.json or an agent.json is on the watcher's surface: it is recorded
+    as part of the turn, and "Undo this turn" removes it (copilot-local
+    design §8.3). The watcher does not record an edit under history/,
+    assistant/ or runs/; the rules and the instructions are the only guard
+    there."""
     base = root.resolve()
+    owned = [
+        CANVAS_FILE,
+        "history",
+        f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}",
+        f"{ASSISTANT_DIR}/{TRANSCRIPT_MD}",
+        f"{ASSISTANT_DIR}/{ASSISTANT_LOG}",
+    ]
     return [
-        str(resolve_in_project(root, CANVAS_FILE)),
+        *(str(resolve_in_project(root, name)) for name in owned),
         str(base / "agents" / "*" / "agent.json"),
-        str(resolve_in_project(root, "history")),
         str(base / "agents" / "*" / "runs"),
     ]
 
@@ -88,16 +115,31 @@ def _outcome(
     ran: CopilotRun | None, unavailable: str | None, time_limit_s: int
 ) -> tuple[str, str | None, str | None]:
     """(status, reason, reply) of a turn from how Copilot ended."""
-    if ran is None:
-        return "failed", unavailable or "Copilot CLI did not start.", None
-    if ran.timed_out:
-        return "failed", f"The turn passed its time limit of {limit_text(time_limit_s)}.", None
-    if ran.exit_code != 0:
-        return "failed", error_line(ran), None
+    failure = copilot_failure(ran, unavailable, time_limit_s, "turn")
+    if failure is not None:
+        return "failed", failure[1], None
+    assert ran is not None  # no failure: Copilot ran and exited with code 0
     reply = ran.final or ran.last_message
     if reply is None:
         return "finished", "Copilot ended and gave no message.", None
     return "finished", None, reply
+
+
+class _RecordFirst:
+    """The toolset of a turn as the `wocai` command calls it: before each
+    call, the edits that Copilot made with its own file tools are recorded,
+    so the history of the turn is in the order that Copilot worked."""
+
+    def __init__(self, toolset: AssistantToolset, reconcile: Callable[[], Awaitable[None]]) -> None:
+        self._toolset = toolset
+        self._reconcile = reconcile
+
+    def specs(self) -> list[ToolSpec]:
+        return self._toolset.specs()
+
+    async def dispatch(self, call: ToolCall) -> ToolResult:
+        await self._reconcile()
+        return await self._toolset.dispatch(call)
 
 
 def _step_for(event: CopilotEvent) -> Step | None:
@@ -185,13 +227,14 @@ class AssistantService:
         mid-turn. The turn this instance is actually holding reads back as
         `running`; the same line would read `interrupted` for a reader that
         was not the one running it (a restart, another process) — the
-        `read_run` rule (CR-002 delta H) applied to turns.
+        `read_run` rule (CR-002 delta H) applied to turns. The live turn is
+        the view this instance holds (`_with_live`): its messages are not on
+        disk until the turn ends.
         """
         live = self._live.get(project)
-        return [
-            TurnView(**t.model_dump())
-            for t in self._store.list_turns(project, live={live.turn_id} if live else set())
-        ]
+        return self._with_live(
+            live, self._store.list_turns(project, live={live.turn_id} if live else set())
+        )
 
     def list_turns_page(
         self, project: str, *, before: str | None = None, limit: int = 50
@@ -210,7 +253,18 @@ class AssistantService:
         turns, has_more = self._store.list_turns_page(
             project, before=before, limit=limit, live={live.turn_id} if live else set()
         )
-        return [TurnView(**t.model_dump()) for t in turns], has_more
+        return self._with_live(live, turns), has_more
+
+    @staticmethod
+    def _with_live(live: TurnView | None, turns: list[TurnRecord]) -> list[TurnView]:
+        """The recorded turns, with the live turn's record replaced by the
+        live view: a reload during a turn gets its messages and its steps."""
+        return [
+            live.model_copy(deep=True)
+            if live is not None and t.turn_id == live.turn_id
+            else TurnView(**t.model_dump())
+            for t in turns
+        ]
 
     async def start(
         self,
@@ -264,9 +318,10 @@ class AssistantService:
 
     # -- internals ----------------------------------------------------
 
-    def _time_limit_s(self) -> int:
+    @staticmethod
+    def _time_limit_s(defaults: Defaults) -> int:
         """The time limit of a turn, from Settings (copilot-local design §9.1)."""
-        return self._config.app_settings().defaults.turn_time_limit_minutes * 60
+        return defaults.turn_time_limit_minutes * 60
 
     async def _open(
         self, project: str, text: str, requested_by: Author, attachments: list[str] | None
@@ -282,13 +337,16 @@ class AssistantService:
         # the watcher has not recorded yet is the watcher's, not the turn's.
         await self._reconcile_project(project, "before the turn")
         defaults = self._config.app_settings().defaults
-        time_limit_s = self._time_limit_s()
+        time_limit_s = self._time_limit_s(defaults)
         turn_id = self._mint_turn_id(project)
         author = Author(kind="assistant", id=turn_id)
         # A trail in assistant.log too, ahead of the running record below —
         # the log's own account of what started, independent of it.
         await self._store.apply(
-            AppendAssistantLog(project=project, text=_log_line(_now(), "start", f"{turn_id} {text}")),
+            AppendAssistantLog(
+                project=project,
+                text=_log_line(_now(), "start", self._config.redactor()(f"{turn_id} {text}")),
+            ),
             author,
         )
         view = TurnView(
@@ -398,54 +456,63 @@ class AssistantService:
         root = self._store.project_root(project)
         await self._store.apply(WriteTurnPrompt(project=project, turn_id=view.turn_id, text=prompt), author)
 
+        # Resolved once for the turn, as a run resolves it for a stage: each
+        # Copilot event becomes one assistant.log line through it.
+        redact = self._config.redactor()
+
         async def observe(event: CopilotEvent) -> None:
             kind, detail = event_log(view.turn_id, event)
             await self._store.apply(
-                AppendAssistantLog(project=project, text=_log_line(_now(), kind, detail)), author
+                AppendAssistantLog(project=project, text=_log_line(_now(), kind, redact(detail))), author
             )
             step = _step_for(event)
             if step is not None:
                 view.steps.append(step)
+                # The newest steps only: the view is sent whole each time.
+                del view.steps[:-LIVE_STEPS]
             if event.kind == "message" and event.text:
-                # The full text, never `_cap`'s 200 characters, and recorded
-                # on disk right now rather than only at `_finish` — the turn
-                # keeps every message it gave even if it never reaches a
-                # terminal status the ordinary way (D10).
+                # The full text, never `_cap`'s 200 characters. It is in the
+                # live view, which `list_turns` gives during the turn, and in
+                # assistant.log at once; the terminal record has all of them
+                # (D10). It is not written as a new transcript.jsonl line at
+                # each message: each line holds every message so far.
                 view.messages.append(event.text)
-                await self._persist(view, author)
             await self._notify(view)
 
-        token = self._tokens.issue(Grant(project=project, author=author, kind="turn", toolset=toolset))
-        ran: CopilotRun | None = None
-        unavailable: str | None = None
-        try:
-            args = copilot_args(
-                prompt_file=root / turn_prompt_path(view.turn_id),
-                model=view.model,
-                add_dirs=[root.resolve()],
-                deny_writes=_deny_writes(root),
-                share_file=root / _session_path(view.turn_id),
-            )
-            try:
-                ran = await self._runner.run(
-                    cwd=root,
-                    args=args,
-                    env={"WOCAI_URL": self.base_url, "WOCAI_TOKEN": token, "WOCAI_PROJECT": project},
-                    time_limit_s=time_limit_s,
-                    on_event=observe,
-                )
-            except CopilotUnavailable as exc:
-                unavailable = str(exc)
-        finally:
-            self._tokens.revoke(token)
+        args = copilot_args(
+            prompt_file=root / turn_prompt_path(view.turn_id),
+            model=view.model,
+            add_dirs=[root.resolve()],
+            deny_writes=_deny_writes(root),
+            share_file=root / _session_path(view.turn_id),
+        )
+        grant = Grant(
+            project=project,
+            author=author,
+            kind="turn",
+            toolset=_RecordFirst(
+                toolset, lambda: self._reconcile_project(project, f"in turn {view.turn_id}")
+            ),
+        )
+        ran, unavailable = await run_with_grant(
+            self._runner,
+            self._tokens,
+            grant,
+            base_url=self.base_url,
+            cwd=root,
+            args=args,
+            time_limit_s=time_limit_s,
+            on_event=observe,
+        )
         status, reason, reply = _outcome(ran, unavailable, time_limit_s)
         view.reply_text = reply
         return status, reason
 
-    def _direct_changes(self, project: str, turn_id: str) -> list[Change]:
+    def _direct_changes(self, project: str, turn_id: str) -> list[tuple[int, Change]]:
         """The turn's edits made with Copilot's own file tools: the file
-        writes of the watcher's entries that the turn is the author of."""
-        changes: list[Change] = []
+        writes of the watcher's entries that the turn is the author of, each
+        with the sequence number after its entry (as `marked_changes`)."""
+        changes: list[tuple[int, Change]] = []
         for entry in self._store.history(project).entries:
             if (
                 entry.author.kind != "assistant"
@@ -458,7 +525,9 @@ class AssistantService:
                 if op.op != "write":
                     continue
                 command, verb = ("DeleteFile", "deleted") if op.after is None else ("WriteFile", "wrote")
-                changes.append(Change(command=command, summary=f"{verb} {op.path}", paths=[op.path]))
+                changes.append(
+                    (entry.seq + 1, Change(command=command, summary=f"{verb} {op.path}", paths=[op.path]))
+                )
         return changes
 
     async def _end(
@@ -487,7 +556,10 @@ class AssistantService:
         is on disk the turn is still running for `has_live_turn`, so a
         rename, a delete or an undo waits for it. Then the view ends and its
         last event goes out."""
-        changes = [*toolset.changes, *self._direct_changes(view.project, view.turn_id)]
+        # In history order: the toolset's changes and the direct edits, by
+        # the place of each among the entries (a stable sort).
+        marked = [*toolset.marked_changes(), *self._direct_changes(view.project, view.turn_id)]
+        changes = [change for _, change in sorted(marked, key=lambda pair: pair[0])]
         messages = list(view.messages)
         if view.reply_text is not None and (not messages or messages[-1] != view.reply_text):
             # The final message ends the turn's messages, so the human copy
@@ -504,7 +576,11 @@ class AssistantService:
         await self._store.apply(
             AppendAssistantLog(
                 project=view.project,
-                text=_log_line(_now(), "end", f"{view.turn_id} {status}" + (f": {reason}" if reason else "")),
+                text=_log_line(
+                    _now(),
+                    "end",
+                    self._config.redactor()(f"{view.turn_id} {status}" + (f": {reason}" if reason else "")),
+                ),
             ),
             author,
         )
@@ -538,9 +614,8 @@ class AssistantService:
     async def _persist(self, view: TurnView, author: Author) -> None:
         """Write the record as `view` stands right now — a `running` line
         mid-turn (superseded by whichever line follows, the `read_run` rule
-        applied to turns) or the terminal line `_finish` writes. Shared so a
-        turn's messages land on disk as they happen rather than only at the
-        end (D10)."""
+        applied to turns) or the terminal line `_finish` writes. Two lines a
+        turn: the `running` line at the start, the terminal line at the end."""
         record = TurnRecord(**{k: v for k, v in view.model_dump().items() if k != "steps"})
         await self._store.apply(RecordAssistantTurn(project=view.project, record=record), author)
 

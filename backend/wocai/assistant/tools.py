@@ -221,7 +221,7 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "Start a run of an agent's whole workflow, or of one stage when you give "
             "'stage'. Returns at once with the run id; "
             "the run continues in the background — call wait_for_run to see how it "
-            "ends. Refused when the agent has no model, no stages, a wired input that "
+            "ends. Refused when the agent has no stages, a wired input that "
             "is not on disk, or a run already in progress. A stage run is also refused "
             "when no run has the results of the earlier stages."
         ),
@@ -329,7 +329,17 @@ class AssistantToolset:
         self._runs = runs
         self._project = project
         self._author = author
-        self.changes: list[Change] = []
+        self._marked: list[tuple[int, Change]] = []
+
+    @property
+    def changes(self) -> list[Change]:
+        """Every change the toolset made, in order."""
+        return [change for _, change in self._marked]
+
+    def marked_changes(self) -> list[tuple[int, Change]]:
+        """Each change with the history sequence number that came next after
+        it: the place of the change among the history entries of the turn."""
+        return list(self._marked)
 
     def specs(self) -> list[ToolSpec]:
         return ASSISTANT_TOOL_SPECS
@@ -783,7 +793,8 @@ class AssistantToolset:
         return node
 
     def _record(self, command: str, summary: str, paths: list[str], node_id: str | None = None) -> None:
-        self.changes.append(Change(command=command, summary=summary, paths=paths, node_id=node_id))
+        mark = self._store.history(self._project).next_seq
+        self._marked.append((mark, Change(command=command, summary=summary, paths=paths, node_id=node_id)))
 
 
 def _require(arguments: dict, field: str, tool_name: str, allow_empty: bool = False) -> str:

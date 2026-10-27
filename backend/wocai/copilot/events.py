@@ -23,6 +23,9 @@ types:
 A line that is not JSON, JSON that is not an object, and an object of an
 unknown type each give kind "raw" with the line as text. An unknown event
 is never an error.
+
+The end of the module turns an event into Wocai's own log line (run.log of
+a stage, assistant.log of a turn); that format is Wocai's, not Copilot's.
 """
 
 from __future__ import annotations
@@ -90,3 +93,45 @@ def parse_line(line: str) -> CopilotEvent:
         case "error" | "session.error":
             return CopilotEvent(kind="error", text=_text(_field(data, "message")))
     return CopilotEvent(kind="raw", text=line)
+
+
+# -- Wocai's log lines of an event --------------------------------------------
+
+LOG_TEXT_CAP = 4_000
+"""The characters of one event's text that its log line keeps."""
+
+_LOG_KINDS = {
+    "message": "message",
+    "final": "message",
+    "tool": "tool",
+    "output": "output",
+    "raw": "raw",
+    "error": "error",
+}
+
+
+def _cut(text: str) -> str:
+    if len(text) <= LOG_TEXT_CAP:
+        return text
+    return f"{text[:LOG_TEXT_CAP]} … ({len(text) - LOG_TEXT_CAP} more characters)"
+
+
+def event_log(prefix: str, event: CopilotEvent) -> tuple[str, str]:
+    """The kind and the detail of the log line of one Copilot event:
+    `<prefix> <text>`. The prefix names who ran Copilot: the stage folder in
+    run.log, the turn id in assistant.log. A tool call adds its arguments, a
+    tool's output names the tool. The caller redacts the detail and writes
+    it as one line."""
+    text = _cut(event.text)
+    if event.kind == "tool" and event.detail:
+        detail = f"{prefix} {text} {_cut(event.detail)}"
+    elif event.kind == "output" and event.detail:
+        detail = f"{prefix} {event.detail}: {text}"
+    else:
+        detail = f"{prefix} {text}"
+    return _LOG_KINDS[event.kind], detail
+
+
+def limit_text(seconds: int) -> str:
+    """A time limit in words: minutes when it is whole minutes, else seconds."""
+    return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds} s"

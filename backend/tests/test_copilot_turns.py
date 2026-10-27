@@ -113,9 +113,10 @@ async def test_turn_builds_an_agent(world):
     assert "agents/extractor/workflow/10-extract" in node_paths(project)
     assert (root / "agents/extractor/soul.md").read_text(encoding="utf-8") == SOUL
     # The changes are the toolset's and the turn's direct edit.
+    # In the order that Copilot worked: the soul before the stage.
     commands = [change["command"] for change in turn["changes"]]
-    assert commands == ["CreateAgent", "CreateStage", "WriteFile"]
-    assert turn["changes"][2]["paths"] == ["agents/extractor/soul.md"]
+    assert commands == ["CreateAgent", "WriteFile", "CreateStage"]
+    assert turn["changes"][1]["paths"] == ["agents/extractor/soul.md"]
     assert turn["changelog"] == "added Agent 'extractor' + 1 stage, wrote soul.md"
     # Each Copilot event is a line of assistant.log, after the turn's id.
     trail = (root / "assistant/assistant.log").read_text(encoding="utf-8")
@@ -232,7 +233,7 @@ async def test_turn_time_limit(tmp_path: Path, monkeypatch):
     use_fake_copilot(monkeypatch, tmp_path, [[{"sleep": 120}]])
     app = create_app()
     # The shortest limit of the settings is one minute; the test uses 1 s.
-    monkeypatch.setattr(app.state.assistant, "_time_limit_s", lambda: 1)
+    monkeypatch.setattr(app.state.assistant, "_time_limit_s", lambda defaults: 1)
     with live_app(app) as url:
         async with httpx.AsyncClient(base_url=url, timeout=60) as http:
             await http.post("/api/projects", json={"name": "demo"})
@@ -308,10 +309,15 @@ async def test_turn_args(world):
     denied = [argv[i + 1] for i, part in enumerate(argv) if part == "--deny-tool"]
     assert denied == [
         f"write({folder}\\canvas.json)",
-        f"write({folder}\\agents\\*\\agent.json)",
         f"write({folder}\\history)",
+        f"write({folder}\\assistant\\transcript.jsonl)",
+        f"write({folder}\\assistant\\transcript.md)",
+        f"write({folder}\\assistant\\assistant.log)",
+        f"write({folder}\\agents\\*\\agent.json)",
         f"write({folder}\\agents\\*\\runs)",
     ]
+    # Copilot writes its session in assistant/turns/: no rule names it.
+    assert not any("turns" in rule for rule in denied)
     assert "--model" not in argv
     assert argv[argv.index("--share") + 1] == str(root / "assistant/turns" / f"{turn_id}-session.md")
     assert (root / "assistant/turns" / f"{turn_id}-session.md").is_file()

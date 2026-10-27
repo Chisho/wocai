@@ -24,7 +24,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent
-from wocai.copilot.runner import CopilotRun, CopilotRunner, CopilotUnavailable, copilot_args, error_line
+from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_failure, run_with_grant
 from wocai.copilot.tokens import Grant, TokenRegistry
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
@@ -35,10 +35,6 @@ from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 LAST_MESSAGE_CAP = 300
 """The characters of Copilot's last message that a `no_result` reason quotes."""
-
-LOG_TEXT_CAP = 4_000
-"""The characters of one event's text that its run.log line keeps."""
-
 
 class Deliverable(BaseModel):
     """One entry of the agent's output template, as the agent sees it."""
@@ -435,39 +431,6 @@ def stage_prompt(
     return "\n\n".join(parts) + "\n"
 
 
-# -- the log ----------------------------------------------------------------
-
-_LOG_KINDS = {
-    "message": "message",
-    "final": "message",
-    "tool": "tool",
-    "output": "output",
-    "raw": "raw",
-    "error": "error",
-}
-
-
-def _cut(text: str) -> str:
-    if len(text) <= LOG_TEXT_CAP:
-        return text
-    return f"{text[:LOG_TEXT_CAP]} … ({len(text) - LOG_TEXT_CAP} more characters)"
-
-
-def event_log(stage: str, event: CopilotEvent) -> tuple[str, str]:
-    """The kind and the detail of the run.log line of one Copilot event:
-    `<stage> <text>`; a tool call adds its arguments, a tool's output names
-    the tool. The caller redacts the detail and writes it with `log_line`,
-    which makes it one line."""
-    text = _cut(event.text)
-    if event.kind == "tool" and event.detail:
-        detail = f"{stage} {text} {_cut(event.detail)}"
-    elif event.kind == "output" and event.detail:
-        detail = f"{stage} {event.detail}: {text}"
-    else:
-        detail = f"{stage} {text}"
-    return _LOG_KINDS[event.kind], detail
-
-
 # -- one attempt ------------------------------------------------------------
 
 
@@ -482,11 +445,6 @@ class StageOutcome(BaseModel):
     session_file: str | None = None
     """The Copilot session of the attempt, relative to the run folder; None
     when Copilot wrote none."""
-
-
-def limit_text(seconds: int) -> str:
-    """A time limit in words: minutes when it is whole minutes, else seconds."""
-    return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds} s"
 
 
 def _failed(ended_by: EndedBy, reason: str, session_file: str | None) -> StageOutcome:
@@ -511,14 +469,10 @@ def _outcome(
             reason=result.reason,
             session_file=session_file,
         )
-    if ran is None:
-        return _failed("copilot_error", unavailable or "Copilot CLI did not start.", session_file)
-    if ran.timed_out:
-        return _failed(
-            "time_limit", f"The stage passed its time limit of {limit_text(time_limit_s)}.", session_file
-        )
-    if ran.exit_code != 0:
-        return _failed("copilot_error", error_line(ran), session_file)
+    failure = copilot_failure(ran, unavailable, time_limit_s, "stage")
+    if failure is not None:
+        return _failed(*failure, session_file)
+    assert ran is not None  # no failure: Copilot ran and exited with code 0
     last = ran.final or ran.last_message
     if last is None:
         said = "It gave no message."
@@ -596,30 +550,24 @@ async def run_copilot_stage(
     await store.apply(WriteFile(project=project, path=prompt_rel, text=prompt), author)
     scripts = _scripts_folder(store, project, agent, stage)
     toolset = StageToolset(store=store, project=project, agent=agent, run_id=run_id)
-    token = tokens.issue(Grant(project=project, author=author, kind="stage", toolset=toolset))
-    ran: CopilotRun | None = None
-    unavailable: str | None = None
-    try:
-        args = copilot_args(
-            prompt_file=root / prompt_rel,
-            model=model,
-            add_dirs=_add_dirs(
-                root, [f"agents/{agent}/workspace", run_rel, *([scripts] if scripts else [])], reach
-            ),
-            deny_writes=_deny_writes(root, agent, scripts),
-            share_file=root / run_rel / session_rel,
-        )
-        try:
-            ran = await runner.run(
-                cwd=root / f"agents/{agent}/workspace",
-                args=args,
-                env={"WOCAI_URL": base_url, "WOCAI_TOKEN": token, "WOCAI_PROJECT": project},
-                time_limit_s=time_limit_s,
-                on_event=on_event,
-            )
-        except CopilotUnavailable as exc:
-            unavailable = str(exc)
-    finally:
-        tokens.revoke(token)
+    args = copilot_args(
+        prompt_file=root / prompt_rel,
+        model=model,
+        add_dirs=_add_dirs(
+            root, [f"agents/{agent}/workspace", run_rel, *([scripts] if scripts else [])], reach
+        ),
+        deny_writes=_deny_writes(root, agent, scripts),
+        share_file=root / run_rel / session_rel,
+    )
+    ran, unavailable = await run_with_grant(
+        runner,
+        tokens,
+        Grant(project=project, author=author, kind="stage", toolset=toolset),
+        base_url=base_url,
+        cwd=root / f"agents/{agent}/workspace",
+        args=args,
+        time_limit_s=time_limit_s,
+        on_event=on_event,
+    )
     session = session_rel if store.file_exists(project, f"{run_rel}/{session_rel}") else None
     return _outcome(toolset.result, ran, unavailable, time_limit_s, session)

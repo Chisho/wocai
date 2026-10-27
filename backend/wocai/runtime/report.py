@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
-from wocai.copilot.stage import ended_words, limit_text
+from wocai.copilot.events import limit_text
+from wocai.copilot.stage import ended_words
 from wocai.store.runstate import EndedBy, StageRunRecord
 from wocai.store.sizes import files_text, size_text
 from wocai.store.store import hidden_note
