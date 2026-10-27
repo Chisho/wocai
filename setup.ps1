@@ -39,6 +39,8 @@ function Invoke-Step([string] $name, [scriptblock] $command) {
     Write-Host "== $name"
     $old = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
+    # The exit code of an earlier step must not decide this step.
+    $global:LASTEXITCODE = 0
     try {
         & $command
     } finally {

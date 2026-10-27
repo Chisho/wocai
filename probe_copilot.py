@@ -70,9 +70,19 @@ _TOKEN_VALUE = re.compile(r"gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{1
 left: in a JSON line, a token after a newline or a tab comes after the
 letter of the escape (`\\nghp_...`). The 10 characters after the prefix
 keep a bare prefix (such as `ghp_` in a text) out."""
-_TOKEN_LINE = re.compile(r"(?i:(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)\s*=)|" + _TOKEN_VALUE.pattern)
-"""A line of a captured output that can hold a token: a token name with
-"=" (also after an escape), or a token value."""
+_TOKEN_NAME = r"(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)"
+_TOKEN_LINE = re.compile(
+    # A name with "=" or ":": GH_TOKEN=x, set GH_TOKEN=x, "GH_TOKEN": "x".
+    rf'(?i:{_TOKEN_NAME}"?\s*[:=])'
+    # A name that starts a line (also after a JSON escape or a quote), then
+    # spaces and a value: a row of an environment table, export GH_TOKEN x.
+    rf'|(?i:(?:^|\\[nrt]|")\s*(?:export\s+|\$env:)?{_TOKEN_NAME}\s+\S)'
+    "|" + _TOKEN_VALUE.pattern
+)
+"""A line of a captured output that can hold a token: a token name with "="
+or ":", a token name that starts a line and has a value after it, or a
+token value. A name in a sentence ("Set GH_TOKEN to sign in") stays: the
+sign-in errors of sections 13 and 14 can name the variables."""
 REDACTED = "[the probe removed a line that holds a token]"
 
 HEADINGS = {
@@ -168,7 +178,6 @@ def event_summary(lines: list[str]) -> EventSummary:
     from wocai.copilot.events import parse_line
 
     summary = EventSummary()
-    known: set[str] = set()
     unknown: set[str] = set()
     for line in lines:
         try:
@@ -188,12 +197,9 @@ def event_summary(lines: list[str]) -> EventSummary:
         event = parse_line(line)
         summary.kinds[event.kind] = summary.kinds.get(event.kind, 0) + 1
         if event.kind == "raw":
-            known.discard(kind)
             unknown.add(kind)
-        else:
-            known.add(kind)
-            if not event.text:
-                summary.missing[kind] = summary.missing.get(kind, 0) + 1
+        elif not event.text:
+            summary.missing[kind] = summary.missing.get(kind, 0) + 1
     summary.unknown = sorted(unknown)
     summary.deltas = sorted(kind for kind in summary.counts if "delta" in kind.lower())
     return summary
@@ -1285,18 +1291,20 @@ def checklist(p: Probe) -> list[str]:
             return "no JSON line was seen"
         missing = ", ".join(f"{kind} ({count})" for kind, count in summary.missing.items())
         return (
-            f"unknown types: {', '.join(summary.unknown) or 'none'}; known types without the field that "
-            f"Wocai reads: {missing or 'none'}"
+            f"unknown types: {', '.join(summary.unknown) or 'none'}; known types with an empty text: "
+            f"{missing or 'none'}"
         )
 
     def events_mark() -> str:
+        """CHANGE for an unknown type (or no JSON at all). A known type with
+        an empty text can be normal (a message with no text in a turn of
+        tool calls, a tool with no output), so it asks for a LOOK, and so
+        does a run in which Wocai saw no message and no final text."""
         summary: EventSummary | None = f["events"]
-        if summary is None:
+        if summary is None or summary.unknown:
             return "CHANGE"
         texts = summary.kinds.get("message", 0) + summary.kinds.get("final", 0)
-        if summary.missing or texts == 0:
-            return "CHANGE"
-        return "LOOK" if summary.unknown else "OK"
+        return "LOOK" if summary.missing or texts == 0 else "OK"
 
     add(
         CHECKLIST_TITLES[4], ("events",), events_seen, events_mark,
@@ -1304,7 +1312,9 @@ def checklist(p: Probe) -> list[str]:
         "`backend/wocai/copilot/runner.py`. If Copilot gives other type names, or other fields, for a message, a "
         "tool call, a tool output, the final text or an error, change `parse_line` in "
         "`backend/wocai/copilot/events.py` (and its module text). Section 16 has a sample line of each type. An "
-        "unknown type that carries text that a user must see (for example a tool output) needs a case there.",
+        "unknown type that carries text that a user must see (for example a tool output) needs a case there. A "
+        "known type with an empty text can be normal (a message with no text in a turn of tool calls, a tool "
+        "with no output): read its lines in the sections before you change events.py.",
     )
     add(
         CHECKLIST_TITLES[5], ("events",),

@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -453,6 +454,13 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
         "ghs_" + "1" * 36,
         "ghr_" + "z" * 36,
         PAT_VALUE,
+        json.dumps({"GH_TOKEN": "x"}),
+        "GH_TOKEN: x",
+        "GH_TOKEN                       abcdef0123456789",
+        "export GH_TOKEN x",
+        "$env:GITHUB_TOKEN abc",
+        json.dumps({"content": "Name    Value\nGH_TOKEN    abc"}),
+        "GH_TOKEN is not set",
     ],
 )
 def test_redact_removes_each_line_with_a_token(line: str) -> None:
@@ -471,8 +479,15 @@ def test_redact_removes_a_token_after_a_json_escape(before: str) -> None:
 
 
 def test_redact_keeps_lines_without_a_token() -> None:
+    """A token name in a sentence stays: the sign-in errors of sections 13
+    and 14 can name the variables, and the report needs those texts."""
     probe = _probe_module()
-    text = "GH_TOKEN is not set\nghp_ is a prefix\nThe token names: COPILOT_GITHUB_TOKEN, GH_TOKEN"
+    text = (
+        "ghp_ is a prefix\n"
+        "The token names: COPILOT_GITHUB_TOKEN, GH_TOKEN\n"
+        "Set GH_TOKEN to sign in, or run /login\n"
+        + json.dumps({"type": "session.error", "data": {"message": "No sign-in. Set GITHUB_TOKEN or run /login."}})
+    )
     assert probe.redact(text) == (text, 0)
 
 
@@ -515,6 +530,66 @@ def test_the_report_without_copilot_has_every_heading_and_item(tmp_path: Path) -
     assert all(heading + "\n" in text for heading in HEADINGS)
     assert _checklist_items(text.splitlines()) == _expected_items()
     assert "winget install GitHub.Copilot" in text
+
+
+def _suggestion(lines: list[str], item: str) -> str:
+    start = next(index for index, line in enumerate(lines) if line.startswith(f"### {item} "))
+    return next(line for line in lines[start:] if line.startswith("- Suggestion: "))
+
+
+def _events_item(lines: list[str]) -> str:
+    probe = _probe_module()
+    state = SimpleNamespace(facts={"events": probe.event_summary(lines)}, missing="", start_note="")
+    return _suggestion(probe.checklist(state), "19.5")
+
+
+def test_a_known_event_with_an_empty_text_asks_for_a_look() -> None:
+    lines = [
+        json.dumps({"type": "assistant.message", "data": {"content": ""}}),
+        json.dumps({"type": "tool.execution_complete", "data": {"toolName": "shell", "result": {"content": ""}}}),
+        json.dumps({"type": "result", "data": {"content": "done"}}),
+    ]
+    assert _events_item(lines) == "- Suggestion: LOOK"
+
+
+def test_an_unknown_event_type_asks_for_a_change() -> None:
+    lines = [
+        json.dumps({"type": "assistant.message_delta", "data": {"deltaContent": "d"}}),
+        json.dumps({"type": "result", "data": {"content": "done"}}),
+    ]
+    assert _events_item(lines) == "- Suggestion: CHANGE"
+
+
+async def test_a_deny_case_that_fails_lets_the_later_cases_run(tmp_path: Path, monkeypatch) -> None:
+    probe = _probe_module()
+    script = tmp_path / "fake-copilot-runs.json"
+    script.write_text(json.dumps({"runs": []}), encoding="utf-8")
+    monkeypatch.setenv("WOCAI_COPILOT_COMMAND", json.dumps(list(fake_command())))
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(script))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    cases = probe._deny_cases
+
+    def broken_first_case():
+        items = cases()
+
+        def prepare(place):
+            raise RuntimeError("the test breaks this case")
+
+        items[0].prepare = prepare
+        return items
+
+    monkeypatch.setattr(probe, "_deny_cases", broken_first_case)
+    p = probe.Probe(tmp_path / REPORT, "5.1")
+    p.resolve()
+    await probe.part_deny(p)
+
+    first, *later = [case.key for case in cases()]
+    assert p.facts[first] == "The probe failed in this case: RuntimeError: the test breaks this case"
+    assert "RuntimeError: the test breaks this case" in "\n".join(p.parts[first])
+    assert first not in p.runs
+    for key in later:
+        assert p.facts[key] == "No proof (allowed.txt did not appear either)", key
+        assert key in p.runs
 
 
 def test_event_summary_names_unknown_types_deltas_and_missing_fields() -> None:
