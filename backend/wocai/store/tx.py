@@ -187,11 +187,12 @@ class Tx:
         """Files first (each captured), then folders deepest first, so the
         reversed op list recreates folders before the files inside them.
 
-        When a program holds a file, the removal stops there and leaves the
-        rest. Only the ops of what really went stay, so the partial entry
-        of `apply` is true and its undo restores just that."""
+        A file that cannot be read stops the capture, and nothing is
+        removed or recorded. When a program holds a file, the removal stops
+        there and leaves the rest. Only the ops of what really went are
+        recorded, and only a file that went counts as over the cap, so the
+        partial entry of `apply` is true and its undo restores just that."""
         self._check(relpath)
-        first = len(self.ops)
         # `confined.walk` lists a link or a junction under its own path and
         # never enters it or reads through it; the folder removal removes
         # the link itself and the target survives.
@@ -206,20 +207,26 @@ class Tx:
             reverse=True,
         )
         links = {rel for rel, what in entries if what == "link"}
+        above_cap = len(self.over_cap)
+        ops: list[FileOp] = []
         for rel in files:
             if rel in links:
                 before, captured = None, self.capture
             else:
                 before, captured = self._snapshot(rel)
-            self.ops.append(FileOp(op="write", path=rel, before=before, after=None, captured=captured))
+            ops.append(FileOp(op="write", path=rel, before=before, after=None, captured=captured))
         for rel in folders:
-            self.ops.append(FileOp(op="dir", path=rel, before="1", after="0", captured=self.capture))
-        self.ops.append(FileOp(op="dir", path=relpath, before="1", after="0", captured=self.capture))
+            ops.append(FileOp(op="dir", path=rel, before="1", after="0", captured=self.capture))
+        ops.append(FileOp(op="dir", path=relpath, before="1", after="0", captured=self.capture))
         try:
             confined.rmtree(self.root, relpath)
         except OSError:
-            self.ops[first:] = [op for op in self.ops[first:] if not confined.exists(self.root, op.path)]
+            self.ops.extend(op for op in ops if not confined.exists(self.root, op.path))
+            self.over_cap[above_cap:] = [
+                path for path in self.over_cap[above_cap:] if not confined.exists(self.root, path)
+            ]
             raise
+        self.ops.extend(ops)
 
     def move(self, old: str, new: str) -> None:
         self._check(old)

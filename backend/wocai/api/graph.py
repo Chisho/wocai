@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
@@ -16,7 +18,7 @@ from wocai.store.commands import (
     RepointNode,
 )
 from wocai.runtime.runs import RunManager
-from wocai.store.paths import PathError
+from wocai.store.paths import PathError, agent_of
 from wocai.store.store import ProjectStore
 
 router = APIRouter()
@@ -84,9 +86,15 @@ async def remove_node(
         node = next(
             (n for n in store.get_project(project_id).canvas.nodes if n.id == node_id), None
         )
-        if node is not None and node.path.startswith("agents/"):
-            assert_no_live_run(runs, project_id, node.path.split("/")[1])
-    cmd = RemoveNode(project=project_id, node=node_id, delete_backing=delete_backing)
+        agent = agent_of(node.path) if node is not None else None
+        if agent is not None:
+            assert_no_live_run(runs, project_id, agent)
+    cmd = RemoveNode(
+        project=project_id,
+        node=node_id,
+        delete_backing=delete_backing,
+        guard=partial(runs.assert_no_live_run, project_id),
+    )
     return await run(store, cmd, author, project_id)
 
 

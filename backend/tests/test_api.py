@@ -37,6 +37,25 @@ async def test_creating_and_listing_a_project(client):
         assert [p["id"] for p in listed.json()["projects"]] == ["demo-project"]
 
 
+async def test_a_case_only_rename_outside_the_app_names_the_spelling_on_disk(client):
+    """Explorer renamed agents/extractor to agents/Extractor. NTFS still finds
+    the old name, so the check stays exact, and the refusal says why."""
+    http, app = client
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
+        folder = app.state.store.project_root("demo") / "agents"
+        (folder / "extractor").rename(folder / "Extractor")
+        responses = [
+            await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "late"}),
+            await http.patch("/api/projects/demo/agents/extractor/settings", json={"model": "gpt"}),
+        ]
+    for response in responses:
+        assert response.status_code == 404
+        message = response.json()["error"]["message"]
+        assert "'Extractor'" in message and "rename" in message
+
+
 async def test_getting_a_project_returns_the_derived_view(client):
     http, _ = client
     async with http:

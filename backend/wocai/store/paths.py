@@ -256,6 +256,14 @@ def assert_writable(project_root: Path, relpath: str) -> None:
             )
 
 
+def agent_of(relpath: str) -> str | None:
+    """The agent folder that `relpath` names or is in, as `relpath` spells
+    it; None for a path outside `agents/`. Folded: on NTFS `Agents/x` is
+    `agents/x`."""
+    parts = PurePosixPath(relpath).parts
+    return parts[1] if len(parts) >= 2 and parts[0].casefold() == "agents" else None
+
+
 def assert_import_target(relpath: str) -> None:
     """Refuse a folder that is not an import target (R9): files/ and its
     folders, and an agent's workspace/ and workflow/ and their folders.

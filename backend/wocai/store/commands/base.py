@@ -24,6 +24,9 @@ from wocai.store.tx import Tx
 RevertGuard = Callable[[list[HistoryEntry]], None]
 """A check of the entries that a revert takes; it raises PathError to refuse."""
 
+AgentGuard = Callable[[str], None]
+"""The caller's live-run check of one agent; it raises PathError to refuse."""
+
 
 class Command(BaseModel):
     """Base for every mutation. Subclasses are the only way to change disk state."""
@@ -43,6 +46,15 @@ class Command(BaseModel):
         """
         project = getattr(self, "project", None)
         return (project,) if project else ()
+
+
+class GuardedCommand(Command):
+    """A structural command on an agent's folders. `guard` is the caller's
+    live-run check. The caller does it before the lock, and the handler does
+    it again under the lock, with the exact name of the agent: a run can
+    start while the command waits behind a copy (as for `Revert.guard`)."""
+
+    guard: AgentGuard | None = Field(default=None, exclude=True, repr=False)
 
 
 class CommandResult(BaseModel):

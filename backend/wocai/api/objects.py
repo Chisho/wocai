@@ -111,7 +111,9 @@ async def rename_agent(
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
     assert_free_agent(store, runs, project_id, agent)
-    cmd = RenameAgent(project=project_id, agent=agent, name=body.name)
+    cmd = RenameAgent(
+        project=project_id, agent=agent, name=body.name, guard=partial(runs.assert_no_live_run, project_id)
+    )
     return await run(store, cmd, author, project_id)
 
 
@@ -124,7 +126,7 @@ async def delete_agent(
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
     assert_free_agent(store, runs, project_id, agent)
-    cmd = DeleteAgent(project=project_id, agent=agent)
+    cmd = DeleteAgent(project=project_id, agent=agent, guard=partial(runs.assert_no_live_run, project_id))
     return await run(store, cmd, author, project_id)
 
 
@@ -139,7 +141,12 @@ async def create_stage(
 ) -> MutationResponse:
     assert_free_agent(store, runs, project_id, agent)
     cmd = CreateStage(
-        project=project_id, agent=agent, name=body.name, after=body.after, at_front=body.at_front
+        project=project_id,
+        agent=agent,
+        name=body.name,
+        after=body.after,
+        at_front=body.at_front,
+        guard=partial(runs.assert_no_live_run, project_id),
     )
     return await run(store, cmd, author, project_id)
 
@@ -155,7 +162,13 @@ async def rename_stage(
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
     assert_free_agent(store, runs, project_id, agent)
-    cmd = RenameStage(project=project_id, agent=agent, folder=folder, name=body.name)
+    cmd = RenameStage(
+        project=project_id,
+        agent=agent,
+        folder=folder,
+        name=body.name,
+        guard=partial(runs.assert_no_live_run, project_id),
+    )
     return await run(store, cmd, author, project_id)
 
 
@@ -169,7 +182,9 @@ async def reorder_stages(
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
     assert_free_agent(store, runs, project_id, agent)
-    cmd = ReorderStages(project=project_id, agent=agent, order=body.order)
+    cmd = ReorderStages(
+        project=project_id, agent=agent, order=body.order, guard=partial(runs.assert_no_live_run, project_id)
+    )
     return await run(store, cmd, author, project_id)
 
 
@@ -187,7 +202,7 @@ async def delete_stage(
         project=project_id,
         agent=agent,
         folder=folder,
-        guard=partial(runs.assert_no_live_run, project_id, agent),
+        guard=partial(runs.assert_no_live_run, project_id),
     )
     return await run(store, cmd, author, project_id)
 

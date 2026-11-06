@@ -23,8 +23,15 @@ from wocai.store.canvas import (
     parse_output_id,
     validate_edge,
 )
-from wocai.store.commands.agents import read_agent_settings
-from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree, _require_node
+from wocai.store.commands.agents import read_agent_settings, require_exact_agent
+from wocai.store.commands.base import (
+    CANVAS_HANDLERS,
+    Command,
+    CommandResult,
+    GuardedCommand,
+    _drop_subtree,
+    _require_node,
+)
 from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.paths import (
     PathError,
@@ -48,7 +55,7 @@ class RepointNode(Command):
     path: str
 
 
-class RemoveNode(Command):
+class RemoveNode(GuardedCommand):
     project: str
     node: str
     delete_backing: bool = False
@@ -153,6 +160,7 @@ def _repoint_node(tx: Tx, canvas: Canvas, cmd: RepointNode) -> CommandResult:
     _refuse_output(cmd.node, "re-pointed")
     assert_writable(tx.root, cmd.path)
     resolve_in_project(tx.root, cmd.path)
+    require_exact_agent(tx.root, cmd.path)
     _assert_no_node_collision(canvas, cmd.node, cmd.path)
     _require_node(canvas, cmd.node).path = cmd.path
     return CommandResult(node_id=cmd.node)
@@ -165,6 +173,9 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
     if cmd.delete_backing:
         assert_writable(tx.root, node.path)
         resolve_in_project(tx.root, node.path)
+        agent = require_exact_agent(tx.root, node.path)
+        if agent is not None and cmd.guard is not None:
+            cmd.guard(agent)
         what = confined.kind(tx.root, node.path)
         if what == "dir":
             tx.rmtree(node.path)
@@ -200,6 +211,7 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
     resolve_in_project(tx.root, path)
     if not confined.is_file(tx.root, path):
         raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
+    require_exact_agent(tx.root, path)
     parts = PurePosixPath(path).parts
     if len(parts) >= 4 and parts[0] == "agents" and parts[2] == "runs":
         # SPEC §2, §12: what a run produced reaches the canvas through the

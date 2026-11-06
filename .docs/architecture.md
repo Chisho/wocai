@@ -839,13 +839,10 @@ null, or why no run can start. A folder with no stage number
 it hides no numbered folder from these lists. `remove_node` without
 `delete_backing` keeps the folder; its result and its changelog say that the
 stage still runs. `delete_stage` applies `DeleteStage`, the command of the
-DELETE route, with the same live-run guard: the tool and the route do it
-before the lock, and the handler does it again under the lock
-(`DeleteStage.guard`, as `Revert.guard`), because a run can start while the
-command waits behind a copy. `_delete_stage` accepts only the exact name of a
-real numbered folder of the agent: `PurePosixPath` drops a `.`, so `.` alone
-would name the workflow folder, and NTFS finds a name in another case but the
-node stays. The tool also sets `must_be_undoable`: a file above the history
+DELETE route, with the same live-run guard. `_delete_stage` accepts only the
+exact name of a real numbered folder of the agent: `PurePosixPath` drops a `.`,
+so `.` alone would name the workflow folder, and NTFS finds a name in another
+case but the node stays. The tool also sets `must_be_undoable`: a file above the history
 cap refuses the delete before anything goes, because undo could not restore
 it. The refusal names the file and its size. The delete of a stage row does
 not set it: that delete goes through, and its entry cannot be undone.
@@ -859,10 +856,32 @@ in the routes that take an agent (`assert_free_agent` in `api/objects.py`, also
 for the paths of the move route), and in the handlers of the agent, stage,
 script and settings commands.
 
-**A held file in a folder delete.** `shutil.rmtree` stops at a file that a
-program holds and leaves the rest. `Tx.rmtree` then keeps only the ops of the
-paths that really went, so the partial entry is true and its undo restores
-just that. A tool's error names the held file (`_failed_path`).
+A node's path gets the same check: `require_exact_agent` in `_repoint_node`,
+`_place_file` and `_remove_node` (with `delete_backing`). `agent_of` folds the
+first folder, because NTFS opens `Agents/x` for `agents/x`. A name that no
+folder has passes, because a node can point at a missing path. No node can
+stand on `agents` itself: its delete would take every agent. When a folder has
+the name in another case (a rename in Explorer), the name stays refused, and
+the error names the spelling on disk.
+
+**The live-run guard under the lock.** A route or a tool does the check before
+the lock. A `GuardedCommand` (`commands/base.py`) carries the same check in its
+`guard` field, and the handler does it again under the lock, as for
+`Revert.guard`, because a run can start while the command waits behind a copy.
+These commands have it: `CreateStage`, `RenameAgent`, `DeleteAgent`,
+`RenameStage`, `ReorderStages`, `DeleteStage` and `RemoveNode` (with
+`delete_backing`). `MoveFile`, `RenameProject` and `DeleteProject` do the check
+before the lock only.
+
+**A held file in a folder delete.** `Tx.rmtree` captures each file first, and
+it adds its ops only after the capture. When a program holds a file with share
+mode 0, the capture stops there: nothing goes, and there is no entry.
+`shutil.rmtree` stops at a file that a program holds open and leaves the rest.
+`Tx.rmtree` then keeps only the ops of the paths that really went, and it takes
+each path that stayed out of `over_cap`. So the partial entry is true and its
+undo restores just that. A file above the cap that went still makes the entry
+not reversible. A tool's error names the held file (`_failed_path`). For a
+partial entry it also says that part of the folder went and if undo restores it.
 
 **The prompt** (`assistant/prompt.py`): `INSTRUCTIONS` (identity, object
 model, house style — the twelve rules of `.docs/conventions.md`, kept in

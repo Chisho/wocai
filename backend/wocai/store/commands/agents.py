@@ -5,13 +5,19 @@ settings route (TASK-051 B1, TASK-052)."""
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from typing import Callable
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from wocai.store import confined
 from wocai.store.canvas import Canvas, Node, Position, new_id, output_id
-from wocai.store.commands.base import CANVAS_HANDLERS, Command, CommandResult, _drop_subtree
+from wocai.store.commands.base import (
+    CANVAS_HANDLERS,
+    AgentGuard,
+    Command,
+    CommandResult,
+    GuardedCommand,
+    _drop_subtree,
+)
 from wocai.store.config import CopilotModel
 from wocai.store.layout import (
     WORKFLOW_DIR,
@@ -24,6 +30,7 @@ from wocai.store.layout import (
 )
 from wocai.store.paths import (
     PathError,
+    agent_of,
     assert_writable,
     normalize_relpath,
     refuse_unusable,
@@ -44,10 +51,46 @@ def require_agent(root: Path, agent: str) -> None:
     `agents/extractor` for `Extractor` and for its 8.3 name `EXTRAC~1`, but a
     run is held under the exact name, and the nodes, the mirror and the
     history use it. Another spelling would pass the live-run guard and leave
-    those behind, so this check comes before the guard."""
+    those behind, so this check comes before the guard. When the folder has
+    the name in another case, the message names the spelling on disk."""
     validate_segment(agent)
-    if not confined.is_dir(root, "agents") or (agent, "dir") not in confined.listdir(root, "agents"):
+    folders = confined.listdir(root, "agents") if confined.is_dir(root, "agents") else []
+    if (agent, "dir") in folders:
+        return
+    on_disk = next((name for name, what in folders if what == "dir" and name.casefold() == agent.casefold()), None)
+    if on_disk is None:
         raise PathError("not_found", f"No agent named {agent!r}")
+    raise PathError(
+        "not_found",
+        f"No agent named {agent!r}. The folder on disk is {on_disk!r}: a rename outside the app "
+        "made the two names differ. Rename the folder back to the exact name.",
+    )
+
+
+def require_free_agent(root: Path, agent: str, guard: AgentGuard | None) -> None:
+    """The check of a structural handler, under the lock: the exact name,
+    then the caller's live-run guard."""
+    require_agent(root, agent)
+    if guard is not None:
+        guard(agent)
+
+
+def require_exact_agent(root: Path, relpath: str) -> str | None:
+    """The agent folder that a node's `relpath` names or is in, or None for
+    a path outside `agents/`. A folder that NTFS finds under this name must
+    have it exactly: the live-run guard and the other nodes compare paths as
+    text. A name that nothing has passes: a node may point at a path that is
+    missing. A node cannot stand on `agents` itself: its delete would take
+    every agent, and no one agent's guard covers that."""
+    agent = agent_of(relpath)
+    if agent is None:
+        parts = PurePosixPath(relpath).parts
+        if len(parts) == 1 and parts[0].casefold() == "agents":
+            raise PathError("invalid_name", f"{relpath!r} is the folder of all the agents, and a node cannot use it")
+        return None
+    if confined.exists(root, f"agents/{agent}"):
+        require_agent(root, agent)
+    return agent
 
 
 def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:
@@ -122,13 +165,13 @@ class CreateAgent(Command):
     position: Position
 
 
-class RenameAgent(Command):
+class RenameAgent(GuardedCommand):
     project: str
     agent: str
     name: str
 
 
-class DeleteAgent(Command):
+class DeleteAgent(GuardedCommand):
     project: str
     agent: str
 
@@ -147,7 +190,7 @@ def _create_agent(tx: Tx, canvas: Canvas, cmd: CreateAgent) -> CommandResult:
 
 
 def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
-    require_agent(tx.root, cmd.agent)
+    require_free_agent(tx.root, cmd.agent, cmd.guard)
     slug = slugify(cmd.name)
     if slug != cmd.agent and confined.exists(tx.root, f"agents/{slug}"):
         raise PathError("name_conflict", f"An agent named {slug!r} already exists")
@@ -157,7 +200,7 @@ def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
 
 
 def _delete_agent(tx: Tx, canvas: Canvas, cmd: DeleteAgent) -> CommandResult:
-    require_agent(tx.root, cmd.agent)
+    require_free_agent(tx.root, cmd.agent, cmd.guard)
     tx.rmtree(f"agents/{cmd.agent}")
     _drop_subtree(canvas, f"agents/{cmd.agent}")
     return CommandResult(changed_paths=[f"agents/{cmd.agent}"])
@@ -168,7 +211,7 @@ CANVAS_HANDLERS[RenameAgent] = _rename_agent
 CANVAS_HANDLERS[DeleteAgent] = _delete_agent
 
 
-class CreateStage(Command):
+class CreateStage(GuardedCommand):
     project: str
     agent: str
     name: str
@@ -176,24 +219,21 @@ class CreateStage(Command):
     at_front: bool = False    # insert before the first stage
 
 
-class RenameStage(Command):
+class RenameStage(GuardedCommand):
     project: str
     agent: str
     folder: str
     name: str
 
 
-class ReorderStages(Command):
+class ReorderStages(GuardedCommand):
     project: str
     agent: str
     order: list[str]  # every current folder name, in the desired order
 
 
-class DeleteStage(Command):
-    """`guard` is the caller's live-run check. The caller does it before the
-    lock, and the handler does it again under the lock: a run can start while
-    this command waits behind a copy (as for `Revert.guard`). It raises to
-    refuse. `must_be_undoable` refuses a folder that undo could not restore,
+class DeleteStage(GuardedCommand):
+    """`must_be_undoable` refuses a folder that undo could not restore,
     because a file in it is above the history cap: the Assistant's tool
     promises that undo restores the stage. The UI's delete does not ask this."""
 
@@ -201,7 +241,6 @@ class DeleteStage(Command):
     agent: str
     folder: str
     must_be_undoable: bool = False
-    guard: Callable[[], None] | None = Field(default=None, exclude=True, repr=False)
 
 
 def _agent_node_id(canvas: Canvas, agent: str) -> str | None:
@@ -215,7 +254,7 @@ def _agent_node_id(canvas: Canvas, agent: str) -> str | None:
 
 def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
     root = tx.root
-    require_agent(root, cmd.agent)
+    require_free_agent(root, cmd.agent, cmd.guard)
     slug = slugify(cmd.name)
     numbers = _stage_numbers(root, cmd.agent)
     # Before any write: a stage row needs its agent node to live in.
@@ -273,7 +312,7 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
 
 
 def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
-    require_agent(tx.root, cmd.agent)
+    require_free_agent(tx.root, cmd.agent, cmd.guard)
     number, _ = parse_stage_folder(cmd.folder)
     prefix = workflow_relpath(cmd.agent)
     if not confined.is_dir(tx.root, f"{prefix}/{cmd.folder}"):
@@ -287,7 +326,7 @@ def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
 
 
 def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult:
-    require_agent(tx.root, cmd.agent)
+    require_free_agent(tx.root, cmd.agent, cmd.guard)
     existing = set(_stage_folders(tx.root, cmd.agent))
     if sorted(cmd.order) != sorted(existing):
         raise PathError("invalid_name", "The order must list every stage exactly once")
@@ -313,9 +352,7 @@ def _refuse_above_cap(tx: Tx, folder: str) -> None:
 
 
 def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
-    require_agent(tx.root, cmd.agent)
-    if cmd.guard is not None:
-        cmd.guard()
+    require_free_agent(tx.root, cmd.agent, cmd.guard)
     validate_segment(cmd.folder)
     parse_stage_folder(cmd.folder)
     # The name as the disk spells it, of a real folder: NTFS would find

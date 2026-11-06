@@ -125,6 +125,20 @@ def test_a_rmtree_that_stops_keeps_only_the_ops_of_what_went(root, monkeypatch):
     assert [op.path for op in t.ops] == ["files/held/a.txt"]
 
 
+def test_a_held_file_above_the_cap_that_stays_is_not_over_cap(root):
+    """The file named as the reason is on disk, and the blob of what went is
+    captured: the partial entry can be undone."""
+    folder = root / "files" / "held"
+    folder.mkdir()
+    (folder / "a.txt").write_bytes(b"a")
+    (folder / "b.bin").write_bytes(b"x" * (CAP + 1))
+    t = tx(root)
+    with (folder / "b.bin").open("rb"), pytest.raises(PermissionError):
+        t.rmtree("files/held")
+    assert [op.path for op in t.ops] == ["files/held/a.txt"]
+    assert t.over_cap == []
+
+
 def test_unlink_captures_and_records_a_delete(root):
     (root / "files" / "a.txt").write_bytes(b"gone")
     t = tx(root)

@@ -371,6 +371,21 @@ async def test_repointing_onto_a_path_that_swallows_another_node_is_refused(stor
     assert (store.project_root("demo") / "agents" / "extractor" / "soul.md").is_file()
 
 
+@pytest.mark.parametrize("path", ["agents", "AGENTS"])
+async def test_a_node_cannot_stand_on_the_folder_of_all_the_agents(store, path):
+    """RemoveNode(delete_backing=True) on it would delete every agent, and
+    no agent's live-run guard covers it."""
+    await store.apply(
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
+        USER,
+    )
+    node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=node.id, path=path), USER)
+    assert exc.value.code == "invalid_name"
+    assert read_canvas(store.project_root("demo")).node(node.id).path == "files/a.txt"
+
+
 async def test_an_import_name_with_a_separator_is_a_dropped_folder(store):
     """Phase 9 (R9): `a/b.txt` is a file in a dropped folder, kept as
     files/a/b.txt. A traversal or a Windows separator is still refused."""

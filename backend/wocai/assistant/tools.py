@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -56,8 +55,9 @@ from wocai.store.commands import (
     RepointNode,
     UpdateAgentSettings,
 )
+from wocai.store.history import HistoryEntry
 from wocai.store.layout import workflow_relpath
-from wocai.store.paths import PathError, normalize_relpath, slugify
+from wocai.store.paths import PathError, agent_of, normalize_relpath, slugify
 from wocai.store.runstate import WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
 from wocai.store.transcript import Change
@@ -393,10 +393,11 @@ class AssistantToolset:
                 f"{'.'.join(map(str, first['loc']))}."
             )
         except OSError as exc:
-            return _error(
-                f"{call.name} could not touch {self._failed_path(call, exc)!r}: "
-                f"{exc.strerror or exc}. Check the path and try again."
-            )
+            problem = f"{self._failed_path(call, exc)!r}: {exc.strerror or exc}."
+            notes = getattr(exc, "__notes__", None)
+            if notes:
+                return _error(f"{call.name} stopped at {problem} {' '.join(notes)}")
+            return _error(f"{call.name} could not touch {problem} Check the path and try again.")
 
     # -- the snapshot (also the prompt's opening view) -----------------
 
@@ -412,9 +413,11 @@ class AssistantToolset:
         shown = {n.path.casefold() for n in view.canvas.nodes if n.type == "stage"}
         agents: dict[str, Any] = {}
         for node in view.canvas.nodes:
-            if node.type != "agent":
+            # An agent node off its folder has no settings, stages or runs;
+            # `nodes` below shows its path.
+            name = agent_of(node.path) if node.type == "agent" else None
+            if name is None:
                 continue
-            name = node.path.split("/")[1]
             try:
                 settings = self._store.agent_settings(self._project, name)
                 model, time_limit = settings.model, settings.time_limit_minutes
@@ -521,7 +524,9 @@ class AssistantToolset:
                 return _error("add_node's 'after' must be a stage number, like 10.")
             self._runs.assert_no_live_run(self._project, agent)
             result = await self._apply(
-                CreateStage(project=self._project, agent=agent, name=name, after=after)
+                CreateStage(
+                    project=self._project, agent=agent, name=name, after=after, guard=self._refuse_live_run
+                )
             )
             node = self._node(result.node_id)
             self._record("CreateStage", f"added stage {node.label} to '{agent}'", [node.path], node.id)
@@ -588,20 +593,33 @@ class AssistantToolset:
                 "'time_limit_minutes', "
                 "'outputs', 'order', or 'path'."
             )
-        agent = node.path.split("/")[1] if node.path.startswith("agents/") else None
+        agent = agent_of(node.path)
+        if node.type == "agent" and agent is None and "path" not in wanted:
+            return _error(
+                f"Agent node {node_id!r} points at {node.path!r}, which is not an agent folder. "
+                "Set 'path' to agents/<name> first."
+            )
 
         if "name" in wanted:
             name = _require(arguments, "name", "update_node")
             if node.type == "agent":
                 self._runs.assert_no_live_run(self._project, agent)
-                await self._apply(RenameAgent(project=self._project, agent=agent, name=name))
+                await self._apply(
+                    RenameAgent(project=self._project, agent=agent, name=name, guard=self._refuse_live_run)
+                )
                 renamed = f"agents/{slugify(name)}"
                 self._record("RenameAgent", f"renamed Agent '{agent}' to '{slugify(name)}'", [renamed], node_id)
                 return _ok(node_id=node_id, path=renamed)
             if node.type == "stage":
                 self._runs.assert_no_live_run(self._project, agent)
                 await self._apply(
-                    RenameStage(project=self._project, agent=agent, folder=node.label, name=name)
+                    RenameStage(
+                        project=self._project,
+                        agent=agent,
+                        folder=node.label,
+                        name=name,
+                        guard=self._refuse_live_run,
+                    )
                 )
                 after = self._node(node_id)
                 self._record("RenameStage", f"renamed stage {node.label} to {after.label}", [after.path], node_id)
@@ -653,7 +671,9 @@ class AssistantToolset:
             if node.type != "agent" or not isinstance(order, list):
                 return _error("'order' lists every stage folder of an agent node, in the wanted order.")
             self._runs.assert_no_live_run(self._project, agent)
-            await self._apply(ReorderStages(project=self._project, agent=agent, order=order))
+            await self._apply(
+                ReorderStages(project=self._project, agent=agent, order=order, guard=self._refuse_live_run)
+            )
             folders = self._store.stage_folders(self._project, agent)
             self._record("ReorderStages", f"reordered '{agent}' stages: {', '.join(folders)}", [f"agents/{agent}/workflow"], node_id)
             return _ok(node_id=node_id, stages=folders)
@@ -667,9 +687,17 @@ class AssistantToolset:
         node_id = _require(arguments, "node_id", "remove_node")
         delete_backing = bool(arguments.get("delete_backing", False))
         node = self._node(node_id)
-        if delete_backing and node.path.startswith("agents/"):
-            self._runs.assert_no_live_run(self._project, node.path.split("/")[1])
-        await self._apply(RemoveNode(project=self._project, node=node_id, delete_backing=delete_backing))
+        agent = agent_of(node.path)
+        if delete_backing and agent is not None:
+            self._runs.assert_no_live_run(self._project, agent)
+        await self._apply(
+            RemoveNode(
+                project=self._project,
+                node=node_id,
+                delete_backing=delete_backing,
+                guard=self._refuse_live_run,
+            )
+        )
         what = f"removed {node.type} '{node.label}'"
         if delete_backing:
             what += " and deleted its files"
@@ -692,7 +720,7 @@ class AssistantToolset:
                 agent=agent,
                 folder=folder,
                 must_be_undoable=True,
-                guard=partial(self._runs.assert_no_live_run, self._project, agent),
+                guard=self._refuse_live_run,
             )
         )
         self._record(
@@ -858,6 +886,10 @@ class AssistantToolset:
         folders = {f"{workflow_relpath(parts[1])}/{folder}".casefold() for folder in stages}
         return node.path.casefold() in folders
 
+    def _refuse_live_run(self, agent: str) -> None:
+        """The `guard` of a structural command."""
+        self._runs.assert_no_live_run(self._project, agent)
+
     def _failed_path(self, call: ToolCall, exc: OSError) -> str:
         """The path to name in a tool's OSError message: its `path` argument,
         else the file that the error names, project-relative when it is in
@@ -880,7 +912,20 @@ class AssistantToolset:
         return text[-TAIL_CHARS:]
 
     async def _apply(self, cmd):
-        return await self._store.apply(cmd, self._author)
+        """An OSError after part of the work gets a note that says so, from
+        the partial entry that `apply` recorded."""
+        index = self._store.history(self._project)
+        mark = index.next_seq
+        try:
+            return await self._store.apply(cmd, self._author)
+        except OSError as exc:
+            for entry in reversed(index.entries):
+                if entry.seq < mark:
+                    break
+                if entry.failed is not None and entry.author == self._author:
+                    exc.add_note(_partial_text(entry))
+                    break
+            raise
 
     def _node(self, node_id: str) -> NodeView:
         node = next(
@@ -917,6 +962,15 @@ def _ok(**fields: Any) -> ToolResult:
 
 def _error(message: str) -> ToolResult:
     return ToolResult(content=message, is_error=True)
+
+
+def _partial_text(entry: HistoryEntry) -> str:
+    """What a partial entry means for the turn: part of the work is on disk."""
+    deleted = any(op.op == "write" and op.after is None for op in entry.files)
+    done = "Part of the folder went, and the rest stays" if deleted else "Part of the change is on disk"
+    if entry.reversible:
+        return f"{done}. Undoing this turn restores it."
+    return f"{done}. Undo cannot restore it: {entry.reason}."
 
 
 def run_summary(state: RunState) -> dict[str, Any]:

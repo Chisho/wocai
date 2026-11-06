@@ -11,6 +11,7 @@ import pytest
 from tests.copilot_helpers import finish_stage, say, use_fake_copilot, wocai_calls, write
 from tests.junctions import short_name
 from wocai.main import create_app
+from wocai.store.canvas import read_canvas, write_canvas
 
 
 class Held:
@@ -32,6 +33,25 @@ class Held:
                 return
             await asyncio.sleep(0.05)
         raise AssertionError("the fake Copilot did not start")
+
+
+async def input_node(http) -> str:
+    """An Input node on files/notes.md; gives its id."""
+    await http.put("/api/projects/demo/file", params={"path": "files/notes.md"}, json={"text": "x"})
+    placed = await http.post(
+        "/api/projects/demo/nodes", json={"path": "files/notes.md", "position": {"x": 0, "y": 0}}
+    )
+    return placed.json()["node_id"]
+
+
+async def at_the_lock(store) -> None:
+    """Until a command waits for the project lock: the route's own check is
+    behind it then."""
+    for _ in range(600):
+        if store._locks["demo"]._waiters:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("no command came to the lock")
 
 
 @pytest.fixture
@@ -101,6 +121,13 @@ async def test_structural_edits_are_refused_while_a_run_is_live(live, method, pa
             "/api/projects/demo/move",
             {"path": "agents/{agent}/soul.md", "to": "agents/{agent}/workspace/soul.md"},
         ),
+        ("PATCH", "/api/projects/demo/nodes/{node}", {"path": "agents/{agent}"}),
+        ("PATCH", "/api/projects/demo/nodes/{node}", {"path": "agents/{agent}/soul.md"}),
+        (
+            "POST",
+            "/api/projects/demo/nodes",
+            {"path": "agents/{agent}/workspace/x.py", "position": {"x": 0, "y": 0}},
+        ),
     ],
 )
 async def test_another_spelling_of_the_agent_does_not_pass_the_guard(live, method, path, body):
@@ -108,11 +135,14 @@ async def test_another_spelling_of_the_agent_does_not_pass_the_guard(live, metho
     case and for the 8.3 name. Each route refuses the name itself."""
     http, app, _ = live
     root = app.state.store.project_root("demo")
+    (root / "agents/extractor/workspace/x.py").write_text("x", encoding="utf-8")
+    node = await input_node(http)
     before = sorted(file.as_posix() for file in (root / "agents").rglob("*") if "runs" not in file.parts)
     for agent in filter(None, ["EXTRACTOR", short_name(root / "agents/extractor")]):
         filled = body and {key: value.replace("{agent}", agent) if isinstance(value, str) else value
                            for key, value in body.items()}
-        response = await http.request(method, path.replace("{agent}", agent), json=filled)
+        target = path.replace("{agent}", agent).replace("{node}", node)
+        response = await http.request(method, target, json=filled)
         assert response.status_code == 404, f"{method} {path} was allowed mid-run as {agent}"
         assert response.json()["error"]["code"] == "not_found"
     assert before == sorted(file.as_posix() for file in (root / "agents").rglob("*") if "runs" not in file.parts)
@@ -129,23 +159,65 @@ async def test_the_move_route_folds_the_first_folder_too(live):
     assert (app.state.store.project_root("demo") / "agents/extractor/soul.md").is_file()
 
 
-async def test_the_delete_stage_route_checks_again_under_the_lock(live):
-    """A run can start while the delete waits behind a copy."""
+async def test_the_node_routes_fold_the_first_folder_too(live):
     http, app, _ = live
-    await http.post("/api/projects/demo/agents", json={"name": "other", "position": {"x": 1, "y": 1}})
+    node = await input_node(http)
+    patched = await http.patch(f"/api/projects/demo/nodes/{node}", json={"path": "Agents/extractor/soul.md"})
+    assert patched.status_code == 200
+    response = await http.delete(f"/api/projects/demo/nodes/{node}", params={"delete_backing": "true"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
+    assert (app.state.store.project_root("demo") / "agents/extractor/soul.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "path,code",
+    [("agents/EXTRACTOR", "not_found"), ("AGENTS", "invalid_name")],
+)
+async def test_a_hand_edited_node_path_does_not_pass_the_guard(live, path, code):
+    """The handler checks the node's path under the lock: canvas.json can
+    hold what the repoint refuses now."""
+    http, app, _ = live
+    node = await input_node(http)
+    root = app.state.store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node).path = path
+    write_canvas(root, canvas)
+    response = await http.delete(f"/api/projects/demo/nodes/{node}", params={"delete_backing": "true"})
+    assert response.json()["error"]["code"] == code
+    assert (root / "agents/extractor/soul.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("DELETE", "/api/projects/demo/agents/other", None),
+        ("PATCH", "/api/projects/demo/agents/other", {"name": "renamed"}),
+        ("POST", "/api/projects/demo/agents/other/stages", {"name": "late"}),
+        ("PATCH", "/api/projects/demo/agents/other/stages/10-extract", {"name": "renamed"}),
+        ("DELETE", "/api/projects/demo/agents/other/stages/10-extract", None),
+        ("POST", "/api/projects/demo/agents/other/stages/reorder", {"order": ["10-extract"]}),
+        ("DELETE", "/api/projects/demo/nodes/{node}?delete_backing=true", None),
+    ],
+)
+async def test_a_structural_route_checks_again_under_the_lock(live, method, path, body):
+    """A run can start while the command waits behind a copy."""
+    http, app, _ = live
+    made = await http.post("/api/projects/demo/agents", json={"name": "other", "position": {"x": 1, "y": 1}})
     await http.post("/api/projects/demo/agents/other/stages", json={"name": "extract"})
     store, runs = app.state.store, app.state.runs
+    folder = store.project_root("demo") / "agents/other"
+    before = sorted(file.as_posix() for file in folder.rglob("*"))
+    target = path.replace("{node}", made.json()["node_id"])
     async with store._hold(("demo",)):
-        waiting = asyncio.create_task(http.delete("/api/projects/demo/agents/other/stages/10-extract"))
-        for _ in range(50):
-            await asyncio.sleep(0)
-        assert not waiting.done()
+        waiting = asyncio.create_task(http.request(method, target, json=body))
+        await at_the_lock(store)
         runs._starting.add("demo/other")
     response = await waiting
     runs._starting.discard("demo/other")
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "run_in_progress"
-    assert store.stage_folders("demo", "other") == ["10-extract"]
+    assert before == sorted(file.as_posix() for file in folder.rglob("*"))
 
 
 async def test_editing_a_file_is_still_allowed_while_a_run_is_live(live):
