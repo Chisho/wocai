@@ -128,8 +128,9 @@ newest Python 3, or an existing `.venv` with such a version); Node.js 20.19+ or
 in one time (`copilot`, then `/login`). No admin rights, no Docker, no API key.
 Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned packages
 needed no change. If a computer refuses unsigned scripts: `powershell.exe
--NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. This changes the policy
-for that process only.
+-NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. The setting is for that
+script: the script removes it before it starts pip, npm or Wocai, so their
+child processes do not get it.
 
 **`start.cmd`** runs `start.ps1` in the console that a double-click opens, so a
 change of VS Code project window does not close it. It keeps the final output

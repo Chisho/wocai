@@ -563,7 +563,23 @@ The fix needs the folder list in `ProjectView` (an API change), a row or mark
 for such a folder, and a way to delete it. Also check an agent folder with no
 node: `get_canvas` does not list it, and `start-run` accepts it by name.
 
-*Tally: 52 total (4 open, 48 done)*
+### BUG-053 — Another spelling of a project or stage name passes a check — **Medium**
+
+`copilot-local`, from the fix round of 2026-11-06. NTFS finds a folder in any
+case, but some checks compare exact text. The agent name is fixed
+(`require_agent`). These stay:
+
+- Project id: `DELETE /api/projects/DEMO/agents/extractor/stages/10-extract`
+  returned 200 and deleted the folder during a live run. The project guards and
+  the per-project lock use the given spelling. Only a hand-made HTTP request can
+  do this: a token fixes the project of a Copilot call, and the UI sends the
+  exact id. The fix is in `project_root`, which every route uses.
+- `_rename_stage` takes `folder` as given, so `10-EXTRACT` moves the folder and
+  the node stays. `add_node --stage` has the same gap.
+- DELETE node with `delete_backing` trusts the agent in `node.path` of a
+  hand-edited `canvas.json`.
+
+*Tally: 53 total (5 open, 48 done)*
 
 ---
 
