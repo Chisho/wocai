@@ -213,11 +213,11 @@ in three runs. Open:
   `asyncio.set_event_loop_policy`. So on Python 3.16 or later, setup can pass
   and the app can fail at start.
 
-#### TASK-092 — Run Copilot in its sandbox — **High** (a new branch)
+#### TASK-092 — Run Copilot in its sandbox — **High**
 
 The user's request of 2026-11-06: IT will check the app, so isolate as much as
-possible. Build this on a new branch, `copilot-sandbox`, made from
-`copilot-local` after TASK-087 to TASK-090. No design is written yet.
+possible. Build this on `copilot-local`, after BUG-052 and BUG-053 (the user's
+decision of 2026-11-06: no new branch). No design is written yet.
 
 Decisions of the user:
 
