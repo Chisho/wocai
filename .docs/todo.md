@@ -572,32 +572,6 @@ the process gets its arguments as `subprocess.list2cmdline` quotes them.
 The record does not say what Windows ran when an argument holds a space or
 a quote. Use `list2cmdline`, with a test.
 
-### BUG-050 — A stage removed from the canvas can still run — **High**
-
-`copilot-local`, seen on a work computer on 2026-10-29. Open and blocking there:
-an orphaned stage 30 stops stage 40.
-
-- The user asked the Assistant to move a comparison into a separate agent. The
-  Assistant removed the nodes but kept their workflow folders (`55-compare`,
-  `60-compare`), and it said again and again that the removal was not complete.
-  `30-verify-gt` stayed too. A temporary `25-verify-gt` did not remove it.
-- Cause: `remove_node` (`backend/wocai/assistant/tools.py`) keeps the backing
-  folder unless `delete_backing` is true. The runner finds stages from the
-  workflow folders, not from canvas nodes. The stage-run planner is correct: it
-  needs every earlier workflow folder.
-- After the node is gone, the Assistant has no way to remove the folder:
-  `remove_node` needs a node id. `DeleteStage` and its DELETE route remove a
-  stage by agent and folder through the store, but no Assistant tool uses them.
-- Expected: for a request to remove or move a stage, the Assistant checks the
-  canvas and the executable stage list before it reports success. It states
-  clearly when a removal is on the canvas only. Run outputs and history do not
-  change.
-- Also check that the UI shows a workflow folder with no node. "The canvas
-  never lies" must apply here. This was not checked.
-- A new tool (for example `delete_stage` with `wocai delete-stage`) changes the
-  twelve tools and SPEC §6a, so the user approves it first. Repair the blocked
-  project only when the user asks.
-
 ### BUG-051 — WebSocket cancellation tracebacks after a stop — **Low**
 
 `copilot-local`, seen on a work computer on 2026-10-29. The server stopped on
@@ -605,7 +579,7 @@ Ctrl+C, but it logged WebSocket cancellation tracebacks after the graceful
 shutdown wait. Repeat the Ctrl+C check with the fix of BUG-049, and then find
 the cause if the tracebacks stay. Shutdown handling did not change at work.
 
-*Tally: 51 total (4 open, 47 done)*
+*Tally: 51 total (3 open, 48 done)*
 
 ---
 

@@ -116,8 +116,8 @@ def test_copilot_is_told_how_to_change_files_and_the_structure():
     assert "Do not write a file with PowerShell `>` or `Out-File`" in text
     assert "Change the structure of the project and start runs only with the wocai command" in text
     for command in (
-        "get-canvas", "add-node", "update-node", "remove-node", "connect", "disconnect", "move-node",
-        "start-run", "resume-run", "wait-for-run", "get-run-status", "run-script",
+        "get-canvas", "add-node", "update-node", "remove-node", "delete-stage", "connect", "disconnect",
+        "move-node", "start-run", "resume-run", "wait-for-run", "get-run-status", "run-script",
     ):
         assert command in text, command
     assert '`--outputs "@<file>"`' in text
@@ -171,6 +171,21 @@ def test_a_failed_prior_turn_says_so_instead_of_inventing_a_reply():
 
 def test_what_undo_means():
     assert "one undoable step for the user" in _flat(INSTRUCTIONS)
+
+
+def test_a_removed_stage_is_checked_on_the_canvas_and_in_the_stage_list():
+    """BUG-050: the runner finds stages from the workflow folders, so a stage
+    with no node still runs. The Assistant deletes what the user wants gone,
+    checks both places, and says when a removal is on the canvas only."""
+    text = _flat(INSTRUCTIONS)
+    assert "A run executes the stage folders, not the canvas" in text
+    assert "When the user wants a stage gone, use delete_stage." in text
+    assert "remove_node without 'delete_backing' keeps the folder, and the stage still runs." in text
+    assert "'stages_not_on_canvas'" in text
+    assert "Before you report success, run get-canvas and check both the nodes and the agent's 'stages'" in text
+    assert "say clearly that the removal is on the canvas only" in text
+    assert "Run folders and the history stay" in text
+    assert "To move a stage to another agent, make the new stage there first" in text
 
 
 def test_the_todo_marker_never_appears():

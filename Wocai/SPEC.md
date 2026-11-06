@@ -1248,7 +1248,7 @@ Copilot's own file tools. The `wocai` commands of a turn:
 
 | Group | Commands |
 |---|---|
-| Canvas | `get-canvas` (the whole project as JSON: every node with id, type, path, label and status, every edge, each agent's Copilot model, time limit, stage folders and latest run, and the files under `files/` that no node shows, `not_on_canvas`, and the run files that nobody declared, `not_declared`; paths only, never file content), `add-node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update-node` (an agent's or a stage's name, an agent's Copilot model and time limit, its output template, the order of its stages, a node's path), `remove-node`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move-node` |
+| Canvas | `get-canvas` (the whole project as JSON: every node with id, type, path, label and status, every edge, each agent's Copilot model, time limit and latest run, each agent's `stages` (every stage folder that a run executes, in order) with `stages_not_on_canvas` (the ones of them that have no node), and the files under `files/` that no node shows, `not_on_canvas`, and the run files that nobody declared, `not_declared`; paths only, never file content), `add-node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update-node` (an agent's or a stage's name, an agent's Copilot model and time limit, its output template, the order of its stages, a node's path), `remove-node`, `delete-stage`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move-node` |
 | Runs | `start-run` (with an optional `stage`, below), `resume-run`, `wait-for-run`, `get-run-status`, `run-script` |
 
 - `add-node --type input --path <path>` puts a file that is already in the
@@ -1265,6 +1265,18 @@ Copilot's own file tools. The `wocai` commands of a turn:
   an agent's Copilot model and time limit (`null`: the default of
   Settings) and its output template, so these values are checked. It is
   refused while the agent has a run in progress.
+- `remove-node` takes a node off the canvas. With no `delete_backing`, the
+  backing file or folder stays. A run finds its stages from the workflow
+  folders, not from the nodes, so the folder of a removed stage node still
+  runs. The result (`stage_still_runs`, a note) and the changelog say this.
+- `delete-stage --agent <a> --folder <folder>` deletes one stage: its folder
+  under `workflow/` and its node, when it has one. It is the same command as
+  the delete of a stage row, so it is one history entry of the turn, and it is
+  undone with the turn. It works for a folder with no node. The folder must be
+  the exact name of a real numbered stage folder of that agent; another name
+  is refused and deletes nothing. Run folders and the history stay, and the
+  other stages keep their numbers. It is refused while the agent has a run
+  in progress.
 - `start-run --agent <a> [--stage <folder>]` starts a run and returns at
   once with its id. With `stage`, it starts a stage run (§5) through the
   same path as the human's button: "The folder of one stage, for example
@@ -1335,7 +1347,10 @@ agent runs; how to build an agent
 wire the inputs, declare its outputs, then run and wait); when to use a
 stage run; how to test a script with `run-script`, then one full agent run;
 keep each stage's "Done when" and the output template in sync; leave an
-agent's time limit unset unless the user asks; after a run, read its
+agent's time limit unset unless the user asks; when the user wants a stage
+gone, use `delete-stage`, check both the nodes and the agent's `stages`
+before it reports success, and say clearly when a removal is on the canvas
+only; after a run, read its
 `run-report.md` before it reports, and when a run failed, find the cause
 at the level where it is, fix it there, then resume and wait again; read an
 attachment with the file tool when the job needs it; and answer the user
@@ -1503,11 +1518,11 @@ value that starts with `-` is written as `--option=value`.
 **The tools of each token.**
 
 - A **stage token** gives `finish-stage` and `fail-stage` (§5).
-- A **turn token** gives the twelve tools of the Assistant (§6):
-  `get-canvas`, `add-node`, `update-node`, `remove-node`, `connect`,
-  `disconnect`, `move-node`, `start-run`, `resume-run`, `wait-for-run`,
-  `get-run-status` and `run-script`. Each one calls the same store command
-  or run-manager method as the matching route of the UI.
+- A **turn token** gives the thirteen tools of the Assistant (§6):
+  `get-canvas`, `add-node`, `update-node`, `remove-node`, `delete-stage`,
+  `connect`, `disconnect`, `move-node`, `start-run`, `resume-run`,
+  `wait-for-run`, `get-run-status` and `run-script`. Each one calls the
+  same store command or run-manager method as the matching route of the UI.
 
 **The output and the exit codes.** The command prints the tool's answer
 (a mutating tool answers with a JSON object, so ids can be read back) and

@@ -1,7 +1,7 @@
 """The Assistant's toolset (SPEC §6, copilot-local design §7): the commands
 that Copilot runs as `wocai <tool>` during an Assistant turn.
 
-Twelve tools in two groups — canvas and runs. Copilot reads and writes text
+Thirteen tools in two groups — canvas and runs. Copilot reads and writes text
 files (soul.md, rules.md, scripts) with its own file tools; the file watcher
 records those edits with the turn's author. Every mutation here is a
 `ProjectStore.apply(command, author)` with the SAME commands the HTTP routes
@@ -43,6 +43,7 @@ from wocai.store.commands import (
     CreateAgent,
     CreateScript,
     CreateStage,
+    DeleteStage,
     Disconnect,
     MoveNode,
     OutputEntry,
@@ -54,6 +55,7 @@ from wocai.store.commands import (
     RepointNode,
     UpdateAgentSettings,
 )
+from wocai.store.layout import workflow_relpath
 from wocai.store.paths import PathError, normalize_relpath, slugify
 from wocai.store.runstate import WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
@@ -69,6 +71,12 @@ have the rest."""
 SCRIPT_WAIT_MARGIN_S = 30
 """run_script waits for the time limit of the script plus this margin."""
 STILL_RUNNING_NOTE = "The script is still running. Run wocai get-run-status later."
+STAGE_STAYS_CHANGE = "from the canvas only: its folder stays and the stage still runs"
+STAGE_STAYS_NOTE = (
+    "The node left the canvas, but the folder stays on disk and the stage still runs: a run "
+    "executes the stage folders. To remove the stage, call delete_stage with the agent and "
+    "the folder."
+)
 
 _POSITION = {
     "type": "object",
@@ -81,8 +89,10 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
         name="get_canvas",
         description=(
             "The whole project as structured JSON: every node (id, type, path, label, "
-            "status), every edge, each agent's model, time limit, stage folders and latest "
-            "run, and the files on disk that no node points at ('not_on_canvas' lists the "
+            "status), every edge, each agent's model, time limit and latest run, each "
+            "agent's 'stages' (every stage folder that a run executes, in order) with "
+            "'stages_not_on_canvas' (the ones of them that have no node), and the files on "
+            "disk that no node points at ('not_on_canvas' lists the "
             "files under files/ that you can put on the canvas with add_node, type "
             "'input'). Paths only, never file content — read a file with your own file tool."
         ),
@@ -167,13 +177,38 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "Remove a node from the canvas. Its backing file or folder stays on disk "
             "unless 'delete_backing' is true — every change you make in a turn is one "
             "undoable step for the user, still only do that when the user asked for the "
-            "files to go. Removing an agent removes its stages from the canvas with it. "
+            "files to go. A stage node removed without 'delete_backing' leaves its folder, "
+            "and the stage still runs: a run executes the folders, not the canvas. To remove "
+            "a stage, use delete_stage. Removing an agent removes its stages from the canvas "
+            "with it. "
             "An Output cannot be removed here: it is an entry of the agent's output template."
         ),
         parameters={
             "type": "object",
             "properties": {"node_id": {"type": "string"}, "delete_backing": {"type": "boolean"}},
             "required": ["node_id"],
+        },
+    ),
+    ToolSpec(
+        name="delete_stage",
+        description=(
+            "Delete one stage of an agent: its folder under workflow/, with rules.md and its "
+            "scripts, and its node when it has one. It works for a folder with no node "
+            "('stages_not_on_canvas' in get_canvas). After it, a run does not execute that "
+            "stage. Run folders and the history stay, and the other stages keep their "
+            "numbers. Undoing the turn restores the stage. Refused while the agent has a run "
+            "in progress."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "agent": {"type": "string"},
+                "folder": {
+                    "type": "string",
+                    "description": "The stage folder, as in get_canvas: for example 20-classify.",
+                },
+            },
+            "required": ["agent", "folder"],
         },
     ),
     ToolSpec(
@@ -355,7 +390,7 @@ class AssistantToolset:
             )
         except OSError as exc:
             return _error(
-                f"{call.name} could not touch {arguments.get('path', 'that path')!r}: "
+                f"{call.name} could not touch {call.arguments.get('path', 'that path')!r}: "
                 f"{exc.strerror or exc}. Check the path and try again."
             )
 
@@ -369,6 +404,8 @@ class AssistantToolset:
         """
         view = self._store.get_project(self._project)
         live = self._runs.live_run_ids(self._project)
+        # Folded: NTFS finds a stage node whose case differs from its folder.
+        shown = {n.path.casefold() for n in view.canvas.nodes if n.type == "stage"}
         agents: dict[str, Any] = {}
         for node in view.canvas.nodes:
             if node.type != "agent":
@@ -379,10 +416,7 @@ class AssistantToolset:
                 model, time_limit = settings.model, settings.time_limit_minutes
             except PathError:
                 model, time_limit = None, None
-            try:
-                stages = self._store.stage_folders(self._project, name)
-            except PathError:
-                stages = []
+            stages = self._stages_of(name)
             runs = self._store.list_runs(self._project, name, live=live)
             # The workflow's latest run, an agent run or a stage run (P17); a
             # script run is not one (Phase 8C).
@@ -393,6 +427,11 @@ class AssistantToolset:
                 "model": model,
                 "time_limit_minutes": time_limit,
                 "stages": stages,
+                "stages_not_on_canvas": [
+                    folder
+                    for folder in stages
+                    if f"{workflow_relpath(name)}/{folder}".casefold() not in shown
+                ],
                 "latest_run": None
                 if latest is None
                 else {
@@ -625,9 +664,28 @@ class AssistantToolset:
         if delete_backing and node.path.startswith("agents/"):
             self._runs.assert_no_live_run(self._project, node.path.split("/")[1])
         await self._apply(RemoveNode(project=self._project, node=node_id, delete_backing=delete_backing))
-        what = f"removed {node.type} '{node.label}'" + (" and deleted its files" if delete_backing else "")
+        what = f"removed {node.type} '{node.label}'"
+        if delete_backing:
+            what += " and deleted its files"
+        elif node.type == "stage" and node.label in self._stages_of(node.path.split("/")[1]):
+            self._record("RemoveNode", f"{what} {STAGE_STAYS_CHANGE}", [], node_id)
+            return _ok(
+                node_id=node_id, deleted_files=False, stage_still_runs=True, note=STAGE_STAYS_NOTE
+            )
         self._record("RemoveNode", what, [node.path] if delete_backing else [], node_id)
         return _ok(node_id=node_id, deleted_files=delete_backing)
+
+    async def _tool_delete_stage(self, arguments: dict) -> ToolResult:
+        agent = _require(arguments, "agent", "delete_stage")
+        folder = _require(arguments, "folder", "delete_stage")
+        self._runs.assert_no_live_run(self._project, agent)
+        await self._apply(DeleteStage(project=self._project, agent=agent, folder=folder))
+        self._record(
+            "DeleteStage",
+            f"deleted stage {folder} of '{agent}'",
+            [f"{workflow_relpath(agent)}/{folder}"],
+        )
+        return _ok(agent=agent, folder=folder)
 
     async def _tool_connect(self, arguments: dict) -> ToolResult:
         source = _require(arguments, "source", "connect")
@@ -758,6 +816,14 @@ class AssistantToolset:
         )
 
     # -- helpers ---------------------------------------------------------
+
+    def _stages_of(self, agent: str) -> list[str]:
+        """The stage folders that a run of `agent` executes, in order; none
+        when the workflow cannot be read."""
+        try:
+            return self._store.stage_folders(self._project, agent)
+        except PathError:
+            return []
 
     def _tail(self, path: str) -> str:
         """The last TAIL_CHARS characters of a text file, or "" when the file

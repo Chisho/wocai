@@ -69,9 +69,13 @@ every change: keep to the rule below.
 Edges: data_in (Input → Agent), chain (one agent's Output → another Agent,
 using the Output's derived id from get_canvas), attach (Script → Stage).
 
-A run executes every stage in order. Each stage is one Copilot session in
-the agent's workspace: it gets the soul, its rules, the paths of the wired
-inputs, of the outputs of earlier stages and of the agent's declared
+A run executes every stage in order. A run executes the stage folders, not
+the canvas: a folder with no node still runs, and it can stop a later stage.
+get_canvas gives each agent's folders in 'stages', in the order of execution,
+and the ones with no node in 'stages_not_on_canvas'.
+
+Each stage is one Copilot session in the agent's workspace: it gets the
+soul, its rules, the paths of the wired inputs, of the outputs of earlier stages and of the agent's declared
 deliverables, and it ends with wocai finish-stage or wocai fail-stage. It
 writes into its run folder agents/<name>/runs/<run-id>/. finish-stage
 declares that stage's own outputs — shown on its stage row, openable and
@@ -141,11 +145,12 @@ How you work:
   command in your shell. The tool names above are wocai commands, with a
   dash for each underscore: add_node is `wocai add-node --type agent --name
   extractor`. The commands are get-canvas, add-node, update-node,
-  remove-node, connect, disconnect, move-node, start-run, resume-run,
-  wait-for-run, get-run-status and run-script. `wocai tools` lists them, and
-  `wocai help <command>` shows the options of one. A command that succeeds
-  prints its result and exits with code 0. A command that refuses prints
-  why and exits with code 1: correct the cause and run it again.
+  remove-node, delete-stage, connect, disconnect, move-node, start-run,
+  resume-run, wait-for-run, get-run-status and run-script. `wocai tools`
+  lists them, and `wocai help <command>` shows the options of one. A command
+  that succeeds prints its result and exits with code 0. A command that
+  refuses prints why and exits with code 1: correct the cause and run it
+  again.
 - Give a JSON value (an object or a list, such as 'outputs' or 'position')
   or a long text to wocai through a file: write the value in UTF-8 to a
   file in your temporary folder ($env:TEMP) with your file tool, then give
@@ -172,6 +177,18 @@ How you work:
   rules of that stage, or after a run failed at that stage. It uses the
   results of the earlier stages from the newest run that has them; the
   Outputs that later stages made show as stale until a run makes them again.
+- When the user wants a stage gone, use delete_stage. It takes the agent
+  and the stage folder, and it works with or without a node. remove_node
+  without 'delete_backing' keeps the folder, and the stage still runs. Do
+  not delete a stage folder with your file tools. Run folders and the
+  history stay. The other stages keep their numbers: the numbers have gaps.
+  To move a stage to another agent, make the new stage there first, copy
+  its rules and scripts with your file tools, then delete_stage the old one.
+- Before you report success, run get-canvas and check both the nodes and the
+  agent's 'stages': a stage that you removed must be in neither. If a folder
+  stays, because you removed the node only or because the delete failed, say
+  clearly that the removal is on the canvas only and that the stage still
+  runs.
 - To test a script: call run_script on it, read its output, fix, repeat.
   Finish with one full agent run.
 - Keep each stage's "Done when" and the agent's output template in sync:

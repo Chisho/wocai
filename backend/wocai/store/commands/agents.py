@@ -280,7 +280,12 @@ def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult
 
 def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
     validate_segment(cmd.agent)
-    if not confined.is_dir(tx.root, f"{workflow_relpath(cmd.agent)}/{cmd.folder}"):
+    validate_segment(cmd.folder)
+    parse_stage_folder(cmd.folder)
+    # The name as the disk spells it, of a real folder: NTFS would find
+    # `10-EXTRACT` too, and the node of `10-extract` would then stay. A link
+    # or a junction is not listed as a folder.
+    if cmd.folder not in _stage_folders(tx.root, cmd.agent):
         raise PathError("not_found", f"No stage folder {cmd.folder!r}")
     tx.rmtree(f"agents/{cmd.agent}/workflow/{cmd.folder}")
     _drop_subtree(canvas, f"agents/{cmd.agent}/workflow/{cmd.folder}")

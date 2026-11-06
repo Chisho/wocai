@@ -71,7 +71,7 @@ These derive from `Wocai/SPEC.md`. They are invariants, not preferences — if a
 - Each agent stage attempt and each Assistant turn is one `copilot -p` process, started by the Copilot runner (`wocai/copilot/runner.py`). Wocai has no LLM loop, no model adapter, no API key, no budget, no masking and no compaction. Do not add them back.
 - Every Copilot flag is in `copilot_args` (`wocai/copilot/runner.py`). Do not build a Copilot argv anywhere else.
 - `wocai/copilot/events.py` (`parse_line`) is the only code that reads a raw Copilot line. To change how Wocai reads Copilot's output, follow `.docs/copilot-connection.md`.
-- Copilot changes the structure of a project only through the `wocai` command (`wocai/cli.py` → `POST /api/copilot/call`), with the call token of its stage attempt or turn. The token names the author of each call. A stage token gives `finish-stage` and `fail-stage`; a turn token gives the twelve tools of the Assistant.
+- Copilot changes the structure of a project only through the `wocai` command (`wocai/cli.py` → `POST /api/copilot/call`), with the call token of its stage attempt or turn. The token names the author of each call. A stage token gives `finish-stage` and `fail-stage`; a turn token gives the thirteen tools of the Assistant.
 
 ## No worker, no containers
 

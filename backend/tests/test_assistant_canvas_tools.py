@@ -51,13 +51,13 @@ def payload(result) -> dict:
     return json.loads(result.content)
 
 
-def test_the_tool_names_are_the_twelve_the_design_names():
-    """copilot-local design §7: Copilot reads and writes files with its own
-    tools, and the memory is gone."""
+def test_the_tool_names_are_the_thirteen_of_the_spec():
+    """SPEC §6a: Copilot reads and writes files with its own tools, and the
+    memory is gone."""
     assert sorted(spec.name for spec in ASSISTANT_TOOL_SPECS) == sorted(
         [
-            "get_canvas", "add_node", "update_node", "remove_node", "connect", "disconnect",
-            "move_node", "start_run", "resume_run", "wait_for_run", "get_run_status",
+            "get_canvas", "add_node", "update_node", "remove_node", "delete_stage", "connect",
+            "disconnect", "move_node", "start_run", "resume_run", "wait_for_run", "get_run_status",
             "run_script",
         ]
     )

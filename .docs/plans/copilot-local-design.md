@@ -163,7 +163,8 @@ parts (`remember`, `forget`, `sync_environment`):
 `remove-node`, `connect`, `disconnect`, `move-node`, `start-run` (agent or
 one stage), `resume-run`, `wait-for-run`, `get-run-status`, `run-script`.
 Each one calls the same store command or run-manager method as the tool
-does today. The exact arguments are the builder's (§13).
+does today. The exact arguments are the builder's (§13). (Amended
+2026-11-06: `delete-stage` is a thirteenth command; see §17.)
 
 ## 8. Copilot runs
 
@@ -513,3 +514,8 @@ the result.
   app stops. `GET /api/copilot/check` became a POST. The probe has section
   8.9 (a path with a space and parentheses), section 20 (an `AGENTS.md` in
   a git folder) and items 19.25 and 19.26.
+- **`delete-stage` (BUG-050, the user's decision, 2026-11-06).** A thirteenth
+  command of a turn token. It deletes a stage by agent and folder, with the
+  `DeleteStage` command of the DELETE route, because a stage folder with no
+  node still runs and `remove-node` needs a node id. A stage token does not
+  get it. `get-canvas` marks a folder with no node.

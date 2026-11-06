@@ -2177,6 +2177,49 @@ not enough free space for the export file. Free space on the disk of the
 export folder (.tmp/exports in the Wocai folder, or WOCAI_EXPORTS_ROOT),
 then export." `tests/test_export_snapshot.py` pins the new text.
 
+### BUG-050 — A stage removed from the canvas can still run — *fixed 2026-11-06*
+
+`copilot-local`, seen on a work computer on 2026-10-29. The user asked the
+Assistant to move a comparison into a separate agent. The Assistant removed the
+nodes but kept the workflow folders (`55-compare`, `60-compare`), and it said
+again and again that the removal was not complete. An orphaned `30-verify-gt`
+stopped stage 40. The blocked project at work was not repaired.
+
+Cause: `remove_node` keeps the backing folder unless `delete_backing` is true,
+and the runner finds stages from the workflow folders, not from canvas nodes.
+After the node is gone, the Assistant has no way to remove the folder:
+`remove_node` needs a node id, and no Assistant tool used `DeleteStage`.
+
+Fix (the user approved the tool and the SPEC §6a change on 2026-11-06):
+
+- The new turn tool `delete_stage` (`wocai delete-stage --agent --folder`)
+  applies `DeleteStage` through `_apply`, with the live-run guard of the DELETE
+  route, and records the change. One turn stays one transaction. A stage token
+  still gives only `finish-stage` and `fail-stage`. The Assistant has thirteen
+  tools.
+- `get_canvas` already gave each agent's `stages`. It now also gives
+  `stages_not_on_canvas`, the ones with no node.
+- `remove_node` on a stage without `delete_backing` keeps its behavior. Its
+  result (`stage_still_runs`, `note`) and its changelog say that the folder
+  stays and that the stage still runs.
+- The prompt tells the Assistant to use `delete_stage` when the user wants a
+  stage gone, to check both the nodes and `stages` before it reports success,
+  and to say clearly when a removal is on the canvas only.
+- `_delete_stage` checked only `is_dir`. `.` named the whole workflow folder,
+  `10-x/scripts` a folder inside a stage, and `10-X` the same folder in another
+  case with its node left behind. It now takes only the exact name of a real
+  numbered folder, also for the DELETE route.
+- `AssistantToolset.dispatch` read an undefined name when a tool got an
+  `OSError`, so a held folder ended as a 500. It is now a tool result.
+
+Tests: `test_assistant_delete_stage.py`, and in `test_copilot_turns.py` two real
+turns through the fake Copilot (a stage whose node is gone, and a stage with its
+node, an attached script and a direct edit), with undo; `test_copilot_stage.py`
+has the stage token.
+
+The UI does not show a workflow folder that has no node. This fix did not
+change the frontend.
+
 ### BUG-049 — Each log and record update copies the full file for undo — *fixed 2026-11-06*
 
 `copilot-local`, found on a work computer on 2026-10-29. Each streamed event

@@ -368,9 +368,157 @@ async def test_the_turns_tools_are_the_structure_and_run_commands(world):
     assert (await wait_turn(http, turn_id))["status"] == "finished"
     names = sorted(line.split()[0] for line in (root / "tools.txt").read_text().splitlines() if line.strip())
     assert names == [
-        "add-node", "connect", "disconnect", "get-canvas", "get-run-status", "move-node",
-        "remove-node", "resume-run", "run-script", "start-run", "update-node", "wait-for-run",
+        "add-node", "connect", "delete-stage", "disconnect", "get-canvas", "get-run-status",
+        "move-node", "remove-node", "resume-run", "run-script", "start-run", "update-node",
+        "wait-for-run",
     ]
+
+
+async def build_three_stages(http: httpx.AsyncClient) -> dict[str, str]:
+    """An agent `a` with the stages 10-one, 20-two and 30-three, made by the
+    user: the node id of each stage folder."""
+    await http.post("/api/projects/demo/agents", json={"name": "a", "position": {"x": 0, "y": 0}})
+    for name in ("one", "two", "three"):
+        made = await http.post("/api/projects/demo/agents/a/stages", json={"name": name})
+        assert made.status_code == 200, made.text
+    project = (await http.get("/api/projects/demo")).json()
+    return {n["path"].rsplit("/", 1)[1]: n["id"] for n in project["canvas"]["nodes"] if n["type"] == "stage"}
+
+
+async def stages_of_a_new_run(http: httpx.AsyncClient, script: Path, count: int) -> list[str]:
+    """Start a run of agent `a`, each stage finished by the fake, and give
+    the stages that ran."""
+    queue_runs(script, [finish_stage(report="Done.") for _ in range(count)])
+    started = await http.post("/api/projects/demo/agents/a/runs")
+    assert started.status_code == 200, started.text
+    run_id = started.json()["run_id"]
+    deadline = time.monotonic() + 60
+    while True:
+        run = (await http.get(f"/api/projects/demo/agents/a/runs/{run_id}")).json()
+        if run["status"] not in ("pending", "running"):
+            break
+        assert time.monotonic() < deadline, "the run did not end"
+        await asyncio.sleep(0.05)
+    assert run["status"] == "finished", run["reason"]
+    return [stage["folder"] for stage in run["stages"]]
+
+
+def disk_files(root: Path) -> dict[str, bytes]:
+    """`tree` without canvas.json: an undo appends a removed node at the end
+    of the file (`_reverse_canvas_op`), so `graph` compares the canvas."""
+    return {path: data for path, data in tree(root).items() if path != "canvas.json"}
+
+
+def graph(root: Path) -> dict[str, list]:
+    """The nodes and the edges of canvas.json, in no special order."""
+    canvas = json.loads((root / "canvas.json").read_text(encoding="utf-8"))
+    return {key: sorted(canvas[key], key=lambda item: item["id"]) for key in ("nodes", "edges")}
+
+
+def save_canvas(name: str) -> dict:
+    """A fake Copilot action: save what `wocai get-canvas` gives in a file."""
+    code = (
+        "import subprocess; "
+        "out = subprocess.run(['wocai', 'get-canvas'], capture_output=True, encoding='utf-8').stdout; "
+        f"open({name!r}, 'w', encoding='utf-8').write(out)"
+    )
+    return shell("python", "-c", code)
+
+
+async def test_a_turn_deletes_a_stage_whose_node_is_gone_and_undo_restores_it(world):
+    """BUG-050, as it happened at work: the node is gone, the folder stays,
+    and the stage still runs. The Assistant sees the folder, deletes it with
+    `wocai delete-stage`, and the stage does not run. "Undo this turn" brings
+    the folder back, with its rules, and the stage runs again."""
+    http, script, root = world
+    nodes = await build_three_stages(http)
+    rules = root / "agents/a/workflow/20-two/rules.md"
+    text = rules.read_bytes()
+    removed = await http.delete(f"/api/projects/demo/nodes/{nodes['20-two']}")
+    assert removed.status_code == 200, removed.text
+    assert await stages_of_a_new_run(http, script, 3) == ["10-one", "20-two", "30-three"]
+
+    queue_runs(
+        script,
+        [
+            [
+                save_canvas("before-delete.json"),
+                shell("wocai", "delete-stage", "--agent", "a", "--folder", "20-two"),
+                save_canvas("after-delete.json"),
+                final("Deleted the stage 20-two."),
+            ]
+        ],
+    )
+    turn_id = await start_turn(http, "Remove the stage 20-two.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "finished", turn["reason"]
+    assert "DeleteStage" in [change["command"] for change in turn["changes"]]
+    assert "deleted stage 20-two of 'a'" in turn["changelog"]
+    seen = json.loads((root / "before-delete.json").read_text(encoding="utf-8"))["agents"]["a"]
+    assert seen["stages"] == ["10-one", "20-two", "30-three"]
+    assert seen["stages_not_on_canvas"] == ["20-two"]
+    seen = json.loads((root / "after-delete.json").read_text(encoding="utf-8"))["agents"]["a"]
+    assert seen["stages"] == ["10-one", "30-three"]
+    assert seen["stages_not_on_canvas"] == []
+    assert not (root / "agents/a/workflow/20-two").exists()
+    # The stage does not run, and the earlier run and its files stay.
+    assert await stages_of_a_new_run(http, script, 2) == ["10-one", "30-three"]
+    runs = (await http.get("/api/projects/demo/agents/a/runs")).json()["runs"]
+    assert any("20-two" in [stage["folder"] for stage in run["stages"]] for run in runs)
+
+    undone = await http.post("/api/projects/demo/history/undo-turn", json={"turn_id": turn_id})
+    assert undone.status_code == 200, undone.text
+    assert rules.read_bytes() == text
+    assert (root / "agents/a/workflow/20-two/scripts").is_dir()
+    # The undo restores what the turn removed: a folder with no node.
+    project = (await http.get("/api/projects/demo")).json()
+    assert "agents/a/workflow/20-two" not in node_paths(project)
+    assert await stages_of_a_new_run(http, script, 3) == ["10-one", "20-two", "30-three"]
+
+
+async def test_undo_of_a_turn_restores_the_stage_its_node_and_the_direct_edit(world):
+    """One turn stays one transaction: `wocai delete-stage` and an edit with
+    Copilot's file tool are undone together, and redo does both again."""
+    http, script, root = world
+    nodes = await build_three_stages(http)
+    await http.post(
+        "/api/projects/demo/scripts",
+        json={"owner": "agents/a/workflow/20-two/scripts", "name": "tool", "position": {"x": 300, "y": 0}},
+    )
+    project = (await http.get("/api/projects/demo")).json()
+    script_id = next(n["id"] for n in project["canvas"]["nodes"] if n["type"] == "script")
+    wired = await http.post(
+        "/api/projects/demo/edges", json={"source": script_id, "target": nodes["20-two"], "type": "attach"}
+    )
+    assert wired.status_code == 200, wired.text
+    before = disk_files(root)
+    canvas_before = graph(root)
+    queue_runs(
+        script,
+        [
+            [
+                write("agents/a/soul.md", SOUL),
+                shell("wocai", "delete-stage", "--agent", "a", "--folder", "20-two"),
+                final("Deleted the stage."),
+            ]
+        ],
+    )
+    turn_id = await start_turn(http, "Delete the stage 20-two.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "finished", turn["reason"]
+    assert [change["command"] for change in turn["changes"]] == ["WriteFile", "DeleteStage"]
+    gone = (await http.get("/api/projects/demo")).json()
+    assert "agents/a/workflow/20-two" not in node_paths(gone) and gone["canvas"]["edges"] == []
+    after = disk_files(root)
+
+    undone = await http.post("/api/projects/demo/history/undo-turn", json={"turn_id": turn_id})
+    assert undone.status_code == 200, undone.text
+    assert disk_files(root) == before
+    assert graph(root) == canvas_before
+
+    redone = await http.post("/api/projects/demo/history/redo", json={})
+    assert redone.status_code == 200, redone.text
+    assert disk_files(root) == after
 
 
 async def test_the_turn_ends_after_a_wocai_call_that_is_still_in_flight(tmp_path: Path, monkeypatch):

@@ -56,7 +56,7 @@ The adversaries that matter:
 
 ### Tokens and secrets
 
-- A call token reaches only its toolset (a stage token: two tools; a turn token: twelve), dies when its attempt or turn ends (also on cancel, time limit and a failed start), is never written to a file by Wocai, and is compared in a way that does not leak it
+- A call token reaches only its toolset (a stage token: two tools; a turn token: thirteen), dies when its attempt or turn ends (also on cancel, time limit and a failed start), is never written to a file by Wocai, and is compared in a way that does not leak it
 - `token_missing` and `token_expired` fail closed; a request with no token to another route is the UI user, as before
 - No token in an API response, `run.log`, `run-report.md`, an error or a traceback that Wocai writes
 

@@ -180,8 +180,9 @@ never modified, and git-ignored on this branch).
 │   │   │   └── stage_run.py   # the pure planner of a stage run: choose_source, check_files, plan_view;
 │   │   │                      #   StageRunPlan, PlannedStage, Refusal — no I/O, no clock
 │   │   ├── assistant/
-│   │   │   ├── tools.py       # AssistantToolset: the 12 tools the `wocai` command offers in a turn (canvas: get_canvas,
-│   │   │   │                  #   add_node, update_node, remove_node, connect, disconnect, move_node; runs: start_run,
+│   │   │   ├── tools.py       # AssistantToolset: the 13 tools the `wocai` command offers in a turn (canvas: get_canvas,
+│   │   │   │                  #   add_node, update_node, remove_node, delete_stage, connect, disconnect, move_node;
+│   │   │   │                  #   runs: start_run,
 │   │   │   │                  #   resume_run, wait_for_run, get_run_status, run_script); marked_changes, snapshot
 │   │   │   ├── prompt.py      # INSTRUCTIONS (IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT), turn_prompt
 │   │   │   │                  #   (the time limit, the project snapshot, the last PRIOR_TURNS = 10 turns, the
@@ -819,11 +820,22 @@ and gives "wrote <path>" / "deleted <path>" changes; `_finish` merges them
 with `toolset.marked_changes()` in history order (by `seq`) into the
 changelog (`changelog.summarize`).
 
-**The toolset.** `AssistantToolset` (`assistant/tools.py`): twelve tools
+**The toolset.** `AssistantToolset` (`assistant/tools.py`): thirteen tools
 (canvas and runs) on the same store commands the routes use, authored
 `Author(kind="assistant", id=<turn id>)`. `run_script` starts a script run
 through the run manager and waits for the script's limit plus 30 s. No
 tool reads or writes a file: Copilot does that with its own tools.
+
+**A stage with no node.** A run finds its stages from the workflow folders
+(`stage_folders`), not from the nodes, so a folder with no node still runs
+(BUG-050). `get_canvas` gives each agent's `stages` in the order of
+execution and `stages_not_on_canvas`, the ones with no node. `remove_node`
+without `delete_backing` keeps the folder; its result and its changelog say
+that the stage still runs. `delete_stage` applies `DeleteStage`, the command
+of the DELETE route, with the same live-run guard. `_delete_stage` accepts
+only the exact name of a real numbered folder of the agent: `PurePosixPath`
+drops a `.`, so `.` alone would name the workflow folder, and NTFS finds a
+name in another case but the node stays.
 
 **The prompt** (`assistant/prompt.py`): `INSTRUCTIONS` (identity, object
 model, house style — the twelve rules of `.docs/conventions.md`, kept in
@@ -1081,7 +1093,7 @@ These are the load-bearing rules. Full statements live in
   browser's origin is the app's own.
 - **Copilot ↔ API** — the `wocai` command uses only `GET
   /api/copilot/tools` and `POST /api/copilot/call` with its token; a stage
-  token reaches two tools, a turn token twelve. The token lives in memory,
+  token reaches two tools, a turn token thirteen. The token lives in memory,
   dies with its attempt or turn, and is never written to a file by Wocai.
   The command never uses a proxy. The token is not an access control:
   there is no authentication, so any program on this computer, also

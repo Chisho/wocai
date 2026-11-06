@@ -82,7 +82,7 @@ config store and `user_config.py`, export and import), `wocai/copilot/`
 through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
 `wocai/runtime/` (`runs.py` the run manager, `scripts.py` the script executor
 and the Job Objects, `stage_run.py`, `report.py`, `wiring.py`),
-`wocai/assistant/` (the twelve tools, the prompt, the turn service, the
+`wocai/assistant/` (the thirteen tools, the prompt, the turn service, the
 changelog, placement), `wocai/tooltypes.py`, `wocai/api/` (every JSON route
 typed, `api/copilot.py` the two routes of the command, `api/guard.py`;
 `api/schema.py` writes `backend/openapi.json`) and the WebSocket hub; React +

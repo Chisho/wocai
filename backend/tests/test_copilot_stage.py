@@ -421,6 +421,33 @@ async def call(tools: StageToolset, name: str, **arguments):
     return await tools.dispatch(ToolCall(name=name, arguments=arguments))
 
 
+async def test_a_stage_token_cannot_delete_a_stage(world, monkeypatch):
+    """SPEC §6a: delete-stage is a tool of the turn token. The command does
+    not know it with a stage token, a direct call is refused, and the stage
+    folder stays."""
+    direct = (
+        "import json, os, urllib.request; "
+        "request = urllib.request.Request(os.environ['WOCAI_URL'] + '/api/copilot/call', "
+        "data=json.dumps({'name': 'delete_stage', 'arguments': {'agent': 'x', 'folder': '10-x'}}).encode(), "
+        "headers={'X-Wocai-Token': os.environ['WOCAI_TOKEN'], 'Content-Type': 'application/json'}); "
+        "opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); "
+        "print(opener.open(request).read().decode())"
+    )
+    outcome, events = await run(
+        world, monkeypatch,
+        [
+            shell("wocai", "delete-stage", "--agent", "x", "--folder", "10-x"),
+            shell("python", "-c", direct),
+            *finish_stage(report="Tried."),
+        ],
+    )
+    assert outcome.status == "finished", outcome.reason
+    text = outputs_text(events)
+    assert "There is no command named delete-stage" in text
+    assert "There is no tool called 'delete_stage'" in text
+    assert (world.root / "agents/x/workflow/10-x/rules.md").is_file()
+
+
 def test_the_toolset_has_the_two_stage_tools(world):
     specs = {spec.name: spec for spec in toolset(world).specs()}
     assert set(specs) == {"finish_stage", "fail_stage"}
