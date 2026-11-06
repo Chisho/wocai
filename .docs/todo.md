@@ -187,15 +187,19 @@ still at `eb12cbb`. Do this task first.
 
 #### TASK-090 — Confirm the test state after the changes — **High**
 
-- Run the whole backend suite here. The last run at work (1,871 tests) ended
-  with exit code 1: `test_a_project_with_a_non_ascii_id_downloads_and_exports_again`
-  in `backend/tests/test_export_api.py` failed, and it passed alone in 1.84 s.
-  Find out why. Export code did not change. Until then, a clean suite is not
-  confirmed.
-- Run the frontend tests, lint and build, and `npm --prefix frontend run e2e`.
-  The browser suite did not run at work.
-- Python 3.12 and 3.13 were not tested on the work computer. Test at least
-  Python 3.12, the minimum.
+Results on this computer, 2026-11-06, at commit `c352f9c` (Python 3.12.13):
+backend 2,014 passed, frontend 1,244 passed, lint and build good. Open:
+
+- The last run at work (1,871 tests) ended with exit code 1:
+  `test_a_project_with_a_non_ascii_id_downloads_and_exports_again` in
+  `backend/tests/test_export_api.py` failed, and it passed alone in 1.84 s.
+  Here it passed in both whole runs and in 25 of 25 runs alone, so the cause is
+  not known. Get the error text from the work computer if it fails again.
+- `npm --prefix frontend run e2e` failed one time in six runs here: 17 passed,
+  and in `redesign.spec.ts` (the import test) `createProject` did not see the
+  canvas in 5 s. The next four runs passed 18 of 18. The cause is not known.
+- Python 3.14 is not on this computer, so only the work computer can run the
+  test change of `test_confined_windows.py` on it. Python 3.13 is not tested.
 
 #### TASK-091 — The follow-ups of the bring-up — **Low**
 
@@ -540,6 +544,11 @@ a quote. Use `list2cmdline`, with a test.
 Ctrl+C, but it logged WebSocket cancellation tracebacks after the graceful
 shutdown wait. Repeat the Ctrl+C check with the fix of BUG-049, and then find
 the cause if the tracebacks stay. Shutdown handling did not change at work.
+
+Also seen here on 2026-11-06, after the fix of BUG-049, at the end of `npm run
+e2e`: `backend/wocai/api/ws.py` `event_socket`, at `await queue.get()`, gives
+`CancelledError: Task cancelled, timeout graceful shutdown exceeded`. So the
+tracebacks stay, and the socket's wait is where they start.
 
 ### BUG-052 — The UI hides a stage folder that has no node — **Medium**
 
