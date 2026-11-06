@@ -72,8 +72,19 @@ Every command in this file starts in the repo root (the folder with
 repo root.
 
 1. One time, and after each change of `frontend/` or of the dependencies:
-   `.\setup.ps1`. It needs Python 3.12 (`py -3.12`, or an existing 3.12
-   `.venv`), Node.js 20.19+ or 22.12+, and network access to PyPI and npm.
+   `.\setup.ps1`. It needs Python 3.12 or later (`py -3`, which chooses the
+   newest Python 3, or an existing `.venv` with such a version), Node.js
+   20.19+ or 22.12+, and network access to PyPI and npm. Python 3.14.3 and
+   Node 24.22.1 were tested at work, and the pinned packages needed no
+   change.
+
+   A folder `.libs\node-v<version>-win-x64` (git-ignored) that has `node.exe`
+   and `npm.cmd` comes before a Node on `PATH`. Of more than one, the setup
+   uses the highest version, and the version check applies to that Node. The
+   setup adds the folder to the `PATH` of its process only while npm runs,
+   and then restores `PATH`. The user and system `PATH` do not change. For
+   npm commands that you type, type this line one time in that window, in
+   the repo root: `$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
 2. Start: `.\start.ps1`. Open http://localhost:8700. Ctrl+C stops it
    (within about 3 s). `$env:WOCAI_PORT = "8710"` before the start changes
    the port.
@@ -121,7 +132,8 @@ No automated test spends a Copilot request. The tests use the fake Copilot
 - Add files by their paths (`git add <path> ...`). Never use `git add -A`,
   `git add .` or `git commit -a`.
 - Keep LF line endings. Never commit `config/`, `config-copilot/`,
-  `projects/`, `copilot-probe-report.md` or the probe's temporary folder.
+  `projects/`, `.libs/`, `copilot-probe-report.md` or the probe's temporary
+  folder.
 
 ## The map of the docs
 

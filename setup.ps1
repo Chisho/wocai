@@ -3,8 +3,10 @@
 #   .\setup.ps1
 #
 # This script:
-#   1. Finds Python 3.12 and Node.js. When one is missing, it stops and
-#      tells you how to install it. It changes nothing before this check.
+#   1. Finds Python 3.12 or later, and Node.js. A portable Node.js in the
+#      folder .libs\node-v<version>-win-x64 comes before a Node.js on PATH.
+#      When one is missing, it stops and tells you how to install it. It
+#      changes nothing before this check.
 #   2. Makes the Python environment .venv (when it is not there).
 #   3. Installs the Python packages of Wocai and of the document scripts
 #      into .venv.
@@ -13,7 +15,8 @@
 #
 # You can run it again at any time (for example after you get a new version
 # of Wocai). It needs no administrator rights. It does not touch the folders
-# config\ and config-copilot\.
+# config\ and config-copilot\. It does not change the PATH of your user or of
+# the system.
 
 $ErrorActionPreference = "Stop"
 $repo = $PSScriptRoot
@@ -74,63 +77,112 @@ function Get-PythonVersion([string[]] $command) {
     }
 }
 
+# True for a "major.minor" version of 3.12 or later. The parts are compared as
+# numbers: 3.9 is under 3.12.
+function Test-PythonVersion([string] $version) {
+    return ($version -match '^\d+\.\d+$') -and ([version]$version -ge [version]"3.12")
+}
+
+# The folder of the portable Node.js with the highest version, or "" when there
+# is none. The name of the folder gives the version, and the parts are compared
+# as numbers: v24 is above v9. The caller checks the version of the node.exe.
+function Find-PortableNode {
+    $libs = Join-Path $repo ".libs"
+    if (-not (Test-Path -LiteralPath $libs -PathType Container)) {
+        return ""
+    }
+    $best = ""
+    $bestVersion = $null
+    foreach ($folder in Get-ChildItem -LiteralPath $libs -Directory -Filter "node-v*-win-x64") {
+        $node = Join-Path $folder.FullName "node.exe"
+        $npm = Join-Path $folder.FullName "npm.cmd"
+        $complete = (Test-Path -LiteralPath $node -PathType Leaf) -and (Test-Path -LiteralPath $npm -PathType Leaf)
+        if (-not $complete -or $folder.Name -notmatch '^node-v(\d{1,9}\.\d{1,9}\.\d{1,9})-win-x64$') {
+            Write-Host "The folder .libs\$($folder.Name) is not used. It must have node.exe and npm.cmd, and a name of the form node-v<major>.<minor>.<patch>-win-x64."
+            continue
+        }
+        $folderVersion = [version]$Matches[1]
+        if (-not $best -or $folderVersion -gt $bestVersion) {
+            $best = $folder.FullName
+            $bestVersion = $folderVersion
+        }
+    }
+    return $best
+}
+
 $removeVenv = "    Remove-Item -Recurse -Force `"$venv`""
 
 # -- 1. The prerequisites ------------------------------------------------------
 
-Write-Host "== Check Python 3.12"
+Write-Host "== Check Python 3.12 or later"
 $makeVenv = $false
 if (Test-Path -LiteralPath $venv) {
     $version = ""
     if (Test-Path -LiteralPath $python -PathType Leaf) {
         $version = Get-PythonVersion @($python)
     }
-    if ($version -ne "3.12") {
+    if (-not (Test-PythonVersion $version)) {
         $found = "no working Python"
         if ($version) {
             $found = "Python $version"
         }
         Stop-Setup @(
-            "The folder .venv has $found. Wocai needs Python 3.12 in .venv.",
+            "The folder .venv has $found. Wocai needs Python 3.12 or later in .venv.",
             "Remove the folder, then run setup.ps1 again:",
             $removeVenv
         )
     }
-    Write-Host "The folder .venv has Python 3.12."
+    Write-Host "The folder .venv has Python $version."
 } else {
     $launcher = Get-Command py -ErrorAction SilentlyContinue
     $version = ""
     if ($launcher) {
-        $version = Get-PythonVersion @("py", "-3.12")
+        $version = Get-PythonVersion @("py", "-3")
     }
-    if ($version -ne "3.12") {
+    if (-not (Test-PythonVersion $version)) {
+        $found = "did not answer"
+        if ($version) {
+            $found = "gave Python $version"
+        }
         Stop-Setup @(
-            "Python 3.12 was not found (the command 'py -3.12' did not answer).",
-            "Install Python 3.12 for your user only (no administrator rights):",
+            "Python 3.12 or later was not found (the command 'py -3' $found).",
+            "Install Python 3.12 or later for your user only (no administrator rights):",
             "    winget install --id Python.Python.3.12 --scope user",
             "or get it from https://www.python.org/downloads/ and select 'Install for me only'.",
             "Then open a new PowerShell window and run setup.ps1 again."
         )
     }
-    Write-Host "Python 3.12 was found (py -3.12)."
+    Write-Host "Python $version was found (py -3)."
     $makeVenv = $true
 }
 
 Write-Host ""
 Write-Host "== Check Node.js"
-$node = Get-Command node -ErrorAction SilentlyContinue
-$npm = Get-Command npm -ErrorAction SilentlyContinue
-if (-not $node -or -not $npm) {
-    Stop-Setup @(
-        "Node.js was not found (the commands 'node' and 'npm').",
-        "Install Node.js 22 LTS from https://nodejs.org/ (or ask your IT team).",
-        "Then open a new PowerShell window and run setup.ps1 again."
-    )
+$portableNode = Find-PortableNode
+$nodeProgram = "node"
+$npmProgram = "npm"
+if ($portableNode) {
+    $nodeProgram = Join-Path $portableNode "node.exe"
+    $npmProgram = Join-Path $portableNode "npm.cmd"
+} else {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    $npm = Get-Command npm -ErrorAction SilentlyContinue
+    if (-not $node -or -not $npm) {
+        Stop-Setup @(
+            "Node.js was not found (the commands 'node' and 'npm').",
+            "Install Node.js 22 LTS from https://nodejs.org/ (or ask your IT team).",
+            "You can also put a portable Node.js in the folder .libs\node-v<version>-win-x64.",
+            "Then open a new PowerShell window and run setup.ps1 again."
+        )
+    }
 }
 $old = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
-    $nodeVersion = [string](& node --version 2>$null | Select-Object -First 1)
+    $nodeVersion = [string](& $nodeProgram --version 2>$null | Select-Object -First 1)
+} catch {
+    # A node.exe that cannot start: the check below stops the setup.
+    $nodeVersion = ""
 } finally {
     $ErrorActionPreference = $old
 }
@@ -141,18 +193,24 @@ if ($nodeVersion -match '^\s*v(\d+)\.(\d+)') {
     $nodeOk = ($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or ($major -ge 23)
 }
 if (-not $nodeOk) {
-    Stop-Setup @(
-        "Node.js '$nodeVersion' cannot build the UI. The UI build needs Node.js 20.19 or later, or 22.12 or later.",
-        "Install Node.js 22 LTS from https://nodejs.org/ (or ask your IT team).",
-        "Then open a new PowerShell window and run setup.ps1 again."
-    )
+    $lines = @("Node.js '$nodeVersion' cannot build the UI. The UI build needs Node.js 20.19 or later, or 22.12 or later.")
+    if ($portableNode) {
+        $lines += "This Node.js is in the folder $portableNode. A portable Node.js comes before a Node.js on PATH: remove or replace the folder."
+    }
+    $lines += "Install Node.js 22 LTS from https://nodejs.org/ (or ask your IT team)."
+    $lines += "Then open a new PowerShell window and run setup.ps1 again."
+    Stop-Setup $lines
 }
-Write-Host "Node.js $nodeVersion was found."
+if ($portableNode) {
+    Write-Host "Node.js $nodeVersion was found in $portableNode."
+} else {
+    Write-Host "Node.js $nodeVersion was found."
+}
 
 # -- 2. The Python environment --------------------------------------------------
 
 if ($makeVenv) {
-    Invoke-Step "Make the Python environment .venv" { & py -3.12 -m venv $venv }
+    Invoke-Step "Make the Python environment .venv" { & py -3 -m venv $venv }
 }
 
 # -- 3. The Python packages ----------------------------------------------------
@@ -168,11 +226,21 @@ Invoke-Step "pip install Wocai itself (backend, editable)" {
 
 # -- 4. The UI -----------------------------------------------------------------
 
+# npm and the build scripts start "node" by name, so a portable Node.js goes on
+# the PATH of this process while npm runs. Its npm.cmd is named in full: a folder
+# can have an npm.ps1 too, and PowerShell runs that before an npm.cmd. The finally
+# block gives PATH back after a good or a failed step: when you type .\setup.ps1,
+# this process is your PowerShell window.
+$pathBefore = $env:PATH
 Push-Location -LiteralPath $frontend
 try {
-    Invoke-Step "npm ci (the packages of the UI)" { & npm ci }
-    Invoke-Step "npm run build (the UI, into frontend\dist)" { & npm run build }
+    if ($portableNode) {
+        $env:PATH = "$portableNode;$env:PATH"
+    }
+    Invoke-Step "npm ci (the packages of the UI)" { & $npmProgram ci }
+    Invoke-Step "npm run build (the UI, into frontend\dist)" { & $npmProgram run build }
 } finally {
+    $env:PATH = $pathBefore
     Pop-Location
 }
 

@@ -1,6 +1,6 @@
-"""The scripts for testers (copilot-local design §6, Task 9): setup.ps1,
-start.ps1, dev.ps1 and probe-copilot.ps1 at the repo root, and the probe's
-helper probe_copilot.py.
+"""The scripts for testers (copilot-local design §6 and §17, Task 9):
+setup.ps1, start.ps1, dev.ps1 and probe-copilot.ps1 at the repo root, and the
+probe's helper probe_copilot.py.
 
 Each script must parse in Windows PowerShell 5.1 and hold ASCII text only
 (5.1 reads a file without a BOM in the code page of the machine). A script
@@ -99,11 +99,29 @@ sys.stderr.write("[notice] a pip notice on stderr\\n")
 """A `pip` package that writes a notice to stderr and exits 0, as pip does."""
 
 FAKE_NODE = "@echo v22.12.0\r\n"
-FAKE_NPM = (
-    "@echo npm warn: a warning on stderr 1>&2\r\n"
-    '@if "%1"=="run" if defined FAKE_NPM_FAIL exit /b 3\r\n'
-    "@exit /b 0\r\n"
-)
+FAKE_TOOL = """\
+public static class FakeTool {
+    public static int Main() {
+        string here = System.AppDomain.CurrentDomain.BaseDirectory;
+        System.Console.WriteLine(System.IO.File.ReadAllText(here + "answer.txt").Trim());
+        return 0;
+    }
+}
+"""
+"""A program that prints the text of answer.txt in its folder and exits 0. The
+setup asks for `node.exe` and `.venv\\Scripts\\python.exe` by these names, so a
+`.cmd` file cannot stand in for them."""
+
+
+def _fake_npm(name: str) -> str:
+    """An `npm.cmd` that warns on stderr, adds `name`, its arguments and PATH to
+    the file FAKE_NPM_LOG, and fails at `run` when FAKE_NPM_FAIL is set."""
+    return (
+        "@echo npm warn: a warning on stderr 1>&2\r\n"
+        f'@if defined FAKE_NPM_LOG >>"%FAKE_NPM_LOG%" echo {name} %1 %2 PATH=%PATH%\r\n'
+        '@if "%1"=="run" if defined FAKE_NPM_FAIL exit /b 3\r\n'
+        "@exit /b 0\r\n"
+    )
 
 
 def _env(**changes: str | None) -> dict[str, str]:
@@ -143,15 +161,15 @@ def _layout(tmp_path: Path, *names: str) -> Path:
 
 
 def _link_venv(root: Path) -> None:
-    """`root/.venv` becomes a junction to the repo's .venv: a Python 3.12
+    """`root/.venv` becomes a junction to the repo's .venv: a supported Python
     with Wocai installed, and nothing is copied."""
     make_junction(root / ".venv", REPO / ".venv")
 
 
 def _fake_venv(root: Path, packages: dict[str, str]) -> None:
     """`root/.venv`: the launcher and pyvenv.cfg of the repo's .venv (so the
-    same Python 3.12), with only `packages` (name -> text of __main__.py) in
-    its site-packages."""
+    same Python), with only `packages` (name -> text of __main__.py) in its
+    site-packages."""
     venv = root / ".venv"
     (venv / "Scripts").mkdir(parents=True)
     shutil.copy2(REPO / ".venv" / "pyvenv.cfg", venv / "pyvenv.cfg")
@@ -282,15 +300,122 @@ def test_start_and_dev_give_the_exit_code_of_the_app(tmp_path: Path, name: str) 
 # -- setup.ps1 ------------------------------------------------------------------
 
 
-def test_setup_stops_when_python_3_12_is_missing(tmp_path: Path) -> None:
+@pytest.fixture(scope="session")
+def fake_tool(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compiled FAKE_TOOL. The compiler of Windows PowerShell makes it, so
+    this needs no network."""
+    folder = tmp_path_factory.mktemp("fake-tool")
+    source = folder / "FakeTool.cs"
+    exe = folder / "fake-tool.exe"
+    source.write_text(FAKE_TOOL, encoding="ascii")
+    command = f"Add-Type -Path '{source}' -OutputAssembly '{exe}' -OutputType ConsoleApplication"
+    done = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert exe.is_file(), done.stdout + done.stderr
+    return exe
+
+
+def _answering(fake_tool: Path, program: Path, answer: str) -> None:
+    """`program` becomes a copy of the fake tool that prints `answer`."""
+    program.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(fake_tool, program)
+    (program.parent / "answer.txt").write_text(answer, encoding="ascii")
+
+
+def _bin_with_node(tmp_path: Path, node: str = FAKE_NODE) -> Path:
+    """The folder `bin`, with the fakes of the `node` and `npm` on PATH."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "node.cmd").write_text(node, encoding="ascii", newline="")
+    (bin_dir / "npm.cmd").write_text(_fake_npm("path-npm"), encoding="ascii", newline="")
+    return bin_dir
+
+
+def _fake_py(tmp_path: Path, bin_dir: Path, version: str) -> Path:
+    """A `py.cmd` in `bin_dir` for which each Python is `version`. It adds its
+    first two arguments to the file that it gives back, and `py -3 -m venv
+    <folder>` copies a fake .venv to the folder."""
+    _fake_venv(tmp_path / "made", {"pip": FAKE_PIP})
+    log = tmp_path / "py.log"
+    (bin_dir / "py.cmd").write_text(
+        f'@>>"{log}" echo %1 %2\r\n'
+        f'@if "%1"=="-3" if "%2"=="-c" echo {version}\r\n'
+        f'@if "%2"=="-m" xcopy /e /i /q /y "{tmp_path / "made" / ".venv"}" "%~4" >nul\r\n'
+        "@exit /b 0\r\n",
+        encoding="ascii",
+        newline="",
+    )
+    return log
+
+
+@pytest.mark.parametrize("version", ["3.12", "3.14"])
+def test_setup_makes_the_venv_with_py_3_for_a_supported_python(tmp_path: Path, version: str) -> None:
+    root = _layout(tmp_path, "setup.ps1")
+    (root / "frontend").mkdir()
+    bin_dir = _bin_with_node(tmp_path)
+    calls = _fake_py(tmp_path, bin_dir, version)
+    path = os.pathsep.join([str(bin_dir), _system_path()])
+    code, log = _redirected(root / "setup.ps1", tmp_path / "setup.log", _env(PATH=path, FAKE_NPM_FAIL=None))
+    assert f"Python {version} was found (py -3)." in log, log
+    assert "Setup is complete" in log, log
+    assert code == 0, log
+    assert (root / ".venv" / "Scripts" / "python.exe").is_file()
+    assert calls.read_text(encoding="ascii").split("\n")[:2] == ["-3 -c", "-3 -m"]
+
+
+@pytest.mark.parametrize("version", ["3.11", "3.9"])
+def test_setup_stops_when_py_3_gives_an_older_python(tmp_path: Path, version: str) -> None:
+    root = _layout(tmp_path, "setup.ps1")
+    bin_dir = _bin_with_node(tmp_path)
+    calls = _fake_py(tmp_path, bin_dir, version)
+    done = _powershell(root / "setup.ps1", env=_env(PATH=os.pathsep.join([str(bin_dir), _system_path()])))
+    assert done.returncode != 0
+    said = _said(done)
+    assert f"Python 3.12 or later was not found (the command 'py -3' gave Python {version})." in said
+    assert "winget install" in said
+    assert "Node.js" not in said
+    assert not (root / ".venv").exists()
+    assert calls.read_text(encoding="ascii").split() == ["-3", "-c"]
+
+
+def test_setup_stops_when_python_is_missing(tmp_path: Path) -> None:
     root = _layout(tmp_path, "setup.ps1")
     done = _powershell(root / "setup.ps1", env=_env(PATH=_system_path()))
     assert done.returncode != 0
-    assert "Python 3.12" in _said(done)
+    assert "Python 3.12 or later was not found (the command 'py -3' did not answer)." in _said(done)
     assert not (root / ".venv").exists()
 
 
-def test_setup_stops_when_the_venv_is_not_python_3_12(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ["3.12", "3.14"])
+def test_setup_accepts_a_venv_with_a_supported_python(tmp_path: Path, fake_tool: Path, version: str) -> None:
+    root = _layout(tmp_path, "setup.ps1")
+    (root / "frontend").mkdir()
+    _answering(fake_tool, root / ".venv" / "Scripts" / "python.exe", version)
+    path = os.pathsep.join([str(_bin_with_node(tmp_path)), _system_path()])
+    code, log = _redirected(root / "setup.ps1", tmp_path / "setup.log", _env(PATH=path, FAKE_NPM_FAIL=None))
+    assert f"The folder .venv has Python {version}." in log, log
+    assert "Setup is complete" in log, log
+    assert code == 0, log
+
+
+@pytest.mark.parametrize("version", ["3.11", "3.9"])
+def test_setup_stops_when_the_venv_has_an_older_python(tmp_path: Path, fake_tool: Path, version: str) -> None:
+    root = _layout(tmp_path, "setup.ps1")
+    python = root / ".venv" / "Scripts" / "python.exe"
+    _answering(fake_tool, python, version)
+    done = _powershell(root / "setup.ps1", env=_env(PATH=_system_path()))
+    assert done.returncode != 0
+    said = _said(done)
+    assert f"The folder .venv has Python {version}. Wocai needs Python 3.12 or later in .venv." in said
+    assert "Remove-Item" in said
+    assert python.is_file()
+
+
+def test_setup_stops_when_the_venv_has_no_working_python(tmp_path: Path) -> None:
     root = _layout(tmp_path, "setup.ps1")
     scripts = root / ".venv" / "Scripts"
     scripts.mkdir(parents=True)
@@ -299,22 +424,18 @@ def test_setup_stops_when_the_venv_is_not_python_3_12(tmp_path: Path) -> None:
     done = _powershell(root / "setup.ps1", env=_env(PATH=_system_path()))
     assert done.returncode != 0
     said = _said(done)
-    assert "Python 3.12" in said
+    assert "The folder .venv has no working Python. Wocai needs Python 3.12 or later in .venv." in said
     assert "Remove-Item" in said
     assert (scripts / "python.exe").is_file()
 
 
 def _setup_layout(tmp_path: Path) -> tuple[Path, str]:
-    """A repo copy with setup.ps1, a 3.12 .venv whose pip writes a notice to
+    """A repo copy with setup.ps1, a .venv whose pip writes a notice to
     stderr, and a PATH whose node and npm are fakes (npm warns on stderr)."""
     root = _layout(tmp_path, "setup.ps1")
     (root / "frontend").mkdir()
     _fake_venv(root, {"pip": FAKE_PIP})
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "node.cmd").write_text(FAKE_NODE, encoding="ascii", newline="")
-    (bin_dir / "npm.cmd").write_text(FAKE_NPM, encoding="ascii", newline="")
-    return root, os.pathsep.join([str(bin_dir), _system_path()])
+    return root, os.pathsep.join([str(_bin_with_node(tmp_path)), _system_path()])
 
 
 def test_setup_goes_on_after_stderr_lines_when_the_output_is_redirected(tmp_path: Path) -> None:
@@ -342,6 +463,141 @@ def test_setup_stops_when_node_is_missing(tmp_path: Path) -> None:
     said = _said(done)
     assert "Node.js" in said
     assert "pip install" not in said
+
+
+# -- setup.ps1 and a portable Node.js -----------------------------------------------
+
+
+def _portable_node(root: Path, fake_tool: Path, version: str) -> Path:
+    """`root/.libs/node-v<version>-win-x64` with a node.exe that gives this
+    version, and an npm.cmd."""
+    folder = root / ".libs" / f"node-v{version}-win-x64"
+    _answering(fake_tool, folder / "node.exe", f"v{version}")
+    (folder / "npm.cmd").write_text(_fake_npm(folder.name), encoding="ascii", newline="")
+    return folder
+
+
+def _unwrapped(log: str) -> str:
+    """The redirect `*>` breaks a long line at the width of the console."""
+    return log.replace("\n", "")
+
+
+def _setup_in_one_process(root: Path, tmp_path: Path, path: str, **changes: str | None) -> tuple[int, str, str, list[str]]:
+    """Run setup.ps1 in a PowerShell that goes on after it, as a user's window
+    does. Gives the exit code, the log, PATH in that PowerShell after the
+    setup, and the lines of FAKE_NPM_LOG."""
+    log = tmp_path / "setup.log"
+    after = tmp_path / "path-after.txt"
+    npm_log = tmp_path / "npm.log"
+    command = (
+        f"& '{root / 'setup.ps1'}' *> '{log}'; $code = $LASTEXITCODE; "
+        f"[IO.File]::WriteAllText('{after}', $env:PATH); exit $code"
+    )
+    env = _env(PATH=path, FAKE_NPM_LOG=str(npm_log), **{"FAKE_NPM_FAIL": None, **changes})
+    done = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    calls = npm_log.read_text(encoding="ascii").splitlines() if npm_log.exists() else []
+    return done.returncode, log.read_text(encoding="utf-16", errors="replace"), after.read_text(encoding="ascii"), calls
+
+
+def test_setup_prefers_a_portable_node_to_the_tools_on_path(tmp_path: Path, fake_tool: Path) -> None:
+    """The node and npm on PATH are competing tools, and this node is too old.
+    Only the portable node and npm count."""
+    root = _layout(tmp_path, "setup.ps1")
+    (root / "frontend").mkdir()
+    _fake_venv(root, {"pip": FAKE_PIP})
+    bin_dir = _bin_with_node(tmp_path, node="@echo v18.0.0\r\n")
+    path = os.pathsep.join([str(bin_dir), _system_path()])
+    folder = _portable_node(root, fake_tool, "24.22.1")
+    # The zip of Node.js can hold an npm.ps1. PowerShell prefers it to npm.cmd.
+    (folder / "npm.ps1").write_text("exit 9\n", encoding="ascii")
+
+    code, log, _after, calls = _setup_in_one_process(root, tmp_path, path)
+
+    assert f"Node.js v24.22.1 was found in {folder}." in _unwrapped(log), log
+    assert "Setup is complete" in log, log
+    assert code == 0, log
+    assert [line.split(" PATH=")[0].split() for line in calls] == [[folder.name, "ci"], [folder.name, "run", "build"]]
+
+
+def test_setup_uses_the_highest_portable_node_by_number(tmp_path: Path, fake_tool: Path) -> None:
+    """As text, 9 comes after 24, and 24.9 after 24.10."""
+    root, path = _setup_layout(tmp_path)
+    _portable_node(root, fake_tool, "9.11.2")
+    _portable_node(root, fake_tool, "24.9.0")
+    folder = _portable_node(root, fake_tool, "24.10.0")
+
+    code, log, _after, calls = _setup_in_one_process(root, tmp_path, path)
+
+    assert code == 0, log
+    assert {line.split()[0] for line in calls} == {folder.name}
+
+
+def test_setup_stops_when_the_portable_node_is_too_old(tmp_path: Path, fake_tool: Path) -> None:
+    """The version check applies to the Node.js that the setup uses: a good
+    Node.js on PATH does not replace it."""
+    root, path = _setup_layout(tmp_path)
+    folder = _portable_node(root, fake_tool, "18.20.4")
+
+    code, log, _after, calls = _setup_in_one_process(root, tmp_path, path)
+
+    assert code != 0
+    assert "Node.js 'v18.20.4' cannot build the UI." in log, log
+    assert f"This Node.js is in the folder {folder}." in _unwrapped(log), log
+    assert "pip install" not in log
+    assert calls == []
+
+
+def test_setup_ignores_a_folder_without_npm_cmd(tmp_path: Path, fake_tool: Path) -> None:
+    root, path = _setup_layout(tmp_path)
+    good = _portable_node(root, fake_tool, "22.12.0")
+    broken = _portable_node(root, fake_tool, "24.22.1")
+    (broken / "npm.cmd").unlink()
+
+    code, log, _after, calls = _setup_in_one_process(root, tmp_path, path)
+
+    assert code == 0, log
+    assert f".libs\\{broken.name} is not used" in log, log
+    assert {line.split()[0] for line in calls} == {good.name}
+
+
+def test_setup_uses_path_when_there_is_no_portable_node(tmp_path: Path) -> None:
+    root, path = _setup_layout(tmp_path)
+    (root / ".libs").mkdir()
+
+    code, log, after, calls = _setup_in_one_process(root, tmp_path, path)
+
+    assert code == 0, log
+    assert "Node.js v22.12.0 was found." in log, log
+    assert [line.split(" PATH=") for line in calls] == [["path-npm ci ", path], ["path-npm run build", path]]
+    assert after == path
+
+
+@pytest.mark.parametrize("fail", [None, "1"], ids=["good npm steps", "failed npm step"])
+def test_setup_gives_path_back_after_the_npm_steps(tmp_path: Path, fake_tool: Path, fail: str | None) -> None:
+    root, path = _setup_layout(tmp_path)
+    folder = _portable_node(root, fake_tool, "24.22.1")
+
+    code, log, after, calls = _setup_in_one_process(root, tmp_path, path, FAKE_NPM_FAIL=fail)
+
+    assert (code == 0) == (fail is None), log
+    assert ("Setup is complete" in log) == (fail is None), log
+    assert ("This step failed (exit code 3): npm run build" in log) == (fail is not None), log
+    assert all(line.endswith(f" PATH={folder};{path}") for line in calls), calls
+    assert len(calls) == 2
+    assert after == path
+
+
+def test_setup_does_not_change_the_path_of_the_user_or_the_system() -> None:
+    text = (REPO / "setup.ps1").read_text(encoding="ascii").lower()
+    assert "setx" not in text
+    assert "setenvironmentvariable" not in text
+    assert "registry" not in text
 
 
 # -- probe-copilot.ps1 ------------------------------------------------------------
@@ -622,6 +878,25 @@ async def test_a_deny_case_that_fails_lets_the_later_cases_run(tmp_path: Path, m
     for key in later:
         assert p.facts[key] == "No proof (allowed.txt did not appear either)", key
         assert key in p.runs
+
+
+@pytest.mark.parametrize("answer, found", [("3.14.3", True), ("3.12.13", False)])
+async def test_the_shell_part_looks_for_the_python_of_the_venv(tmp_path: Path, monkeypatch, answer, found) -> None:
+    """The probe runs with the Python of .venv: the shell must find that one,
+    whichever supported version it is."""
+    probe = _probe_module()
+    reply = {"emit": {"type": "tool.execution_complete",
+                      "data": {"toolName": "shell", "result": {"content": f"Python {answer}"}}}}
+    script = _fake_runs(tmp_path, [[reply, {"emit": {"type": "result", "data": {"content": "done"}}}]])
+    monkeypatch.setenv("WOCAI_COPILOT_COMMAND", json.dumps(list(fake_command())))
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(script))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(probe, "VENV_PYTHON", "Python 3.14")
+    p = probe.Probe(tmp_path / REPORT, "5.1")
+    p.resolve()
+    await probe.part_shell(p)
+    assert p.facts["shell_python"] is found
+    assert "Python 3.14 is in the output" in "\n".join(p.parts["shell"])
 
 
 def test_event_summary_names_unknown_types_deltas_and_missing_fields() -> None:

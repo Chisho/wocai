@@ -12,13 +12,18 @@ says something different.
 ## What you need
 
 - Windows 10 or Windows 11. You do not need admin rights.
-- Python 3.12. Use one of these:
-  - `py -3.12` (install it with
+- Python 3.12 or later. Use one of these:
+  - `py -3`. This command chooses the newest Python 3 on the computer.
+    (Install Python with
     `winget install --id Python.Python.3.12 --scope user`, or from
-    python.org with "Install for me only").
-  - A folder `<repo>\.venv` that has Python 3.12 already.
+    python.org with "Install for me only".)
+  - A folder `<repo>\.venv` that has Python 3.12 or later already.
+
+  Python 3.14.3 was tested at work. The pinned packages needed no change.
 - Node.js 20.19 or later, or 22.12 or later (Node.js 22 LTS is correct).
-  Wocai needs Node.js only to build the user interface.
+  Wocai needs Node.js only to build the user interface. If you cannot
+  install it, see "Use a portable Node.js". Node.js 24.22.1 was tested at
+  work.
 - GitHub Copilot CLI, with a sign-in (see "Install Copilot CLI and sign
   in").
 - Git, if you get Wocai with `git clone`.
@@ -50,12 +55,17 @@ You can also set a token in the environment variable
 
 The script does these steps:
 
-1. It checks Python 3.12, Node.js and npm before it changes a file.
-   - If `<repo>\.venv` exists, its Python must be 3.12. If it is not, the
-     script stops and gives the `Remove-Item` command that removes the
-     folder. Then run `.\setup.ps1` again.
-   - If `<repo>\.venv` does not exist, the script looks for `py -3.12`.
-2. It makes `<repo>\.venv` with `py -3.12 -m venv`, if the folder does not
+1. It checks Python 3.12 or later, Node.js and npm before it changes a
+   file.
+   - If `<repo>\.venv` exists, its Python must be 3.12 or later. If it is
+     not, the script stops and gives the `Remove-Item` command that removes
+     the folder. Then run `.\setup.ps1` again.
+   - If `<repo>\.venv` does not exist, the script looks for `py -3`. If
+     `py -3` gives a version before 3.12, the script stops and tells you
+     what to install.
+   - The script looks for a portable Node.js, and then for `node` and `npm`
+     on `PATH`.
+2. It makes `<repo>\.venv` with `py -3 -m venv`, if the folder does not
    exist.
 3. It installs the packages of `backend\requirements.txt` and
    `requirements-docs.txt` (`pypdf`, `python-docx`, `openpyxl` and
@@ -74,6 +84,35 @@ or `config-copilot\`.
 `powershell -ExecutionPolicy Bypass -File .\setup.ps1`. Use the same form
 for the other scripts. If the files came from a zip file, you can also use
 `Unblock-File` on each `.ps1` file.
+
+### Use a portable Node.js
+
+Use a portable Node.js if you cannot install Node.js on the computer.
+
+1. Get the Windows x64 zip file of Node.js.
+2. Extract it into `<repo>\.libs`. The folder
+   `<repo>\.libs\node-v<version>-win-x64` must hold `node.exe` and
+   `npm.cmd`.
+3. Run `.\setup.ps1`.
+
+The script uses this folder before a Node.js on `PATH`. If there are two or
+more such folders, it uses the highest version. If that version is not
+supported, the script stops: remove or replace the folder. If a folder has
+no `node.exe` or no `npm.cmd`, or if its name has a different form, the
+script does not use it and tells you.
+
+The script adds the folder to `PATH` only while npm runs, and only for its
+own process. Then it puts `PATH` back, also when a step fails. The `PATH` of
+your user and of the system do not change.
+
+If you type npm commands, type this line one time in that PowerShell
+window, in `<repo>`. Use the version of your folder:
+
+```
+$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"
+```
+
+This line changes that window only. The folder `.libs` is not in git.
 
 ## Start Wocai (`start.ps1`)
 

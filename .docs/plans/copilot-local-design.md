@@ -519,3 +519,15 @@ the result.
   `DeleteStage` command of the DELETE route, because a stage folder with no
   node still runs and `remove-node` needs a node id. A stage token does not
   get it. `get-canvas` marks a folder with no node.
+- **Python 3.12 or later, and a portable Node (TASK-088, the user's decision,
+  2026-11-06).** This replaces "Python 3.12" in §5 and §6. `setup.ps1` uses
+  `py -3` for the version check and for the environment, and accepts an
+  existing `.venv` with Python 3.12 or later. A folder
+  `<repo>\.libs\node-v<version>-win-x64` with `node.exe` and `npm.cmd` comes
+  before a Node on `PATH`. Of more than one, the setup uses the highest
+  version (compared as numbers), and the version check applies to that Node.
+  The setup adds the folder to the `PATH` of its process only while npm runs,
+  and a `finally` block restores `PATH`. The user and system `PATH` do not
+  change. `.libs/` is git-ignored. The probe looks for the version of its own
+  Python, not for a fixed version. Python 3.14.3 and Node 24.22.1 were tested
+  at work, and the pinned packages needed no change.

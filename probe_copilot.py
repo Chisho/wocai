@@ -66,6 +66,9 @@ REPORT_LINES = 600
 REPORT_STDERR_CHARS = 16000
 REPORT_SHARE_LINES = 60
 SAMPLE_CHARS = 1500
+VENV_PYTHON = "Python %d.%d" % sys.version_info[:2]
+"""What `python --version` must say in Copilot's shell. probe-copilot.ps1 runs
+this file with the Python of .venv, and the shell must find the same one."""
 
 TOKEN_NAMES = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 """The variables that hold a GitHub token for Copilot CLI (the last two for
@@ -1055,7 +1058,7 @@ async def part_shell(p: Probe) -> None:
         "a run whose job is three shell commands: `python --version`, `where.exe python` and `wocai --help`. "
         "Wocai puts the Scripts folder of .venv first on PATH, so `python` and `wocai` must be the ones of .venv."
     )
-    look = "the tool name of the shell, its events in the output, Python 3.12, the .venv path, and the usage text of wocai."
+    look = f"the tool name of the shell, its events in the output, {VENV_PYTHON}, the .venv path, and the usage text of wocai."
     if p.missing:
         p.not_run("shell", about, look)
         return
@@ -1071,13 +1074,13 @@ async def part_shell(p: Probe) -> None:
     venv = str(p.settings.venv_scripts).lower()
     p.facts.update(
         shell_tools=sorted(set(run.tools)),
-        shell_python=run.seen("Python 3.12"),
+        shell_python=run.seen(VENV_PYTHON),
         shell_venv=run.seen(venv) or run.seen(venv.replace("\\", "\\\\")),
         shell_wocai=run.seen("usage: wocai tools"),
     )
     results = [
         ("The tool names", ", ".join(sorted(set(run.tools))) or "none seen by Wocai's parser"),
-        ("Python 3.12 is in the output", _yes(p.facts["shell_python"])),
+        (f"{VENV_PYTHON} is in the output", _yes(p.facts["shell_python"])),
         (f"The Scripts folder of .venv ({p.settings.venv_scripts}) is in the output", _yes(p.facts["shell_venv"])),
         ("The usage text of wocai is in the output", _yes(p.facts["shell_wocai"])),
     ]
@@ -1489,7 +1492,7 @@ def checklist(p: Probe) -> list[str]:
     )
     add(
         CHECKLIST_TITLES[16], ("shell_python",),
-        lambda: f"tools: {', '.join(f.get('shell_tools') or []) or 'none'}; Python 3.12: {_yes(f['shell_python'])}; "
+        lambda: f"tools: {', '.join(f.get('shell_tools') or []) or 'none'}; {VENV_PYTHON}: {_yes(f['shell_python'])}; "
         f".venv first: {_yes(f.get('shell_venv', False))}; wocai found: {_yes(f.get('shell_wocai', False))}",
         lambda: "OK" if f["shell_python"] and f.get("shell_wocai") else "CHANGE",
         "If `python` is not the one of .venv, or `wocai` was not found, the PATH of Copilot's shell is not the one "

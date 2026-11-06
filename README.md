@@ -17,15 +17,17 @@ demo; it is not a sandbox.
 Run them in PowerShell, in the repo root.
 
 ```
-.\setup.ps1            # one time: the Python 3.12 venv, the backend, the UI build
+.\setup.ps1            # one time: the venv (Python 3.12 or later), the backend, the UI build
 .\start.ps1            # Wocai at http://localhost:8700; Ctrl+C stops it
 .\probe-copilot.ps1    # one time on a work computer: writes copilot-probe-report.md
 ```
 
-Before you start: install Python 3.12, Node.js 20.19+ or 22.12+, and
+Before you start: install Python 3.12 or later, Node.js 20.19+ or 22.12+
+(or put a portable Node in `.libs\node-v<version>-win-x64`), and
 Copilot CLI
 (`winget install GitHub.Copilot`), then sign in to Copilot (`copilot`, then
-`/login`).
+`/login`). Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned
+packages needed no change.
 
 ## Read next
 

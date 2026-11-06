@@ -22,6 +22,7 @@ __pycache__/
 .tmp/
 
 # Node / frontend
+/.libs/
 node_modules/
 frontend/dist/
 frontend/test-results/

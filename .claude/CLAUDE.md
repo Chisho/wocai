@@ -72,7 +72,7 @@ an image named in the prompt stay unknown until then. The main line's history
 test commands, a copy of `.claude/rules/rules.md` and the map of the docs. Keep
 it in sync with this file and with the rules.
 
-**Stack:** Python 3.12 + FastAPI backend in one process —
+**Stack:** Python 3.12 or later + FastAPI backend in one process —
 `wocai/store/` (the project store on Windows: path-based confinement that
 refuses links and junctions, `replace_with_retry`/`rename_with_retry` for held
 files, the history log, `tx.py`, `revert.py`, `mirror.py`, `watcher.py`, the
@@ -93,7 +93,8 @@ shell, floating file windows on `react-rnd` with CodeMirror 6,
 `.docs/design-system/tokens.json` by `npm run gen:tokens`; the Settings sheet,
 the Copilot check page, the Files, Console, Runs, History and Assistant
 panels, the project picker; five Playwright specs). The backend's
-dependencies are pinned in `backend/requirements.txt` (Windows, Python 3.12);
+dependencies are pinned in `backend/requirements.txt` (Windows; compiled for
+Python 3.12, and they needed no change on Python 3.14.3);
 the document packages for scripts are in `requirements-docs.txt`.
 
 ## How to Run
@@ -105,7 +106,7 @@ between the two, type `Pop-Location`.
 
 ```
 Use:
-  .\setup.ps1                      # one time: .venv (Python 3.12), backend, wocai command, UI build
+  .\setup.ps1                      # one time: .venv (Python 3.12 or later), backend, wocai command, UI build
   .\start.ps1                      # UI and API at http://localhost:8700; Ctrl+C stops it (about 3 s)
   .\probe-copilot.ps1              # one time on a work computer: writes copilot-probe-report.md
 
@@ -119,23 +120,34 @@ Tests (no test spends a Copilot request; the fake Copilot plays it):
   npm --prefix frontend run e2e    # Playwright: backend on 8701 with temp roots, Vite on 5174
 ```
 
-**Prerequisites:** Windows; Python 3.12 (`py -3.12`, or an existing 3.12
-`.venv`); Node.js 20.19+ or 22.12+; GitHub Copilot CLI (`winget install
-GitHub.Copilot` or `npm install -g @github/copilot`), signed in one time
-(`copilot`, then `/login`). No admin rights, no Docker, no API key. If
-PowerShell refuses a script: `powershell -ExecutionPolicy Bypass -File
-.\setup.ps1`.
+**Prerequisites:** Windows; Python 3.12 or later (`py -3`, which chooses the
+newest Python 3, or an existing `.venv` with such a version); Node.js 20.19+ or
+22.12+ (a portable Node in `.libs\`, or a Node on `PATH`); GitHub Copilot CLI
+(`winget install GitHub.Copilot` or `npm install -g @github/copilot`), signed
+in one time (`copilot`, then `/login`). No admin rights, no Docker, no API key.
+Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned packages
+needed no change. If PowerShell refuses a script: `powershell -ExecutionPolicy
+Bypass -File .\setup.ps1`.
 
 **Folders:** the projects root is `<user home>\Wocai\projects`
 (`WOCAI_PROJECTS_ROOT`), outside the repo, so Copilot does not read the
 repo's `AGENTS.md`; the app makes it at start. Git-ignored, in the repo:
 `config-copilot/` (the config root: `app.json` and `users/local/`,
-`WOCAI_CONFIG_ROOT`), `.tmp/exports/` (the export area), `.venv/`.
-`config/` is the main line's folder: this branch never reads it, and
+`WOCAI_CONFIG_ROOT`), `.tmp/exports/` (the export area), `.venv/`, `.libs/`
+(an optional portable Node). `config/` is the main line's folder: this branch never reads it, and
 `setup.ps1` never copies it. On an `invalid_config` error at start, fix or
 delete `config-copilot/app.json`. `WOCAI_PORT` changes the port;
 `WOCAI_COPILOT_COMMAND` (a JSON array) names the program that starts Copilot,
 before Settings' path and `copilot` on `PATH` (SPEC §10 lists every variable).
+
+**A portable Node:** `setup.ps1` uses a folder
+`.libs\node-v<version>-win-x64` that has `node.exe` and `npm.cmd`, before a
+Node on `PATH`. Of more than one, it uses the highest version, and the version
+check applies to that Node. It adds the folder to the `PATH` of its process
+only while npm runs, and then restores `PATH`. The user and system `PATH` do
+not change. For npm commands that you type, type this line one time in that
+window, in the repo root:
+`$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
 
 **First run:** the app checks Copilot CLI (`POST /api/copilot/check`). When it
 finds Copilot, the project picker opens at once; when not, the Copilot check

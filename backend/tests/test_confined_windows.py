@@ -99,7 +99,10 @@ def _with_reparse_tag(monkeypatch: pytest.MonkeyPatch, marked: set[Path], tag: i
         found = real_lstat(path, *args, **kwargs)
         if Path(path) not in marked:
             return found
-        extra = {name: getattr(found, name) for name in dir(found) if name.startswith("st_")}
+        # Only the fields that the sequence does not hold: Python 3.14 refuses
+        # a value in both.
+        positional = os.stat_result.__match_args__
+        extra = {name: getattr(found, name) for name in dir(found) if name.startswith("st_") and name not in positional}
         extra["st_file_attributes"] = found.st_file_attributes | stat.FILE_ATTRIBUTE_REPARSE_POINT
         extra["st_reparse_tag"] = tag
         return os.stat_result(tuple(found)[:10], extra)

@@ -1764,17 +1764,22 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
 
 ### Using Wocai on Windows
 
-- **Prerequisites:** Windows; Python 3.12 (`py -3.12`, for example from
+- **Prerequisites:** Windows; Python 3.12 or later (`py -3`, which chooses
+  the newest Python 3, for example from
   `winget install --id Python.Python.3.12 --scope user`, or an existing
-  `.venv` with Python 3.12); Node.js 20.19+ or 22.12+ (only to build the
-  UI); GitHub Copilot CLI (`winget install GitHub.Copilot` or `npm install
+  `.venv` with Python 3.12 or later); Node.js 20.19+ or 22.12+ (only to
+  build the UI: a portable Node in `.libs/node-v<version>-win-x64/`, or a
+  Node on `PATH`); GitHub Copilot CLI (`winget install GitHub.Copilot` or `npm install
   -g @github/copilot`), signed in (`copilot` one time, then `/login`, or a
   token in `COPILOT_GITHUB_TOKEN`); Git, when the tester gets the folder
-  by clone. No admin rights, no Docker, no API key.
+  by clone. No admin rights, no Docker, no API key. Python 3.14.3 and
+  Node 24.22.1 were tested at work, and the pinned packages needed no
+  change.
 - **`setup.ps1`** (in the repo root): it checks the prerequisites before it
-  changes a file; makes `.venv` with `py -3.12 -m venv` when `.venv` is
-  not there (an existing `.venv` must have Python 3.12, else the script
-  stops and says how to remove it); installs the backend and the document
+  changes a file; makes `.venv` with `py -3 -m venv` when `.venv` is not
+  there (it stops when `py -3` gives a version before 3.12; an existing
+  `.venv` must have Python 3.12 or later, else the script stops and says
+  how to remove it); installs the backend and the document
   packages (`backend/requirements.txt`, `requirements-docs.txt`: at least
   `pypdf`, `python-docx`, `openpyxl` and `pandas`) and then the backend
   itself, editable, which installs the `wocai` command into
@@ -1784,6 +1789,15 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
   updates everything. It installs from PyPI and npm, with the proxy
   settings of the machine. It never copies or changes `config/` or
   `config-copilot/`.
+- **A portable Node.** A folder `.libs/node-v<version>-win-x64/` that has
+  `node.exe` and `npm.cmd` comes before a Node on `PATH`. Of more than one,
+  `setup.ps1` uses the highest version (compared as numbers), and the
+  version check applies to the Node that it uses: an unsupported version
+  stops the script. The script adds the folder to the `PATH` of its process
+  only while npm runs, and restores `PATH` after a good or a failed step.
+  The user and system `PATH` do not change. For npm commands that a person
+  types, one line in that window, in the repo root:
+  `$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
 - **`start.ps1`:** it refuses with "Run setup.ps1 first." when the built UI
   or the venv is not there. It prints `Open http://localhost:<port>` and
   runs `.venv\Scripts\python -m wocai` in the foreground. One process
@@ -1802,8 +1816,8 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
   the git work tree of its working folder, and the `AGENTS.md` of the repo
   is for the developers of Wocai. The other folders are under the repo
   root, git-ignored: `config-copilot/` (the config root: `app.json` and
-  `users/`), `.tmp/exports/` (the export area) and `.venv/`. The config
-  root is not `config/`, the folder of the main line. The app resolves the
+  `users/`), `.tmp/exports/` (the export area), `.venv/` and `.libs/`
+  (the portable Node, when it is there). The config root is not `config/`, the folder of the main line. The app resolves the
   projects root one time when it starts (a junction, a `subst` drive or a
   mapped drive gives the real path), so the working folders, the prompt
   paths and the deny rules of Copilot have one spelling.

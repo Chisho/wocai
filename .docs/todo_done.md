@@ -1525,6 +1525,47 @@ Copilot request. Open: TASK-085 (the connection at work), TASK-086 (the
 deferred minors), BUG-046 and BUG-048 (BUG-047 was fixed in the
 Task 11 fix round).
 
+#### TASK-088 — Setup: Python 3.12 or later, and a portable Node — *done 2026-11-06*
+
+Built here again from the report of the work computer (TASK-087). The user
+approved the change of the SPEC.
+
+1. `setup.ps1` uses `py -3` for the version check and for the environment. It
+   accepts Python 3.12 or later, and an existing `.venv` with such a version
+   (`Test-PythonVersion` compares numbers, not text).
+2. `Find-PortableNode`: any `.libs\node-v<version>-win-x64` folder with
+   `node.exe` and `npm.cmd` comes before a Node on `PATH`. Of more than one,
+   the setup uses the highest version, compared as numbers. The version check
+   applies to the Node that is used, and an unsupported version stops the
+   setup. The setup names a folder that it does not use.
+3. The folder is on the `PATH` of the process only while npm runs, and a
+   `finally` block restores `PATH`. The user and system `PATH` do not change.
+   The setup names the portable `npm.cmd` in full, because PowerShell prefers
+   an `npm.ps1` in the same folder.
+4. `.gitignore`: `/.libs/`.
+5. `probe_copilot.py` looked for the fixed text "Python 3.12" in Copilot's
+   shell, so a `.venv` with Python 3.14 gave a false CHANGE in item 19.17. It
+   now looks for the version of its own Python (`VENV_PYTHON`). `make_server`,
+   `start.ps1` and `dev.ps1` have no version check.
+6. `test_confined_windows.py`: the fake `os.stat_result` excludes the
+   positional fields (`os.stat_result.__match_args__`), because Python 3.14
+   refuses a value in both. The production path checks did not change.
+7. The docs: `.claude/CLAUDE.md`, `AGENTS.md`, `README.md`,
+   `Wocai/USER-GUIDE.md`, `Wocai/SPEC.md` §10, `frontend/README.md`,
+   `.docs/architecture.md`, design §17.
+
+Tests here, on Python 3.12.13: `test_scripts_ps1.py` and
+`test_confined_windows.py` went from 79 passed to 97 passed. Each of ten
+deliberate breaks of `setup.ps1` failed at least one test. The tests use a
+small program that Windows PowerShell compiles (`fake_tool`), because the setup
+asks for `node.exe` by name.
+
+Not checked here: this computer has no Python 3.14 and no portable Node, so
+those results (Python 3.14.3, Node 24.22.1, npm 11.19.1, no change of the
+pinned packages) come from the report only. `.\setup.ps1` did not run here in
+full, because `npm ci` deletes `frontend/node_modules` first. TASK-090 holds
+the checks of the whole suite.
+
 ## BUG — Defects
 
 ### BUG-037 — `docker compose down` kills the egress proxy after 10 s — *fixed 2026-09-26*

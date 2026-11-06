@@ -173,36 +173,13 @@ repo has only the user's report of those changes: `origin/copilot-local` is
 still at `eb12cbb`, and `start.cmd` is not here. Do this task first.
 
 1. Nothing can leave the work computer (the user's ruling, 2026-11-06). So
-   build the changes again here from the report: TASK-088, TASK-089, TASK-090,
-   BUG-049 (done, in `.docs/todo_done.md`) and BUG-051. The IDs, counts and
+   build the changes again here from the report: TASK-088 (done), TASK-089,
+   TASK-090, BUG-049 (done) and BUG-051. The done items are in
+   `.docs/todo_done.md`. The IDs, counts and
    test names in those entries come from that report.
 2. The report is the only evidence of the work results. Run each check here
    again. What needs the work computer (the real Copilot, company SSO) stays
    in TASK-085.
-
-#### TASK-088 — Setup: Python 3.12 or later, and a portable Node — **High**
-
-Work-computer change. The tested versions are Python 3.14.3, Node 24.22.1 and
-npm 11.19.1, with no change of the pinned Python packages.
-
-- `setup.ps1` uses `py -3` for the version check and for the environment. It
-  accepts Python 3.12 or later, and an existing `.venv` with such a version.
-- `setup.ps1` prefers the portable `node.exe` and `npm.cmd`
-  (`.libs/node-v24.22.1-win-x64` at work). It adds their folder to the PATH of
-  the process only while npm runs, and a `finally` block restores that PATH.
-  The user and system PATH do not change.
-- Decide how the setup finds the folder: one fixed name, or any supported
-  version under `.libs/`. Add the folder to `.gitignore`: `.libs/` is not in
-  it now.
-- `backend/tests/test_confined_windows.py`: the fake `os.stat_result` excludes
-  duplicate positional fields, because Python 3.14 refuses them. The production
-  path checks do not change.
-- `backend/tests/test_scripts_ps1.py` expects the text "Python 3.12" and must
-  change with the setup. Add tests for competing Node tools on PATH, and for
-  the PATH restore after a good and a failed npm step.
-- Update the docs that say Python 3.12: `.claude/CLAUDE.md`, `AGENTS.md`,
-  `README.md`, `Wocai/USER-GUIDE.md`, `Wocai/SPEC.md` (a spec change: the user
-  approves it first).
 
 #### TASK-089 — `start.cmd`, and the sign-in of a managed account in the docs — **Medium**
 
@@ -544,7 +521,7 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 93 total (16 open, 77 done)*
+*Tally: 93 total (15 open, 78 done)*
 
 ---
 

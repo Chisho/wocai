@@ -16,7 +16,12 @@ to the repo root.
 ## Running it
 
 `.\setup.ps1` installs the packages (`npm ci`) and builds `dist/`, which
-`.\start.ps1` serves. For development:
+`.\start.ps1` serves. If `setup.ps1` used a portable Node, only its own npm
+steps have that Node on `PATH`. To run npm in a window, type this line one
+time in that window, in the repo root (Node.js 24.22.1 was tested at work):
+`$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
+
+For development:
 
 1. In one PowerShell window, in the repo root, start the backend:
    `.\dev.ps1`. It listens on 127.0.0.1:8700 and serves no UI.

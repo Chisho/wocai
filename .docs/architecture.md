@@ -70,7 +70,8 @@ never modified, and git-ignored on this branch).
 │   └── USER-GUIDE.md        # the user documentation
 ├── README.md                # what this branch is, the three commands, the tested Copilot CLI version
 ├── AGENTS.md                # instructions for a GitHub Copilot CLI session: commands, a copy of the rules, the docs map
-├── setup.ps1                # prepare the computer: checks Python 3.12 and Node.js, makes .venv, pip installs
+├── setup.ps1                # prepare the computer: checks Python 3.12 or later and Node.js (a portable Node
+│                            #   in .libs/ comes before PATH, on PATH only while npm runs), makes .venv, pip installs
 │                            #   backend/requirements.txt + requirements-docs.txt + the backend (editable, so
 │                            #   .venv\Scripts\wocai.exe exists), npm ci + npm run build, shows copilot --version
 ├── start.ps1                # start the app: .venv\Scripts\python -m wocai, on 127.0.0.1:8700 (WOCAI_PORT)
@@ -84,7 +85,8 @@ never modified, and git-ignored on this branch).
 ├── config-copilot/          # the default config root (git-ignored): app.json, users/<author id>/
 ├── config/                  # the config folder of the main line (git-ignored); this branch never reads it
 ├── .tmp/exports/            # the default export area (git-ignored)
-├── .venv/                   # the one Python 3.12 venv (git-ignored)
+├── .venv/                   # the one venv, Python 3.12 or later (git-ignored)
+├── .libs/                   # an optional portable Node, node-v<version>-win-x64/ (git-ignored)
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
 ├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/)
 ├── .docs/                   # architecture, copilot-connection, todo, todo_done, conventions, plans/, design-system/
@@ -455,7 +457,7 @@ processes, each in a Windows Job Object.
 the only integration (no MCP server). There is no model adapter: a native
 Copilot replacement would change `wocai/copilot/` only.
 
-**Packages for scripts.** One venv, `<repo>/.venv` (Python 3.12), holds the
+**Packages for scripts.** One venv, `<repo>/.venv` (Python 3.12 or later), holds the
 backend and the document packages of `requirements-docs.txt` (pypdf,
 python-docx, openpyxl, pandas). Scripts and Copilot's `python` use it.
 There is no per-project environment.
@@ -1285,8 +1287,8 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
 
 ## Deployment (SPEC.md §10)
 
-Windows only, no containers. `setup.ps1` prepares the computer (Python
-3.12 venv `.venv`, the backend and the document packages, the `wocai`
+Windows only, no containers. `setup.ps1` prepares the computer (the venv
+`.venv` with Python 3.12 or later, the backend and the document packages, the `wocai`
 command, the UI build) and can run again at any time; it never copies
 `config/` into `config-copilot/`. `start.ps1` runs `.venv\Scripts\python -m
 wocai`: one process on `127.0.0.1:<WOCAI_PORT or 8700>` that serves the API
