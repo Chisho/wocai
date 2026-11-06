@@ -570,7 +570,9 @@ This does not meet "the canvas never lies".
 
 The fix needs the folder list in `ProjectView` (an API change), a row or mark
 for such a folder, and a way to delete it. Also check an agent folder with no
-node: `get_canvas` does not list it, and `start-run` accepts it by name.
+node: `get_canvas` does not list it, and `start-run` accepts it by name. Also
+show this state: an agent folder renamed in case only, outside the app, keeps
+the status `ok`, while the structural routes refuse it with a 404 message.
 
 ### BUG-053 — Another spelling of a project or stage name passes a check — **Medium**
 
@@ -587,6 +589,11 @@ case, but some checks compare exact text. The agent name is fixed
   the node stays. `add_node --stage` has the same gap.
 - DELETE node with `delete_backing` trusts the agent in `node.path` of a
   hand-edited `canvas.json`.
+- `MoveFile`, `RenameProject` and `DeleteProject` check for a live run only
+  before the lock, so a run that starts during the wait passes.
+- `RepointNode` can move an agent node off its folder. If that node has stage
+  nodes, the collision check stops the move back, so the Assistant cannot repair
+  it alone.
 
 *Tally: 53 total (5 open, 48 done)*
 
