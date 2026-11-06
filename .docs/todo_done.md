@@ -2177,6 +2177,41 @@ not enough free space for the export file. Free space on the disk of the
 export folder (.tmp/exports in the Wocai folder, or WOCAI_EXPORTS_ROOT),
 then export." `tests/test_export_snapshot.py` pins the new text.
 
+### BUG-049 — Each log and record update copies the full file for undo — *fixed 2026-11-06*
+
+`copilot-local`, found on a work computer on 2026-10-29. Each streamed event
+of a turn copied the whole log into `history/blobs/`. One project had 13,503
+unreferenced history copies, 31.737 GiB. The fix at work cannot leave that
+computer (TASK-087), so it was built again here. At work, 12 regression cases
+failed before the fix, and 18 focused checks and 147 related tests passed after
+it.
+
+Cause: `ProjectStore.apply` kept internal updates out of history entries, but
+its `capture` check tested only the author and `NEVER_UNDOABLE`. The Assistant
+is an undoable author, so `AppendAssistantLog`, `RecordAssistantTurn` and a
+second `WriteTurnPrompt` of one turn stored the old bytes, and no entry cited
+them. `WriteRunState` and an `AppendFile` onto a runtime-owned name in a run
+folder had the same gap. The run manager writes these as `agent_run`, which is
+never captured, so they made no copy in the app.
+
+Fix: `_is_trail` in `backend/wocai/store/store.py` is the one check for the
+capture, the entry and the partial entry. The records keep their contents.
+User and Assistant edits keep undo and redo, also "Undo this turn". A user's
+own `files/run.log` stays an ordinary edit. The watcher was not a second route:
+`assistant/` and `runs/` are not on the mirror's surface. Tests hold this too.
+No SPEC change: SPEC §7 already calls these files records, not entries.
+
+`backend/tests/test_trail_capture.py` has 46 cases: 21 failed before the fix,
+all on the blob check, and 25 are guards that passed before it. All 46 pass
+after it, with 741 other related tests.
+
+The sweep for old unreferenced copies: not built, by the user's choice. Old
+copies stay in a project until `HistoryIndex.prune` next collects blobs (when
+a cap is crossed, or after more than 200 superseded mirror copies in one
+process). The project at work was cleaned one time by hand, offline: 52 history
+entries, 17 mirror records and 35 referenced copies stayed, and no log was
+deleted.
+
 ## CR — Change Requests
 
 ### BUG-028 — `during_runs` carries bare run ids, unique only within an agent — *fixed 2026-09-23*

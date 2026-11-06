@@ -848,11 +848,13 @@ memory; the messages of an interrupted turn are only in `assistant.log`.
 a blob id that is not a sha raises `history_unavailable`) and `HistoryIndex`
 (the in-memory entries per project; `derive` computes the `Cursor`). There
 is no cursor file. `UNDOABLE_KINDS = {user, assistant, disk_edit}`: a run's
-entries are on record and never captured. Everything read from `history/` is
-validated at load, and a bad line or entry is dropped, never repaired. The
-revert's dry run refuses any op on a store-owned path. A command that raises
-after `Tx` has written leaves a **partial entry** (`failed` set), so the log
-never lags disk. A `disk_edit` entry records `during_runs`.
+entries are on record and never captured. A trail write is never captured
+too, with any author (see "The three handler tables"). Everything read from
+`history/` is validated at load, and a bad line or entry is dropped, never
+repaired. The revert's dry run refuses any op on a store-owned path. A
+command that raises after `Tx` has written leaves a **partial entry**
+(`failed` set), so the log never lags disk. A `disk_edit` entry records
+`during_runs`.
 
 **Revert.** `Revert(entries, later, force, redo)` in `store/revert.py`,
 applied through `apply`: the dry run walks the ops on a simulated view and
@@ -906,9 +908,12 @@ Copilot event. All three are reached only through `ProjectStore.apply`,
 under the same per-project lock, with the same `Author`. Every handler
 writes only through `Tx`. Trail writes (`TRAIL_COMMANDS`: `WriteRunState`,
 `AppendAssistantLog`, `RecordAssistantTurn`, `WriteTurnPrompt`, and an
-`AppendFile` onto a runtime-owned name) produce no entry; `CreateRunFolder`,
-`CopyRunFiles` and `DeleteRun` (`NEVER_UNDOABLE`) are logged but never
-reversible.
+`AppendFile` onto a runtime-owned name in a run folder; the check is `_is_trail`
+in `store/store.py`) produce no entry and no before-content copy, with any
+author: the file is the record, and no entry cites a copy (BUG-049). These
+files are not on the mirror's surface, so the watcher makes no copy of them
+too. `CreateRunFolder`, `CopyRunFiles` and `DeleteRun` (`NEVER_UNDOABLE`) are
+logged but never reversible.
 
 ### Export and import of a project (SPEC.md §3, §4, §11)
 

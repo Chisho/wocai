@@ -130,7 +130,8 @@ EXPORT_ENTRY_OVERHEAD_BYTES = 4096
 EXPORT_SPACE_MARGIN_BYTES = 64 * 1024 * 1024
 
 # Commands whose writes are the trail itself. Logging them would be a log of
-# the log (CR-004 delta 1).
+# the log (CR-004 delta 1), and capturing them a copy of the whole file for
+# each line, which no entry cites (BUG-049).
 TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt})
 # Records of a run: logged so the panel shows "run started", never captured,
 # never undoable (SPEC §7.1; DeleteRun per CR-002 delta G).
@@ -145,6 +146,11 @@ def _is_trail_append(cmd: Command) -> bool:
         and PurePosixPath(cmd.path).name in RUNTIME_OWNED
         and _points_into_a_run(cmd.path)
     )
+
+
+def _is_trail(cmd: Command) -> bool:
+    """A write that is the trail itself: no history entry, no before-content."""
+    return type(cmd) in TRAIL_COMMANDS or _is_trail_append(cmd)
 
 
 def _now() -> str:
@@ -1986,7 +1992,11 @@ class ProjectStore:
                         cmd = _fresh_revert(index, cmd)
                         if cmd.guard is not None:
                             cmd.guard(cmd.entries)
-                    capture = author.kind in UNDOABLE_KINDS and type(cmd) not in NEVER_UNDOABLE
+                    capture = (
+                        author.kind in UNDOABLE_KINDS
+                        and type(cmd) not in NEVER_UNDOABLE
+                        and not _is_trail(cmd)
+                    )
                     mirror = self.mirror(project_id)
                     tx = Tx(
                         root=root,
@@ -2055,8 +2065,7 @@ class ProjectStore:
                     entry = cursor = None
                     undone = set()
                     logged = (
-                        type(cmd) not in TRAIL_COMMANDS
-                        and not _is_trail_append(cmd)
+                        not _is_trail(cmd)
                         and not result.noop
                         # A disk change under runs/ refreshes the canvas but is
                         # a run's record, not an edit: no op, no entry.
@@ -2131,7 +2140,7 @@ class ProjectStore:
         failure here is logged, and the handler's own error is what the
         caller must see. A trail command's writes are the trail itself and
         get no entry here either, as on the success path."""
-        if not tx.ops or type(cmd) in TRAIL_COMMANDS or _is_trail_append(cmd):
+        if not tx.ops or _is_trail(cmd):
             return None
         try:
             if not isinstance(cmd, ReconcileDiskChange):

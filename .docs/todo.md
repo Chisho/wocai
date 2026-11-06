@@ -65,6 +65,12 @@ Work for the user, on a work computer with Copilot CLI. Follow
      tests run: Playwright and Vite stop, the backend stops, port 8701 is
      free, and no `%TEMP%\wocai-e2e-*` folder stays.
 
+**Status (bring-up on a work computer, 2026-10-29):** step 1 is done without
+the probe: setup, the sign-in and one short Assistant message work. Copilot
+CLI 1.0.88 (WinGet) was used. Open: the probe, the checklist, one full demo
+workflow, the two Ctrl+C checks. These use Copilot requests, so run them only
+when the user asks.
+
 #### TASK-086 — The deferred minors of the branch build — **Low**
 
 From the reviews of Tasks 1–10 (each one checked against the code on
@@ -159,6 +165,137 @@ From the reviews of Tasks 1–10 (each one checked against the code on
   - `stage_prompt` gets the attempt number from two places (`attempt`, and
     `previous.attempt + 1` in `_resume`): use `attempt` in both.
   - `ToolCall.arguments` (`backend/wocai/tooltypes.py`): `dict[str, Any]`.
+
+#### TASK-087 — Bring the changes of the work computer into this repo — **High**
+
+The bring-up of 2026-10-29 changed a copy of the repo on a work computer. This
+repo has only the user's report of those changes: `origin/copilot-local` is
+still at `eb12cbb`, and `start.cmd` is not here. Do this task first.
+
+1. Nothing can leave the work computer (the user's ruling, 2026-11-06). So
+   build the changes again here from the report: TASK-088, TASK-089, TASK-090,
+   BUG-049 (done, in `.docs/todo_done.md`) and BUG-051. The IDs, counts and
+   test names in those entries come from that report.
+2. The report is the only evidence of the work results. Run each check here
+   again. What needs the work computer (the real Copilot, company SSO) stays
+   in TASK-085.
+
+#### TASK-088 — Setup: Python 3.12 or later, and a portable Node — **High**
+
+Work-computer change. The tested versions are Python 3.14.3, Node 24.22.1 and
+npm 11.19.1, with no change of the pinned Python packages.
+
+- `setup.ps1` uses `py -3` for the version check and for the environment. It
+  accepts Python 3.12 or later, and an existing `.venv` with such a version.
+- `setup.ps1` prefers the portable `node.exe` and `npm.cmd`
+  (`.libs/node-v24.22.1-win-x64` at work). It adds their folder to the PATH of
+  the process only while npm runs, and a `finally` block restores that PATH.
+  The user and system PATH do not change.
+- Decide how the setup finds the folder: one fixed name, or any supported
+  version under `.libs/`. Add the folder to `.gitignore`: `.libs/` is not in
+  it now.
+- `backend/tests/test_confined_windows.py`: the fake `os.stat_result` excludes
+  duplicate positional fields, because Python 3.14 refuses them. The production
+  path checks do not change.
+- `backend/tests/test_scripts_ps1.py` expects the text "Python 3.12" and must
+  change with the setup. Add tests for competing Node tools on PATH, and for
+  the PATH restore after a good and a failed npm step.
+- Update the docs that say Python 3.12: `.claude/CLAUDE.md`, `AGENTS.md`,
+  `README.md`, `Wocai/USER-GUIDE.md`, `Wocai/SPEC.md` (a spec change: the user
+  approves it first).
+
+#### TASK-089 — `start.cmd`, and the sign-in of a managed account in the docs — **Medium**
+
+Work-computer change.
+
+- `start.cmd` calls `start.ps1` from a separate console, for a double-click in
+  File Explorer. It keeps the final output visible and returns the exit code.
+  The change of a VS Code project window does not close that console. Six batch
+  tests use a fake app and check error visibility, exit codes, folders,
+  environment values, and paths with spaces, `&` and `!`.
+- Manual check, which the batch tests cannot prove: a double-click, a VS Code
+  window change, and Ctrl+C (Windows can ask to end the batch job: answer `Y`).
+- `Wocai/USER-GUIDE.md`, `AGENTS.md`, `.docs/copilot-connection.md`:
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. This
+    changes the policy for that process only.
+  - `copilot login --device-code`. For a managed account on GitHub.com: type
+    the full username with its `_SHORTCODE` part, select **Sign in with your
+    identity provider**, and finish the company SSO and MFA. The tested account
+    needed no `--host`.
+  - A good version check does not prove the sign-in or the right to make model
+    requests. Only an Assistant message proves them, and it uses a request.
+- `README.md`: the tested Copilot CLI version is 1.0.88.
+
+#### TASK-090 — Confirm the test state after the changes — **High**
+
+- Run the whole backend suite here. The last run at work (1,871 tests) ended
+  with exit code 1: `test_a_project_with_a_non_ascii_id_downloads_and_exports_again`
+  in `backend/tests/test_export_api.py` failed, and it passed alone in 1.84 s.
+  Find out why. Export code did not change. Until then, a clean suite is not
+  confirmed.
+- Run the frontend tests, lint and build, and `npm --prefix frontend run e2e`.
+  The browser suite did not run at work.
+- Python 3.12 and 3.13 were not tested on the work computer. Test at least
+  Python 3.12, the minimum.
+
+#### TASK-091 — The follow-ups of the bring-up — **Low**
+
+- `npm audit` gives five findings: one moderate, two high, two critical. Review
+  them before any deployment. No automatic audit fix was run.
+- Replace the deprecated asyncio event-loop policy APIs before support for
+  Python 3.16 (ten warnings in the backend run).
+
+#### TASK-092 — Run Copilot in its sandbox — **High** (a new branch)
+
+The user's request of 2026-11-06: IT will check the app, so isolate as much as
+possible. Build this on a new branch, `copilot-sandbox`, made from
+`copilot-local` after TASK-087 to TASK-090. No design is written yet.
+
+Decisions of the user:
+
+- Sandbox mode comes from a key in `app.json` (`defaults`), proposed name
+  `sandbox`, type boolean. **A missing key means sandbox on.** The key is
+  temporary, for tests of both modes: delete it and the mode without a sandbox
+  later.
+- In sandbox mode, no script runs through Wocai's executor: the Assistant's
+  `run_script` tool and the UI's run of one script both go. The Assistant runs
+  a script in its own sandboxed shell.
+- MXC around the script executor (`wxc-exec.exe`) is parked.
+
+Open before the design:
+
+- The work computer: Windows 11 Enterprise 24H2, build 26100.9711, Copilot CLI
+  1.0.88. GitHub's docs name 25H2 and 26H1; the MXC docs also list 24H2 up to
+  build 26100.9550, so this build can be supported. `copilot help sandbox` shows
+  its manual, and `/sandbox policy` says that sandboxing is off and that no
+  policy is in force. Live result there: with `--sandbox --allow-all
+  --no-ask-user`, the sandbox blocked a shell write to the parent folder of the
+  working folder. Without `--allow-all-paths`, Copilot's own permission check
+  refuses such a write first, and nobody can approve it with `--no-ask-user`.
+- A live test on this computer (it uses requests, so only when the user says):
+  loopback from the sandbox to `127.0.0.1`, `--add-dir` in the sandbox,
+  `--allow-all-tools` with the sandbox, no bypass with `-p` and `--no-ask-user`,
+  `wocai.exe` and Python of `<repo>\.venv` in the sandbox, and what `--sandbox`
+  does on a Windows version that cannot run it.
+- How `wocai` reaches the app with no local network: a request file (preferred
+  now), the SDK's custom tools, or `127.0.0.1` with "Allow local network".
+
+#### TASK-093 — Connect to the company's MCP tools — **Low** (waits for the company)
+
+The user's note of 2026-11-06: the company plans to open MCP access to its own
+tools, so Wocai can need them. Do not build this before those servers exist.
+A design needs these answers from IT: the server type (remote or local), the
+sign-in, and which tools can change data.
+
+- `--allow-all-tools` also allows each MCP tool that Copilot has configured,
+  with no approval. Decide which tools an agent and the Assistant can use
+  (`--allow-tool`, `--deny-tool`, `--available-tools`). Do this in
+  `copilot_args`, and check how the allow list and TASK-092 work together.
+- GitHub's docs say that remote MCP servers are never sandboxed. Tell IT this.
+- `-p --no-ask-user` cannot do an interactive sign-in. The sign-in must be
+  ready before a stage or a turn starts.
+- Selecting servers per agent changes `agent.json` and the SPEC, so the user
+  approves that first.
 
 ### Main line: Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
 
@@ -407,7 +544,7 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 86 total (9 open, 77 done)*
+*Tally: 93 total (16 open, 77 done)*
 
 ---
 
@@ -435,7 +572,40 @@ the process gets its arguments as `subprocess.list2cmdline` quotes them.
 The record does not say what Windows ran when an argument holds a space or
 a quote. Use `list2cmdline`, with a test.
 
-*Tally: 48 total (2 open, 46 done)*
+### BUG-050 — A stage removed from the canvas can still run — **High**
+
+`copilot-local`, seen on a work computer on 2026-10-29. Open and blocking there:
+an orphaned stage 30 stops stage 40.
+
+- The user asked the Assistant to move a comparison into a separate agent. The
+  Assistant removed the nodes but kept their workflow folders (`55-compare`,
+  `60-compare`), and it said again and again that the removal was not complete.
+  `30-verify-gt` stayed too. A temporary `25-verify-gt` did not remove it.
+- Cause: `remove_node` (`backend/wocai/assistant/tools.py`) keeps the backing
+  folder unless `delete_backing` is true. The runner finds stages from the
+  workflow folders, not from canvas nodes. The stage-run planner is correct: it
+  needs every earlier workflow folder.
+- After the node is gone, the Assistant has no way to remove the folder:
+  `remove_node` needs a node id. `DeleteStage` and its DELETE route remove a
+  stage by agent and folder through the store, but no Assistant tool uses them.
+- Expected: for a request to remove or move a stage, the Assistant checks the
+  canvas and the executable stage list before it reports success. It states
+  clearly when a removal is on the canvas only. Run outputs and history do not
+  change.
+- Also check that the UI shows a workflow folder with no node. "The canvas
+  never lies" must apply here. This was not checked.
+- A new tool (for example `delete_stage` with `wocai delete-stage`) changes the
+  twelve tools and SPEC §6a, so the user approves it first. Repair the blocked
+  project only when the user asks.
+
+### BUG-051 — WebSocket cancellation tracebacks after a stop — **Low**
+
+`copilot-local`, seen on a work computer on 2026-10-29. The server stopped on
+Ctrl+C, but it logged WebSocket cancellation tracebacks after the graceful
+shutdown wait. Repeat the Ctrl+C check with the fix of BUG-049, and then find
+the cause if the tracebacks stay. Shutdown handling did not change at work.
+
+*Tally: 51 total (4 open, 47 done)*
 
 ---
 
