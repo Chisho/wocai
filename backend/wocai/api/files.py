@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
 from wocai.api.deps import current_author, get_runs, get_store
-from wocai.api.objects import MutationResponse, assert_no_live_run, respond, run
+from wocai.api.objects import MutationResponse, assert_free_agent, respond, run
 from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -266,8 +266,9 @@ async def move_file(
     folder holds either path is live: the run may use the file."""
     for path in (body.path, body.to):
         parts = normalize_relpath(path).parts
-        if len(parts) >= 2 and parts[0] == "agents":
-            assert_no_live_run(runs, project_id, parts[1])
+        # Folded: on NTFS `Agents/x` is `agents/x`, and the guard must see it.
+        if len(parts) >= 2 and parts[0].casefold() == "agents":
+            assert_free_agent(store, runs, project_id, parts[1])
     return await run(store, MoveFile(project=project_id, path=body.path, to=body.to), author, project_id)
 
 

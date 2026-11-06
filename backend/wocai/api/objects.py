@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
@@ -37,6 +39,16 @@ def assert_no_live_run(runs: RunManager, project_id: str, agent: str | None = No
     """The structural-edit guard, kept at this name for the routes. The check
     itself lives on the run manager so the Assistant's tools share it
     without importing the API layer."""
+    runs.assert_no_live_run(project_id, agent)
+
+
+def assert_free_agent(
+    store: ProjectStore, runs: RunManager, project_id: str, agent: str
+) -> None:
+    """The structural-edit guard for an agent name from a request. The exact
+    name first: the guard compares names as text, but NTFS also opens the
+    folder for another case or for its 8.3 name."""
+    store.require_agent(project_id, agent)
     runs.assert_no_live_run(project_id, agent)
 
 
@@ -98,7 +110,7 @@ async def rename_agent(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
-    assert_no_live_run(runs, project_id, agent)
+    assert_free_agent(store, runs, project_id, agent)
     cmd = RenameAgent(project=project_id, agent=agent, name=body.name)
     return await run(store, cmd, author, project_id)
 
@@ -111,7 +123,7 @@ async def delete_agent(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
-    assert_no_live_run(runs, project_id, agent)
+    assert_free_agent(store, runs, project_id, agent)
     cmd = DeleteAgent(project=project_id, agent=agent)
     return await run(store, cmd, author, project_id)
 
@@ -125,7 +137,7 @@ async def create_stage(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
-    assert_no_live_run(runs, project_id, agent)
+    assert_free_agent(store, runs, project_id, agent)
     cmd = CreateStage(
         project=project_id, agent=agent, name=body.name, after=body.after, at_front=body.at_front
     )
@@ -142,7 +154,7 @@ async def rename_stage(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
-    assert_no_live_run(runs, project_id, agent)
+    assert_free_agent(store, runs, project_id, agent)
     cmd = RenameStage(project=project_id, agent=agent, folder=folder, name=body.name)
     return await run(store, cmd, author, project_id)
 
@@ -156,7 +168,7 @@ async def reorder_stages(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
-    assert_no_live_run(runs, project_id, agent)
+    assert_free_agent(store, runs, project_id, agent)
     cmd = ReorderStages(project=project_id, agent=agent, order=body.order)
     return await run(store, cmd, author, project_id)
 
@@ -170,8 +182,13 @@ async def delete_stage(
     author: Author = Depends(current_author),
     runs: RunManager = Depends(get_runs),
 ) -> MutationResponse:
-    assert_no_live_run(runs, project_id, agent)
-    cmd = DeleteStage(project=project_id, agent=agent, folder=folder)
+    assert_free_agent(store, runs, project_id, agent)
+    cmd = DeleteStage(
+        project=project_id,
+        agent=agent,
+        folder=folder,
+        guard=partial(runs.assert_no_live_run, project_id, agent),
+    )
     return await run(store, cmd, author, project_id)
 
 

@@ -102,6 +102,7 @@ def main():
     print("cwd=" + os.getcwd())
     print("port=" + os.environ.get("WOCAI_PORT", ""))
     print("projects=" + os.environ.get("WOCAI_PROJECTS_ROOT", ""))
+    print("policy=" + os.environ.get("PSExecutionPolicyPreference", ""))
     sys.stderr.write("an app error on stderr\\n")
     sys.stdout.flush()
     sys.stderr.flush()
@@ -116,9 +117,13 @@ if __name__ == "__main__":
 """A `wocai` package that shows what the app gets from start.cmd and start.ps1."""
 
 FAKE_PIP = """\
+import os
 import sys
 
 sys.stderr.write("[notice] a pip notice on stderr\\n")
+if "FAKE_POLICY_LOG" in os.environ:
+    with open(os.environ["FAKE_POLICY_LOG"], "a") as log:
+        log.write("pip " + os.environ.get("PSExecutionPolicyPreference", "") + "\\n")
 """
 """A `pip` package that writes a notice to stderr and exits 0, as pip does."""
 
@@ -139,9 +144,11 @@ setup asks for `node.exe` and `.venv\\Scripts\\python.exe` by these names, so a
 
 def _fake_npm(name: str) -> str:
     """An `npm.cmd` that warns on stderr, adds `name`, its arguments and PATH to
-    the file FAKE_NPM_LOG, and fails at `run` when FAKE_NPM_FAIL is set."""
+    the file FAKE_NPM_LOG, adds the execution policy it got to FAKE_POLICY_LOG,
+    and fails at `run` when FAKE_NPM_FAIL is set."""
     return (
         "@echo npm warn: a warning on stderr 1>&2\r\n"
+        '@if defined FAKE_POLICY_LOG >>"%FAKE_POLICY_LOG%" echo npm %PSExecutionPolicyPreference%\r\n'
         f'@if defined FAKE_NPM_LOG >>"%FAKE_NPM_LOG%" echo {name} %1 %2 PATH=%PATH%\r\n'
         '@if "%1"=="run" if defined FAKE_NPM_FAIL exit /b 3\r\n'
         "@exit /b 0\r\n"
@@ -229,6 +236,20 @@ def _system_path() -> str:
 
 def _said(result: subprocess.CompletedProcess[str]) -> str:
     return result.stdout + result.stderr
+
+
+def _in_one_window(script: Path, tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run `script` in a PowerShell that has Bypass and goes on after it, as a
+    user's window does. The window then prints `after=` and its policy variable."""
+    command = f"& '{script}'; Write-Output ('after=' + $env:PSExecutionPolicyPreference)"
+    return subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=tmp_path,
+        timeout=120,
+    )
 
 
 def _probe_module():
@@ -321,6 +342,38 @@ def test_start_and_dev_give_the_exit_code_of_the_app(tmp_path: Path, name: str) 
     assert code == 3, log
 
 
+@pytest.mark.parametrize("name", ["start.ps1", "dev.ps1"])
+def test_start_and_dev_keep_the_bypass_policy_from_the_app(tmp_path: Path, name: str) -> None:
+    """-ExecutionPolicy Bypass sets a variable that each child gets. Copilot's
+    shells and scripts must not get it."""
+    root = _start_layout(tmp_path, name, app=FAKE_WOCAI_REPORTING)
+    done = _powershell(root / name, env=_env(FAKE_WOCAI_EXIT=None))
+    assert done.returncode == 0, _said(done)
+    assert "policy=\n" in done.stdout, done.stdout
+    assert "Wocai stopped." in done.stdout
+
+
+@pytest.mark.parametrize("name", ["start.ps1", "dev.ps1"])
+@pytest.mark.parametrize("code", ["0", "3"], ids=["good stop", "failed stop"])
+def test_a_typed_start_gives_the_policy_back_to_its_window(tmp_path: Path, name: str, code: str) -> None:
+    """When you type the script, its process is your PowerShell window."""
+    root = _start_layout(tmp_path, name, app=FAKE_WOCAI_REPORTING)
+    done = _in_one_window(root / name, tmp_path, _env(FAKE_WOCAI_EXIT=code))
+    assert "policy=\n" in done.stdout
+    assert "after=Bypass" in done.stdout, done.stdout
+
+
+def test_probe_keeps_the_bypass_policy_from_its_python(tmp_path: Path) -> None:
+    root = _layout(tmp_path, "probe-copilot.ps1")
+    (root / PROBE_HELPER).write_text(
+        'import os\nprint("policy=" + os.environ.get("PSExecutionPolicyPreference", ""))\n', encoding="utf-8"
+    )
+    _link_venv(root)
+    done = _powershell(root / "probe-copilot.ps1", stdin="y\n", env=_env())
+    assert done.returncode == 0, _said(done)
+    assert "policy=\n" in done.stdout, done.stdout
+
+
 # -- start.cmd --------------------------------------------------------------------
 
 CLOSE_PROMPT = "Push any key to close this window."
@@ -397,6 +450,12 @@ def test_start_cmd_runs_the_app_in_the_repo_from_any_folder(tmp_path: Path) -> N
     done = _start_cmd(root, env=_env(FAKE_WOCAI_EXIT=None), cwd=elsewhere)
     assert done.returncode == 0, _said(done)
     assert f"cwd={root}\n" in done.stdout
+
+
+def test_start_cmd_keeps_the_bypass_policy_from_the_app(tmp_path: Path) -> None:
+    done = _start_cmd(_start_cmd_layout(tmp_path), env=_env(FAKE_WOCAI_EXIT=None))
+    assert done.returncode == 0, _said(done)
+    assert "policy=\n" in done.stdout, done.stdout
 
 
 def test_start_cmd_gives_the_environment_to_the_app(tmp_path: Path) -> None:
@@ -635,7 +694,8 @@ def _setup_in_one_process(root: Path, tmp_path: Path, path: str, **changes: str 
     npm_log = tmp_path / "npm.log"
     command = (
         f"& '{root / 'setup.ps1'}' *> '{log}'; $code = $LASTEXITCODE; "
-        f"[IO.File]::WriteAllText('{after}', $env:PATH); exit $code"
+        f"[IO.File]::WriteAllText('{after}', $env:PATH); "
+        f"[IO.File]::WriteAllText('{tmp_path / 'policy-after.txt'}', $env:PSExecutionPolicyPreference); exit $code"
     )
     env = _env(PATH=path, FAKE_NPM_LOG=str(npm_log), **{"FAKE_NPM_FAIL": None, **changes})
     done = subprocess.run(
@@ -735,6 +795,29 @@ def test_setup_gives_path_back_after_the_npm_steps(tmp_path: Path, fake_tool: Pa
     assert all(line.endswith(f" PATH={folder};{path}") for line in calls), calls
     assert len(calls) == 2
     assert after == path
+
+
+def test_setup_runs_npm_cmd_when_node_is_on_path(tmp_path: Path) -> None:
+    """A Node on PATH also has an npm.ps1, and PowerShell prefers it. A step
+    has no execution policy of its own, so a machine that refuses scripts
+    would refuse npm.ps1 too."""
+    root, path = _setup_layout(tmp_path)
+    (Path(path.split(os.pathsep)[0]) / "npm.ps1").write_text("exit 9\n", encoding="ascii")
+    code, log, _, calls = _setup_in_one_process(root, tmp_path, path)
+    assert code == 0, log
+    assert [line.split()[0] for line in calls] == ["path-npm", "path-npm"]
+
+
+@pytest.mark.parametrize("fail", [None, "1"], ids=["good npm steps", "failed npm step"])
+def test_setup_keeps_the_bypass_policy_from_pip_and_npm_and_gives_it_back(tmp_path: Path, fail: str | None) -> None:
+    root, path = _setup_layout(tmp_path)
+    seen = tmp_path / "policy.log"
+
+    code, log, _, _ = _setup_in_one_process(root, tmp_path, path, FAKE_POLICY_LOG=str(seen), FAKE_NPM_FAIL=fail)
+
+    assert (code == 0) == (fail is None), log
+    assert [line.strip() for line in seen.read_text(encoding="ascii").splitlines()] == ["pip", "pip", "npm", "npm"]
+    assert (tmp_path / "policy-after.txt").read_text(encoding="ascii") == "Bypass"
 
 
 def test_setup_does_not_change_the_path_of_the_user_or_the_system() -> None:

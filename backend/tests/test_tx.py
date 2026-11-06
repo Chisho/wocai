@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.junctions import make_junction
+from wocai.store import confined
 from wocai.store.history import BlobStore
 from wocai.store.paths import PathError
 from wocai.store.tx import Tx
@@ -75,6 +76,53 @@ def test_a_file_over_the_cap_is_written_but_reported_and_not_captured(root):
     assert op.before == sha(b"x" * (CAP + 1)) and not op.captured
     assert t.over_cap == ["files/big.bin"]
     assert (root / "files" / "big.bin").read_bytes() == b"y"
+
+
+def test_a_file_over_the_cap_is_never_read_whole(root, monkeypatch):
+    """The size decides before any read: the hash goes through in blocks, and
+    the blob store gets nothing."""
+    (root / "files" / "big.bin").write_bytes(b"x" * (CAP + 1))
+    reads = []
+    real_read = confined.read_bytes
+
+    def read_bytes(where, relpath):
+        reads.append(relpath)
+        return real_read(where, relpath)
+
+    monkeypatch.setattr(confined, "read_bytes", read_bytes)
+    t = tx(root)
+    t.unlink("files/big.bin")
+    [op] = t.ops
+    assert reads == []
+    assert op.before == sha(b"x" * (CAP + 1)) and not op.captured
+    assert t.over_cap == ["files/big.bin"]
+    assert not any((root / "history" / "blobs").glob("*"))
+
+
+def test_a_file_that_grows_after_the_size_check_stays_out_of_the_blobs(root, monkeypatch):
+    (root / "files" / "big.bin").write_bytes(b"small")
+    monkeypatch.setattr(confined, "read_bytes", lambda where, relpath: b"x" * (CAP + 1))
+    t = tx(root)
+    t.unlink("files/big.bin")
+    assert t.over_cap == ["files/big.bin"] and not t.ops[0].captured
+    assert not any((root / "history" / "blobs").glob("*"))
+
+
+def test_a_rmtree_that_stops_keeps_only_the_ops_of_what_went(root, monkeypatch):
+    folder = root / "files" / "held"
+    (folder / "inner").mkdir(parents=True)
+    (folder / "a.txt").write_bytes(b"a")
+    (folder / "inner" / "b.txt").write_bytes(b"b")
+
+    def stops_after_one_file(where, relpath):
+        (folder / "a.txt").unlink()
+        raise PermissionError(13, "held", str(folder / "inner" / "b.txt"))
+
+    monkeypatch.setattr(confined, "rmtree", stops_after_one_file)
+    t = tx(root)
+    with pytest.raises(PermissionError):
+        t.rmtree("files/held")
+    assert [op.path for op in t.ops] == ["files/held/a.txt"]
 
 
 def test_unlink_captures_and_records_a_delete(root):

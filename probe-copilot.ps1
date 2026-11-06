@@ -55,11 +55,22 @@ $powershellVersion = $PSVersionTable.PSVersion.ToString()
 # the probe writes to stderr when the output is redirected
 # (.\probe-copilot.ps1 *> probe.log). So "Continue" applies while the probe
 # runs, and its exit code decides.
+# -ExecutionPolicy Bypass (start.cmd uses it) sets the variable
+# PSExecutionPolicyPreference, and each child process gets that variable. So it
+# goes while the probe runs: else each PowerShell that Copilot or a script starts
+# would have Bypass too. PowerShell reads the variable each time it loads a
+# script, so the finally block gives it back: when you type .\probe-copilot.ps1, this
+# process is your PowerShell window.
+$policy = $env:PSExecutionPolicyPreference
 $ErrorActionPreference = "Continue"
 try {
+    Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
     & $python -I $helper --report $report --powershell $powershellVersion
     $code = $LASTEXITCODE
 } finally {
+    if ($policy) {
+        $env:PSExecutionPolicyPreference = $policy
+    }
     $ErrorActionPreference = "Stop"
 }
 exit $code

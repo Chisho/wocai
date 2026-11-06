@@ -10,13 +10,20 @@ from pathlib import Path
 import pytest
 
 from tests.copilot_helpers import write_script
-from tests.junctions import make_junction
+from tests.junctions import make_junction, short_name
 from tests.local_runs import run_manager, toolset_changes
 from wocai.assistant.changelog import summarize
 from wocai.assistant.tools import AssistantToolset
 from wocai.store import confined
-from wocai.store.canvas import read_canvas
-from wocai.store.commands import Author, CreateProject, DeleteStage, UpdateAgentSettings, WriteFile
+from wocai.store.canvas import read_canvas, write_canvas
+from wocai.store.commands import (
+    Author,
+    CreateProject,
+    CreateScript,
+    DeleteStage,
+    UpdateAgentSettings,
+    WriteFile,
+)
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
@@ -61,6 +68,20 @@ async def agent_with_stages(toolset: AssistantToolset, *names: str) -> dict[str,
 
 def files_of(root: Path) -> list[str]:
     return sorted(path.relative_to(root).as_posix() for path in root.rglob("*"))
+
+
+def sized_file(path: Path, size: int) -> None:
+    """A sparse file: quick, also at a size above the history cap."""
+    with path.open("wb") as handle:
+        handle.truncate(size)
+
+
+def set_node_path(store: ProjectStore, node_id: str, path: str) -> None:
+    """A hand edit of canvas.json."""
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node_id).path = path
+    write_canvas(root, canvas)
 
 
 async def test_delete_stage_removes_a_folder_that_has_no_node(world):
@@ -154,7 +175,9 @@ async def test_a_bad_folder_name_fails_closed(world, folder):
     assert [c.command for c in toolset_changes(toolset)].count("DeleteStage") == 0
 
 
-@pytest.mark.parametrize("agent", ["..", "../extractor", "extractor/workflow", "missing"])
+@pytest.mark.parametrize(
+    "agent", ["..", "../extractor", "extractor/workflow", "missing", "EXTRACTOR", "Extractor"]
+)
 async def test_a_bad_agent_name_fails_closed(world, agent):
     store, _, _, toolset = world
     await agent_with_stages(toolset, "extract")
@@ -163,6 +186,72 @@ async def test_a_bad_agent_name_fails_closed(world, agent):
     result = await call(toolset, "delete_stage", agent=agent, folder="10-extract")
     assert result.is_error, result.content
     assert files_of(root / "agents") == before
+
+
+async def test_the_8_3_name_of_an_agent_fails_closed(world):
+    store, _, _, toolset = world
+    await agent_with_stages(toolset, "extract")
+    root = store.project_root("demo")
+    short = short_name(root / "agents/extractor")
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    before = files_of(root / "agents")
+    result = await call(toolset, "delete_stage", agent=short, folder="10-extract")
+    assert result.is_error and "No agent named" in result.content
+    assert files_of(root / "agents") == before
+
+
+async def test_another_spelling_of_the_agent_does_not_pass_the_live_run_guard(world, monkeypatch, tmp_path):
+    """A run is held under the exact name, and the guard compares text. The
+    refusal keeps the folder, the node and the mirror as they are."""
+    store, _, runs, toolset = world
+    await agent_with_stages(toolset, "extract")
+    await store.apply(UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent"), USER)
+    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, [{"wait_for": "release"}])))
+    await runs.start("demo", "extractor", USER)
+    root = store.project_root("demo")
+    spellings = ["EXTRACTOR", short_name(root / "agents/extractor")]
+    for agent in filter(None, spellings):
+        refused = await call(toolset, "delete_stage", agent=agent, folder="10-extract")
+        assert refused.is_error and "No agent named" in refused.content
+        assert store.stage_folders("demo", "extractor") == ["10-extract"]
+    assert f"{WORKFLOW}/10-extract" in [node.path for node in read_canvas(root).nodes]
+    (root / "agents/extractor/workspace/release").write_text("go")
+    await asyncio.gather(*list(runs._tasks.values()), return_exceptions=True)
+
+
+@pytest.mark.parametrize("kind", ["stage", "script"])
+async def test_add_node_takes_the_exact_agent_name(world, kind):
+    """A script node under `agents/Extractor/` would have a path that no
+    prefix of the agent matches."""
+    store, _, _, toolset = world
+    await agent_with_stages(toolset)
+    root = store.project_root("demo")
+    before = files_of(root / "agents")
+    result = await call(toolset, "add_node", type=kind, agent="Extractor", name="late")
+    assert result.is_error and "No agent named" in result.content
+    assert files_of(root / "agents") == before
+
+
+async def test_the_script_route_takes_the_exact_agent_name(world):
+    store, _, _, toolset = world
+    await agent_with_stages(toolset)
+    root = store.project_root("demo")
+    with pytest.raises(PathError, match="No agent named"):
+        await store.apply(
+            CreateScript(
+                project="demo", owner="agents/Extractor/workspace", name="x", position={"x": 0, "y": 0}
+            ),
+            USER,
+        )
+    assert not (root / "agents/extractor/workspace/x.py").exists()
+
+
+async def test_agent_settings_take_the_exact_agent_name(world):
+    store, _, _, toolset = world
+    await agent_with_stages(toolset)
+    with pytest.raises(PathError, match="No agent named"):
+        await store.apply(UpdateAgentSettings(project="demo", agent="Extractor", model="m"), USER)
 
 
 async def test_a_folder_in_the_workflow_that_is_no_stage_is_refused(world):
@@ -210,18 +299,116 @@ async def test_a_live_run_refuses_delete_stage(world, monkeypatch, tmp_path):
     await asyncio.gather(*list(runs._tasks.values()), return_exceptions=True)
 
 
-async def test_a_held_folder_is_a_tool_result_not_a_crash(world, monkeypatch):
-    """Windows refuses to delete a file that a program holds open. The turn
-    gets a message and goes on."""
-    _, _, _, toolset = world
+async def test_a_run_that_starts_during_the_wait_for_the_lock_refuses_delete_stage(world):
+    """The guard before the lock passes, then the command waits behind a
+    copy, and a run starts. The guard under the lock sees that run."""
+    store, _, runs, toolset = world
     await agent_with_stages(toolset, "extract")
+    async with store._hold(("demo",)):
+        waiting = asyncio.create_task(call(toolset, "delete_stage", agent="extractor", folder="10-extract"))
+        await asyncio.sleep(0)
+        assert not waiting.done()
+        runs._starting.add("demo/extractor")
+    refused = await waiting
+    runs._starting.discard("demo/extractor")
+    assert refused.is_error and "in progress" in refused.content
+    assert store.stage_folders("demo", "extractor") == ["10-extract"]
 
-    def held(root, relpath):
-        raise PermissionError(13, "held by another program")
 
-    monkeypatch.setattr(confined, "rmtree", held)
+async def held_stage(store: ProjectStore, toolset: AssistantToolset) -> tuple[Path, list[str]]:
+    """A stage with two scripts of the user, and what `agents/` holds."""
+    await agent_with_stages(toolset, "extract")
+    await store.apply(WriteFile(project="demo", path=f"{WORKFLOW}/10-extract/scripts/a.py", text="a"), USER)
+    await store.apply(WriteFile(project="demo", path=f"{WORKFLOW}/10-extract/scripts/b.py", text="b"), USER)
+    root = store.project_root("demo")
+    return root / WORKFLOW / "10-extract", files_of(root / "agents")
+
+
+async def test_a_held_file_is_a_tool_result_with_a_true_entry_that_undo_restores(world):
+    """Windows refuses to delete a file that a program holds open, and the
+    removal stops there. The turn gets a message that names the file, the
+    entry holds what really went, and undo restores it."""
+    store, _, _, toolset = world
+    stage, before = await held_stage(store, toolset)
+    prefix = f"{WORKFLOW}/10-extract"
+
+    with (stage / "scripts/b.py").open("rb"):
+        result = await call(toolset, "delete_stage", agent="extractor", folder="10-extract")
+
+    assert result.is_error and f"{prefix}/scripts/b.py" in result.content
+    assert "that path" not in result.content
+    assert "DeleteStage" not in [change.command for change in toolset_changes(toolset)]
+    assert not (stage / "scripts/a.py").exists()
+    assert (stage / "scripts/b.py").read_text(encoding="utf-8") == "b"
+    entry = store.history("demo").entries[-1]
+    assert entry.command == "DeleteStage" and entry.failed and entry.reversible
+    recorded = {op.path for op in entry.files}
+    assert f"{prefix}/scripts/a.py" in recorded
+    assert not any((store.project_root("demo") / path).exists() for path in recorded)
+
+    await store.undo("demo", USER)
+    assert files_of(store.project_root("demo") / "agents") == before
+    assert (stage / "scripts/a.py").read_text(encoding="utf-8") == "a"
+
+
+async def test_delete_backing_of_a_held_stage_has_the_same_true_entry(world):
+    store, _, _, toolset = world
+    stage, before = await held_stage(store, toolset)
+    node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "stage")
+
+    with (stage / "scripts/b.py").open("rb"):
+        result = await call(toolset, "remove_node", node_id=node.id, delete_backing=True)
+
+    assert result.is_error, result.content
+    assert not (stage / "scripts/a.py").exists()
+    await store.undo("demo", USER)
+    assert files_of(store.project_root("demo") / "agents") == before
+
+
+async def test_delete_stage_refuses_a_file_above_the_history_cap(world):
+    """Undo could not restore the file, so the tool deletes nothing. The
+    refusal names the file and its size, and the way out."""
+    store, _, _, toolset = world
+    await agent_with_stages(toolset, "extract")
+    root = store.project_root("demo")
+    size = store.defaults.history_blob_cap_bytes + 1
+    sized_file(root / WORKFLOW / "10-extract/scripts/data.bin", size)
+    before = files_of(root / "agents")
+    entries = len(store.history("demo").entries)
+
     result = await call(toolset, "delete_stage", agent="extractor", folder="10-extract")
-    assert result.is_error and "held by another program" in result.content
+
+    assert result.is_error
+    assert f"{WORKFLOW}/10-extract/scripts/data.bin" in result.content
+    assert f"{size:,} bytes" in result.content
+    assert "delete the folder by hand" in result.content
+    assert files_of(root / "agents") == before
+    assert len(store.history("demo").entries) == entries
+    assert "DeleteStage" not in [change.command for change in toolset_changes(toolset)]
+
+
+async def test_a_file_at_the_history_cap_does_not_refuse_delete_stage(world):
+    store, _, _, toolset = world
+    await agent_with_stages(toolset, "extract")
+    data = store.project_root("demo") / WORKFLOW / "10-extract/scripts/data.bin"
+    sized_file(data, store.defaults.history_blob_cap_bytes)
+    payload(await call(toolset, "delete_stage", agent="extractor", folder="10-extract"))
+    assert store.history("demo").entries[-1].reversible
+    await store.undo("demo", USER)
+    assert data.stat().st_size == store.defaults.history_blob_cap_bytes
+
+
+async def test_the_ui_delete_of_a_stage_keeps_its_behavior_above_the_cap(world):
+    """The delete of a stage row is the user's own act: it goes through, and
+    its entry says that it cannot be undone."""
+    store, _, _, toolset = world
+    await agent_with_stages(toolset, "extract")
+    root = store.project_root("demo")
+    sized_file(root / WORKFLOW / "10-extract/scripts/data.bin", store.defaults.history_blob_cap_bytes + 1)
+    await store.apply(DeleteStage(project="demo", agent="extractor", folder="10-extract"), USER)
+    assert store.stage_folders("demo", "extractor") == []
+    entry = store.history("demo").entries[-1]
+    assert not entry.reversible and "above the history cap" in entry.reason
 
 
 async def test_get_canvas_lists_a_stage_folder_that_has_no_node(world):
@@ -246,6 +433,41 @@ async def test_get_canvas_does_not_list_a_stage_that_has_a_node(world):
     await agent_with_stages(toolset, "extract")
     agent = payload(await call(toolset, "get_canvas"))["agents"]["extractor"]
     assert agent["stages_not_on_canvas"] == []
+    assert agent["stages_error"] is None
+
+
+async def test_a_stray_folder_hides_no_stage_and_get_canvas_names_it(world):
+    """A folder with no stage number stops every run of the agent. The
+    numbered folders stay in the lists, and the error tells what is wrong."""
+    store, _, runs, toolset = world
+    nodes = await agent_with_stages(toolset, "extract", "verify")
+    (store.project_root("demo") / WORKFLOW / "notes").mkdir()
+    payload(await call(toolset, "remove_node", node_id=nodes["20-verify"]))
+
+    agent = payload(await call(toolset, "get_canvas"))["agents"]["extractor"]
+
+    assert agent["stages"] == ["10-extract", "20-verify"]
+    assert agent["stages_not_on_canvas"] == ["20-verify"]
+    assert "'notes'" in agent["stages_error"] and "No run can start" in agent["stages_error"]
+    with pytest.raises(PathError, match="'notes' is not a numbered stage folder"):
+        await runs.start("demo", "extractor", USER)
+
+
+async def test_get_canvas_says_when_an_agent_has_no_workflow(world):
+    store, _, _, toolset = world
+    await agent_with_stages(toolset)
+    confined.rmtree(store.project_root("demo"), WORKFLOW)
+    agent = payload(await call(toolset, "get_canvas"))["agents"]["extractor"]
+    assert agent["stages"] == [] and agent["stages_not_on_canvas"] == []
+    assert "no workflow" in agent["stages_error"]
+
+
+async def test_remove_node_with_a_stray_folder_still_says_that_the_stage_stays(world):
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract")
+    (store.project_root("demo") / WORKFLOW / "notes").mkdir()
+    out = payload(await call(toolset, "remove_node", node_id=nodes["10-extract"]))
+    assert out["stage_still_runs"] is True
 
 
 async def test_remove_node_says_that_the_folder_stays_and_the_stage_still_runs(world):
@@ -284,8 +506,30 @@ async def test_remove_node_of_a_stage_whose_folder_is_gone_says_nothing_about_a_
     assert toolset_changes(toolset)[-1].summary == "removed stage '10-extract'"
 
 
+async def test_remove_node_folds_the_case_as_get_canvas_does(world):
+    """NTFS finds a node whose case differs from its folder, and get_canvas
+    counts that folder as shown: the folder stays and the stage still runs."""
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract")
+    set_node_path(store, nodes["10-extract"], f"{WORKFLOW}/10-EXTRACT")
+    assert payload(await call(toolset, "get_canvas"))["agents"]["extractor"]["stages_not_on_canvas"] == []
+    out = payload(await call(toolset, "remove_node", node_id=nodes["10-extract"]))
+    assert out["stage_still_runs"] is True
+
+
+async def test_remove_node_of_a_stage_node_with_a_one_part_path_is_no_crash(world):
+    """A hand edit of canvas.json. The removal happens, and the tool answers."""
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract")
+    set_node_path(store, nodes["10-extract"], "10-extract")
+    out = payload(await call(toolset, "remove_node", node_id=nodes["10-extract"]))
+    assert out == {"ok": True, "node_id": nodes["10-extract"], "deleted_files": False}
+
+
 async def test_remove_node_of_an_input_says_nothing_about_a_stage(world):
-    _, _, _, toolset = world
-    agent = payload(await call(toolset, "add_node", type="agent", name="extractor"))
-    out = payload(await call(toolset, "remove_node", node_id=agent["node_id"]))
-    assert out == {"ok": True, "node_id": agent["node_id"], "deleted_files": False}
+    store, _, _, toolset = world
+    await store.apply(WriteFile(project="demo", path="files/notes.md", text="n\n"), USER)
+    placed = payload(await call(toolset, "add_node", type="input", path="files/notes.md"))
+    assert placed["type"] == "input"
+    out = payload(await call(toolset, "remove_node", node_id=placed["node_id"]))
+    assert out == {"ok": True, "node_id": placed["node_id"], "deleted_files": False}

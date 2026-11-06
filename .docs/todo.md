@@ -202,7 +202,10 @@ still at `eb12cbb`. Do this task first.
 - `npm audit` gives five findings: one moderate, two high, two critical. Review
   them before any deployment. No automatic audit fix was run.
 - Replace the deprecated asyncio event-loop policy APIs before support for
-  Python 3.16 (ten warnings in the backend run).
+  Python 3.16 (ten warnings in the backend run). `setup.ps1` has no upper limit
+  for Python, and `backend/wocai/__main__.py` calls
+  `asyncio.set_event_loop_policy`. So on Python 3.16 or later, setup can pass
+  and the app can fail at start.
 
 #### TASK-092 — Run Copilot in its sandbox — **High** (a new branch)
 

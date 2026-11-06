@@ -17,7 +17,9 @@ demo; it is not a sandbox.
 Run them in PowerShell, in the repo root. If the computer refuses unsigned
 scripts, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File
 .\setup.ps1` (the same for the other scripts). This changes the policy for
-that process only.
+that PowerShell process only. The scripts remove the variable
+`PSExecutionPolicyPreference` while Wocai, the probe, pip or npm runs, so these
+programs do not get `Bypass`.
 
 ```
 .\setup.ps1            # one time: the venv (Python 3.12 or later), the backend, the UI build

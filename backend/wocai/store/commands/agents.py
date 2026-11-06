@@ -5,6 +5,7 @@ settings route (TASK-051 B1, TASK-052)."""
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+from typing import Callable
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
@@ -36,6 +37,17 @@ from wocai.store.scaffold import scaffold_agent, scaffold_stage
 from wocai.store.tx import Tx
 
 _RUNTIME_OWNED_FOLDED = frozenset(name.casefold() for name in RUNTIME_OWNED)
+
+
+def require_agent(root: Path, agent: str) -> None:
+    """`agent` is the exact name of a real agent folder. NTFS also opens
+    `agents/extractor` for `Extractor` and for its 8.3 name `EXTRAC~1`, but a
+    run is held under the exact name, and the nodes, the mirror and the
+    history use it. Another spelling would pass the live-run guard and leave
+    those behind, so this check comes before the guard."""
+    validate_segment(agent)
+    if not confined.is_dir(root, "agents") or (agent, "dir") not in confined.listdir(root, "agents"):
+        raise PathError("not_found", f"No agent named {agent!r}")
 
 
 def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:
@@ -135,9 +147,7 @@ def _create_agent(tx: Tx, canvas: Canvas, cmd: CreateAgent) -> CommandResult:
 
 
 def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
-    validate_segment(cmd.agent)
-    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
-        raise PathError("not_found", f"No agent named {cmd.agent!r}")
+    require_agent(tx.root, cmd.agent)
     slug = slugify(cmd.name)
     if slug != cmd.agent and confined.exists(tx.root, f"agents/{slug}"):
         raise PathError("name_conflict", f"An agent named {slug!r} already exists")
@@ -147,9 +157,7 @@ def _rename_agent(tx: Tx, canvas: Canvas, cmd: RenameAgent) -> CommandResult:
 
 
 def _delete_agent(tx: Tx, canvas: Canvas, cmd: DeleteAgent) -> CommandResult:
-    validate_segment(cmd.agent)
-    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
-        raise PathError("not_found", f"No agent named {cmd.agent!r}")
+    require_agent(tx.root, cmd.agent)
     tx.rmtree(f"agents/{cmd.agent}")
     _drop_subtree(canvas, f"agents/{cmd.agent}")
     return CommandResult(changed_paths=[f"agents/{cmd.agent}"])
@@ -182,9 +190,18 @@ class ReorderStages(Command):
 
 
 class DeleteStage(Command):
+    """`guard` is the caller's live-run check. The caller does it before the
+    lock, and the handler does it again under the lock: a run can start while
+    this command waits behind a copy (as for `Revert.guard`). It raises to
+    refuse. `must_be_undoable` refuses a folder that undo could not restore,
+    because a file in it is above the history cap: the Assistant's tool
+    promises that undo restores the stage. The UI's delete does not ask this."""
+
     project: str
     agent: str
     folder: str
+    must_be_undoable: bool = False
+    guard: Callable[[], None] | None = Field(default=None, exclude=True, repr=False)
 
 
 def _agent_node_id(canvas: Canvas, agent: str) -> str | None:
@@ -198,7 +215,7 @@ def _agent_node_id(canvas: Canvas, agent: str) -> str | None:
 
 def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
     root = tx.root
-    validate_segment(cmd.agent)
+    require_agent(root, cmd.agent)
     slug = slugify(cmd.name)
     numbers = _stage_numbers(root, cmd.agent)
     # Before any write: a stage row needs its agent node to live in.
@@ -256,7 +273,7 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
 
 
 def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
-    validate_segment(cmd.agent)
+    require_agent(tx.root, cmd.agent)
     number, _ = parse_stage_folder(cmd.folder)
     prefix = workflow_relpath(cmd.agent)
     if not confined.is_dir(tx.root, f"{prefix}/{cmd.folder}"):
@@ -270,7 +287,7 @@ def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
 
 
 def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult:
-    validate_segment(cmd.agent)
+    require_agent(tx.root, cmd.agent)
     existing = set(_stage_folders(tx.root, cmd.agent))
     if sorted(cmd.order) != sorted(existing):
         raise PathError("invalid_name", "The order must list every stage exactly once")
@@ -278,8 +295,27 @@ def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult
     return CommandResult(changed_paths=[f"agents/{cmd.agent}/workflow"])
 
 
+def _refuse_above_cap(tx: Tx, folder: str) -> None:
+    """Refuse `folder` when a file in it is above the history cap: the entry
+    of its delete could not restore that file. By `lstat` size: no file is
+    read."""
+    above = []
+    for rel, what in confined.walk(tx.root, folder):
+        info = confined.lstat(tx.root, rel)
+        if what == "file" and info is not None and info.st_size > tx.blob_cap:
+            above.append(f"{rel} ({info.st_size:,} bytes)")
+    if above:
+        raise PathError(
+            "history_unavailable",
+            f"Nothing was deleted: undo could not restore {', '.join(above)}, because the history "
+            f"keeps a file of at most {tx.blob_cap:,} bytes. The user can delete the folder by hand.",
+        )
+
+
 def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
-    validate_segment(cmd.agent)
+    require_agent(tx.root, cmd.agent)
+    if cmd.guard is not None:
+        cmd.guard()
     validate_segment(cmd.folder)
     parse_stage_folder(cmd.folder)
     # The name as the disk spells it, of a real folder: NTFS would find
@@ -287,6 +323,8 @@ def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
     # or a junction is not listed as a folder.
     if cmd.folder not in _stage_folders(tx.root, cmd.agent):
         raise PathError("not_found", f"No stage folder {cmd.folder!r}")
+    if cmd.must_be_undoable:
+        _refuse_above_cap(tx, f"agents/{cmd.agent}/workflow/{cmd.folder}")
     tx.rmtree(f"agents/{cmd.agent}/workflow/{cmd.folder}")
     _drop_subtree(canvas, f"agents/{cmd.agent}/workflow/{cmd.folder}")
     return CommandResult(changed_paths=[f"agents/{cmd.agent}/workflow/{cmd.folder}"])
@@ -355,6 +393,7 @@ def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
     home = normalize_relpath(cmd.owner)
     _assert_script_home(home)
     resolve_in_project(root, cmd.owner)
+    require_agent(root, home.parts[1])
     if not confined.is_dir(root, cmd.owner):
         raise PathError("not_found", f"{cmd.owner!r} is not a folder in this project")
     # Build the relpath from the normalized owner, never by string concatenation:
@@ -488,10 +527,8 @@ _SETTINGS_FIELDS = frozenset({"model", "time_limit_minutes", "outputs"})
 
 
 def _update_agent_settings(tx: Tx, canvas: Canvas, cmd: "UpdateAgentSettings") -> CommandResult:
-    validate_segment(cmd.agent)
+    require_agent(tx.root, cmd.agent)
     relpath = f"agents/{cmd.agent}/agent.json"
-    if not confined.is_dir(tx.root, f"agents/{cmd.agent}"):
-        raise PathError("not_found", f"No agent named {cmd.agent!r}")
     current = read_agent_settings(tx.root, cmd.agent)
     changes = cmd.model_dump(include=set(cmd.model_fields_set & _SETTINGS_FIELDS))
     if cmd.append_output is not None:

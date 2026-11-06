@@ -1276,7 +1276,11 @@ Copilot's own file tools. The `wocai` commands of a turn:
   the exact name of a real numbered stage folder of that agent; another name
   is refused and deletes nothing. Run folders and the history stay, and the
   other stages keep their numbers. It is refused while the agent has a run
-  in progress.
+  in progress. It is also refused, and deletes nothing, when a file in the
+  folder is above the history cap for one file, because undo could not restore
+  that file. The refusal names the file and its size, and says that the user
+  can delete the folder by hand. The delete of a stage row has no such refusal:
+  it goes through, and its entry cannot be undone.
 - `start-run --agent <a> [--stage <folder>]` starts a run and returns at
   once with its id. With `stage`, it starts a stage run (§5) through the
   same path as the human's button: "The folder of one stage, for example

@@ -2293,6 +2293,27 @@ has the stage token.
 The UI does not show a workflow folder that has no node. This fix did not
 change the frontend.
 
+The review of `eb12cbb..HEAD` (2026-11-06) gave these changes:
+
+- The exact agent name: `require_agent` (the store) replaces
+  `RunManager._require_agent`. `delete_stage`, `add_node`, the routes that take
+  an agent (`assert_free_agent`), the move route, and the agent, stage, script
+  and settings handlers use it before the guard. `Extractor` and `EXTRAC~1`
+  passed the guard and deleted the folder of a live run.
+- `delete_stage` refuses a file above the history cap, before it deletes
+  anything (SPEC §6a). The delete of a stage row does not change. `Tx` compares
+  the `lstat` size with the cap before it reads, and hashes such a file in
+  blocks.
+- `Tx.rmtree` keeps only the ops of what really went when a file is held, so
+  undo restores that part. The tool's error names the held file.
+- `get_canvas` lists the numbered folders also when a stray folder is there,
+  and `stages_error` names the stray folder. `remove_node` folds case as
+  `get_canvas` does, and a stage node with a one-part path no longer crashes it.
+- `DeleteStage.guard`: the live-run guard runs again under the lock.
+- `setup.ps1`, `start.ps1`, `dev.ps1` and `probe-copilot.ps1` remove
+  `PSExecutionPolicyPreference` while pip, npm, Wocai or the probe runs, and put
+  it back. `setup.ps1` runs `npm.cmd`: an `npm.ps1` would need that policy.
+
 ### BUG-049 — Each log and record update copies the full file for undo — *fixed 2026-11-06*
 
 `copilot-local`, found on a work computer on 2026-10-29. Each streamed event

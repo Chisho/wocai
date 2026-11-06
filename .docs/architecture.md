@@ -833,13 +833,36 @@ tool reads or writes a file: Copilot does that with its own tools.
 **A stage with no node.** A run finds its stages from the workflow folders
 (`stage_folders`), not from the nodes, so a folder with no node still runs
 (BUG-050). `get_canvas` gives each agent's `stages` in the order of
-execution and `stages_not_on_canvas`, the ones with no node. `remove_node`
-without `delete_backing` keeps the folder; its result and its changelog say
-that the stage still runs. `delete_stage` applies `DeleteStage`, the command
-of the DELETE route, with the same live-run guard. `_delete_stage` accepts
-only the exact name of a real numbered folder of the agent: `PurePosixPath`
-drops a `.`, so `.` alone would name the workflow folder, and NTFS finds a
-name in another case but the node stays.
+execution, `stages_not_on_canvas`, the ones with no node, and `stages_error`:
+null, or why no run can start. A folder with no stage number
+(`workflow_folders`) stops every run, because `stage_folders` refuses it, but
+it hides no numbered folder from these lists. `remove_node` without
+`delete_backing` keeps the folder; its result and its changelog say that the
+stage still runs. `delete_stage` applies `DeleteStage`, the command of the
+DELETE route, with the same live-run guard: the tool and the route do it
+before the lock, and the handler does it again under the lock
+(`DeleteStage.guard`, as `Revert.guard`), because a run can start while the
+command waits behind a copy. `_delete_stage` accepts only the exact name of a
+real numbered folder of the agent: `PurePosixPath` drops a `.`, so `.` alone
+would name the workflow folder, and NTFS finds a name in another case but the
+node stays. The tool also sets `must_be_undoable`: a file above the history
+cap refuses the delete before anything goes, because undo could not restore
+it. The refusal names the file and its size. The delete of a stage row does
+not set it: that delete goes through, and its entry cannot be undone.
+
+**The exact agent name.** `require_agent` (`commands/agents.py`,
+`ProjectStore.require_agent`) accepts only the name of a real folder under
+`agents/`, as the disk spells it. `assert_no_live_run` compares names as text,
+but NTFS also opens the folder for another case and for its 8.3 name. So the
+check comes before the guard: in `RunManager`, in `add_node` and `delete_stage`,
+in the routes that take an agent (`assert_free_agent` in `api/objects.py`, also
+for the paths of the move route), and in the handlers of the agent, stage,
+script and settings commands.
+
+**A held file in a folder delete.** `shutil.rmtree` stops at a file that a
+program holds and leaves the rest. `Tx.rmtree` then keeps only the ops of the
+paths that really went, so the partial entry is true and its undo restores
+just that. A tool's error names the held file (`_failed_path`).
 
 **The prompt** (`assistant/prompt.py`): `INSTRUCTIONS` (identity, object
 model, house style — the twelve rules of `.docs/conventions.md`, kept in
@@ -1294,7 +1317,16 @@ Windows only, no containers. `setup.ps1` prepares the computer (the venv
 command, the UI build) and can run again at any time; it never copies
 `config/` into `config-copilot/`. On a computer that refuses unsigned scripts,
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1` changes
-the policy for that process only. `start.ps1` runs `.venv\Scripts\python -m
+the policy for that PowerShell process only. The option also sets
+`PSExecutionPolicyPreference`, and each child process gets that variable, so
+`start.ps1`, `dev.ps1` and `probe-copilot.ps1` remove it while Python runs, and
+`Invoke-Step` of `setup.ps1` removes it during each step. Each puts it back in
+a `finally` block: PowerShell reads the variable each time it loads a script,
+and a typed script runs in the user's window. So a step starts no `.ps1` file:
+`setup.ps1` runs `npm.cmd`, not `npm`, which can be an `npm.ps1`. The version
+checks of `setup.ps1` (`py`, `node`, `copilot --version`) start no shell and
+keep the variable, because `copilot` can be a `copilot.ps1`.
+`start.ps1` runs `.venv\Scripts\python -m
 wocai`: one process on `127.0.0.1:<WOCAI_PORT or 8700>` that serves the API
 and `frontend/dist`. `wocai/__main__.py`'s `make_server` is the one recipe
 (the Proactor loop policy, `loop="asyncio"`, `timeout_graceful_shutdown=3`);

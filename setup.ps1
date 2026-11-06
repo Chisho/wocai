@@ -37,16 +37,27 @@ function Stop-Setup([string[]] $lines) {
 # the first line that a native program writes to stderr when the output is
 # redirected (.\setup.ps1 *> setup.log), and pip and npm write notices there.
 # So "Continue" applies during the step, and the exit code decides.
+# -ExecutionPolicy Bypass sets the variable PSExecutionPolicyPreference, and each
+# child process gets that variable. So it goes during the step: pip, npm and the
+# build scripts of the packages do not get Bypass. PowerShell reads the variable
+# each time it loads a script, so a step starts no .ps1 file, and the finally
+# block gives the variable back: when you type .\setup.ps1, this process is your
+# PowerShell window.
 function Invoke-Step([string] $name, [scriptblock] $command) {
     Write-Host ""
     Write-Host "== $name"
     $old = $ErrorActionPreference
+    $policy = $env:PSExecutionPolicyPreference
     $ErrorActionPreference = "Continue"
     # The exit code of an earlier step must not decide this step.
     $global:LASTEXITCODE = 0
     try {
+        Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
         & $command
     } finally {
+        if ($policy) {
+            $env:PSExecutionPolicyPreference = $policy
+        }
         $ErrorActionPreference = $old
     }
     if ($LASTEXITCODE -ne 0) {
@@ -160,13 +171,15 @@ Write-Host ""
 Write-Host "== Check Node.js"
 $portableNode = Find-PortableNode
 $nodeProgram = "node"
-$npmProgram = "npm"
+# npm.cmd, not npm: PowerShell runs an npm.ps1 before an npm.cmd, and Invoke-Step
+# starts no .ps1 file. A portable npm.cmd is named in full below.
+$npmProgram = "npm.cmd"
 if ($portableNode) {
     $nodeProgram = Join-Path $portableNode "node.exe"
     $npmProgram = Join-Path $portableNode "npm.cmd"
 } else {
     $node = Get-Command node -ErrorAction SilentlyContinue
-    $npm = Get-Command npm -ErrorAction SilentlyContinue
+    $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
     if (-not $node -or -not $npm) {
         Stop-Setup @(
             "Node.js was not found (the commands 'node' and 'npm').",

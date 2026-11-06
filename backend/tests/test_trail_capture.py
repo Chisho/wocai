@@ -142,9 +142,8 @@ async def test_a_trail_command_that_fails_halfway_stores_no_copy(store):
     assert entry_count(store) == entries
 
 
-async def test_a_link_at_an_internal_log_is_refused_with_no_copy(store, tmp_path):
-    """A trail update no longer reads the old bytes, so the write itself is
-    the check that refuses the link."""
+async def test_a_link_on_the_path_of_an_internal_log_is_refused_with_no_copy(store, tmp_path):
+    """A junction at the folder of the log: the path check refuses it."""
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "assistant.log").write_bytes(b"not the project's")
@@ -155,6 +154,30 @@ async def test_a_link_at_an_internal_log_is_refused_with_no_copy(store, tmp_path
         await store.apply(AppendAssistantLog(project="demo", text=LINE), TURN)
     assert blobs(store) == kept
     assert (outside / "assistant.log").read_bytes() == b"not the project's"
+
+
+@pytest.mark.parametrize(
+    "target, refusal",
+    [("files/target", "symbolic link"), ("../outside", "resolves outside the project")],
+    ids=["inside the project", "outside the project"],
+)
+async def test_a_link_at_an_internal_log_is_refused_with_no_copy(store, target, refusal):
+    """A junction at the file name (a symbolic link needs a privilege that a
+    test account can lack). A trail update no longer reads the old bytes, so
+    the name check refuses a target outside the project, and for a target
+    inside it the write itself is the check that refuses the link."""
+    root = store.project_root("demo")
+    folder = (root / target).resolve()
+    folder.mkdir(parents=True)
+    (folder / "kept.txt").write_bytes(b"not a log")
+    (root / ASSISTANT_LOG).parent.mkdir(exist_ok=True)
+    make_junction(root / ASSISTANT_LOG, folder)
+    kept = blobs(store)
+    with pytest.raises(PathError, match=refusal):
+        await store.apply(AppendAssistantLog(project="demo", text=LINE), TURN)
+    assert blobs(store) == kept
+    assert [file.name for file in folder.iterdir()] == ["kept.txt"]
+    assert (folder / "kept.txt").read_bytes() == b"not a log"
 
 
 @pytest.mark.parametrize("author", [USER, TURN], ids=["user", "assistant"])

@@ -29,7 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import PurePosixPath
+from functools import partial
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import ValidationError
@@ -91,8 +92,9 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "The whole project as structured JSON: every node (id, type, path, label, "
             "status), every edge, each agent's model, time limit and latest run, each "
             "agent's 'stages' (every stage folder that a run executes, in order) with "
-            "'stages_not_on_canvas' (the ones of them that have no node), and the files on "
-            "disk that no node points at ('not_on_canvas' lists the "
+            "'stages_not_on_canvas' (the ones of them that have no node) and 'stages_error' "
+            "(null, or why no run can start: for example a folder with no stage number), "
+            "and the files on disk that no node points at ('not_on_canvas' lists the "
             "files under files/ that you can put on the canvas with add_node, type "
             "'input'). Paths only, never file content — read a file with your own file tool."
         ),
@@ -197,7 +199,9 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "('stages_not_on_canvas' in get_canvas). After it, a run does not execute that "
             "stage. Run folders and the history stay, and the other stages keep their "
             "numbers. Undoing the turn restores the stage. Refused while the agent has a run "
-            "in progress."
+            "in progress, and when a file in the folder is above the history cap, because "
+            "undo could not restore it: the refusal names the file, and the user can delete "
+            "the folder by hand."
         ),
         parameters={
             "type": "object",
@@ -390,7 +394,7 @@ class AssistantToolset:
             )
         except OSError as exc:
             return _error(
-                f"{call.name} could not touch {call.arguments.get('path', 'that path')!r}: "
+                f"{call.name} could not touch {self._failed_path(call, exc)!r}: "
                 f"{exc.strerror or exc}. Check the path and try again."
             )
 
@@ -416,7 +420,7 @@ class AssistantToolset:
                 model, time_limit = settings.model, settings.time_limit_minutes
             except PathError:
                 model, time_limit = None, None
-            stages = self._stages_of(name)
+            stages, stages_error = self._stages_of(name)
             runs = self._store.list_runs(self._project, name, live=live)
             # The workflow's latest run, an agent run or a stage run (P17); a
             # script run is not one (Phase 8C).
@@ -432,6 +436,7 @@ class AssistantToolset:
                     for folder in stages
                     if f"{workflow_relpath(name)}/{folder}".casefold() not in shown
                 ],
+                "stages_error": stages_error,
                 "latest_run": None
                 if latest is None
                 else {
@@ -508,6 +513,7 @@ class AssistantToolset:
             )
 
         agent = _require(arguments, "agent", "add_node")
+        self._store.require_agent(self._project, agent)
         if kind == "stage":
             name = _require(arguments, "name", "add_node")
             after = arguments.get("after")
@@ -667,7 +673,7 @@ class AssistantToolset:
         what = f"removed {node.type} '{node.label}'"
         if delete_backing:
             what += " and deleted its files"
-        elif node.type == "stage" and node.label in self._stages_of(node.path.split("/")[1]):
+        elif node.type == "stage" and self._stage_stays(node):
             self._record("RemoveNode", f"{what} {STAGE_STAYS_CHANGE}", [], node_id)
             return _ok(
                 node_id=node_id, deleted_files=False, stage_still_runs=True, note=STAGE_STAYS_NOTE
@@ -678,8 +684,17 @@ class AssistantToolset:
     async def _tool_delete_stage(self, arguments: dict) -> ToolResult:
         agent = _require(arguments, "agent", "delete_stage")
         folder = _require(arguments, "folder", "delete_stage")
+        self._store.require_agent(self._project, agent)
         self._runs.assert_no_live_run(self._project, agent)
-        await self._apply(DeleteStage(project=self._project, agent=agent, folder=folder))
+        await self._apply(
+            DeleteStage(
+                project=self._project,
+                agent=agent,
+                folder=folder,
+                must_be_undoable=True,
+                guard=partial(self._runs.assert_no_live_run, self._project, agent),
+            )
+        )
         self._record(
             "DeleteStage",
             f"deleted stage {folder} of '{agent}'",
@@ -817,13 +832,44 @@ class AssistantToolset:
 
     # -- helpers ---------------------------------------------------------
 
-    def _stages_of(self, agent: str) -> list[str]:
-        """The stage folders that a run of `agent` executes, in order; none
-        when the workflow cannot be read."""
+    def _stages_of(self, agent: str) -> tuple[list[str], str | None]:
+        """The numbered stage folders of `agent`, in order, and why no run
+        can start, or None. A folder with no stage number stops every run
+        of the agent (`stage_folders`) but hides no stage."""
         try:
-            return self._store.stage_folders(self._project, agent)
-        except PathError:
-            return []
+            stages, stray = self._store.workflow_folders(self._project, agent)
+        except PathError as exc:
+            return [], exc.message
+        if not stray:
+            return stages, None
+        names = ", ".join(repr(name) for name in stray)
+        return stages, (
+            f"No run can start: the workflow of {agent!r} holds folders with no stage number "
+            f"({names}). Rename them like 30-name, or remove them."
+        )
+
+    def _stage_stays(self, node: NodeView) -> bool:
+        """A stage folder is at this stage node's path. Folded as in
+        `snapshot`: NTFS finds a node whose case differs from its folder."""
+        parts = node.path.split("/")
+        if len(parts) < 2:
+            return False
+        stages, _ = self._stages_of(parts[1])
+        folders = {f"{workflow_relpath(parts[1])}/{folder}".casefold() for folder in stages}
+        return node.path.casefold() in folders
+
+    def _failed_path(self, call: ToolCall, exc: OSError) -> str:
+        """The path to name in a tool's OSError message: its `path` argument,
+        else the file that the error names, project-relative when it is in
+        the project (a held file in a folder delete)."""
+        given = call.arguments.get("path")
+        if given:
+            return given
+        if not exc.filename:
+            return "that path"
+        name = Path(str(exc.filename))
+        root = self._store.project_root(self._project)
+        return name.relative_to(root).as_posix() if name.is_relative_to(root) else str(name)
 
     def _tail(self, path: str) -> str:
         """The last TAIL_CHARS characters of a text file, or "" when the file

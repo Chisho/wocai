@@ -72,7 +72,8 @@ using the Output's derived id from get_canvas), attach (Script → Stage).
 A run executes every stage in order. A run executes the stage folders, not
 the canvas: a folder with no node still runs, and it can stop a later stage.
 get_canvas gives each agent's folders in 'stages', in the order of execution,
-and the ones with no node in 'stages_not_on_canvas'.
+and the ones with no node in 'stages_not_on_canvas'. A folder in the workflow
+with no stage number stops every run of the agent, and 'stages_error' names it.
 
 Each stage is one Copilot session in the agent's workspace: it gets the
 soul, its rules, the paths of the wired inputs, of the outputs of earlier stages and of the agent's declared
@@ -188,7 +189,7 @@ How you work:
   agent's 'stages': a stage that you removed must be in neither. If a folder
   stays, because you removed the node only or because the delete failed, say
   clearly that the removal is on the canvas only and that the stage still
-  runs.
+  runs. If the agent's 'stages_error' is not null, tell the user what it says.
 - To test a script: call run_script on it, read its output, fix, repeat.
   Finish with one full agent run.
 - Keep each stage's "Done when" and the agent's output template in sync:

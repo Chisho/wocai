@@ -57,7 +57,7 @@ from wocai.store.commands import (
 )
 from wocai.store.config import ConfigStore, Defaults
 from wocai.store.outputs import stale_sentence
-from wocai.store.paths import PathError, resolve_in_project, validate_segment
+from wocai.store.paths import PathError, resolve_in_project
 from wocai.store.runstate import (
     RUN_LOG_FILE,
     RUN_REPORT_FILE,
@@ -740,14 +740,6 @@ class RunManager:
                 "once the backend is back.",
             )
 
-    def _require_agent(self, project: str, agent: str) -> None:
-        """`agent` is the exact name of an agent folder. On a case-blind
-        mount `A` opens `agents/a/`, but a run held as `A` would not hold
-        `a` for `assert_no_live_run`: the name must match as it is on disk."""
-        validate_segment(agent)
-        if f"agents/{agent}/" not in self._safe_list(project, "agents").paths:
-            raise PathError("not_found", f"No agent named {agent!r}")
-
     def _require_stages(self, project: str, agent: str) -> list[str]:
         stages = self._store.stage_folders(project, agent)
         if not stages:
@@ -761,7 +753,7 @@ class RunManager:
         """The script of a script run: a `.py` file under `agents/<agent>/`,
         by where it resolves to, not only by how it is spelled — a link in
         the workspace to another agent's script is refused."""
-        self._require_agent(project, agent)
+        self._store.require_agent(project, agent)
         refusal = PathError(
             "invalid_name",
             f"{path} is not a script of agent {agent!r} (a .py file under agents/{agent}/).",
@@ -865,7 +857,7 @@ class RunManager:
         default, else on Copilot's own default.
         """
         self._refuse_while_stopping()
-        self._require_agent(project, agent)
+        self._store.require_agent(project, agent)
         if stage is not None:
             self._require_stage(project, agent, stage)
         self._store.agent_settings(project, agent)  # an agent.json that does not read refuses now

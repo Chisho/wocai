@@ -55,6 +55,7 @@ from wocai.store.commands import (
     WriteRunState,
     WriteTurnPrompt,
     read_agent_settings,
+    require_agent,
 )
 from wocai.store.commands.files import ImportCaps, import_os_errors
 from wocai.store.config import Defaults
@@ -1228,26 +1229,43 @@ class ProjectStore:
     def agent_settings(self, project_id: str, agent: str) -> AgentSettings:
         return read_agent_settings(self.project_root(project_id), agent)
 
+    def require_agent(self, project_id: str, agent: str) -> None:
+        """`agent` is the exact name of an agent folder of this project
+        (`commands.require_agent`). A caller does this before
+        `assert_no_live_run`, which compares names as text."""
+        require_agent(self.project_root(project_id), agent)
+
     def stage_folders(self, project_id: str, agent: str) -> list[str]:
-        """Stage folder names in execution order.
+        """Stage folder names in execution order. A folder with no stage
+        number is refused, by name: a run cannot start with one there.
 
         Order comes from the folder number prefix on disk, never from
         canvas.json's array order — the numbers ARE the order (SPEC §2), and a
         reorder renames folders rather than rewriting the canvas.
         """
+        stages, stray = self.workflow_folders(project_id, agent)
+        if stray:
+            parse_stage_folder(stray[0])
+        return stages
+
+    def workflow_folders(self, project_id: str, agent: str) -> tuple[list[str], list[str]]:
+        """The real folders of the agent's workflow: the numbered stage
+        folders in execution order, and the stray ones, with no stage number."""
         root = self.project_root(project_id)
         validate_segment(agent)
         workflow = f"agents/{agent}/{WORKFLOW_DIR}"
         if not confined.is_dir(root, workflow):
             raise PathError("not_found", f"Agent {agent!r} has no workflow")
-        return [
-            name
-            for _, name in sorted(
-                (parse_stage_folder(entry)[0], entry)
-                for entry, what in confined.listdir(root, workflow)
-                if what == "dir"
-            )
-        ]
+        numbered: list[tuple[int, str]] = []
+        stray: list[str] = []
+        for name, what in confined.listdir(root, workflow):
+            if what != "dir":
+                continue
+            try:
+                numbered.append((parse_stage_folder(name)[0], name))
+            except PathError:
+                stray.append(name)
+        return [name for _, name in sorted(numbered)], sorted(stray)
 
     def list_dir(self, project_id: str, relpath: str) -> FolderNames:
         """Project-relative paths of a folder's direct children, folders marked

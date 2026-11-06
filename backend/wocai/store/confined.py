@@ -354,6 +354,16 @@ def read_bytes(root: Path, relpath: str) -> bytes:
         return handle.read()
 
 
+def file_sha256(root: Path, relpath: str, *, block: int = 1_048_576) -> str:
+    """The sha256 of a file, read in blocks of `block` bytes: a large file is
+    never held in memory. The same refusals as `open_file`."""
+    digest = hashlib.sha256()
+    with open_file(root, relpath) as source:
+        while chunk := source.read(block):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def read_text(root: Path, relpath: str) -> str:
     return read_bytes(root, relpath).decode("utf-8")
 

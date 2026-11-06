@@ -59,14 +59,21 @@ class Tx:
 
     def _snapshot(self, relpath: str) -> tuple[str | None, bool]:
         """(before sha or None, captured). Reads the old bytes only when
-        capture is on; a file over the cap is hashed but not stored. A link
-        at the name is read through `confined`, which refuses it."""
+        capture is on; a file over the cap is hashed in blocks, not read
+        whole, and not stored. A link at the name is read through
+        `confined`, which refuses it."""
         self._check(relpath)
-        if confined.kind(self.root, relpath) not in ("file", "link"):
+        what = confined.kind(self.root, relpath)
+        if what not in ("file", "link"):
             return None, self.capture
         if not self.capture:
             return None, False
+        info = confined.lstat(self.root, relpath)
+        if what == "file" and info is not None and info.st_size > self.blob_cap:
+            self.over_cap.append(relpath)
+            return confined.file_sha256(self.root, relpath), False
         data = confined.read_bytes(self.root, relpath)
+        # The file can grow after the size check.
         if len(data) > self.blob_cap:
             self.over_cap.append(relpath)
             return sha256(data), False
@@ -178,8 +185,13 @@ class Tx:
 
     def rmtree(self, relpath: str) -> None:
         """Files first (each captured), then folders deepest first, so the
-        reversed op list recreates folders before the files inside them."""
+        reversed op list recreates folders before the files inside them.
+
+        When a program holds a file, the removal stops there and leaves the
+        rest. Only the ops of what really went stay, so the partial entry
+        of `apply` is true and its undo restores just that."""
         self._check(relpath)
+        first = len(self.ops)
         # `confined.walk` lists a link or a junction under its own path and
         # never enters it or reads through it; the folder removal removes
         # the link itself and the target survives.
@@ -203,7 +215,11 @@ class Tx:
         for rel in folders:
             self.ops.append(FileOp(op="dir", path=rel, before="1", after="0", captured=self.capture))
         self.ops.append(FileOp(op="dir", path=relpath, before="1", after="0", captured=self.capture))
-        confined.rmtree(self.root, relpath)
+        try:
+            confined.rmtree(self.root, relpath)
+        except OSError:
+            self.ops[first:] = [op for op in self.ops[first:] if not confined.exists(self.root, op.path)]
+            raise
 
     def move(self, old: str, new: str) -> None:
         self._check(old)

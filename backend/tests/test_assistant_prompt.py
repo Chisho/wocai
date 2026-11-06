@@ -182,7 +182,9 @@ def test_a_removed_stage_is_checked_on_the_canvas_and_in_the_stage_list():
     assert "When the user wants a stage gone, use delete_stage." in text
     assert "remove_node without 'delete_backing' keeps the folder, and the stage still runs." in text
     assert "'stages_not_on_canvas'" in text
+    assert "with no stage number stops every run of the agent, and 'stages_error' names it" in text
     assert "Before you report success, run get-canvas and check both the nodes and the agent's 'stages'" in text
+    assert "If the agent's 'stages_error' is not null, tell the user what it says." in text
     assert "say clearly that the removal is on the canvas only" in text
     assert "Run folders and the history stay" in text
     assert "To move a stage to another agent, make the new stage there first" in text

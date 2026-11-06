@@ -36,7 +36,9 @@ Rules for this work:
    and "Install Wocai (`setup.ps1`)". If the computer refuses unsigned
    scripts, type
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`
-   (the same for the probe). This changes the policy for that process only.
+   (the same for the probe). This changes the policy for that PowerShell
+   process only. The scripts remove the variable `PSExecutionPolicyPreference`
+   while the probe, pip or npm runs, so these programs do not get `Bypass`.
 
    For a managed account on GitHub.com, sign in with
    `copilot login --device-code`. Open the URL and enter the code in the

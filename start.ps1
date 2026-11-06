@@ -37,12 +37,23 @@ Write-Host "Push Ctrl+C to stop Wocai."
 # this script at the first stderr line when the output is redirected
 # (.\start.ps1 *> wocai.log). So "Continue" applies while Wocai runs, and the
 # exit code decides.
+# -ExecutionPolicy Bypass (start.cmd uses it) sets the variable
+# PSExecutionPolicyPreference, and each child process gets that variable. So it
+# goes while Wocai runs: else each PowerShell that Copilot or a script starts
+# would have Bypass too. PowerShell reads the variable each time it loads a
+# script, so the finally block gives it back: when you type .\start.ps1, this
+# process is your PowerShell window.
+$policy = $env:PSExecutionPolicyPreference
 Push-Location -LiteralPath $repo
 $ErrorActionPreference = "Continue"
 try {
+    Remove-Item Env:PSExecutionPolicyPreference -ErrorAction SilentlyContinue
     & $python -m wocai
     $code = $LASTEXITCODE
 } finally {
+    if ($policy) {
+        $env:PSExecutionPolicyPreference = $policy
+    }
     $ErrorActionPreference = "Stop"
     Pop-Location
 }

@@ -104,9 +104,12 @@ or `config-copilot\`.
 **If PowerShell refuses to run a script:** some computers refuse unsigned
 scripts. Type
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. This
-changes the policy for that process only. Use the same form for the other
-scripts. If the files came from a zip file, you can also use `Unblock-File`
-on each `.ps1` file.
+changes the policy for that PowerShell process only. The option also sets the
+variable `PSExecutionPolicyPreference`, and each child process gets that
+variable. So each script removes the variable while Wocai, the probe, pip or
+npm runs, and then puts it back. Use the same form for the other scripts. If
+the files came from a zip file, you can also use `Unblock-File` on each
+`.ps1` file.
 
 ### Use a portable Node.js
 
@@ -155,7 +158,9 @@ type `.\start.ps1` and push Enter. Ctrl+C in that window stops Wocai.
 Wocai runs in the foreground. Keep its console open while you use Wocai.
 
 `start.cmd` runs `start.ps1` with the policy `Bypass`. This changes the
-policy for that process only. When Wocai stops by itself, for example after
+policy for that PowerShell process only: `start.ps1` removes the variable
+`PSExecutionPolicyPreference` while Wocai runs, so Wocai, Copilot and scripts
+do not get `Bypass`. When Wocai stops by itself, for example after
 an error, the console stays open, so you can read the output. Push a key to
 close it. `start.cmd` gives the exit code of `start.ps1`.
 

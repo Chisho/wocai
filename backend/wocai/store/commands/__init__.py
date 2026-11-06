@@ -36,6 +36,7 @@ from wocai.store.commands.agents import (
     ReorderStages,
     UpdateAgentSettings,
     read_agent_settings,
+    require_agent,
 )
 from wocai.store.commands.canvas import (
     Connect,

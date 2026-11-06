@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from tests.copilot_helpers import finish_stage, say, use_fake_copilot, wocai_calls, write
+from tests.junctions import short_name
 from wocai.main import create_app
 
 
@@ -84,6 +85,67 @@ async def test_structural_edits_are_refused_while_a_run_is_live(live, method, pa
     response = await http.request(method, path, json=body)
     assert response.status_code == 409, f"{method} {path} was allowed mid-run"
     assert response.json()["error"]["code"] == "run_in_progress"
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("DELETE", "/api/projects/demo/agents/{agent}", None),
+        ("PATCH", "/api/projects/demo/agents/{agent}", {"name": "renamed"}),
+        ("POST", "/api/projects/demo/agents/{agent}/stages", {"name": "late"}),
+        ("PATCH", "/api/projects/demo/agents/{agent}/stages/10-extract", {"name": "renamed"}),
+        ("DELETE", "/api/projects/demo/agents/{agent}/stages/10-extract", None),
+        ("POST", "/api/projects/demo/agents/{agent}/stages/reorder", {"order": ["10-extract"]}),
+        (
+            "POST",
+            "/api/projects/demo/move",
+            {"path": "agents/{agent}/soul.md", "to": "agents/{agent}/workspace/soul.md"},
+        ),
+    ],
+)
+async def test_another_spelling_of_the_agent_does_not_pass_the_guard(live, method, path, body):
+    """The guard compares names as text; NTFS opens the folder for another
+    case and for the 8.3 name. Each route refuses the name itself."""
+    http, app, _ = live
+    root = app.state.store.project_root("demo")
+    before = sorted(file.as_posix() for file in (root / "agents").rglob("*") if "runs" not in file.parts)
+    for agent in filter(None, ["EXTRACTOR", short_name(root / "agents/extractor")]):
+        filled = body and {key: value.replace("{agent}", agent) if isinstance(value, str) else value
+                           for key, value in body.items()}
+        response = await http.request(method, path.replace("{agent}", agent), json=filled)
+        assert response.status_code == 404, f"{method} {path} was allowed mid-run as {agent}"
+        assert response.json()["error"]["code"] == "not_found"
+    assert before == sorted(file.as_posix() for file in (root / "agents").rglob("*") if "runs" not in file.parts)
+
+
+async def test_the_move_route_folds_the_first_folder_too(live):
+    http, app, _ = live
+    response = await http.post(
+        "/api/projects/demo/move",
+        json={"path": "Agents/extractor/soul.md", "to": "Agents/extractor/workspace/soul.md"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
+    assert (app.state.store.project_root("demo") / "agents/extractor/soul.md").is_file()
+
+
+async def test_the_delete_stage_route_checks_again_under_the_lock(live):
+    """A run can start while the delete waits behind a copy."""
+    http, app, _ = live
+    await http.post("/api/projects/demo/agents", json={"name": "other", "position": {"x": 1, "y": 1}})
+    await http.post("/api/projects/demo/agents/other/stages", json={"name": "extract"})
+    store, runs = app.state.store, app.state.runs
+    async with store._hold(("demo",)):
+        waiting = asyncio.create_task(http.delete("/api/projects/demo/agents/other/stages/10-extract"))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert not waiting.done()
+        runs._starting.add("demo/other")
+    response = await waiting
+    runs._starting.discard("demo/other")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
+    assert store.stage_folders("demo", "other") == ["10-extract"]
 
 
 async def test_editing_a_file_is_still_allowed_while_a_run_is_live(live):
