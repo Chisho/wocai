@@ -1248,7 +1248,7 @@ Copilot's own file tools. The `wocai` commands of a turn:
 
 | Group | Commands |
 |---|---|
-| Canvas | `get-canvas` (the whole project as JSON: every node with id, type, path, label and status, every edge, each agent's Copilot model, time limit and latest run, each agent's `stages` (every stage folder that a run executes, in order) with `stages_not_on_canvas` (the ones of them that have no node), and the files under `files/` that no node shows, `not_on_canvas`, and the run files that nobody declared, `not_declared`; paths only, never file content), `add-node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update-node` (an agent's or a stage's name, an agent's Copilot model and time limit, its output template, the order of its stages, a node's path), `remove-node`, `delete-stage`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move-node` |
+| Canvas | `get-canvas` (the whole project as JSON: every node with id, type, path, label and status, every edge, each agent's Copilot model, time limit and latest run, each agent's `stages` (every stage folder that a run executes, in order) with `stages_not_on_canvas` (the ones of them that have no node) and `stages_error` (why no run of the agent can start, or null), and the files under `files/` that no node shows, `not_on_canvas`, and the run files that nobody declared, `not_declared`; paths only, never file content), `add-node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update-node` (an agent's or a stage's name, an agent's Copilot model and time limit, its output template, the order of its stages, a node's path), `remove-node`, `delete-stage`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move-node` |
 | Runs | `start-run` (with an optional `stage`, below), `resume-run`, `wait-for-run`, `get-run-status`, `run-script` |
 
 - `add-node --type input --path <path>` puts a file that is already in the
@@ -1272,9 +1272,10 @@ Copilot's own file tools. The `wocai` commands of a turn:
 - `delete-stage --agent <a> --folder <folder>` deletes one stage: its folder
   under `workflow/` and its node, when it has one. It is the same command as
   the delete of a stage row, so it is one history entry of the turn, and it is
-  undone with the turn. It works for a folder with no node. The folder must be
-  the exact name of a real numbered stage folder of that agent; another name
-  is refused and deletes nothing. Run folders and the history stay, and the
+  undone with the turn. It works for a folder with no node. The agent must be
+  the exact name of an agent folder, and the folder the exact name of a real
+  numbered stage folder of that agent; another name, also one that differs
+  only in case, is refused and deletes nothing. Run folders and the history stay, and the
   other stages keep their numbers. It is refused while the agent has a run
   in progress. It is also refused, and deletes nothing, when a file in the
   folder is above the history cap for one file, because undo could not restore
@@ -1802,12 +1803,27 @@ updates. Runs: run request → run manager → prompt file + Copilot runner
   The user and system `PATH` do not change. For npm commands that a person
   types, one line in that window, in the repo root:
   `$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
+- **`start.cmd`** (in the repo root) is the normal start: a double-click in
+  File Explorer opens a console of its own, which stays open when a VS Code
+  window changes project. It runs `start.ps1` through the full path of
+  `powershell.exe` with `-NoProfile -ExecutionPolicy Bypass -File`, keeps the
+  final output on the screen and gives the exit code of `start.ps1`. Ctrl+C
+  stops the app. It has CRLF line endings (`.gitattributes`).
 - **`start.ps1`:** it refuses with "Run setup.ps1 first." when the built UI
   or the venv is not there. It prints `Open http://localhost:<port>` and
   runs `.venv\Scripts\python -m wocai` in the foreground. One process
   serves the API and the built UI (`frontend/dist`). Ctrl+C stops it; the
   stop waits at most 3 s for the open connections, also with a browser tab
   open.
+- **A managed account on GitHub.com:** `copilot login --device-code`, then
+  open the URL and enter the code in the browser only, type the full username
+  with its `_SHORTCODE` part, select "Sign in with your identity provider",
+  finish the company SSO and MFA, and approve Copilot CLI access if company
+  policy allows it. The tested account needed no `--host`. A `*.ghe.com`
+  account uses `copilot login --host HOSTNAME`. Copilot CLI keeps its sign-in;
+  Wocai needs no token copy and no `gh`. A good `copilot --version` does not
+  prove the sign-in or the right to make model requests: only an Assistant
+  message proves them, and it uses a request.
 - **The server.** `python -m wocai` (or `wocai-server`) starts one uvicorn
   process on `127.0.0.1:<port>` with the Proactor event loop, which can
   start subprocesses. It never uses `--reload` or `--workers`: on Windows
