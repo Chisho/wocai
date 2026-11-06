@@ -556,7 +556,29 @@ Ctrl+C, but it logged WebSocket cancellation tracebacks after the graceful
 shutdown wait. Repeat the Ctrl+C check with the fix of BUG-049, and then find
 the cause if the tracebacks stay. Shutdown handling did not change at work.
 
-*Tally: 51 total (3 open, 48 done)*
+### BUG-052 — The UI hides a stage folder that has no node — **Medium**
+
+`copilot-local`, from the fix of BUG-050 (found in the code on 2026-11-06). A
+workflow folder with no canvas node still runs, but the canvas does not show it.
+This does not meet "the canvas never lies".
+
+- `ProjectView` (`backend/wocai/store/store.py`) gives the UI no list of stage
+  folders. The rows of an agent node come only from stage nodes
+  (`frontend/src/canvas/stages.ts`, `nodes/AgentNode.tsx`).
+- If all the stages of an agent have no node, the node says "no stages yet", but
+  a run executes them.
+- Reorder sends only the node labels, so the server refuses it, and the user
+  sees only a toast. This comes from reading the code, not from a run.
+- The Files panel shows the folder with no mark, and no UI action can delete it
+  or give it a node. Only the Assistant can, with `delete_stage`.
+- Separate wrong text: `AgentNode.tsx` (`removeStage`) says "This cannot be
+  undone", but `DeleteStage` is undoable.
+
+The fix needs the folder list in `ProjectView` (an API change), a row or mark
+for such a folder, and a way to delete it. Also check an agent folder with no
+node: `get_canvas` does not list it, and `start-run` accepts it by name.
+
+*Tally: 52 total (4 open, 48 done)*
 
 ---
 
