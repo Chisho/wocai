@@ -187,17 +187,19 @@ still at `eb12cbb`. Do this task first.
 
 #### TASK-090 — Confirm the test state after the changes — **High**
 
-Results on this computer, 2026-11-06, at commit `c352f9c` (Python 3.12.13):
-backend 2,014 passed, frontend 1,244 passed, lint and build good. Open:
+Results on this computer, 2026-11-06, after commit `697ea50` (Python 3.12.13):
+backend 2,046 passed, frontend 1,244 passed, lint and build good, e2e 18 of 18
+in three runs. Open:
 
 - The last run at work (1,871 tests) ended with exit code 1:
   `test_a_project_with_a_non_ascii_id_downloads_and_exports_again` in
   `backend/tests/test_export_api.py` failed, and it passed alone in 1.84 s.
   Here it passed in both whole runs and in 25 of 25 runs alone, so the cause is
   not known. Get the error text from the work computer if it fails again.
-- `npm --prefix frontend run e2e` failed one time in six runs here: 17 passed,
+- `npm --prefix frontend run e2e` failed one time in nine runs here: 17 passed,
   and in `redesign.spec.ts` (the import test) `createProject` did not see the
-  canvas in 5 s. The next four runs passed 18 of 18. The cause is not known.
+  canvas in 5 s. The seven runs after it passed 18 of 18. The cause is not
+  known.
 - Python 3.14 is not on this computer, so only the work computer can run the
   test change of `test_confined_windows.py` on it. Python 3.13 is not tested.
 
