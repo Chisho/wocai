@@ -38,7 +38,7 @@ call tokens, the Copilot check, the stage through Copilot), `wocai/cli.py`
 (the `wocai` command) and `api/copilot.py` (its two routes), a local script
 executor with Windows Job Objects (`runtime/scripts.py`), the Copilot
 settings, the PowerShell scripts (`setup.ps1`, `start.ps1`, `dev.ps1`,
-`probe-copilot.ps1`), and a fake Copilot for the tests
+`probe-copilot.ps1`), `start.cmd`, and a fake Copilot for the tests
 (`backend/tests/fake_copilot.py`).
 
 Tests on Windows (2026-10-27): backend **1825 passed** (`cd backend;
@@ -75,6 +75,8 @@ never modified, and git-ignored on this branch).
 │                            #   backend/requirements.txt + requirements-docs.txt + the backend (editable, so
 │                            #   .venv\Scripts\wocai.exe exists), npm ci + npm run build, shows copilot --version
 ├── start.ps1                # start the app: .venv\Scripts\python -m wocai, on 127.0.0.1:8700 (WOCAI_PORT)
+├── start.cmd                # the normal start, a double-click: start.ps1 through powershell.exe -NoProfile
+│                            #   -ExecutionPolicy Bypass -File, in its own console; pause, then its exit code. CRLF
 ├── dev.ps1                  # start the backend only (WOCAI_STATIC_ROOT empty), for `npm run dev` on 5173
 ├── probe-copilot.ps1        # asks first, then runs probe_copilot.py: about 23 Copilot runs on a work machine
 ├── probe_copilot.py         # the probe: uses Wocai's own copilot_args, runner, Job Object and parse_line;
@@ -1290,7 +1292,9 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
 Windows only, no containers. `setup.ps1` prepares the computer (the venv
 `.venv` with Python 3.12 or later, the backend and the document packages, the `wocai`
 command, the UI build) and can run again at any time; it never copies
-`config/` into `config-copilot/`. `start.ps1` runs `.venv\Scripts\python -m
+`config/` into `config-copilot/`. On a computer that refuses unsigned scripts,
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1` changes
+the policy for that process only. `start.ps1` runs `.venv\Scripts\python -m
 wocai`: one process on `127.0.0.1:<WOCAI_PORT or 8700>` that serves the API
 and `frontend/dist`. `wocai/__main__.py`'s `make_server` is the one recipe
 (the Proactor loop policy, `loop="asyncio"`, `timeout_graceful_shutdown=3`);
@@ -1303,6 +1307,22 @@ PowerShell removes an empty variable); Vite on 5173 proxies `/api` and `/ws`
 `backend/requirements.txt` (`uv pip compile … --python-platform windows
 --python-version 3.12`; no hashes). On an `invalid_config` error at start,
 fix or delete `config-copilot/app.json`.
+
+The normal start is a double-click on `start.cmd` in File Explorer; `.\start.ps1`
+in PowerShell is the other way. `start.cmd` runs `start.ps1` in the console that
+the double-click opens, so a change of VS Code project window does not close it.
+Do not run it in the integrated terminal of VS Code if you need the separate
+console. Ctrl+C stops the app; if Windows asks to end the batch job, answer `Y`.
+Its `pause` keeps the final output visible. In a console it waits for a key. With
+stdin at NUL it ends at once, so the tests need no variable. It is the one script
+with CRLF line endings (`*.cmd text eol=crlf` in `.gitattributes`). All other
+scripts have LF, and `test_scripts_ps1.py` checks each rule.
+
+The sign-in is Copilot's own: it keeps its sign-in, and Wocai needs no token copy
+and no `gh`. A managed account on GitHub.com uses `copilot login --device-code`,
+a `*.ghe.com` account `copilot login --host HOSTNAME` (`Wocai/USER-GUIDE.md`). A
+good version check does not prove the sign-in or the right to make model requests.
+Only an Assistant message proves them, and it uses a request.
 
 ## Relationship to `archive/` (Req_Extractor)
 

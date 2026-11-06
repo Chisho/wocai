@@ -107,7 +107,8 @@ between the two, type `Pop-Location`.
 ```
 Use:
   .\setup.ps1                      # one time: .venv (Python 3.12 or later), backend, wocai command, UI build
-  .\start.ps1                      # UI and API at http://localhost:8700; Ctrl+C stops it (about 3 s)
+  start.cmd                        # the normal start: double-click it in File Explorer (a separate console)
+  .\start.ps1                      # or in PowerShell: UI and API at http://localhost:8700; Ctrl+C stops it (about 3 s)
   .\probe-copilot.ps1              # one time on a work computer: writes copilot-probe-report.md
 
 Development:
@@ -126,8 +127,25 @@ newest Python 3, or an existing `.venv` with such a version); Node.js 20.19+ or
 (`winget install GitHub.Copilot` or `npm install -g @github/copilot`), signed
 in one time (`copilot`, then `/login`). No admin rights, no Docker, no API key.
 Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned packages
-needed no change. If PowerShell refuses a script: `powershell -ExecutionPolicy
-Bypass -File .\setup.ps1`.
+needed no change. If a computer refuses unsigned scripts: `powershell.exe
+-NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. This changes the policy
+for that process only.
+
+**`start.cmd`** runs `start.ps1` in the console that a double-click opens, so a
+change of VS Code project window does not close it. It keeps the final output
+visible and gives the exit code of `start.ps1`. Do not run it in the integrated
+terminal of VS Code if you need the separate console. Ctrl+C stops the app. If
+Windows asks to end the batch job, answer `Y`. It has CRLF line endings (the
+`*.cmd` rule in `.gitattributes`); every other script has LF.
+
+**A managed account on GitHub.com:** `copilot login --device-code`, open the URL
+and enter the code in the browser only, type the full username with its
+`_SHORTCODE` part, select "Sign in with your identity provider", finish the
+company SSO and MFA, and approve Copilot CLI access if company policy allows it.
+The tested account needed no `--host`. For a `*.ghe.com` account: `copilot login
+--host HOSTNAME`. Copilot CLI keeps its sign-in. Wocai needs no token copy and
+no `gh`. A good version check does not prove the sign-in or the right to make
+model requests. Only an Assistant message proves them, and it uses a request.
 
 **Folders:** the projects root is `<user home>\Wocai\projects`
 (`WOCAI_PROJECTS_ROOT`), outside the repo, so Copilot does not read the
@@ -177,9 +195,10 @@ backend. `npx playwright test` alone finds no backend. One time before:
 `npm --prefix frontend run gen:api`.
 
 **Live checks** against the real Copilot are manual: `probe-copilot.ps1` and
-one demo workflow (`.docs/copilot-connection.md`). Two more manual checks are
-open: a real Ctrl+C on `start.ps1` with a browser tab open, and on `npm run
-e2e` (TASK-085).
+one demo workflow (`.docs/copilot-connection.md`). Three more manual checks are
+open: a real Ctrl+C on `start.ps1` with a browser tab open, a real Ctrl+C on
+`npm run e2e`, and `start.cmd` with a double-click, a VS Code window change and
+Ctrl+C (TASK-085).
 
 The user documentation — install, start, where the projects are, backup,
 export and import, the probe, the known limits — is `Wocai/USER-GUIDE.md`.

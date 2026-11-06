@@ -1,12 +1,13 @@
 """The scripts for testers (copilot-local design §6 and §17, Task 9):
-setup.ps1, start.ps1, dev.ps1 and probe-copilot.ps1 at the repo root, and the
-probe's helper probe_copilot.py.
+setup.ps1, start.ps1, dev.ps1 and probe-copilot.ps1 at the repo root, the
+probe's helper probe_copilot.py, and start.cmd.
 
-Each script must parse in Windows PowerShell 5.1 and hold ASCII text only
-(5.1 reads a file without a BOM in the code page of the machine). A script
-that needs what setup.ps1 makes must stop and name setup.ps1. setup.ps1
-must stop before it changes a file when a prerequisite is missing. The
-probe must ask first, and its report must never hold a token value. Each
+Each PowerShell script must parse in Windows PowerShell 5.1 and hold ASCII
+text only (5.1 reads a file without a BOM in the code page of the machine).
+start.cmd is the one file with CRLF line endings, because cmd.exe needs them.
+A script that needs what setup.ps1 makes must stop and name setup.ps1.
+setup.ps1 must stop before it changes a file when a prerequisite is missing.
+The probe must ask first, and its report must never hold a token value. Each
 script runs in a temporary copy of the repo layout, so no test writes into
 the repo and no test spends a Copilot request: the fake Copilot stands in.
 """
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -91,6 +93,28 @@ if __name__ == "__main__":
 """
 """A `wocai` package whose `python -m wocai` writes to stderr, as uvicorn does."""
 
+FAKE_WOCAI_REPORTING = """\
+import os
+import sys
+
+
+def main():
+    print("cwd=" + os.getcwd())
+    print("port=" + os.environ.get("WOCAI_PORT", ""))
+    print("projects=" + os.environ.get("WOCAI_PROJECTS_ROOT", ""))
+    sys.stderr.write("an app error on stderr\\n")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if "FAKE_WOCAI_STOPPED" in os.environ:
+        open(os.environ["FAKE_WOCAI_STOPPED"], "w").close()
+    sys.exit(int(os.environ.get("FAKE_WOCAI_EXIT", "0")))
+
+
+if __name__ == "__main__":
+    main()
+"""
+"""A `wocai` package that shows what the app gets from start.cmd and start.ps1."""
+
 FAKE_PIP = """\
 import sys
 
@@ -151,9 +175,9 @@ def _powershell(script: Path, *, stdin: str = "", env: dict[str, str] | None = N
     )
 
 
-def _layout(tmp_path: Path, *names: str) -> Path:
+def _layout(tmp_path: Path, *names: str, folder: str = "repo") -> Path:
     """A temporary repo folder with copies of the files `names` only."""
-    root = tmp_path / "repo"
+    root = tmp_path / folder
     root.mkdir()
     for name in names:
         shutil.copy2(REPO / name, root / name)
@@ -271,11 +295,11 @@ def test_dev_refuses_without_the_venv(tmp_path: Path) -> None:
     assert "setup.ps1" in _said(done)
 
 
-def _start_layout(tmp_path: Path, name: str) -> Path:
-    root = _layout(tmp_path, name)
+def _start_layout(tmp_path: Path, *names: str, folder: str = "repo", app: str = FAKE_WOCAI) -> Path:
+    root = _layout(tmp_path, *names, folder=folder)
     (root / "frontend" / "dist").mkdir(parents=True)
     (root / "frontend" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
-    _fake_venv(root, {"wocai": FAKE_WOCAI})
+    _fake_venv(root, {"wocai": app})
     return root
 
 
@@ -295,6 +319,126 @@ def test_start_and_dev_give_the_exit_code_of_the_app(tmp_path: Path, name: str) 
     code, log = _redirected(root / name, tmp_path / "out.log", _env(FAKE_WOCAI_EXIT="3"))
     assert "Wocai stopped with exit code 3." in log, log
     assert code == 3, log
+
+
+# -- start.cmd --------------------------------------------------------------------
+
+CLOSE_PROMPT = "Push any key to close this window."
+
+
+def _start_cmd_line(root: Path) -> str:
+    """The command line of a double-click: `cmd /c`, then a quoted command that
+    is in quotes again. A list of arguments cannot give this form: Python puts
+    one pair of quotes around a path, and cmd.exe removes them before it reads
+    a `&`."""
+    return f'cmd.exe /d /c ""{root / "start.cmd"}" "'
+
+
+def _start_cmd(root: Path, *, env: dict[str, str] | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run start.cmd with no console input, so that its pause stops at once."""
+    return subprocess.run(
+        _start_cmd_line(root),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        cwd=cwd,
+        timeout=120,
+    )
+
+
+def _start_cmd_layout(tmp_path: Path, folder: str = "repo") -> Path:
+    return _start_layout(tmp_path, "start.cmd", "start.ps1", folder=folder, app=FAKE_WOCAI_REPORTING)
+
+
+def test_start_cmd_is_ascii_text_with_crlf_line_endings() -> None:
+    data = (REPO / "start.cmd").read_bytes()
+    assert data.isascii()
+    assert data.endswith(b"\r\n")
+    assert data.count(b"\n") == data.count(b"\r\n"), "start.cmd has a line without CRLF"
+
+
+def test_git_gives_each_cmd_file_crlf_line_endings() -> None:
+    """The first rule asks for LF in every text file. A later rule wins."""
+    rules = (REPO / ".gitattributes").read_text(encoding="ascii").splitlines()
+    assert rules.index("*.cmd text eol=crlf") > rules.index("* text=auto eol=lf")
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_start_cmd_gives_the_exit_code_of_the_app(tmp_path: Path, code: int) -> None:
+    root = _start_cmd_layout(tmp_path)
+    done = _start_cmd(root, env=_env(FAKE_WOCAI_EXIT=str(code)))
+    assert done.returncode == code, _said(done)
+    assert "an app error on stderr" in done.stderr
+    assert CLOSE_PROMPT in done.stdout
+
+
+def test_start_cmd_keeps_the_message_of_start_ps1_visible(tmp_path: Path) -> None:
+    root = _layout(tmp_path, "start.cmd", "start.ps1")
+    done = _start_cmd(root)
+    assert done.returncode == 1, _said(done)
+    assert done.stdout.index("Run setup.ps1 first.") < done.stdout.index(CLOSE_PROMPT)
+
+
+def test_start_cmd_keeps_an_error_of_powershell_visible(tmp_path: Path) -> None:
+    root = _layout(tmp_path, "start.cmd")
+    done = _start_cmd(root)
+    assert done.returncode != 0
+    assert "start.ps1" in done.stdout + done.stderr
+    assert CLOSE_PROMPT in done.stdout
+
+
+def test_start_cmd_runs_the_app_in_the_repo_from_any_folder(tmp_path: Path) -> None:
+    root = _start_cmd_layout(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    done = _start_cmd(root, env=_env(FAKE_WOCAI_EXIT=None), cwd=elsewhere)
+    assert done.returncode == 0, _said(done)
+    assert f"cwd={root}\n" in done.stdout
+
+
+def test_start_cmd_gives_the_environment_to_the_app(tmp_path: Path) -> None:
+    root = _start_cmd_layout(tmp_path)
+    projects = str(tmp_path / "My R&D projects!")
+    done = _start_cmd(root, env=_env(FAKE_WOCAI_EXIT=None, WOCAI_PORT="8710", WOCAI_PROJECTS_ROOT=projects))
+    assert done.returncode == 0, _said(done)
+    assert "Open http://localhost:8710" in done.stdout
+    assert "port=8710\n" in done.stdout
+    assert f"projects={projects}\n" in done.stdout
+
+
+@pytest.mark.parametrize("folder", ["two words", "R&D", "ready!", "R & D, ready! now"])
+def test_start_cmd_works_in_a_folder_with_a_space_an_ampersand_or_an_exclamation_mark(tmp_path: Path, folder: str) -> None:
+    root = _start_cmd_layout(tmp_path, folder)
+    done = _start_cmd(root, env=_env(FAKE_WOCAI_EXIT="3"))
+    assert done.returncode == 3, _said(done)
+    assert f"cwd={root}\n" in done.stdout
+    assert CLOSE_PROMPT in done.stdout
+
+
+def test_start_cmd_waits_for_a_key_in_a_console(tmp_path: Path) -> None:
+    """A hidden console stands in for the window of a double-click."""
+    root = _start_cmd_layout(tmp_path)
+    stopped = tmp_path / "stopped"
+    hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=subprocess.SW_HIDE)
+    process = subprocess.Popen(
+        _start_cmd_line(root),
+        env=_env(FAKE_WOCAI_EXIT=None, FAKE_WOCAI_STOPPED=str(stopped)),
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+        startupinfo=hidden,
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while not stopped.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert stopped.exists(), "the fake app did not run"
+        with pytest.raises(subprocess.TimeoutExpired):
+            process.wait(timeout=5)
+    finally:
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+        process.wait(timeout=30)
 
 
 # -- setup.ps1 ------------------------------------------------------------------

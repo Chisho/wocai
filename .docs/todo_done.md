@@ -1566,6 +1566,38 @@ pinned packages) come from the report only. `.\setup.ps1` did not run here in
 full, because `npm ci` deletes `frontend/node_modules` first. TASK-090 holds
 the checks of the whole suite.
 
+#### TASK-089 — `start.cmd`, and the sign-in of a managed account in the docs — *done 2026-11-06*
+
+Built here again from the report of the work computer (TASK-087).
+
+1. `start.cmd` runs `start.ps1` through `powershell.exe -NoProfile
+   -ExecutionPolicy Bypass -File`, in the console that a double-click opens.
+   The policy applies to that process only. It uses the full path of
+   `powershell.exe`, because `cmd.exe` looks in the current folder first, and it
+   has no `cd`, because `start.ps1` finds the repo by itself.
+2. The final output stays visible with `pause`. In a console it waits for a key.
+   With stdin at NUL it ends at once, so the tests need no environment variable.
+   Then `start.cmd` gives the exit code of `start.ps1`.
+3. Line endings: `start.cmd` has CRLF, and the rule `*.cmd text eol=crlf` in
+   `.gitattributes` keeps it on each checkout. `test_each_script_is_ascii_text`
+   needed no exception, because it does not list `start.cmd`. A separate test
+   checks CRLF.
+4. The docs: `Wocai/USER-GUIDE.md`, `AGENTS.md`, `.docs/copilot-connection.md`,
+   `README.md`, `.claude/CLAUDE.md`, `.docs/architecture.md`. `README.md` says
+   "brought up at work with 1.0.88; the probe has not run", and Step 5 of
+   `.docs/copilot-connection.md` quotes that line.
+
+Tests here, on Python 3.12.13: 13 new tests in `test_scripts_ps1.py`, with a fake
+app. They check the exit codes, error visibility, the working folder, environment
+values, paths with spaces, `&` and `!`, and the wait in a hidden console. Four
+deliberate breaks of `start.cmd` each failed at least one test. An open through
+ShellExecute (`Start-Process`) ran `start.cmd` in the folders `R&D` and
+`R & D, ready! now`, and the console stayed at the pause.
+
+Not checked here: a real double-click, a VS Code window change, and a real
+Ctrl+C. That manual check is in TASK-085, step 6. The sign-in text comes from the
+report only: it needs company SSO.
+
 ## BUG — Defects
 
 ### BUG-037 — `docker compose down` kills the egress proxy after 10 s — *fixed 2026-09-26*

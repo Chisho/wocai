@@ -33,7 +33,19 @@ Rules for this work:
 ## Step 1 — Run the probe
 
 1. Do the steps of `Wocai/USER-GUIDE.md`, "Install Copilot CLI and sign in"
-   and "Install Wocai (`setup.ps1`)".
+   and "Install Wocai (`setup.ps1`)". If the computer refuses unsigned
+   scripts, type
+   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`
+   (the same for the probe). This changes the policy for that process only.
+
+   For a managed account on GitHub.com, sign in with
+   `copilot login --device-code`. Open the URL and enter the code in the
+   browser only. Type the full username with its `_SHORTCODE` part, select
+   **Sign in with your identity provider**, and finish the company SSO and
+   MFA. Approve Copilot CLI access if company policy allows it. The tested
+   account needed no `--host`. For a `*.ghe.com` account, type
+   `copilot login --host HOSTNAME`. Copilot CLI keeps its sign-in. Wocai
+   needs no token copy and no `gh`.
 2. In PowerShell, in the repo root, type `.\probe-copilot.ps1` and push
    Enter.
 3. Answer `y` to "This uses a few Copilot requests. Continue? (y/n)".
@@ -458,9 +470,15 @@ only to make it pass.
 
 This step uses Copilot requests.
 
-1. Start Wocai: `.\start.ps1`. Open http://localhost:8700.
+1. Start Wocai: open the repo folder in File Explorer and double-click
+   `start.cmd`, or run `.\start.ps1` in PowerShell. Do not run `start.cmd`
+   in the integrated terminal of VS Code if you need the separate console.
+   Open http://localhost:8700. Ctrl+C stops Wocai. If Windows asks to end
+   the batch job, answer `Y`.
 2. Open Settings → Copilot. Push "Check Copilot". It must show "Found
-   Copilot CLI <version>". Close Settings.
+   Copilot CLI <version>". Close Settings. A good version check does not
+   prove the sign-in or the right to make model requests. Only an Assistant
+   message proves them, and it uses a request.
 3. On the project picker, type a name (for example `demo`) and create the
    project.
 4. Drop a small file (for example a `.txt` or a `.csv` file) from Windows
@@ -497,8 +515,9 @@ This step uses Copilot requests.
 ## Step 5 — Record the Copilot version
 
 1. Open `README.md` in the repo root.
-2. Change the line "**Tested with Copilot CLI version:** (not yet — run
-   the probe)" to the version of section 2 of the report and the date, for
+2. Change the line "**Tested with Copilot CLI version:** brought up at work
+   with 1.0.88; the probe has not run" to the version of section 2 of the
+   report and the date, for
    example "**Tested with Copilot CLI version:** 1.0.3 (probe and demo
    workflow on 2026-11-02)".
 3. Write the same version and date in "Results at work" (above).

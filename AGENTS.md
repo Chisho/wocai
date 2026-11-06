@@ -85,9 +85,16 @@ repo root.
    and then restores `PATH`. The user and system `PATH` do not change. For
    npm commands that you type, type this line one time in that window, in
    the repo root: `$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
-2. Start: `.\start.ps1`. Open http://localhost:8700. Ctrl+C stops it
-   (within about 3 s). `$env:WOCAI_PORT = "8710"` before the start changes
-   the port.
+2. Start: open the repo folder in File Explorer and double-click
+   `start.cmd`, or run `.\start.ps1` in PowerShell. Open
+   http://localhost:8700. Ctrl+C stops it (within about 3 s). If Windows asks
+   to end the batch job, answer `Y`. `start.cmd` runs `start.ps1` in a
+   separate console, so a change of VS Code project window does not close it.
+   It keeps the final output visible and gives the exit code of `start.ps1`.
+   Do not run `start.cmd` in the integrated terminal of VS Code if you need
+   the separate console. `$env:WOCAI_PORT = "8710"` before `.\start.ps1`
+   changes the port. A double-click does not get a value from a PowerShell
+   window.
 3. Development: `.\dev.ps1` (the backend only, no UI, on 127.0.0.1:8700),
    then in a second PowerShell window, in the repo root,
    `npm --prefix frontend run dev` (the UI on http://localhost:5173).
@@ -97,11 +104,22 @@ repo root.
    `config\app.json` (the main line's) into `config-copilot\`.
 5. Copilot CLI must be installed (`winget install GitHub.Copilot` or
    `npm install -g @github/copilot`) and signed in (`copilot`, then
-   `/login`) for a real run. The tests do not need it.
+   `/login`) for a real run. The tests do not need it. Copilot CLI keeps its
+   sign-in. Wocai needs no token copy and no `gh`.
 
-If PowerShell refuses a script, use
-`powershell -ExecutionPolicy Bypass -File .\setup.ps1` (the same for the
-other scripts).
+   For a managed account on GitHub.com: type `copilot login --device-code`,
+   open the URL and enter the code in the browser only, type the full
+   username with its `_SHORTCODE` part, select **Sign in with your identity
+   provider**, finish the company SSO and MFA, and approve Copilot CLI access
+   if company policy allows it. The tested account needed no `--host`. For a
+   `*.ghe.com` account: `copilot login --host HOSTNAME`.
+
+   A good version check does not prove the sign-in or the right to make model
+   requests. Only an Assistant message proves them, and it uses a request.
+
+If a computer refuses unsigned scripts, use
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1` (the
+same for the other scripts). This changes the policy for that process only.
 
 ## How to run the tests
 

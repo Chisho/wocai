@@ -10,11 +10,14 @@ AI: each agent stage and each Assistant turn is one `copilot -p` process.
 There is no Docker, no script worker and no API key. The branch is for a
 demo; it is not a sandbox.
 
-**Tested with Copilot CLI version:** (not yet — run the probe)
+**Tested with Copilot CLI version:** brought up at work with 1.0.88; the probe has not run
 
 ## Three commands
 
-Run them in PowerShell, in the repo root.
+Run them in PowerShell, in the repo root. If the computer refuses unsigned
+scripts, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+.\setup.ps1` (the same for the other scripts). This changes the policy for
+that process only.
 
 ```
 .\setup.ps1            # one time: the venv (Python 3.12 or later), the backend, the UI build
@@ -22,12 +25,30 @@ Run them in PowerShell, in the repo root.
 .\probe-copilot.ps1    # one time on a work computer: writes copilot-probe-report.md
 ```
 
+The normal start: open the repo folder in File Explorer and double-click
+`start.cmd`, or run `.\start.ps1` in PowerShell. `start.cmd` opens a separate
+console, so a change of VS Code project window does not close it. Do not run
+`start.cmd` in the integrated terminal of VS Code if you need the separate
+console. Ctrl+C stops the app. If Windows asks to end the batch job, answer
+`Y`.
+
 Before you start: install Python 3.12 or later, Node.js 20.19+ or 22.12+
 (or put a portable Node in `.libs\node-v<version>-win-x64`), and
 Copilot CLI
 (`winget install GitHub.Copilot`), then sign in to Copilot (`copilot`, then
 `/login`). Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned
 packages needed no change.
+
+For a managed account on GitHub.com, sign in with
+`copilot login --device-code`. Open the URL and enter the code in the browser
+only. Type the full username with its `_SHORTCODE` part, select **Sign in with
+your identity provider**, finish the company SSO and MFA, and approve Copilot
+CLI access if company policy allows it. The tested account needed no `--host`.
+For a `*.ghe.com` account: `copilot login --host HOSTNAME`. Copilot CLI keeps
+its sign-in. Wocai needs no token copy and no `gh`.
+
+A good version check does not prove the sign-in or the right to make model
+requests. Only an Assistant message proves them, and it uses a request.
 
 ## Read next
 

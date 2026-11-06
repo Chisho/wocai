@@ -41,9 +41,30 @@ says something different.
 4. In Copilot, type `/login` and do the steps that it shows.
 5. Close Copilot.
 
-Copilot keeps the sign-in. Wocai does not ask for it and does not keep it.
-You can also set a token in the environment variable
-`COPILOT_GITHUB_TOKEN` before you start Wocai.
+Copilot CLI keeps its sign-in. Wocai does not ask for it and does not keep
+it. Wocai needs no copy of a token and no `gh` command. You can also set a
+token in the environment variable `COPILOT_GITHUB_TOKEN` before you start
+Wocai.
+
+### Sign in with a managed account
+
+Do these steps if your company manages your account on GitHub.com:
+
+1. Type `copilot login --device-code` and push Enter. Copilot shows a URL
+   and a code.
+2. Open the URL in your browser. Enter the code in the browser only.
+3. Type your full username, with its `_SHORTCODE` part.
+4. Select **Sign in with your identity provider**.
+5. Finish the company SSO and MFA.
+6. Approve Copilot CLI access, if company policy allows it.
+
+The tested account did not need `--host`. For an account on a `*.ghe.com`
+host, type `copilot login --host HOSTNAME`.
+
+### Prove the sign-in
+
+A good version check does not prove the sign-in or the right to make model
+requests. Only an Assistant message proves them, and it uses a request.
 
 ## Install Wocai (`setup.ps1`)
 
@@ -80,10 +101,12 @@ Wocai. Run it again after each change in `frontend`, because `start.ps1`
 serves the built interface. The script never copies or changes `config\`
 or `config-copilot\`.
 
-**If PowerShell refuses to run a script:** type
-`powershell -ExecutionPolicy Bypass -File .\setup.ps1`. Use the same form
-for the other scripts. If the files came from a zip file, you can also use
-`Unblock-File` on each `.ps1` file.
+**If PowerShell refuses to run a script:** some computers refuse unsigned
+scripts. Type
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. This
+changes the policy for that process only. Use the same form for the other
+scripts. If the files came from a zip file, you can also use `Unblock-File`
+on each `.ps1` file.
 
 ### Use a portable Node.js
 
@@ -114,23 +137,39 @@ $env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"
 
 This line changes that window only. The folder `.libs` is not in git.
 
-## Start Wocai (`start.ps1`)
+## Start Wocai (`start.cmd` or `start.ps1`)
 
-1. Open PowerShell in `<repo>`.
-2. Type `.\start.ps1` and push Enter. The script shows
+The normal start is a double-click:
+
+1. Open `<repo>` in File Explorer.
+2. Double-click `start.cmd`. A separate console opens and shows
    `Wocai starts. Open http://localhost:8700`.
 3. Open http://localhost:8700 in your browser.
-4. To stop Wocai, push Ctrl+C in the PowerShell window. Wocai stops in
-   about 3 seconds, also when a browser tab is open.
+4. To stop Wocai, push Ctrl+C in that console. Wocai stops in about 3
+   seconds, also when a browser tab is open. If Windows asks to end the
+   batch job, answer `Y`.
 
-Wocai runs in the foreground. Keep the PowerShell window open while you
-use Wocai.
+You can also start Wocai in PowerShell. Open PowerShell in `<repo>`, then
+type `.\start.ps1` and push Enter. Ctrl+C in that window stops Wocai.
+
+Wocai runs in the foreground. Keep its console open while you use Wocai.
+
+`start.cmd` runs `start.ps1` with the policy `Bypass`. This changes the
+policy for that process only. When Wocai stops by itself, for example after
+an error, the console stays open, so you can read the output. Push a key to
+close it. `start.cmd` gives the exit code of `start.ps1`.
+
+A change of VS Code project window does not close the console of
+`start.cmd`, because it is a separate console. Do not run `start.cmd` in the
+integrated terminal of VS Code if you need the separate console.
 
 - If the script says "Run setup.ps1 first.", the built interface or the
   Python environment is not there. Run `.\setup.ps1`.
 - To use a different port, set the port before you start:
   `$env:WOCAI_PORT = "8710"`, then `.\start.ps1`. The script shows the
-  correct address.
+  correct address. A double-click does not get a value that you set in a
+  PowerShell window: it gets only the environment values of your Windows
+  user.
 - Wocai listens on 127.0.0.1 only. Other computers cannot connect to it.
   Each person runs their own Wocai on their own computer. Wocai has one
   user and no sign-in.
@@ -149,8 +188,8 @@ use Wocai.
 ### If Wocai does not start: `invalid_config`
 
 Wocai reads `<repo>\config-copilot\app.json` when it starts. If the file
-is not valid, Wocai stops. The PowerShell window then shows an error that
-ends with "app.json is not valid app settings (<field>: <problem>). Correct
+is not valid, Wocai stops. Its console then shows an error that ends
+with "app.json is not valid app settings (<field>: <problem>). Correct
 the file or delete it."
 
 1. Open `<repo>\config-copilot\app.json` in a text editor.
@@ -250,7 +289,9 @@ do not have to restart Wocai.
 
 **Check Copilot** runs `copilot --version`. It shows "Found Copilot CLI
 <version>", or "Copilot CLI is not ready" and what to do. The check does
-not examine the sign-in. It can take up to 20 seconds.
+not examine the sign-in. It can take up to 20 seconds. A good version check
+does not prove the sign-in or the right to make model requests. Only an
+Assistant message proves them, and it uses a request.
 
 ### Scripts and History
 
@@ -401,7 +442,7 @@ in the title bar of each file window, also for a file of a run.
 
 A backup is a copy of the `projects` folder.
 
-1. Stop Wocai (Ctrl+C in the window of `start.ps1`).
+1. Stop Wocai (Ctrl+C in its console).
 2. Copy the folder `<user home>\Wocai\projects` to the backup location.
 3. To keep your settings too, copy the folder `<repo>\config-copilot`.
 4. Start Wocai again.

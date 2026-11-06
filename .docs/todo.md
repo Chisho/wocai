@@ -64,12 +64,16 @@ Work for the user, on a work computer with Copilot CLI. Follow
    - A real Ctrl+C during `npm run e2e` (in `frontend`) while the browser
      tests run: Playwright and Vite stop, the backend stops, port 8701 is
      free, and no `%TEMP%\wocai-e2e-*` folder stays.
+   - `start.cmd` (TASK-089): double-click it in File Explorer. A separate
+     console opens. Change the VS Code project window: the console stays
+     open. Push Ctrl+C: Wocai stops. If Windows asks to end the batch job,
+     answer `Y`.
 
 **Status (bring-up on a work computer, 2026-10-29):** step 1 is done without
 the probe: setup, the sign-in and one short Assistant message work. Copilot
 CLI 1.0.88 (WinGet) was used. Open: the probe, the checklist, one full demo
-workflow, the two Ctrl+C checks. These use Copilot requests, so run them only
-when the user asks.
+workflow, the manual checks of step 6. The probe and the demo use Copilot
+requests, so run them only when the user asks.
 
 #### TASK-086 — The deferred minors of the branch build — **Low**
 
@@ -170,38 +174,16 @@ From the reviews of Tasks 1–10 (each one checked against the code on
 
 The bring-up of 2026-10-29 changed a copy of the repo on a work computer. This
 repo has only the user's report of those changes: `origin/copilot-local` is
-still at `eb12cbb`, and `start.cmd` is not here. Do this task first.
+still at `eb12cbb`. Do this task first.
 
 1. Nothing can leave the work computer (the user's ruling, 2026-11-06). So
-   build the changes again here from the report: TASK-088 (done), TASK-089,
-   TASK-090, BUG-049 (done) and BUG-051. The done items are in
+   build the changes again here from the report: TASK-088 (done), TASK-089
+   (done), TASK-090, BUG-049 (done) and BUG-051. The done items are in
    `.docs/todo_done.md`. The IDs, counts and
    test names in those entries come from that report.
 2. The report is the only evidence of the work results. Run each check here
    again. What needs the work computer (the real Copilot, company SSO) stays
    in TASK-085.
-
-#### TASK-089 — `start.cmd`, and the sign-in of a managed account in the docs — **Medium**
-
-Work-computer change.
-
-- `start.cmd` calls `start.ps1` from a separate console, for a double-click in
-  File Explorer. It keeps the final output visible and returns the exit code.
-  The change of a VS Code project window does not close that console. Six batch
-  tests use a fake app and check error visibility, exit codes, folders,
-  environment values, and paths with spaces, `&` and `!`.
-- Manual check, which the batch tests cannot prove: a double-click, a VS Code
-  window change, and Ctrl+C (Windows can ask to end the batch job: answer `Y`).
-- `Wocai/USER-GUIDE.md`, `AGENTS.md`, `.docs/copilot-connection.md`:
-  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`. This
-    changes the policy for that process only.
-  - `copilot login --device-code`. For a managed account on GitHub.com: type
-    the full username with its `_SHORTCODE` part, select **Sign in with your
-    identity provider**, and finish the company SSO and MFA. The tested account
-    needed no `--host`.
-  - A good version check does not prove the sign-in or the right to make model
-    requests. Only an Assistant message proves them, and it uses a request.
-- `README.md`: the tested Copilot CLI version is 1.0.88.
 
 #### TASK-090 — Confirm the test state after the changes — **High**
 
@@ -521,7 +503,7 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 93 total (15 open, 78 done)*
+*Tally: 93 total (14 open, 79 done)*
 
 ---
 
