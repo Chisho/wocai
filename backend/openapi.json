@@ -1313,6 +1313,24 @@
             ],
             "title": "Resolved Path"
           },
+          "stages_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stages Error"
+          },
+          "stages_not_on_canvas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stages Not On Canvas",
+            "type": "array"
+          },
           "stale": {
             "anyOf": [
               {
@@ -1766,6 +1784,13 @@
       },
       "ProjectView": {
         "properties": {
+          "agents_not_on_canvas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agents Not On Canvas",
+            "type": "array"
+          },
           "canvas": {
             "$ref": "#/components/schemas/CanvasView"
           },
@@ -1801,6 +1826,7 @@
           "canvas",
           "not_on_canvas",
           "not_on_canvas_hidden",
+          "agents_not_on_canvas",
           "not_declared",
           "not_declared_hidden"
         ],
@@ -4508,6 +4534,64 @@
           }
         },
         "summary": "Rename Stage"
+      }
+    },
+    "/api/projects/{project_id}/agents/{agent}/stages/{folder}/node": {
+      "post": {
+        "description": "A node for a stage folder that has none. A node moves no folder, so a\nlive run does not refuse it. The handler checks the exact names.",
+        "operationId": "place_stage_api_projects__project_id__agents__agent__stages__folder__node_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Stage"
       }
     },
     "/api/projects/{project_id}/assistant/turns": {

@@ -620,6 +620,18 @@ async def test_a_stray_folder_hides_no_stage_and_get_canvas_names_it(world):
         await runs.start("demo", "extractor", USER)
 
 
+async def test_get_canvas_names_the_folder_of_another_spelling(world):
+    """An agent folder renamed in case only, outside the app."""
+    store, _, _, toolset = world
+    await agent_with_stages(toolset, "extract")
+    root = store.project_root("demo")
+    (root / "agents/extractor").rename(root / "agents/Extractor")
+    canvas = payload(await call(toolset, "get_canvas"))
+    assert canvas["agents"]["extractor"]["stages"] == []
+    assert "'Extractor'" in canvas["agents"]["extractor"]["stages_error"]
+    assert canvas["agents_not_on_canvas"] == ["Extractor"]
+
+
 async def test_get_canvas_says_when_an_agent_has_no_workflow(world):
     store, _, _, toolset = world
     await agent_with_stages(toolset)
@@ -673,15 +685,62 @@ async def test_remove_node_of_a_stage_whose_folder_is_gone_says_nothing_about_a_
     assert toolset_changes(toolset)[-1].summary == "removed stage '10-extract'"
 
 
-async def test_remove_node_folds_the_case_as_get_canvas_does(world):
-    """NTFS finds a node whose case differs from its folder, and get_canvas
-    counts that folder as shown: the folder stays and the stage still runs."""
+async def test_remove_node_folds_the_case_and_get_canvas_does_not(world):
+    """NTFS finds a node whose case differs from its folder, so the folder
+    stays and the stage still runs. get_canvas compares the text, as the view
+    of the UI does: that node shows missing, and the folder has no node."""
     store, _, _, toolset = world
     nodes = await agent_with_stages(toolset, "extract")
     set_node_path(store, nodes["10-extract"], f"{WORKFLOW}/10-EXTRACT")
-    assert payload(await call(toolset, "get_canvas"))["agents"]["extractor"]["stages_not_on_canvas"] == []
+    canvas = payload(await call(toolset, "get_canvas"))
+    assert canvas["agents"]["extractor"]["stages_not_on_canvas"] == ["10-extract"]
+    assert next(n for n in canvas["nodes"] if n["id"] == nodes["10-extract"])["status"] == "missing"
     out = payload(await call(toolset, "remove_node", node_id=nodes["10-extract"]))
     assert out["stage_still_runs"] is True
+
+
+async def test_remove_node_folds_the_case_of_the_agent_too(world):
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract")
+    set_node_path(store, nodes["10-extract"], "agents/EXTRACTOR/workflow/10-extract")
+    out = payload(await call(toolset, "remove_node", node_id=nodes["10-extract"]))
+    assert out["stage_still_runs"] is True
+
+
+async def test_get_canvas_lists_an_agent_folder_with_no_node(world):
+    """BUG-052: `start-run` accepts such an agent by name."""
+    store, _, _, toolset = world
+    await agent_with_stages(toolset, "extract")
+    (store.project_root("demo") / "agents/copied").mkdir()
+    canvas = payload(await call(toolset, "get_canvas"))
+    assert canvas["agents_not_on_canvas"] == ["copied"]
+    assert list(canvas["agents"]) == ["extractor"]
+
+
+async def test_get_canvas_and_the_view_say_the_same(world):
+    """One source: the view of the UI and the tool of the Assistant."""
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract", "verify")
+    payload(await call(toolset, "remove_node", node_id=nodes["20-verify"]))
+    (store.project_root("demo") / WORKFLOW / "notes").mkdir()
+    agent = payload(await call(toolset, "get_canvas"))["agents"]["extractor"]
+    view = next(n for n in store.get_project("demo").canvas.nodes if n.type == "agent")
+    assert agent["stages_not_on_canvas"] == view.stages_not_on_canvas == ["20-verify"]
+    assert agent["stages_error"] == view.stages_error
+    assert view.stages_error == (
+        "No run can start: the workflow of 'extractor' holds folders with no stage number "
+        "('notes'). Rename them like 30-name, or remove them."
+    )
+
+
+async def test_an_agent_node_on_a_file_of_its_folder_has_no_stages_in_the_snapshot(world):
+    """A hand edit of canvas.json: the node is off its folder."""
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract")
+    canvas = payload(await call(toolset, "get_canvas"))
+    set_node_path(store, canvas["agents"]["extractor"]["node_id"], "agents/extractor/soul.md")
+    assert nodes
+    assert payload(await call(toolset, "get_canvas"))["agents"] == {}
 
 
 async def test_update_node_repairs_an_agent_node_off_its_folder_with_its_stages(world):

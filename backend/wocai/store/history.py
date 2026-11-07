@@ -506,6 +506,7 @@ def describe(command_name: str, cmd, result) -> str:
         "Connect": lambda: f"wired {g('source')} → {g('target')} ({g('type')})",
         "Disconnect": lambda: f"removed connection {g('edge')}",
         "PlaceFile": lambda: f"placed {g('path')} on the canvas",
+        "PlaceStage": lambda: f"placed stage {g('folder')} of {g('agent')} on the canvas",
         "MoveFile": lambda: f"renamed {g('path')} to {g('to')}",
         "ReconcileDiskChange": lambda: "changed on disk: " + ", ".join(result.changed_paths),
         "Revert": lambda: ("redid " if g("redo") else "undid ") + f"{len(g('entries', []))} change(s)",

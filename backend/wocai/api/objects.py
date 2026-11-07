@@ -16,6 +16,7 @@ from wocai.store.commands import (
     CreateStage,
     DeleteAgent,
     DeleteStage,
+    PlaceStage,
     RenameAgent,
     RenameStage,
     ReorderStages,
@@ -204,6 +205,20 @@ async def delete_stage(
         folder=folder,
         guard=partial(runs.assert_no_live_run, project_id),
     )
+    return await run(store, cmd, author, project_id)
+
+
+@router.post("/projects/{project_id}/agents/{agent}/stages/{folder}/node")
+async def place_stage(
+    project_id: str,
+    agent: str,
+    folder: str,
+    store: ProjectStore = Depends(get_store),
+    author: Author = Depends(current_author),
+) -> MutationResponse:
+    """A node for a stage folder that has none. A node moves no folder, so a
+    live run does not refuse it. The handler checks the exact names."""
+    cmd = PlaceStage(project=project_id, agent=agent, folder=folder)
     return await run(store, cmd, author, project_id)
 
 

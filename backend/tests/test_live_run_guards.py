@@ -330,6 +330,41 @@ async def test_deleting_a_live_agents_backing_folder_by_node_id_is_refused(live)
     assert response.json()["error"]["code"] == "run_in_progress"
 
 
+async def test_placing_a_stage_node_is_allowed_while_a_run_is_live(live):
+    """BUG-052: a node moves no folder, and the run does not read the canvas."""
+    http, app, _ = live
+    view = (await http.get("/api/projects/demo")).json()
+    stage = next(n for n in view["canvas"]["nodes"] if n["type"] == "stage")
+    assert (await http.delete(f"/api/projects/demo/nodes/{stage['id']}")).status_code == 200
+    agent = next(n for n in (await http.get("/api/projects/demo")).json()["canvas"]["nodes"] if n["type"] == "agent")
+    assert agent["stages_not_on_canvas"] == ["10-extract"]
+
+    placed = await http.post("/api/projects/demo/agents/extractor/stages/10-extract/node")
+
+    assert placed.status_code == 200, placed.text
+    body = placed.json()
+    node = next(n for n in body["project"]["canvas"]["nodes"] if n["id"] == body["node_id"])
+    assert node["path"] == "agents/extractor/workflow/10-extract"
+    assert node["parent"] == agent["id"]
+    agent = next(n for n in body["project"]["canvas"]["nodes"] if n["type"] == "agent")
+    assert agent["stages_not_on_canvas"] == []
+
+
+@pytest.mark.parametrize(
+    "path,code",
+    [
+        ("/api/projects/demo/agents/EXTRACTOR/stages/10-extract/node", "not_found"),
+        ("/api/projects/demo/agents/extractor/stages/10-EXTRACT/node", "not_found"),
+        ("/api/projects/DEMO/agents/extractor/stages/10-extract/node", "project_not_found"),
+    ],
+)
+async def test_the_stage_node_route_takes_only_the_exact_names(live, path, code):
+    http, _, _ = live
+    response = await http.post(path)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == code
+
+
 async def test_removing_a_node_without_deleting_its_files_is_still_allowed(live):
     """Only the destructive half is frozen: taking a node off the canvas moves
     no folder, and SPEC §12 makes that the non-destructive default."""

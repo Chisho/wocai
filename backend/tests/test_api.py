@@ -61,7 +61,7 @@ async def test_getting_a_project_returns_the_derived_view(client):
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
         view = (await http.get("/api/projects/demo")).json()
-        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "not_on_canvas": [], "not_on_canvas_hidden": 0, "not_declared": [], "not_declared_hidden": 0}
+        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "not_on_canvas": [], "not_on_canvas_hidden": 0, "agents_not_on_canvas": [], "not_declared": [], "not_declared_hidden": 0}
 
 
 async def test_creating_an_agent_returns_the_new_canvas_and_node_id(client):
@@ -153,7 +153,7 @@ async def test_an_unknown_project_is_a_404_envelope(client):
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
 # 41 since POST /copilot/check (ruling R34, F16).
-MUTATING_ROUTE_COUNT = 41
+MUTATING_ROUTE_COUNT = 42
 
 
 def test_every_mutating_route_carries_the_author_dependency():

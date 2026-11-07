@@ -390,10 +390,38 @@ def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
     return CommandResult(changed_paths=[f"agents/{cmd.agent}/workflow/{cmd.folder}"])
 
 
+class PlaceStage(Command):
+    """A node for a stage folder that has none: a run executes the folder
+    with or without a node (BUG-052). Only a node, as a row of its agent: no
+    file changes, so a live run does not stop it, and undo removes it."""
+
+    project: str
+    agent: str
+    folder: str
+
+
+def _place_stage(tx: Tx, canvas: Canvas, cmd: PlaceStage) -> CommandResult:
+    require_agent(tx.root, cmd.agent)
+    _require_stage_folder(tx.root, cmd.agent, cmd.folder)
+    parent = _agent_node_id(canvas, cmd.agent)
+    if parent is None:
+        raise PathError("not_found", f"Agent {cmd.agent!r} has no node on the canvas")
+    path = f"{workflow_relpath(cmd.agent)}/{cmd.folder}"
+    # Folded: NTFS finds this folder for a node of another case too, and two
+    # nodes on one folder would let a delete of one leave the other behind.
+    taken = next((node for node in canvas.nodes if node.path.casefold() == path.casefold()), None)
+    if taken is not None:
+        raise PathError("name_conflict", f"{path!r} already has a node, {taken.id!r}")
+    node = Node(id=new_id("n"), type="stage", path=path, parent=parent)
+    canvas.nodes.append(node)
+    return CommandResult(node_id=node.id)
+
+
 CANVAS_HANDLERS[CreateStage] = _create_stage
 CANVAS_HANDLERS[RenameStage] = _rename_stage
 CANVAS_HANDLERS[ReorderStages] = _reorder_stages
 CANVAS_HANDLERS[DeleteStage] = _delete_stage
+CANVAS_HANDLERS[PlaceStage] = _place_stage
 
 
 class CreateScript(Command):

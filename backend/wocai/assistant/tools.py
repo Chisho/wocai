@@ -57,7 +57,7 @@ from wocai.store.commands import (
 )
 from wocai.store.history import HistoryEntry
 from wocai.store.layout import workflow_relpath
-from wocai.store.paths import PathError, agent_of, normalize_relpath, slugify
+from wocai.store.paths import PathError, agent_folder, agent_of, normalize_relpath, slugify
 from wocai.store.runstate import WORKFLOW_KINDS, RunState
 from wocai.store.store import NodeView, ProjectStore
 from wocai.store.transcript import Change
@@ -92,11 +92,14 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "The whole project as structured JSON: every node (id, type, path, label, "
             "status), every edge, each agent's model, time limit and latest run, each "
             "agent's 'stages' (every stage folder that a run executes, in order) with "
-            "'stages_not_on_canvas' (the ones of them that have no node) and 'stages_error' "
-            "(null, or why no run can start: for example a folder with no stage number), "
-            "and the files on disk that no node points at ('not_on_canvas' lists the "
-            "files under files/ that you can put on the canvas with add_node, type "
-            "'input'). Paths only, never file content — read a file with your own file tool."
+            "'stages_not_on_canvas' (the ones of them that have no node, compared exactly: "
+            "a stage node in another case shows 'missing' and does not count) and "
+            "'stages_error' (null, or why no run can start: for example a folder with no "
+            "stage number), 'agents_not_on_canvas' (the folders under agents/ that have no "
+            "agent node; start_run takes them by name), and the files on disk that no node "
+            "points at ('not_on_canvas' lists the files under files/ that you can put on "
+            "the canvas with add_node, type 'input'). Paths only, never file content — read "
+            "a file with your own file tool."
         ),
         parameters={"type": "object", "properties": {}},
     ),
@@ -411,13 +414,11 @@ class AssistantToolset:
         """
         view = self._store.get_project(self._project)
         live = self._runs.live_run_ids(self._project)
-        # Folded: NTFS finds a stage node whose case differs from its folder.
-        shown = {n.path.casefold() for n in view.canvas.nodes if n.type == "stage"}
         agents: dict[str, Any] = {}
         for node in view.canvas.nodes:
             # An agent node off its folder has no settings, stages or runs;
             # `nodes` below shows its path.
-            name = agent_of(node.path) if node.type == "agent" else None
+            name = agent_folder(node.path) if node.type == "agent" else None
             if name is None:
                 continue
             try:
@@ -425,7 +426,6 @@ class AssistantToolset:
                 model, time_limit = settings.model, settings.time_limit_minutes
             except PathError:
                 model, time_limit = None, None
-            stages, stages_error = self._stages_of(name)
             runs = self._store.list_runs(self._project, name, live=live)
             # The workflow's latest run, an agent run or a stage run (P17); a
             # script run is not one (Phase 8C).
@@ -435,13 +435,11 @@ class AssistantToolset:
                 "node_id": node.id,
                 "model": model,
                 "time_limit_minutes": time_limit,
-                "stages": stages,
-                "stages_not_on_canvas": [
-                    folder
-                    for folder in stages
-                    if f"{workflow_relpath(name)}/{folder}".casefold() not in shown
-                ],
-                "stages_error": stages_error,
+                "stages": self._store.stage_listing(self._project, name)[0],
+                # Exact, as the view is: a stage node in another case shows
+                # "missing", so its folder has no node that works.
+                "stages_not_on_canvas": node.stages_not_on_canvas,
+                "stages_error": node.stages_error,
                 "latest_run": None
                 if latest is None
                 else {
@@ -481,6 +479,7 @@ class AssistantToolset:
             ],
             "edges": [e.model_dump() for e in view.canvas.edges],
             "agents": agents,
+            "agents_not_on_canvas": view.agents_not_on_canvas,
             "not_on_canvas": view.not_on_canvas,
             "not_declared": view.not_declared,
         }
@@ -862,29 +861,18 @@ class AssistantToolset:
 
     # -- helpers ---------------------------------------------------------
 
-    def _stages_of(self, agent: str) -> tuple[list[str], str | None]:
-        """The numbered stage folders of `agent`, in order, and why no run
-        can start, or None. A folder with no stage number stops every run
-        of the agent (`stage_folders`) but hides no stage."""
-        try:
-            stages, stray = self._store.workflow_folders(self._project, agent)
-        except PathError as exc:
-            return [], exc.message
-        if not stray:
-            return stages, None
-        names = ", ".join(repr(name) for name in stray)
-        return stages, (
-            f"No run can start: the workflow of {agent!r} holds folders with no stage number "
-            f"({names}). Rename them like 30-name, or remove them."
-        )
-
     def _stage_stays(self, node: NodeView) -> bool:
-        """A stage folder is at this stage node's path. Folded as in
-        `snapshot`: NTFS finds a node whose case differs from its folder."""
+        """A stage folder is at this stage node's path. Folded, unlike
+        `stages_not_on_canvas`: that list asks which folder has a node that
+        works, and this asks what stays on disk. NTFS finds a node whose case
+        differs from its folder, and that folder stays and still runs."""
         parts = node.path.split("/")
         if len(parts) < 2:
             return False
-        stages, _ = self._stages_of(parts[1])
+        try:
+            stages, _ = self._store.workflow_folders(self._project, parts[1])
+        except PathError:
+            return False
         folders = {f"{workflow_relpath(parts[1])}/{folder}".casefold() for folder in stages}
         return node.path.casefold() in folders
 
