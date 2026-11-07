@@ -531,3 +531,12 @@ the result.
   change. `.libs/` is git-ignored. The probe looks for the version of its own
   Python, not for a fixed version. Python 3.14.3 and Node 24.22.1 were tested
   at work, and the pinned packages needed no change.
+- **Exact names and the stage folder rows (BUG-052, BUG-053, the user's
+  decision, 2026-11-06).** A project id, an agent name and a stage folder in a
+  structural call must be the exact name on disk, and so must a run id and
+  each existing component of a node's path. `RepointNode` keeps an agent node
+  on an agent folder path, a stage node on a stage folder path of its parent,
+  and an input or script node where such a node can be. A folder with no node has a row on the agent node, with "Add to
+  canvas" (`PlaceStage`) and delete. An agent folder with no node has the "Not
+  on canvas" dot in the Files panel. `start-run` still accepts that agent by
+  name.

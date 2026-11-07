@@ -225,7 +225,7 @@ never modified, and git-ignored on this branch).
 │   │       ├── project_import.py # plan_import (writes nothing) and stage_import (a staging folder through confined)
 │   │       ├── commands/      # Command types and their three handler tables; every handler writes through Tx
 │   │       │   ├── base.py        # Command/CommandResult (in_thread), the three tables, Revert
-│   │       │   ├── agents.py      # agents, stages, scripts, UpdateAgentSettings (model, time_limit_minutes, outputs);
+│   │       │   ├── agents.py      # agents, stages, PlaceStage, scripts, UpdateAgentSettings (model, time_limit_minutes, outputs);
 │   │       │   │                  #   AgentSettings
 │   │       │   ├── canvas.py      # MoveNode, RepointNode, RemoveNode, PlaceFile, MoveFile, Connect, Disconnect
 │   │       │   ├── files.py       # project lifecycle, ImportProject, ImportFiles, WriteFile, DeleteFile, AppendFile,
@@ -847,6 +847,25 @@ cap refuses the delete before anything goes, because undo could not restore
 it. The refusal names the file and its size. The delete of a stage row does
 not set it: that delete goes through, and its entry cannot be undone.
 
+**What the UI gets (BUG-052).** `ProjectView` gives the same facts from the
+same source (`_stage_listing` in `store.py`): an agent `NodeView` has
+`stage_folders`, `stages_not_on_canvas` and `stages_error`, and
+`agents_not_on_canvas` lists the agent folders with no node. `get_canvas`
+compares these names exactly. A name that the app cannot use is left out of
+the lists: `workflow_folders` counts it as a stray folder, so `stages_error`
+says so and a run refuses it, and `agents_not_on_canvas_hidden` counts such
+agent folders. An empty stage or agent folder made or removed outside the
+app has no file event of its own, so `_reconcile_disk_change` gives a canvas
+refresh with no history entry.
+`_stage_stays` folds on purpose: it asks what stays on disk, not which folder
+has a working node. `PlaceStage` (`POST .../stages/{folder}/node`) gives a
+numbered folder its node. It changes only `canvas.json`, so a live run does
+not stop it. When the one node on that folder is a stage node of the same
+agent, spelled in another case, it repairs that node: the node keeps its id
+and its edges. `frontend/src/canvas/stages.ts` `stageRows` merges the stage
+nodes and these folders in stage order. A reorder sends `stage_folders`,
+not the rows, so a stage node whose folder is gone has no up and down action.
+
 **The exact agent name.** `require_agent` (`commands/agents.py`,
 `ProjectStore.require_agent`) accepts only the name of a real folder under
 `agents/`, as the disk spells it. `assert_no_live_run` compares names as text,
@@ -856,18 +875,43 @@ in the routes that take an agent (`assert_free_agent` in `api/objects.py`, also
 for the paths of the move route), and in the handlers of the agent, stage,
 script and settings commands.
 
-A node's path gets the same check: `require_exact_agent` in `_repoint_node`,
-`_place_file` and `_remove_node` (with `delete_backing`). `agent_of` folds the
-first folder, because NTFS opens `Agents/x` for `agents/x`. A name that no
-folder has passes, because a node can point at a missing path. No node can
-stand on `agents` itself: its delete would take every agent. When a folder has
-the name in another case (a rename in Explorer), the name stays refused, and
-the error names the spelling on disk.
+A node's path gets a stricter check: `require_exact_path`
+(`commands/agents.py`) needs each component that exists to be in the listing
+of its parent folder, in `_repoint_node`, `_place_file`, `_remove_node` (with
+`delete_backing`) and on both paths of `_move_file`. A name that no folder has
+passes, because a node can point at a missing path. `agent_of` folds the first
+folder, because NTFS opens `Agents/x` for `agents/x`: the guards and
+`_agents_touched` of undo and redo use it, and that check also reads the target
+of a move. `_remove_node` also refuses `.` and `agents`, because such a delete
+would take the project or every agent, and it refuses a folder under an input
+or script node. `_drop_subtree` folds, because NTFS finds a node in another
+case in the deleted folder. When a folder
+has the name in another case (a rename in Explorer), the name stays refused,
+and the error names the spelling on disk.
+
+**The exact project and stage names (BUG-053).** `require_project`
+(`commands/files.py`) does the same for a project id, by a listing of the
+projects root: `project_root`, `_rename_project` and `_delete_project` use it.
+`_require_stage_folder` (`commands/agents.py`) does it for a stage folder in
+`_rename_stage` and `_create_script`. `require_run` (`commands/runs.py`) does
+it for a run folder, in `DeleteRun` and in `resume`, which held a run under
+its 8.3 name. `_status_for` gives "missing" for a node path with another
+spelling, through listings cached for one view. `_repoint_node` keeps an agent
+node on an agent folder path and a stage node on a stage folder path of its
+parent. An input or script node must fit `_node_type_for`, the rule of
+PlaceFile and MoveFile, and it cannot stand on a folder. An agent node takes
+its stage nodes with it. When no other agent node stands on the target, the
+nodes under the target are no collision, so a node that moved can move back.
+A move that would put two nodes on one path is refused.
 
 **The live-run guard under the lock.** A route or a tool does the check before
 the lock. A `GuardedCommand` (`commands/base.py`) carries the same check in its
 `guard` field, and the handler does it again under the lock, as for
 `Revert.guard`, because a run can start while the command waits behind a copy.
+`MoveFile` is such a command. `RenameProject` and `DeleteProject` have a
+`ProjectGuard` with no argument, which checks for a live run and a live turn.
+`DeleteRun` has a `RunGuard` (`RunManager.assert_run_not_held`), which sees a
+run that is starting too.
 These commands have it: `CreateStage`, `RenameAgent`, `DeleteAgent`,
 `RenameStage`, `ReorderStages`, `DeleteStage` and `RemoveNode` (with
 `delete_backing`). `MoveFile`, `RenameProject` and `DeleteProject` do the check

@@ -210,6 +210,16 @@ its stage row inside the agent node — the declared outputs of the newest
 workflow run (an agent run or a stage run) that ran that stage — openable,
 and promotable to the output template — and is never a node of its own.
 
+**A stage folder with no node.** A run finds its stages from the workflow
+folders, so a numbered folder with no stage node still runs. The agent node
+shows it: a row in stage order with the text "Not on canvas", "Add to
+canvas" (it gives the folder a node, as one undoable canvas change) and
+delete. "no stages yet" shows only when the agent has no row of either kind.
+A reorder sends every numbered folder that exists, those with no node too, so
+a stage node whose folder is gone has no reorder action. When a folder with
+no stage number, or with a name that the app cannot use, stops every run, the
+agent node says so.
+
 ---
 
 ## 3. A project on disk (the file-first contract)
@@ -515,6 +525,9 @@ extension. Marks:
   that neither the output template nor any stage declared has a dot, "Not
   declared", and "Promote to output template" in its menu. The files that
   a stage run copied from its source are not listed.
+- An agent folder with no agent node has the same dot, "Not on canvas", on
+  its tile or list row in the Workflow scope. A run can still start for that
+  agent by name.
 - A Save a copy (below) lands under `files/` as an ordinary file, marked
   "Not on canvas".
 
@@ -1248,7 +1261,7 @@ Copilot's own file tools. The `wocai` commands of a turn:
 
 | Group | Commands |
 |---|---|
-| Canvas | `get-canvas` (the whole project as JSON: every node with id, type, path, label and status, every edge, each agent's Copilot model, time limit and latest run, each agent's `stages` (every stage folder that a run executes, in order) with `stages_not_on_canvas` (the ones of them that have no node) and `stages_error` (why no run of the agent can start, or null), and the files under `files/` that no node shows, `not_on_canvas`, and the run files that nobody declared, `not_declared`; paths only, never file content), `add-node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update-node` (an agent's or a stage's name, an agent's Copilot model and time limit, its output template, the order of its stages, a node's path), `remove-node`, `delete-stage`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move-node` |
+| Canvas | `get-canvas` (the whole project as JSON: every node with id, type, path, label and status, every edge, each agent's Copilot model, time limit and latest run, each agent's `stages` (every stage folder that a run executes, in order) with `stages_not_on_canvas` (the ones of them that have no node) and `stages_error` (why no run of the agent can start, or null), the agent folders that have no node, `agents_not_on_canvas`, the files under `files/` that no node shows, `not_on_canvas`, and the run files that nobody declared, `not_declared`; paths only, never file content), `add-node` (input — a file already in the project, see below; agent, stage, script — not Outputs), `update-node` (an agent's or a stage's name, an agent's Copilot model and time limit, its output template, the order of its stages, a node's path), `remove-node`, `delete-stage`, `connect` (`data_in`, `chain`, `attach`), `disconnect`, `move-node` |
 | Runs | `start-run` (with an optional `stage`, below), `resume-run`, `wait-for-run`, `get-run-status`, `run-script` |
 
 - `add-node --type input --path <path>` puts a file that is already in the
@@ -1264,9 +1277,17 @@ Copilot's own file tools. The `wocai` commands of a turn:
 - `update-node` changes one thing for each call. It is the only way to set
   an agent's Copilot model and time limit (`null`: the default of
   Settings) and its output template, so these values are checked. It is
-  refused while the agent has a run in progress.
+  refused while the agent has a run in progress. A node's path has limits:
+  an agent node can point only at an agent folder path (`agents/<name>`), and
+  a stage node only at a stage folder path of its parent agent. The folder
+  can be missing, because this is the reconcile action (§12). An input or
+  script node must fit the rule of a new node of that type, and it cannot
+  stand on a folder. When an agent node moves, its stage nodes and the other
+  nodes under its old path move with it. A path changes only the canvas, so
+  a run in progress does not stop it.
 - `remove-node` takes a node off the canvas. With no `delete_backing`, the
-  backing file or folder stays. A run finds its stages from the workflow
+  backing file or folder stays. An input or script node never deletes a
+  folder that now stands on its path: that call is refused. A run finds its stages from the workflow
   folders, not from the nodes, so the folder of a removed stage node still
   runs. The result (`stage_still_runs`, a note) and the changelog say this.
 - `delete-stage --agent <a> --folder <folder>` deletes one stage: its folder
@@ -1931,6 +1952,16 @@ Safety is simplified, because the branch is a demo with one local user
   longer path is refused with `invalid_name` before it is read ("… is <n>
   bytes in UTF-8; the limit for a path is 4096 bytes"). It does not apply
   to Copilot's own file tools and shell.
+- **Exact names.** NTFS finds a folder in any case and by its 8.3 name, but
+  the live-run guards and the project locks compare text. So a project id,
+  an agent name, a stage folder and a run id in a structural call must be
+  the exact name on disk, and so must each existing component of a node's
+  path and of a move. Another spelling is refused before the guard, and the
+  message names the spelling on disk when only the case differs. The checks
+  of a move, a project rename, a project delete and a run delete run again
+  under the project lock, because a run or a turn can start during the wait.
+  The file commands (write, delete, append, Save a copy) do not have this
+  check yet (BUG-054).
 - **No link escapes, by name.** The store checks each path by name. It
   refuses a path when the project folder, or a component of the path that
   exists, is a link: a symbolic link, or a reparse point whose tag is a
@@ -2174,7 +2205,10 @@ Safety is simplified, because the branch is a demo with one local user
   vanished (deleted on disk), affected nodes render in a
   "missing backing file" state rather than crashing or silently
   self-repairing; a one-click reconcile offers to drop the node or
-  re-point it. Docked Outputs follow the output template instead: an
+  re-point it. A node is also "missing" when an existing component of
+  its path differs from the disk in spelling, because the structural
+  commands refuse that name. "Add to canvas" on the folder repairs a stage
+  node of that kind: the node keeps its id and edges. Docked Outputs follow the output template instead: an
   Output shows a file or a placeholder (§2) and never renders as missing,
   and a chain
   edge whose Output was removed from the template renders as broken until

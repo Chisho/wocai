@@ -19,6 +19,7 @@ Images show the image. Documents show a page; spreadsheets and CSV files show a 
 ## States
 - Hover `surface-3`; selected `surface-4` with the name on `accent-fill` in `text-on-accent` (as in the macOS Finder); focus the 2 px `accent-ring`.
 - A file under `files/` with no node on the canvas has an 8 px `type-input` dot in the upper right, with the tooltip "Not on canvas". The "Not on canvas" filter shows only these files. With the "Not declared" mark of the Workflow scope, this replaces the unplaced-files tray.
+- An agent folder with no agent node has the same dot in the Workflow scope, on its tile or list row. The folder tree on the left has no mark. The "Not declared" filter is a list of files and does not list agent folders.
 
 ## Actions
 - Drag a tile of a file under `files/` onto the canvas to make an Input node. A tile is not dropped onto a stage.

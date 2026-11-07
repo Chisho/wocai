@@ -552,52 +552,26 @@ e2e`: `backend/wocai/api/ws.py` `event_socket`, at `await queue.get()`, gives
 `CancelledError: Task cancelled, timeout graceful shutdown exceeded`. So the
 tracebacks stay, and the socket's wait is where they start.
 
-### BUG-052 — The UI hides a stage folder that has no node — **Medium**
+### BUG-054 — The file commands accept another spelling of an agent — **Medium**
 
-`copilot-local`, from the fix of BUG-050 (found in the code on 2026-11-06). A
-workflow folder with no canvas node still runs, but the canvas does not show it.
-This does not meet "the canvas never lies".
+`copilot-local`, from the fix round of BUG-053 (2026-11-07), found by reading
+the code and not run. `WriteFile`, `DeleteFile`, `AppendFile` and `SaveCopy` have
+no exact-name check. `PUT /file?path=agents/EXTRACTOR/workspace/x.md` writes in
+the real folder, and the history entry holds that spelling. The undo guard
+(`_agents_touched`) folds only the first folder and compares the agent as text,
+so a revert of that entry passes during a live run. Decide whether these
+commands use `require_exact_path` (the file surface also takes the user's own
+paths), or whether the guard folds the agent name. Also open, smaller:
 
-- `ProjectView` (`backend/wocai/store/store.py`) gives the UI no list of stage
-  folders. The rows of an agent node come only from stage nodes
-  (`frontend/src/canvas/stages.ts`, `nodes/AgentNode.tsx`).
-- If all the stages of an agent have no node, the node says "no stages yet", but
-  a run executes them.
-- Reorder sends only the node labels, so the server refuses it, and the user
-  sees only a toast. This comes from reading the code, not from a run.
-- The Files panel shows the folder with no mark, and no UI action can delete it
-  or give it a node. Only the Assistant can, with `delete_stage`.
-- Separate wrong text: `AgentNode.tsx` (`removeStage`) says "This cannot be
-  undone", but `DeleteStage` is undoable.
+- A hand-edited node on `files` with `delete_backing` takes the whole folder.
+  Only `.` and `agents` are refused.
+- `GET .../runs/{id}` under another spelling reports a live run as `interrupted`.
+  It writes nothing.
+- The redo route shares `_guard` with undo, and only undo has a test.
+- `list_projects` lists the projects root two times for each project (about 1 s
+  at 500 projects, 120 ms at 100). Pass the root that `project_ids` has.
 
-The fix needs the folder list in `ProjectView` (an API change), a row or mark
-for such a folder, and a way to delete it. Also check an agent folder with no
-node: `get_canvas` does not list it, and `start-run` accepts it by name. Also
-show this state: an agent folder renamed in case only, outside the app, keeps
-the status `ok`, while the structural routes refuse it with a 404 message.
-
-### BUG-053 — Another spelling of a project or stage name passes a check — **Medium**
-
-`copilot-local`, from the fix round of 2026-11-06. NTFS finds a folder in any
-case, but some checks compare exact text. The agent name is fixed
-(`require_agent`). These stay:
-
-- Project id: `DELETE /api/projects/DEMO/agents/extractor/stages/10-extract`
-  returned 200 and deleted the folder during a live run. The project guards and
-  the per-project lock use the given spelling. Only a hand-made HTTP request can
-  do this: a token fixes the project of a Copilot call, and the UI sends the
-  exact id. The fix is in `project_root`, which every route uses.
-- `_rename_stage` takes `folder` as given, so `10-EXTRACT` moves the folder and
-  the node stays. `add_node --stage` has the same gap.
-- DELETE node with `delete_backing` trusts the agent in `node.path` of a
-  hand-edited `canvas.json`.
-- `MoveFile`, `RenameProject` and `DeleteProject` check for a live run only
-  before the lock, so a run that starts during the wait passes.
-- `RepointNode` can move an agent node off its folder. If that node has stage
-  nodes, the collision check stops the move back, so the Assistant cannot repair
-  it alone.
-
-*Tally: 53 total (5 open, 48 done)*
+*Tally: 54 total (4 open, 50 done)*
 
 ---
 

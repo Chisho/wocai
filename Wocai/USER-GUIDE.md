@@ -346,8 +346,8 @@ The Files panel shows the files of the project in two scopes: **Inputs**
 (the folder `files/`) and **Workflow** (the folder `agents/`). Use the
 folder tree on the left, the search, the filter ("Not on canvas" for
 Inputs, "Not declared" for Workflow), and the grid or the list. A small dot
-marks a file with no node on the canvas, or a file of a run that no stage
-declared. Double-click opens a file. Drag a file of `files/` onto the
+marks a file with no node on the canvas, a file of a run that no stage
+declared, or an agent folder with no node. Double-click opens a file. Drag a file of `files/` onto the
 canvas to make an Input node.
 
 **Files that do not show.** The panel shows only the two scopes. A file in

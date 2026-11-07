@@ -5,6 +5,8 @@ The agent on the canvas: one compound node that owns its stages and its output f
 ## Anatomy
 - Head: a 28 px icon tile (`surface-3`, the `bot` icon in `type-agent`), the agent name in `title` (15 px, 600), the agent's Copilot model under it in `secondary`, `text-secondary` ("default model" when the agent names none); a menu button.
 - One 28 px row per stage: the state circle (StateIndicators), the stage number (10, 20, 30) in tabular figures, the stage name, and the state label on the right. Row actions (open rules, open in VS Code) replace the label on hover.
+- A numbered stage folder with no node has a row in stage order too: the folder name, the text "Not on canvas", "Add to canvas" and delete. It has no Run, reorder or VS Code action, and it shows no stage outputs. It shows "running" when a run executes it.
+- "no stages yet" shows only when the agent has no row of either kind. An `agent.json` that does not read and a workflow that no run can start show in one error block, each with its heading.
 - Output capsules (Capsule) under the stages. An output that no run made yet is a dashed placeholder capsule.
 - Foot: the last run's time on the left; Run, Resume or Stop on the right. There is no cost: Copilot reports none.
 

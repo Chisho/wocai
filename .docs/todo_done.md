@@ -2250,6 +2250,31 @@ not enough free space for the export file. Free space on the disk of the
 export folder (.tmp/exports in the Wocai folder, or WOCAI_EXPORTS_ROOT),
 then export." `tests/test_export_snapshot.py` pins the new text.
 
+### BUG-053 — Another spelling of a project or stage name passes a check — *fixed 2026-11-07*
+
+NTFS finds a folder in any case and by its 8.3 name, but the guards and the
+locks compare text. Fixed: `require_project`, `_require_stage_folder`,
+`require_exact_path` on node paths and moves, `require_run` for `DeleteRun` and
+`resume`, and the checks of `MoveFile`, `RenameProject`, `DeleteProject` and
+`DeleteRun` under the lock. `RepointNode` now keeps each node type on a path of
+that type, and an agent node can move back with its stage nodes. Two findings
+of the security review were of this class in code from before: a repointed
+input node in another case could delete another node's folder, and
+`DELETE .../agents/EXTRACTOR/runs/<id>` deleted a live run folder. `_agents_touched`
+now folds the first folder. Open from this work: BUG-054.
+
+### BUG-052 — The UI hides a stage folder that has no node — *fixed 2026-11-07*
+
+An agent `NodeView` has `stage_folders`, `stages_not_on_canvas` and
+`stages_error`, and `ProjectView` has `agents_not_on_canvas` (with its hidden
+count). A folder with no node has a row in stage order, with "Add to canvas"
+(`PlaceStage`, which also repairs a stage node in another case) and delete. A
+reorder sends `stage_folders`. The Files panel marks an agent folder with no
+node. `_status_for` gives "missing" for another spelling. A name that the app
+cannot use no longer stops the view: it counts as a stray folder. An empty
+folder made outside the app now refreshes the canvas. The confirm text of a
+stage delete no longer says that it cannot be undone.
+
 ### BUG-050 — A stage removed from the canvas can still run — *fixed 2026-11-06*
 
 `copilot-local`, seen on a work computer on 2026-10-29. The user asked the
