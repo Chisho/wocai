@@ -11,7 +11,9 @@ import pytest
 from tests.copilot_helpers import finish_stage, say, use_fake_copilot, wocai_calls, write
 from tests.junctions import make_junction, short_name
 from wocai.main import create_app
+from wocai.store.author import Author
 from wocai.store.canvas import read_canvas, write_canvas
+from wocai.store.commands import MoveFile, WriteFile
 
 
 class Held:
@@ -395,6 +397,20 @@ async def test_an_entry_with_a_folded_first_folder_is_refused_by_the_undo_guard(
     write_canvas(root, canvas)
     moved = await http.patch(f"/api/projects/demo/nodes/{node}", json={"position": {"x": 5, "y": 5}})
     assert moved.status_code == 200
+    response = await http.post("/api/projects/demo/history/undo", json={})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
+
+
+async def test_the_undo_guard_sees_the_target_of_a_move(live):
+    """Undo takes the file out of the agent's folder, so the target counts
+    as a path of the entry."""
+    http, app, _ = live
+    store = app.state.store
+    await store.apply(WriteFile(project="demo", path="files/x.md", text="X"), Author())
+    await store.apply(
+        MoveFile(project="demo", path="files/x.md", to="agents/extractor/workspace/x.md"), Author()
+    )
     response = await http.post("/api/projects/demo/history/undo", json={})
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "run_in_progress"

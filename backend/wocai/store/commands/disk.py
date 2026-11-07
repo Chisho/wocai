@@ -94,7 +94,11 @@ def _reconcile_disk_change(tx: Tx, cmd: ReconcileDiskChange) -> CommandResult:
     for relpath in cmd.paths:
         found = _under_disk_path(tx, relpath)
         paths |= found
-        if found <= {relpath} and _is_listed_folder(relpath):
+        if (
+            found <= {relpath}
+            and _is_listed_folder(relpath)
+            and confined.kind(tx.root, relpath) != "file"
+        ):
             empty_folders.add(relpath)
     for relpath in sorted(paths):
         if not on_surface(relpath):

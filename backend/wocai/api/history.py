@@ -102,6 +102,7 @@ async def list_history(project_id: str, store: ProjectStore = Depends(get_store)
 
 def _paths_touched(entries: list[HistoryEntry]) -> list[str]:
     paths = [op.path for e in entries for op in e.files]
+    paths += [op.to for e in entries for op in e.files if op.to is not None]
     paths += [
         (op.after or op.before or {}).get("path", "") for e in entries for op in e.canvas
     ]

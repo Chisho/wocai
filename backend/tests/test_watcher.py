@@ -285,6 +285,17 @@ async def test_a_folder_with_a_file_that_did_not_change_stays_a_noop(world):
     assert result.noop
 
 
+@pytest.mark.parametrize("path", ["agents/x/workflow/notes.txt", "agents/notes.txt"])
+async def test_a_file_at_a_folder_path_that_did_not_change_stays_a_noop(world, path):
+    """The echo of an app write: only a folder with no file sends the view."""
+    store, *_ = world
+    await store.apply(WriteFile(project="demo", path=path, text="note"), USER)
+    result = await store.apply(
+        ReconcileDiskChange(project="demo", paths=[path]), Author(kind="disk_edit", id="watcher")
+    )
+    assert result.noop
+
+
 async def test_an_agent_folder_that_arrives_whole_is_recorded(world):
     store, root, events, _, _, _, _ = world
     (root / "agents" / "y").mkdir()

@@ -15,6 +15,7 @@ from wocai.store.commands import (
     CreateStage,
     DeleteFile,
     DeleteProject,
+    DeleteStage,
     Disconnect,
     ImportedFile,
     ImportFiles,
@@ -784,6 +785,65 @@ async def test_an_agent_node_on_the_target_stops_a_repoint_with_nodes_under_it(s
     with pytest.raises(PathError) as exc:
         await store.apply(RepointNode(project="demo", node=agent.id, path="agents/other"), USER)
     assert exc.value.code == "name_conflict"
+
+
+async def test_an_agent_repoint_cannot_put_two_nodes_on_one_path(store):
+    await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
+    for agent in ("extractor", "other"):
+        await store.apply(
+            CreateScript(project="demo", owner=f"agents/{agent}/workspace", name="x", position=ORIGIN), USER
+        )
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    other = next(n for n in canvas.nodes if n.type == "agent" and n.path == "agents/other")
+    canvas.nodes = [n for n in canvas.nodes if n.id != other.id]
+    write_canvas(root, canvas)
+    agent = node_of(store, "agent")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=agent.id, path="agents/other"), USER)
+    assert exc.value.code == "name_conflict"
+    assert "agents/other/workspace/x.py" in exc.value.message
+    assert node_of(store, "agent").path == "agents/extractor"
+
+
+async def test_deleting_a_folder_drops_a_node_in_another_case(store):
+    """NTFS finds the node's path in the deleted folder, so the node stays
+    only as a row with nothing behind it."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    stage = next(n for n in canvas.nodes if n.type == "stage")
+    stage.path = "agents/extractor/workflow/10-EXTRACT"
+    write_canvas(root, canvas)
+    await store.apply(DeleteStage(project="demo", agent="extractor", folder="10-extract"), USER)
+    assert all(n.type != "stage" for n in read_canvas(root).nodes)
+
+
+async def test_an_input_node_does_not_delete_a_folder_on_its_path(store):
+    """A repoint to a missing path, and then a folder at that path. The
+    delete of the node would take the folder and the nodes in it."""
+    node = await input_on(store)
+    await store.apply(RepointNode(project="demo", node=node, path="files/new"), USER)
+    await store.apply(WriteFile(project="demo", path="files/new/b.md", text="B"), USER)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RemoveNode(project="demo", node=node, delete_backing=True), USER)
+    assert exc.value.code == "invalid_name"
+    root = store.project_root("demo")
+    assert confined.is_file(root, "files/new/b.md")
+    assert read_canvas(root).node(node) is not None
+
+
+async def test_a_script_node_does_not_delete_a_folder_on_its_path(store):
+    script = await store.apply(
+        CreateScript(project="demo", owner="agents/extractor/workspace", name="tool", position=ORIGIN), USER
+    )
+    path = "agents/extractor/workspace/tool.py"
+    await store.apply(DeleteFile(project="demo", path=path), USER)
+    await store.apply(WriteFile(project="demo", path=f"{path}/b.md", text="B"), USER)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RemoveNode(project="demo", node=script.node_id, delete_backing=True), USER)
+    assert exc.value.code == "invalid_name"
+    assert confined.is_file(store.project_root("demo"), f"{path}/b.md")
 
 
 async def input_on(store, name: str = "a.txt") -> str:

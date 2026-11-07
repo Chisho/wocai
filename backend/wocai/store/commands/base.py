@@ -134,12 +134,13 @@ def _drop_subtree(canvas: Canvas, prefix: str) -> None:
     — including a chain edge from an Output of a removed agent.
 
     Shared by `agents.py` (deleting an agent or a stage) and `canvas.py`
-    (RemoveNode).
+    (RemoveNode). Folded: NTFS finds a node in another case in that folder.
     """
+    folded = prefix.casefold()
     doomed = {
         node.id
         for node in canvas.nodes
-        if node.path == prefix or node.path.startswith(prefix + "/")
+        if node.path.casefold() == folded or node.path.casefold().startswith(folded + "/")
     }
     canvas.nodes = [node for node in canvas.nodes if node.id not in doomed]
     canvas.edges = [

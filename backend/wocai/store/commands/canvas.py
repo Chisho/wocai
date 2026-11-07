@@ -214,6 +214,7 @@ def _move_agent_node(canvas: Canvas, node: Node, path: str) -> None:
     its stage nodes, wherever they stand now. An old path that is no agent
     folder (a hand edit of canvas.json) takes nothing with it: other nodes
     can be under it that are not this agent's."""
+    before = {other.id: other.path for other in canvas.nodes}
     if agent_folder(node.path) is not None:
         _repath_nodes(canvas, node.path, path)
     node.path = path
@@ -221,6 +222,16 @@ def _move_agent_node(canvas: Canvas, node: Node, path: str) -> None:
     for child in canvas.nodes:
         if child.type == "stage" and child.parent == node.id:
             child.path = f"{workflow}/{PurePosixPath(child.path).name}"
+    # A raising handler discards these changes (`apply` writes the canvas after it).
+    moved = [other for other in canvas.nodes if other.path != before[other.id]]
+    moved_ids = {other.id for other in moved}
+    taken = {other.path.casefold(): other.id for other in canvas.nodes if other.id not in moved_ids}
+    for other in moved:
+        if other.path.casefold() in taken:
+            raise PathError(
+                "name_conflict",
+                f"{other.path!r} is already the backing path of node {taken[other.path.casefold()]!r}",
+            )
 
 
 def _repoint_node(tx: Tx, canvas: Canvas, cmd: RepointNode) -> CommandResult:
@@ -255,6 +266,13 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
         if agent is not None and cmd.guard is not None:
             cmd.guard(agent)
         what = confined.kind(tx.root, node.path)
+        if what == "dir" and node.type in ("input", "script"):
+            # The file is gone and a folder has its name: its files are not this node's.
+            raise PathError(
+                "invalid_name",
+                f"{node.path!r} is a folder now, and a {node.type} node stands on a file. "
+                "Nothing was deleted. Remove the node without its file, or delete the folder.",
+            )
         if what == "dir":
             tx.rmtree(node.path)
             changed.append(node.path)
