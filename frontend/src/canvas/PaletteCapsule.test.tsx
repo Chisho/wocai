@@ -19,6 +19,8 @@ const AGENT: NodeView = {
   resolved_path: null,
   stale: null,
   template_error: null,
+  stages_not_on_canvas: [],
+  stages_error: null,
 }
 
 // Only the parts of a mutation answer that the canvas store reads.

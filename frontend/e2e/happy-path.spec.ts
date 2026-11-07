@@ -25,9 +25,12 @@
  * `DataTransfer`. It stops short of an OS-level native drag (Chromium
  * headless cannot deliver one through Playwright's mouse API).
  */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect, test } from '@playwright/test'
 
-import { BACKEND, center, dragCapsuleItemToCanvas, dropFileOnCanvas, settledBox } from './helpers'
+import { BACKEND, center, createProject, dragCapsuleItemToCanvas, dropFileOnCanvas, settledBox } from './helpers'
 
 // The default 1280 px viewport leaves the canvas narrow between the Inspector and the Assistant: too narrow for three nodes side by side.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -190,6 +193,29 @@ test('drop input → wire agent → run → output node appears', async ({ page 
   const copyTile = page.getByTestId('files-panel').getByTestId(`file-tile-${copyPath}`)
   await expect(copyTile).toBeVisible()
   await expect(copyTile.getByRole('img', { name: 'Not on canvas' })).toBeVisible()
+})
+
+test('a stage folder with no node shows as a row, and "Add to canvas" gives it a node', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept(dialog.message().startsWith('Agent') ? 'extractor' : 'extract'))
+  await page.goto('/')
+  await createProject(page, 'e2e-folder')
+  await dragCapsuleItemToCanvas(page, 'palette-agent', { x: 900, y: 400 })
+  const agent = page.locator('[data-node-type=agent]')
+  await expect(agent).toContainText('extractor')
+  await dragCapsuleItemToCanvas(page, 'palette-stage', await center(page, '[data-node-type=agent]'))
+  await expect(agent).toContainText('10-extract')
+
+  // A folder made on the disk: the file watcher sees it, and it has no node.
+  const runtime = await page.request.get(`${BACKEND}/api/runtime`).then((r) => r.json())
+  const folder = join(runtime.projects_root, 'e2e-folder', 'agents', 'extractor', 'workflow', '30-extra')
+  mkdirSync(folder)
+  writeFileSync(join(folder, 'rules.md'), '# Extra\n')
+
+  const row = page.getByTestId('stage-folder-30-extra')
+  await expect(row).toContainText('Not on canvas', { timeout: 15_000 })
+  await row.getByRole('button', { name: 'Add stage folder 30-extra to the canvas' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Run stage 30-extra alone', exact: true })).toBeAttached()
 })
 
 test("the Assistant's replies survive a reload", async ({ page }) => {

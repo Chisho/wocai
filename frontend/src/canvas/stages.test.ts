@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunView, StageState } from '../api/runTypes'
 import type { NodeView } from '../api/types'
-import { stageFolder, stageNumber, stageOutputsOf, stagesOf } from './stages'
+import { folderNumber, stageFolder, stageNumber, stageOutputsOf, stageRows, stagesOf } from './stages'
 
 const node = (overrides: Partial<NodeView>): NodeView => ({
   id: 'x',
@@ -16,6 +16,8 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   resolved_path: null,
   stale: null,
   template_error: null,
+  stages_not_on_canvas: [],
+  stages_error: null,
   ...overrides,
 })
 
@@ -72,6 +74,36 @@ describe('stagesOf', () => {
   })
 })
 
+describe('stageRows', () => {
+  const stage = (folder: string) => node({ id: `agents/a/workflow/${folder}`, path: `agents/a/workflow/${folder}`, label: folder })
+  const shape = (rows: ReturnType<typeof stageRows>) => rows.map((row) => [row.folder, row.number, row.stage?.id ?? null])
+
+  it('merges the stage nodes and the folders with no node in number order', () => {
+    const rows = stageRows([stage('10-x'), stage('30-z')], ['05-first', '20-y', '40-last'])
+    expect(shape(rows)).toEqual([
+      ['05-first', 5, null],
+      ['10-x', 10, 'agents/a/workflow/10-x'],
+      ['20-y', 20, null],
+      ['30-z', 30, 'agents/a/workflow/30-z'],
+      ['40-last', 40, null],
+    ])
+  })
+
+  it('compares numbers, not text: 100 comes after 20', () => {
+    expect(stageRows([stage('100-z')], ['20-y']).map((row) => row.folder)).toEqual(['20-y', '100-z'])
+  })
+
+  it('orders two folders with one number by name, as a run does', () => {
+    expect(stageRows([stage('10-b')], ['10-a', '10-c']).map((row) => row.folder)).toEqual(['10-a', '10-b', '10-c'])
+  })
+
+  it('works with no stage nodes, and with no folders', () => {
+    expect(shape(stageRows([], ['10-x']))).toEqual([['10-x', 10, null]])
+    expect(stageRows([stage('10-x')], []).map((row) => row.folder)).toEqual(['10-x'])
+    expect(stageRows([], [])).toEqual([])
+  })
+})
+
 describe('stageFolder / stageNumber', () => {
   it('reads the folder name and its leading number', () => {
     const stage = node({ path: 'agents/a/workflow/20-classify' })
@@ -83,6 +115,11 @@ describe('stageFolder / stageNumber', () => {
     const stage = node({ path: 'agents/a/workflow/30-3d-render' })
     expect(stageFolder(stage)).toBe('30-3d-render')
     expect(stageNumber(stage)).toBe(30)
+  })
+
+  it('reads the leading digits of a folder name with no node', () => {
+    expect(folderNumber('30-3d-render')).toBe(30)
+    expect(folderNumber('007-x')).toBe(7)
   })
 })
 

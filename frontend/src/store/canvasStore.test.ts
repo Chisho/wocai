@@ -15,6 +15,8 @@ const node = (id: string, x = 0, y = 0): NodeView => ({
   resolved_path: null,
   stale: null,
   template_error: null,
+  stages_not_on_canvas: [],
+  stages_error: null,
 })
 
 const view = (nodes: NodeView[]): ProjectView => ({
@@ -22,6 +24,7 @@ const view = (nodes: NodeView[]): ProjectView => ({
   canvas: { nodes, edges: [] },
   not_on_canvas: [],
   not_on_canvas_hidden: 0,
+  agents_not_on_canvas: [],
   not_declared: [],
   not_declared_hidden: 0,
 })
@@ -186,10 +189,12 @@ describe('canvasStore — Phase 9', () => {
       canvas: { nodes: [], edges: [] },
       not_on_canvas: ['files/a.csv'],
       not_on_canvas_hidden: 1,
+      agents_not_on_canvas: ['stray'],
       not_declared: ['agents/a/runs/r1/x.py'],
       not_declared_hidden: 2,
     })
     expect(useCanvasStore.getState().notOnCanvas).toEqual(['files/a.csv'])
+    expect(useCanvasStore.getState().agentsNotOnCanvas).toEqual(['stray'])
     expect(useCanvasStore.getState().notDeclared).toEqual(['agents/a/runs/r1/x.py'])
     expect(useCanvasStore.getState().notOnCanvasHidden).toBe(1)
     expect(useCanvasStore.getState().notDeclaredHidden).toBe(2)

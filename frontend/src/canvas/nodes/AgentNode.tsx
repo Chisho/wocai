@@ -1,6 +1,6 @@
 import { Play } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
-import { Handle, Position, type NodeProps } from 'reactflow'
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from 'reactflow'
 import { useShallow } from 'zustand/react/shallow'
 
 import { api } from '../../api/client'
@@ -15,7 +15,7 @@ import { OpenInVsCode } from '../../vscode/OpenInVsCode'
 import { BROKEN_EDGE_HANDLE } from '../edgeAnchors'
 import { nameInRun } from '../outputs'
 import { staleSentence } from '../stale'
-import { stageFolder, stageNumber, stageOutputsOf } from '../stages'
+import { stageOutputsOf, stageRows } from '../stages'
 import { useOpenWindow } from '../../windows/useOpenWindow'
 import { MissingBadge } from './MissingBadge'
 import type { ObjectNodeData } from './ObjectNode'
@@ -25,7 +25,8 @@ import type { ObjectNodeData } from './ObjectNode'
  * ordered stage rows and docked Output rows render here rather than as nodes
  * of their own. `stages` is folder order (`stagesOf`); `outputs` is template
  * order (`outputsOf`) — both derived by Canvas.tsx on every render, never
- * cached on this component.
+ * cached on this component. The stage folders with no node come with the
+ * agent's own view (`stages_not_on_canvas`).
  */
 export interface AgentNodeData extends ObjectNodeData {
   stages: NodeView[]
@@ -189,11 +190,67 @@ function stageRunBlocked(live: boolean): string | null {
 }
 
 /**
- * An agent's stage rows: run one stage alone (Pass 8), reorder, insert,
- * remove, the drop target for a Script dragged onto one stage specifically
- * (BUG-003), each stage's own declared outputs from the newest workflow run
- * that ran it (D4), and click-to-select (SPEC §4) — a stage row is never a
- * top-level React Flow node, so this is what makes a stage's `rules.md`
+ * A stage folder with no stage node (`stages_not_on_canvas`). A run executes
+ * it, so the agent's list shows it (SPEC §12: the canvas never lies). It has
+ * no handle and no selection: there is no node to wire or to select until
+ * "Add to canvas" gives it one. `nokey` keeps Delete or Backspace on one of
+ * its buttons from reaching React Flow, which deletes the selected agent.
+ */
+function StageFolderRow({
+  folder,
+  running,
+  onPlace,
+  onDelete,
+}: {
+  folder: string
+  running: boolean
+  onPlace: () => void
+  onDelete: () => void
+}) {
+  return (
+    <div
+      data-testid={`stage-folder-${folder}`}
+      className={`wf-stage-row wocai-node-placeholder nodrag nokey${running ? ' wf-stage-row-running' : ''}`}
+    >
+      <span className="wf-stage-name" title={folder}>
+        {folder}
+      </span>
+      {running && <span className="wf-stage-state">running</span>}
+      <span className="wocai-node-hint">Not on canvas</span>
+      <span className="wf-row-actions">
+        <button
+          type="button"
+          aria-label={`Add stage folder ${folder} to the canvas`}
+          onClick={(event) => {
+            event.stopPropagation()
+            onPlace()
+          }}
+        >
+          Add to canvas
+        </button>
+        <button
+          type="button"
+          aria-label={`Delete stage folder ${folder}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            onDelete()
+          }}
+        >
+          ×
+        </button>
+      </span>
+    </div>
+  )
+}
+
+/**
+ * An agent's stage rows, in the order a run executes them: one row for each
+ * stage node and one for each stage folder with no node (`StageFolderRow`). A
+ * stage node's row can run one stage alone (Pass 8), reorder, insert, remove,
+ * be the drop target for a Script dragged onto one stage specifically
+ * (BUG-003), show the stage's own declared outputs from the newest workflow
+ * run that ran it (D4), and click-to-select (SPEC §4) — a stage row is never
+ * a top-level React Flow node, so this is what makes a stage's `rules.md`
  * reachable from the inspector at all.
  */
 function AgentStages({
@@ -223,6 +280,15 @@ function AgentStages({
   // send a second start, which the server refuses with "already has a run
   // in progress" for the run that the first press started.
   const startingRef = useRef(false)
+  // One "Add to canvas" per folder at a time: the second click would get a
+  // refusal, because the first gave the folder its node.
+  const placingRef = useRef(new Set<string>())
+  // A folder row that becomes a stage row, or a row that changes place, does
+  // not change the size of the card, so React Flow does not measure it again
+  // by itself. Without this it does not know the place of the row's handle.
+  const updateNodeInternals = useUpdateNodeInternals()
+  const handles = stages.map((stage) => stage.id).join('\n')
+  useEffect(() => updateNodeInternals(agent.id), [updateNodeInternals, agent.id, handles])
 
   if (!projectId) return null
   const slug = agent.path.split('/')[1]
@@ -230,6 +296,7 @@ function AgentStages({
   const runningFolder = live?.stages.find((s) => s.status === 'running')?.folder ?? null
   const runBlocked = stageRunBlocked(live !== undefined)
   const templateNames = new Set(outputs.map((output) => output.label.toLowerCase()))
+  const rows = stageRows(stages, agent.stages_not_on_canvas)
 
   const submit = (promise: Promise<MutationResponse>) => {
     promise
@@ -291,30 +358,64 @@ function AgentStages({
     submit(api.createScript(projectId, `${stage.path}/scripts`, name, at))
   }
 
+  // The server asks for every stage folder exactly once, so the order has
+  // the folder rows too.
   const move = (from: number, to: number) => {
-    const order = stages.map((stage) => stage.label)
+    const order = rows.map((row) => row.folder)
     ;[order[from], order[to]] = [order[to], order[from]]
     submit(api.reorderStages(projectId, slug, order))
   }
 
-  const insertAfter = (afterStage: NodeView) => {
+  const insertAfter = (afterNumber: number) => {
     const name = window.prompt('New stage name:')
     if (!name) return
-    submit(api.createStage(projectId, slug, name, stageNumber(afterStage)))
+    submit(api.createStage(projectId, slug, name, afterNumber))
+  }
+
+  const placeStage = (folder: string) => {
+    if (placingRef.current.has(folder)) return
+    placingRef.current.add(folder)
+    submit(api.placeStage(projectId, slug, folder).finally(() => placingRef.current.delete(folder)))
   }
 
   const removeStage = (folder: string) => {
-    if (!window.confirm(`Delete stage "${folder}"? This cannot be undone.`)) return
+    if (!window.confirm(`Delete stage "${folder}"? Undo restores it, except a file above the history limit.`)) return
     submit(api.deleteStage(projectId, slug, folder))
   }
 
   return (
     <ol className="wf-stages">
-      {stages.length === 0 && <li className="wf-empty">no stages yet</li>}
-      {stages.map((stage, index) => {
+      {rows.length === 0 && <li className="wf-empty">no stages yet</li>}
+      {rows.map((row, index) => {
+        const { folder, stage } = row
+        const running = folder === runningFolder
+        const insert = index < rows.length - 1 && (
+          <button
+            type="button"
+            className="wf-insert nodrag"
+            title="Insert a stage here"
+            onClick={(event) => {
+              event.stopPropagation()
+              insertAfter(row.number)
+            }}
+          >
+            +
+          </button>
+        )
+        if (stage === null) {
+          return (
+            <li key={`folder:${folder}`} className="wf-stage-row-wrapper">
+              <StageFolderRow
+                folder={folder}
+                running={running}
+                onPlace={() => placeStage(folder)}
+                onDelete={() => removeStage(folder)}
+              />
+              {insert}
+            </li>
+          )
+        }
         const missing = stage.status === 'missing'
-        const folder = stageFolder(stage)
-        const running = runningFolder !== null && folder === runningFolder
         const stageOutputs = stageOutputsOf(stage, runs)
         return (
           <li key={stage.id} className="wf-stage-row-wrapper">
@@ -380,7 +481,7 @@ function AgentStages({
                 <button
                   type="button"
                   aria-label={`Move ${stage.label} down`}
-                  disabled={index === stages.length - 1}
+                  disabled={index === rows.length - 1}
                   onClick={(event) => {
                     event.stopPropagation()
                     move(index, index + 1)
@@ -393,7 +494,7 @@ function AgentStages({
                   aria-label={`Delete ${stage.label}`}
                   onClick={(event) => {
                     event.stopPropagation()
-                    removeStage(stage.label)
+                    removeStage(folder)
                   }}
                 >
                   ×
@@ -413,19 +514,7 @@ function AgentStages({
                 ))}
               </ul>
             )}
-            {index < stages.length - 1 && (
-              <button
-                type="button"
-                className="wf-insert nodrag"
-                title="Insert a stage here"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  insertAfter(stage)
-                }}
-              >
-                +
-              </button>
-            )}
+            {insert}
           </li>
         )
       })}
@@ -462,6 +551,20 @@ function useAgentModel(projectId: string | null, agentPath: string): string | nu
   }, [projectId, slug, changeSeq])
 
   return model
+}
+
+/**
+ * What the server could not read for this agent (SPEC §12: the canvas never
+ * lies). Said in words, never by colour alone; the full reason is the hover
+ * title when it is too long for the card.
+ */
+function AgentError({ head, reason }: { head: string; reason: string }) {
+  return (
+    <div className="wf-agent-error" role="note" title={reason}>
+      <span className="wf-agent-error-head">{head}</span>
+      <span className="wf-agent-error-text">{reason}</span>
+    </div>
+  )
 }
 
 export function AgentNode({ data }: NodeProps<AgentNodeData>) {
@@ -517,15 +620,11 @@ export function AgentNode({ data }: NodeProps<AgentNodeData>) {
         </div>
       )}
       <AgentStages agent={node} stages={stages} outputs={outputs} />
+      {node.stages_error && <AgentError head="Workflow error" reason={node.stages_error} />}
       {node.template_error ? (
         // The agent's `agent.json` does not parse or validate, so the server
-        // derived no Outputs from it (SPEC §12: the canvas never lies). Said
-        // in words where the Outputs would be, never by colour alone; the
-        // full reason is the hover title when it is too long for the card.
-        <div className="wf-template-error" role="note" title={node.template_error}>
-          <span className="wf-template-error-head">Outputs unavailable</span>
-          <span className="wf-template-error-text">{node.template_error}</span>
-        </div>
+        // derived no Outputs from it. It says so where the Outputs would be.
+        <AgentError head="Outputs unavailable" reason={node.template_error} />
       ) : outputs.length > 0 && (
         <ol className="wf-stages">
           {outputs.map((output) => (

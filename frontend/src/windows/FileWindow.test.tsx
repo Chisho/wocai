@@ -57,7 +57,7 @@ URL.createObjectURL = vi.fn(() => 'blob:mock-url')
 URL.revokeObjectURL = vi.fn()
 
 const emptyMutation: MutationResponse = {
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 },
   edge_id: null, renamed: {},
   node_id: null,
 }

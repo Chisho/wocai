@@ -12,6 +12,13 @@ import { useWindowStore } from '../../store/windowStore'
 import { staleSentence } from '../stale'
 import { AgentNode, type AgentNodeData } from './AgentNode'
 
+const updateNodeInternals = vi.hoisted(() => vi.fn())
+
+vi.mock('reactflow', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('reactflow')>()),
+  useUpdateNodeInternals: () => updateNodeInternals,
+}))
+
 const node = (overrides: Partial<NodeView>): NodeView => ({
   id: 'x',
   type: 'stage',
@@ -24,6 +31,8 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   resolved_path: null,
   stale: null,
   template_error: null,
+  stages_not_on_canvas: [],
+  stages_error: null,
   ...overrides,
 })
 
@@ -171,7 +180,7 @@ describe('AgentNode', () => {
   it("lists a stage's declared outputs from the latest run and promotes one with name and description only", async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
-      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 },
       edge_id: null, renamed: {},
       node_id: null,
     })
@@ -230,7 +239,7 @@ describe('AgentNode', () => {
     expect(promote.disabled).toBe(true)
 
     await act(async () =>
-      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 }, edge_id: null, node_id: null, renamed: {} }),
+      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 }, edge_id: null, node_id: null, renamed: {} }),
     )
     expect(promote.disabled).toBe(false)
   })
@@ -371,6 +380,201 @@ describe('AgentNode', () => {
     expect(within(row).getByText('run r1')).toBeTruthy()
     // An Output that is not stale has no badge.
     expect(within(screen.getByTestId(`node-${outputs[1].id}`)).queryByText('stale')).toBeNull()
+  })
+})
+
+describe('AgentNode stage folders with no node', () => {
+  const mutation = {
+    project: {
+      id: 'demo',
+      canvas: { nodes: [], edges: [] },
+      not_on_canvas: [],
+      not_on_canvas_hidden: 0,
+      agents_not_on_canvas: [],
+      not_declared: [],
+      not_declared_hidden: 0,
+    },
+    edge_id: null,
+    node_id: null,
+    renamed: {},
+  }
+  const CONFIRM = 'Undo restores it, except a file above the history limit.'
+  const okStages = [stages[0], { ...stages[1], status: 'ok' as const }]
+  const withFolders = (...folders: string[]) => ({ ...agent, stages_not_on_canvas: folders })
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+  beforeEach(() => {
+    vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
+  })
+
+  it('shows a row with the folder name and the mark, merged in number order', async () => {
+    renderNode({ node: withFolders('05-a', '15-b'), stages: okStages, outputs: [] })
+
+    const row = await screen.findByTestId('stage-folder-15-b')
+    expect(within(row).getByText('15-b')).toBeTruthy()
+    expect(within(row).getByText('Not on canvas')).toBeTruthy()
+    expect(row.className).toContain('nodrag')
+    expect(row.className).toContain('nokey')
+    expect(row.querySelector('.wf-row-actions')).toBeTruthy()
+    expect(row.querySelector('.react-flow__handle')).toBeNull()
+    const names = [...document.querySelectorAll('.wf-stage-name')].map((name) => name.textContent)
+    expect(names).toEqual(['05-a', '10-x', '15-b', '20-y'])
+  })
+
+  it('"Add to canvas" asks the server for a node, and one click at a time', async () => {
+    let answer!: (value: typeof mutation) => void
+    const place = vi.spyOn(api, 'placeStage').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+
+    const add = button('Add stage folder 15-b to the canvas')
+    fireEvent.click(add)
+    fireEvent.click(add)
+    expect(place).toHaveBeenCalledTimes(1)
+    expect(place).toHaveBeenCalledWith('demo', 'a', '15-b')
+
+    await act(async () => answer(mutation))
+    fireEvent.click(add)
+    expect(place).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the refusal of "Add to canvas" as a toast, and a new click can send it again', async () => {
+    const place = vi
+      .spyOn(api, 'placeStage')
+      .mockRejectedValueOnce(new ApiError(404, 'not_found', "No stage folder '15-b'"))
+      .mockResolvedValueOnce(mutation)
+    renderNode({ node: withFolders('15-b'), stages: [], outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+
+    fireEvent.click(button('Add stage folder 15-b to the canvas'))
+    await act(async () => {})
+    expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual(["No stage folder '15-b'"])
+    fireEvent.click(button('Add stage folder 15-b to the canvas'))
+    await act(async () => {})
+    expect(place).toHaveBeenCalledTimes(2)
+  })
+
+  it('deletes the folder after the confirm that says undo restores it', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const remove = vi.spyOn(api, 'deleteStage').mockResolvedValue(mutation)
+    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+
+    fireEvent.click(button('Delete stage folder 15-b'))
+    expect(confirm).toHaveBeenCalledWith(`Delete stage "15-b"? ${CONFIRM}`)
+    expect(remove).toHaveBeenCalledWith('demo', 'a', '15-b')
+    await act(async () => {})
+  })
+
+  it('keeps the folder when the confirm is refused', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const remove = vi.spyOn(api, 'deleteStage')
+    renderNode({ node: withFolders('15-b'), stages: [], outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+
+    fireEvent.click(button('Delete stage folder 15-b'))
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('a stage row asks the same confirm', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderNode({ node: agent, stages: okStages, outputs: [] })
+    await screen.findByTestId(`node-${stages[0].id}`)
+
+    fireEvent.click(button('Delete 10-x'))
+    expect(confirm).toHaveBeenCalledWith(`Delete stage "10-x"? ${CONFIRM}`)
+  })
+
+  it('shows "no stages yet" only with no row of either kind', async () => {
+    const { unmount } = renderNode({ node: agent, stages: [], outputs: [] })
+    expect(await screen.findByText('no stages yet')).toBeTruthy()
+    unmount()
+    renderNode({ node: withFolders('15-b'), stages: [], outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+    expect(screen.queryByText('no stages yet')).toBeNull()
+  })
+
+  it('moves a stage over a folder row in the middle: the order has every folder', async () => {
+    const reorder = vi.spyOn(api, 'reorderStages').mockResolvedValue(mutation)
+    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+
+    fireEvent.click(button('Move 10-x down'))
+    expect(reorder).toHaveBeenLastCalledWith('demo', 'a', ['15-b', '10-x', '20-y'])
+    fireEvent.click(button('Move 20-y up'))
+    expect(reorder).toHaveBeenLastCalledWith('demo', 'a', ['10-x', '20-y', '15-b'])
+    await act(async () => {})
+  })
+
+  it('disables up and down at the ends of the full list, not of the stage nodes', async () => {
+    const { unmount } = renderNode({ node: withFolders('05-a', '40-z'), stages: okStages, outputs: [] })
+    await screen.findByTestId('stage-folder-05-a')
+    expect(button('Move 10-x up').disabled).toBe(false)
+    expect(button('Move 20-y down').disabled).toBe(false)
+    unmount()
+
+    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+    expect(button('Move 10-x up').disabled).toBe(true)
+    expect(button('Move 20-y down').disabled).toBe(true)
+  })
+
+  it('shows "+" after each row but the last and inserts after the number of the row', async () => {
+    const create = vi.spyOn(api, 'createStage').mockResolvedValue(mutation)
+    vi.spyOn(window, 'prompt').mockReturnValue('new')
+    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    await screen.findByTestId('stage-folder-15-b')
+
+    const inserts = screen.getAllByTitle('Insert a stage here')
+    expect(inserts).toHaveLength(2)
+    fireEvent.click(inserts[1])
+    expect(create).toHaveBeenLastCalledWith('demo', 'a', 'new', 15)
+    fireEvent.click(inserts[0])
+    expect(create).toHaveBeenLastCalledWith('demo', 'a', 'new', 10)
+    await act(async () => {})
+  })
+
+  it('shows that a run is running the folder', async () => {
+    useRunStore.getState().upsertRun({ ...run, stages: [stageState('15-b', 'running')] })
+    renderNode({ node: withFolders('15-b'), stages: [], outputs: [] })
+
+    const row = await screen.findByTestId('stage-folder-15-b')
+    expect(row.className).toContain('wf-stage-row-running')
+    expect(within(row).getByText('running')).toBeTruthy()
+  })
+
+  it('shows stages_error in words, and the rows stay', async () => {
+    const message = "No run can start: the workflow of 'a' holds folders with no stage number ('drafts')."
+    renderNode({ node: { ...withFolders('15-b'), stages_error: message }, stages: okStages, outputs: [] })
+
+    expect(await screen.findByText('Workflow error')).toBeTruthy()
+    const note = screen.getByText(message).closest('[role="note"]')
+    expect(note?.getAttribute('title')).toBe(message)
+    expect(screen.getByTestId('stage-folder-15-b')).toBeTruthy()
+  })
+
+  it('has React Flow measure the card again when a folder row becomes a stage row, and only then', async () => {
+    const element = (data: AgentNodeData) => (
+      <ReactFlowProvider>
+        <AgentNode {...baseProps(data)} />
+      </ReactFlowProvider>
+    )
+    const { rerender } = render(element({ node: withFolders('20-y'), stages: [stages[0]], outputs: [] }))
+    await screen.findByTestId('stage-folder-20-y')
+    updateNodeInternals.mockClear()
+
+    rerender(element({ node: withFolders('20-y'), stages: [stages[0]], outputs: [] }))
+    expect(updateNodeInternals).not.toHaveBeenCalled()
+
+    rerender(element({ node: agent, stages: okStages, outputs: [] }))
+    expect(updateNodeInternals).toHaveBeenCalledTimes(1)
+    expect(updateNodeInternals).toHaveBeenCalledWith('agents/a')
+  })
+
+  it('shows no error line when the agent has none', async () => {
+    renderNode({ node: agent, stages: okStages, outputs: [] })
+    await screen.findByTestId(`node-${stages[0].id}`)
+    expect(screen.queryByText('Workflow error')).toBeNull()
   })
 })
 

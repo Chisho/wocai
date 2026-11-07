@@ -252,11 +252,11 @@ describe('AssistantPanel', () => {
         id: 'demo',
         canvas: {
           nodes: [
-            { id: 'n1', type: 'input', label: 'photo.png', path: 'files/photo-1.png', status: 'ok', description: null, parent: null, position: { x: 80, y: 80 }, resolved_path: null, stale: null, template_error: null },
+            { id: 'n1', type: 'input', label: 'photo.png', path: 'files/photo-1.png', status: 'ok', description: null, parent: null, position: { x: 80, y: 80 }, resolved_path: null, stale: null, template_error: null, stages_not_on_canvas: [], stages_error: null },
           ],
           edges: [],
         },
-        not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0,
+        not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0,
       },
       node_id: null,
       edge_id: null, renamed: {},

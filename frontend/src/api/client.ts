@@ -213,6 +213,9 @@ export const api = {
     ),
   reorderStages: (p: string, agent: string, order: string[]) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents/${seg(agent)}/stages/reorder`, json({ order })),
+  // A node for a stage folder that has none. No file changes; undoable.
+  placeStage: (p: string, agent: string, folder: string) =>
+    request<MutationResponse>(`/api/projects/${seg(p)}/agents/${seg(agent)}/stages/${seg(folder)}/node`, { method: 'POST' }),
   deleteStage: (p: string, agent: string, folder: string) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents/${seg(agent)}/stages/${seg(folder)}`, { method: 'DELETE' }),
   createScript: (p: string, owner: string, name: string, position: XY) =>

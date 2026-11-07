@@ -21,6 +21,8 @@ const output = (overrides: Partial<NodeView>): NodeView => ({
   resolved_path: 'agents/a/runs/r1/report.md',
   stale: null,
   template_error: null,
+  stages_not_on_canvas: [],
+  stages_error: null,
   ...overrides,
 })
 

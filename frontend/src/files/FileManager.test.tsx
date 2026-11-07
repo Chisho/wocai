@@ -31,7 +31,7 @@ const listings: Record<string, ListingEntry[]> = {
 }
 
 const mutation = (renamed: Record<string, string> = {}): MutationResponse => ({
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 },
   edge_id: null,
   node_id: null,
   renamed,
@@ -82,6 +82,21 @@ describe('FileManager', () => {
     await screen.findByText('data.csv')
     expect(within(tile('data.csv')).getByTitle('Not on canvas')).toBeTruthy()
     expect(within(tile('placed.txt')).queryByTitle('Not on canvas')).toBeNull()
+  })
+
+  it('marks an agent folder with no node in the listing of agents: Not on canvas', async () => {
+    listings.agents = [entry('agents/a', 'dir'), entry('agents/stray', 'dir')]
+    useFilesStore.setState({ folder: 'agents' })
+    useCanvasStore.setState({ agentsNotOnCanvas: ['stray'] })
+    render(<FileManager projectId="demo" />)
+
+    const stray = await screen.findByTestId('file-tile-agents/stray')
+    expect(within(stray).getByRole('img', { name: 'Not on canvas' })).toBeTruthy()
+    expect(within(screen.getByTestId('file-tile-agents/a')).queryByTitle('Not on canvas')).toBeNull()
+    // It is a mark on the folder, not a file of the "marked" list.
+    fireEvent.click(screen.getByRole('radio', { name: 'Not declared' }))
+    expect(screen.queryByTestId('file-tile-agents/stray')).toBeNull()
+    listings.agents = [entry('agents/a', 'dir')]
   })
 
   it('the filter "Not on canvas" lists only those files, from every folder of the scope', async () => {

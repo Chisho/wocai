@@ -41,6 +41,7 @@ export function FileManager({ projectId }: { projectId: string }) {
   const setView = useFilesStore((s) => s.setView)
   const openFolder = useFilesStore((s) => s.openFolder)
   const notOnCanvas = useCanvasStore((s) => s.notOnCanvas)
+  const agentsNotOnCanvas = useCanvasStore((s) => s.agentsNotOnCanvas)
   const notDeclared = useCanvasStore((s) => s.notDeclared)
   const notOnCanvasHidden = useCanvasStore((s) => s.notOnCanvasHidden)
   const notDeclaredHidden = useCanvasStore((s) => s.notDeclaredHidden)
@@ -77,7 +78,15 @@ export function FileManager({ projectId }: { projectId: string }) {
   const index = useScopeIndex(projectId, scope, searching)
   const importable = canImportInto(folder)
 
-  const marks = useMemo<Marks>(() => ({ notOnCanvas: new Set(notOnCanvas), notDeclared: new Set(notDeclared) }), [notOnCanvas, notDeclared])
+  // An agent folder has the mark on its tile in the listing of `agents`. It
+  // is not in the "marked" list: that list is of files.
+  const marks = useMemo<Marks>(
+    () => ({
+      notOnCanvas: new Set([...notOnCanvas, ...agentsNotOnCanvas.map((name) => `agents/${name}`)]),
+      notDeclared: new Set(notDeclared),
+    }),
+    [notOnCanvas, agentsNotOnCanvas, notDeclared],
+  )
   const marked = useMemo(
     () => (scope === 'inputs' ? notOnCanvas : notDeclared.filter((path) => scopeOf(path) === 'workflow')),
     [scope, notOnCanvas, notDeclared],

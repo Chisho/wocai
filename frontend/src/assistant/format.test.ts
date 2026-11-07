@@ -88,6 +88,8 @@ describe('newlyImportedPaths', () => {
     resolved_path: null,
     stale: null,
     template_error: null,
+    stages_not_on_canvas: [],
+    stages_error: null,
     ...overrides,
   })
 

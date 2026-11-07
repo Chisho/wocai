@@ -12,6 +12,9 @@ interface CanvasState {
   notOnCanvas: string[]
   /** How many names under `files/` the app cannot use (SPEC §12). */
   notOnCanvasHidden: number
+  /** The names of the folders under `agents/` with no agent node: the same
+   *  mark on the folder. A run can start such an agent by name. */
+  agentsNotOnCanvas: string[]
   /** Files of the latest run of each kind that nothing declared: the
    *  "Not declared" mark. */
   notDeclared: string[]
@@ -63,6 +66,7 @@ const EMPTY = {
   edges: [] as EdgeView[],
   notOnCanvas: [] as string[],
   notOnCanvasHidden: 0,
+  agentsNotOnCanvas: [] as string[],
   notDeclared: [] as string[],
   notDeclaredHidden: 0,
   seq: 0,
@@ -115,6 +119,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       edges: view.canvas.edges,
       notOnCanvas: view.not_on_canvas,
       notOnCanvasHidden: view.not_on_canvas_hidden,
+      agentsNotOnCanvas: view.agents_not_on_canvas,
       notDeclared: view.not_declared,
       notDeclaredHidden: view.not_declared_hidden,
       seq: seq ?? state.seq,

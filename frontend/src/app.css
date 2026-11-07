@@ -1633,10 +1633,10 @@ input[type='checkbox'] {
   content: '⚠ ';
 }
 
-/* An agent whose agent.json cannot be read: no Outputs can be derived, so
-   the place they dock says why — a heading with a warning sign and the
-   server's reason, clipped to three lines (the full text is the title). */
-.wf-template-error {
+/* What the server could not read for an agent (`AgentError`): a heading with
+   a warning sign and the server's reason, clipped to three lines (the full
+   text is the title). */
+.wf-agent-error {
   margin-top: var(--space-2);
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--hairline);
@@ -1648,17 +1648,17 @@ input[type='checkbox'] {
   gap: 2px;
 }
 
-.wf-template-error-head {
+.wf-agent-error-head {
   font-size: var(--fs-caption);
   font-weight: 600;
   color: var(--status-danger);
 }
 
-.wf-template-error-head::before {
+.wf-agent-error-head::before {
   content: '⚠ ';
 }
 
-.wf-template-error-text {
+.wf-agent-error-text {
   font-size: var(--fs-caption);
   color: var(--text-secondary);
   word-break: break-word;

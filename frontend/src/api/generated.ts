@@ -461,6 +461,27 @@ export interface paths {
         patch: operations["rename_stage_api_projects__project_id__agents__agent__stages__folder__patch"];
         trace?: never;
     };
+    "/api/projects/{project_id}/agents/{agent}/stages/{folder}/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Place Stage
+         * @description A node for a stage folder that has none. A node moves no folder, so a
+         *     live run does not refuse it. The handler checks the exact names.
+         */
+        post: operations["place_stage_api_projects__project_id__agents__agent__stages__folder__node_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/assistant/turns": {
         parameters: {
             query?: never;
@@ -1485,6 +1506,10 @@ export interface components {
             position?: components["schemas"]["Position"] | null;
             /** Resolved Path */
             resolved_path?: string | null;
+            /** Stages Error */
+            stages_error?: string | null;
+            /** Stages Not On Canvas */
+            stages_not_on_canvas?: string[];
             stale?: components["schemas"]["StaleNote"] | null;
             /**
              * Status
@@ -1656,6 +1681,8 @@ export interface components {
         };
         /** ProjectView */
         ProjectView: {
+            /** Agents Not On Canvas */
+            agents_not_on_canvas: string[];
             canvas: components["schemas"]["CanvasView"];
             /** Id */
             id: string;
@@ -3222,6 +3249,39 @@ export interface operations {
                 "application/json": components["schemas"]["Rename"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_stage_api_projects__project_id__agents__agent__stages__folder__node_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                agent: string;
+                folder: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
