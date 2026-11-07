@@ -27,6 +27,10 @@ RevertGuard = Callable[[list[HistoryEntry]], None]
 AgentGuard = Callable[[str], None]
 """The caller's live-run check of one agent; it raises PathError to refuse."""
 
+ProjectGuard = Callable[[], None]
+"""The caller's check that nothing works in one project (a run, a turn); it
+raises PathError to refuse."""
+
 
 class Command(BaseModel):
     """Base for every mutation. Subclasses are the only way to change disk state."""

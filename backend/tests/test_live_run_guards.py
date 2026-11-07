@@ -44,11 +44,11 @@ async def input_node(http) -> str:
     return placed.json()["node_id"]
 
 
-async def at_the_lock(store) -> None:
+async def at_the_lock(store, project: str = "demo") -> None:
     """Until a command waits for the project lock: the route's own check is
     behind it then."""
     for _ in range(600):
-        if store._locks["demo"]._waiters:
+        if store._locks[project]._waiters:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("no command came to the lock")
@@ -198,6 +198,8 @@ async def test_a_hand_edited_node_path_does_not_pass_the_guard(live, path, code)
         ("DELETE", "/api/projects/demo/agents/other/stages/10-extract", None),
         ("POST", "/api/projects/demo/agents/other/stages/reorder", {"order": ["10-extract"]}),
         ("DELETE", "/api/projects/demo/nodes/{node}?delete_backing=true", None),
+        ("POST", "/api/projects/demo/move", {"path": "agents/other/soul.md", "to": "agents/other/workspace/soul.md"}),
+        ("POST", "/api/projects/demo/move", {"path": "files/notes.md", "to": "agents/other/workspace/notes.md"}),
     ],
 )
 async def test_a_structural_route_checks_again_under_the_lock(live, method, path, body):
@@ -206,6 +208,7 @@ async def test_a_structural_route_checks_again_under_the_lock(live, method, path
     made = await http.post("/api/projects/demo/agents", json={"name": "other", "position": {"x": 1, "y": 1}})
     await http.post("/api/projects/demo/agents/other/stages", json={"name": "extract"})
     store, runs = app.state.store, app.state.runs
+    (store.project_root("demo") / "files/notes.md").write_text("x", encoding="utf-8")
     folder = store.project_root("demo") / "agents/other"
     before = sorted(file.as_posix() for file in folder.rglob("*"))
     target = path.replace("{node}", made.json()["node_id"])
@@ -218,6 +221,61 @@ async def test_a_structural_route_checks_again_under_the_lock(live, method, path
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "run_in_progress"
     assert before == sorted(file.as_posix() for file in folder.rglob("*"))
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("DELETE", "/api/projects/second", None),
+        ("PATCH", "/api/projects/second", {"name": "renamed"}),
+    ],
+)
+@pytest.mark.parametrize("work", ["run", "turn"])
+async def test_a_project_route_checks_again_under_the_lock(live, method, path, body, work):
+    """A run or a turn can start while the command waits behind a copy."""
+    http, app, _ = live
+    await http.post("/api/projects", json={"name": "second"})
+    store, runs, assistant = app.state.store, app.state.runs, app.state.assistant
+    held, key, code = (
+        (runs._starting, "second/agent", "run_in_progress")
+        if work == "run"
+        else (assistant._claimed, "second", "turn_in_progress")
+    )
+    async with store._hold(("second",)):
+        waiting = asyncio.create_task(http.request(method, path, json=body))
+        await at_the_lock(store, "second")
+        held.add(key)
+    response = await waiting
+    held.discard(key)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == code
+    assert store.project_root("second").is_dir()
+    assert "renamed" not in store.project_ids()
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("GET", "/api/projects/DEMO", None),
+        ("DELETE", "/api/projects/DEMO", None),
+        ("PATCH", "/api/projects/DEMO", {"name": "renamed"}),
+        ("DELETE", "/api/projects/DEMO/agents/extractor", None),
+        ("DELETE", "/api/projects/DEMO/agents/extractor/stages/10-extract", None),
+        ("POST", "/api/projects/DEMO/agents/extractor/stages/reorder", {"order": ["10-extract"]}),
+        ("POST", "/api/projects/DEMO/move", {"path": "agents/extractor/soul.md", "to": "files/soul.md"}),
+    ],
+)
+async def test_another_spelling_of_the_project_does_not_pass_the_guards(live, method, path, body):
+    """The guards and the project lock compare the id as text; NTFS opens
+    the folder for another case. The id must be the exact name of the folder."""
+    http, app, _ = live
+    root = app.state.store.project_root("demo")
+    before = sorted(file.as_posix() for file in root.rglob("*") if "runs" not in file.parts)
+    response = await http.request(method, path, json=body)
+    assert response.status_code == 404, f"{method} {path} was allowed mid-run"
+    assert response.json()["error"]["code"] == "project_not_found"
+    assert "'demo'" in response.json()["error"]["message"]
+    assert before == sorted(file.as_posix() for file in root.rglob("*") if "runs" not in file.parts)
 
 
 async def test_editing_a_file_is_still_allowed_while_a_run_is_live(live):

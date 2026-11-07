@@ -23,7 +23,13 @@ from wocai.store.canvas import (
     parse_output_id,
     validate_edge,
 )
-from wocai.store.commands.agents import read_agent_settings, require_exact_agent
+from wocai.store.commands.agents import (
+    _repath_nodes,
+    read_agent_settings,
+    require_exact_agent,
+    require_exact_stage,
+    require_free_agent,
+)
 from wocai.store.commands.base import (
     CANVAS_HANDLERS,
     Command,
@@ -32,9 +38,11 @@ from wocai.store.commands.base import (
     _drop_subtree,
     _require_node,
 )
-from wocai.store.layout import WORKFLOW_DIR
+from wocai.store.layout import WORKFLOW_DIR, parse_stage_folder, workflow_relpath
 from wocai.store.paths import (
     PathError,
+    agent_folder,
+    agent_of,
     assert_import_target,
     assert_writable,
     normalize_relpath,
@@ -71,9 +79,10 @@ class PlaceFile(Command):
     position: Position
 
 
-class MoveFile(Command):
+class MoveFile(GuardedCommand):
     """Rename or move one file (R12). A node on the file follows it, in the
-    same entry. A folder is not moved (Phase 9)."""
+    same entry. A folder is not moved (Phase 9). `guard` is checked under the
+    lock for the agent of each path that is in an agent's folder."""
 
     project: str
     path: str
@@ -143,6 +152,11 @@ def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
             continue
         if own_prefix is not None and other.path.startswith(own_prefix):
             continue
+        # A stage node of THIS agent node (by `parent`) belongs at its folder
+        # wherever the agent node stands: an agent node off its folder must be
+        # able to go back to it, and `_move_agent_node` takes these nodes along.
+        if other.parent == node_id:
+            continue
         if path == other.path:
             raise PathError(
                 "name_conflict",
@@ -156,13 +170,63 @@ def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
             )
 
 
+def _assert_node_fits(canvas: Canvas, node: Node, path: str) -> None:
+    """An agent node stands on an agent folder, and a stage node on a stage
+    folder of its parent agent: a node elsewhere has no stages and no runs,
+    and its row in the agent node does not lead to its stage. The folder may
+    be missing, because repoint is the reconcile action (SPEC §12)."""
+    if node.type == "agent" and agent_folder(path) is None:
+        raise PathError(
+            "invalid_name", f"An agent node can point only at an agent folder (agents/<name>), not at {path!r}"
+        )
+    if node.type != "stage":
+        return
+    parent = canvas.node(node.parent) if node.parent is not None else None
+    agent = agent_folder(parent.path) if parent is not None and parent.type == "agent" else None
+    if agent is None:
+        raise PathError(
+            "invalid_name",
+            f"Stage node {node.id!r} has no agent node on an agent folder. Point the agent node at its folder first.",
+        )
+    folder = PurePosixPath(path)
+    if folder.parent.as_posix() != workflow_relpath(agent):
+        raise PathError(
+            "invalid_name",
+            f"A stage node can point only at a stage folder of its agent "
+            f"({workflow_relpath(agent)}/<number>-<name>), not at {path!r}",
+        )
+    parse_stage_folder(folder.name)
+
+
+def _move_agent_node(canvas: Canvas, node: Node, path: str) -> None:
+    """The agent node at `path`, and with it the nodes under its old path and
+    its stage nodes, wherever they stand now. An old path that is no agent
+    folder (a hand edit of canvas.json) takes nothing with it: other nodes
+    can be under it that are not this agent's."""
+    if agent_folder(node.path) is not None:
+        _repath_nodes(canvas, node.path, path)
+    node.path = path
+    workflow = workflow_relpath(PurePosixPath(path).name)
+    for child in canvas.nodes:
+        if child.type == "stage" and child.parent == node.id:
+            child.path = f"{workflow}/{PurePosixPath(child.path).name}"
+
+
 def _repoint_node(tx: Tx, canvas: Canvas, cmd: RepointNode) -> CommandResult:
     _refuse_output(cmd.node, "re-pointed")
-    assert_writable(tx.root, cmd.path)
-    resolve_in_project(tx.root, cmd.path)
-    require_exact_agent(tx.root, cmd.path)
-    _assert_no_node_collision(canvas, cmd.node, cmd.path)
-    _require_node(canvas, cmd.node).path = cmd.path
+    path = normalize_relpath(cmd.path).as_posix()
+    assert_writable(tx.root, path)
+    resolve_in_project(tx.root, path)
+    require_exact_agent(tx.root, path)
+    node = _require_node(canvas, cmd.node)
+    _assert_node_fits(canvas, node, path)
+    if node.type == "stage":
+        require_exact_stage(tx.root, path)
+    _assert_no_node_collision(canvas, cmd.node, path)
+    if node.type == "agent":
+        _move_agent_node(canvas, node, path)
+    else:
+        node.path = path
     return CommandResult(node_id=cmd.node)
 
 
@@ -174,6 +238,7 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
         assert_writable(tx.root, node.path)
         resolve_in_project(tx.root, node.path)
         agent = require_exact_agent(tx.root, node.path)
+        require_exact_stage(tx.root, node.path)
         if agent is not None and cmd.guard is not None:
             cmd.guard(agent)
         what = confined.kind(tx.root, node.path)
@@ -266,6 +331,8 @@ def _assert_renamable(path: str) -> None:
 def _move_file(tx: Tx, canvas: Canvas, cmd: MoveFile) -> CommandResult:
     path = normalize_relpath(cmd.path).as_posix()
     to = normalize_relpath(cmd.to).as_posix()
+    for agent in filter(None, (agent_of(path), agent_of(to))):
+        require_free_agent(tx.root, agent, cmd.guard)
     if path == to:
         raise PathError("invalid_name", f"{path!r} already has that name")
     _assert_renamable(path)

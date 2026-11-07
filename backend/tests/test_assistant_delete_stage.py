@@ -403,11 +403,20 @@ async def test_an_agent_node_off_its_folder_does_not_break_the_snapshot(world, p
     assert not (await call(toolset, "get_canvas")).is_error
 
 
-async def test_update_node_can_put_an_agent_node_off_its_folder_and_the_turn_goes_on(world):
+async def test_update_node_cannot_put_an_agent_node_off_its_folder(world):
     store, _, _, toolset = world
     await agent_with_stages(toolset)
     agent = next(n.id for n in read_canvas(store.project_root("demo")).nodes if n.type == "agent")
-    payload(await call(toolset, "update_node", node_id=agent, path="notes"))
+    refused = await call(toolset, "update_node", node_id=agent, path="notes")
+    assert refused.is_error and "'notes'" in refused.content
+    assert toolset.snapshot()["agents"]["extractor"]["node_id"] == agent
+
+
+async def test_a_hand_edit_that_puts_an_agent_node_off_its_folder_does_not_stop_the_turn(world):
+    store, _, _, toolset = world
+    await agent_with_stages(toolset)
+    agent = next(n.id for n in read_canvas(store.project_root("demo")).nodes if n.type == "agent")
+    set_node_path(store, agent, "notes")
     assert not (await call(toolset, "get_canvas")).is_error
     refused = await call(toolset, "update_node", node_id=agent, model="gpt")
     assert refused.is_error and "'notes'" in refused.content
@@ -673,6 +682,19 @@ async def test_remove_node_folds_the_case_as_get_canvas_does(world):
     assert payload(await call(toolset, "get_canvas"))["agents"]["extractor"]["stages_not_on_canvas"] == []
     out = payload(await call(toolset, "remove_node", node_id=nodes["10-extract"]))
     assert out["stage_still_runs"] is True
+
+
+async def test_update_node_repairs_an_agent_node_off_its_folder_with_its_stages(world):
+    """BUG-053: the Assistant repairs it alone, with one call."""
+    store, _, _, toolset = world
+    nodes = await agent_with_stages(toolset, "extract")
+    canvas = payload(await call(toolset, "get_canvas"))
+    agent = canvas["agents"]["extractor"]["node_id"]
+    set_node_path(store, agent, "files")
+    payload(await call(toolset, "update_node", node_id=agent, path="agents/extractor"))
+    canvas = payload(await call(toolset, "get_canvas"))
+    assert canvas["agents"]["extractor"]["stages_not_on_canvas"] == []
+    assert read_canvas(store.project_root("demo")).node(nodes["10-extract"]).path == f"{WORKFLOW}/10-extract"
 
 
 async def test_remove_node_of_a_stage_node_with_a_one_part_path_is_no_crash(world):

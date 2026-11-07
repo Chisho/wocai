@@ -264,6 +264,13 @@ def agent_of(relpath: str) -> str | None:
     return parts[1] if len(parts) >= 2 and parts[0].casefold() == "agents" else None
 
 
+def agent_folder(relpath: str) -> str | None:
+    """The agent's name when `relpath` is exactly an agent folder,
+    `agents/<name>`; None for any other path."""
+    parts = PurePosixPath(relpath).parts
+    return parts[1] if len(parts) == 2 and parts[0] == "agents" else None
+
+
 def assert_import_target(relpath: str) -> None:
     """Refuse a folder that is not an import target (R9): files/ and its
     folders, and an agent's workspace/ and workflow/ and their folders.

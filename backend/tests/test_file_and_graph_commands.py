@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from wocai.store.canvas import Position, output_id, read_canvas
+from tests.junctions import short_name
+from wocai.store.canvas import Node, Position, output_id, read_canvas, write_canvas
 from wocai.store.commands import (
     Author,
     Connect,
@@ -11,11 +12,14 @@ from wocai.store.commands import (
     CreateScript,
     CreateStage,
     DeleteFile,
+    DeleteProject,
     Disconnect,
     ImportedFile,
     ImportFiles,
     MoveNode,
     RemoveNode,
+    RenameProject,
+    RenameStage,
     RepointNode,
     UpdateAgentSettings,
     WriteFile,
@@ -452,3 +456,314 @@ async def test_writing_an_agent_json_changes_the_canvas_and_a_soul_edit_does_not
     soul = await store.apply(WriteFile(project="demo", path="agents/extractor/soul.md", text="# x"), USER)
     assert (template.canvas_changed, soul.canvas_changed) == (True, False)
     assert [n.label for n in store.get_project("demo").canvas.nodes if n.type == "output"] == ["a.md"]
+
+
+async def test_the_project_id_is_the_exact_name_of_its_folder(store):
+    """BUG-053. NTFS finds the folder in any case and by its 8.3 name, but
+    the guards and the project lock compare the id as text."""
+    for command in (
+        DeleteProject(project="DEMO"),
+        RenameProject(project="DEMO", name="other"),
+        CreateStage(project="DEMO", agent="extractor", name="late"),
+    ):
+        with pytest.raises(PathError) as exc:
+            await store.apply(command, USER)
+        assert exc.value.code == "project_not_found"
+        assert "'demo'" in exc.value.message
+    assert store.project_ids() == ["demo"]
+    assert not (store.project_root("demo") / "agents/extractor/workflow/10-late").exists()
+
+
+async def test_a_project_id_that_no_folder_has_names_no_folder(store):
+    with pytest.raises(PathError) as exc:
+        store.project_root("nothing")
+    assert exc.value.code == "project_not_found"
+    assert exc.value.message == "No project named 'nothing'"
+
+
+async def test_a_short_name_of_a_project_is_refused(store):
+    await store.apply(CreateProject(name="a project with a long name"), USER)
+    short = short_name(store.projects_root / "a-project-with-a-long-name")
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    with pytest.raises(PathError) as exc:
+        store.project_root(short)
+    assert exc.value.code == "project_not_found"
+    with pytest.raises(PathError):
+        await store.apply(DeleteProject(project=short), USER)
+    assert (store.projects_root / "a-project-with-a-long-name").is_dir()
+
+
+async def test_a_file_in_the_projects_root_is_not_a_project(store):
+    (store.projects_root / "note.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(PathError) as exc:
+        store.project_root("note.txt")
+    assert exc.value.code == "project_not_found"
+
+
+async def test_renaming_a_stage_needs_the_exact_name_of_its_folder(store):
+    """BUG-053. `10-EXTRACT` found the folder and moved it; the node stayed."""
+    made = await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            RenameStage(project="demo", agent="extractor", folder="10-EXTRACT", name="renamed"), USER
+        )
+    assert exc.value.code == "not_found"
+    root = store.project_root("demo")
+    assert [p.name for p in (root / "agents/extractor/workflow").iterdir()] == ["10-extract"]
+    assert read_canvas(root).node(made.node_id).path == "agents/extractor/workflow/10-extract"
+
+
+async def test_renaming_a_stage_by_its_short_name_is_refused(store):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="a long stage name"), USER)
+    root = store.project_root("demo")
+    short = short_name(root / "agents/extractor/workflow/10-a-long-stage-name")
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RenameStage(project="demo", agent="extractor", folder=short, name="x"), USER)
+    assert exc.value.code == "not_found"
+    assert (root / "agents/extractor/workflow/10-a-long-stage-name").is_dir()
+
+
+async def test_a_stage_script_needs_the_exact_name_of_the_stage_folder(store):
+    """BUG-053: the node's path would differ from the folder on disk."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            CreateScript(
+                project="demo",
+                owner="agents/extractor/workflow/10-EXTRACT/scripts",
+                name="parse",
+                position=ORIGIN,
+            ),
+            USER,
+        )
+    assert exc.value.code == "not_found"
+    root = store.project_root("demo")
+    assert not (root / "agents/extractor/workflow/10-extract/scripts/parse.py").exists()
+    assert [n for n in read_canvas(root).nodes if n.type == "script"] == []
+
+
+async def hand_edited_stage_node(store, path: str) -> str:
+    """A second stage node, as a hand edit of canvas.json can make it; gives
+    its id. The first one stands on the real folder `10-extract`."""
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    agent = next(n for n in canvas.nodes if n.type == "agent")
+    node = Node(id="n_hand", type="stage", path=path, parent=agent.id)
+    canvas.nodes.append(node)
+    write_canvas(root, canvas)
+    return node.id
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["agents/extractor/workflow/10-EXTRACT", "agents/extractor/WORKFLOW/10-extract"],
+)
+async def test_delete_backing_refuses_another_spelling_of_the_stage(store, path):
+    """BUG-053. NTFS finds the folder, the rmtree takes it, and the node of
+    `10-extract` stays."""
+    made = await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    node = await hand_edited_stage_node(store, path)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RemoveNode(project="demo", node=node, delete_backing=True), USER)
+    assert exc.value.code == "not_found"
+    root = store.project_root("demo")
+    assert (root / "agents/extractor/workflow/10-extract/rules.md").is_file()
+    assert read_canvas(root).node(made.node_id) is not None
+
+
+async def test_delete_backing_refuses_the_short_name_of_a_stage(store):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="a long stage name"), USER)
+    root = store.project_root("demo")
+    short = short_name(root / "agents/extractor/workflow/10-a-long-stage-name")
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    node = await hand_edited_stage_node(store, f"agents/extractor/workflow/{short}")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RemoveNode(project="demo", node=node, delete_backing=True), USER)
+    assert exc.value.code == "not_found"
+    assert (root / "agents/extractor/workflow/10-a-long-stage-name").is_dir()
+
+
+async def test_delete_backing_of_a_path_that_does_not_exist_still_passes(store):
+    """A node may point at a missing path; removing it is the way out."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    node = await hand_edited_stage_node(store, "agents/extractor/workflow/20-gone")
+    result = await store.apply(RemoveNode(project="demo", node=node, delete_backing=True), USER)
+    assert result.changed_paths == []
+    assert read_canvas(store.project_root("demo")).node(node) is None
+
+
+async def test_delete_backing_of_a_file_in_the_workflow_folder_needs_no_stage(store):
+    """A file directly in workflow/ is no stage folder, and passes."""
+    await store.apply(WriteFile(project="demo", path="agents/extractor/workflow/notes.md", text="x"), USER)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.nodes.append(Node(id="n_note", type="input", path="agents/extractor/workflow/notes.md", position=ORIGIN))
+    write_canvas(root, canvas)
+    await store.apply(RemoveNode(project="demo", node="n_note", delete_backing=True), USER)
+    assert not (root / "agents/extractor/workflow/notes.md").exists()
+
+
+def node_of(store, node_type: str) -> Node:
+    return next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == node_type)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["files/a.txt", "agents/extractor/soul.md", "agents/extractor/workflow/10-extract", "Agents/extractor"],
+)
+async def test_an_agent_node_can_point_only_at_an_agent_folder(store, path):
+    """BUG-053: an agent node off its folder has no stages, no Outputs and no
+    runs, and its stage nodes stay behind."""
+    await store.apply(WriteFile(project="demo", path="files/a.txt", text="x"), USER)
+    agent = node_of(store, "agent")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=agent.id, path=path), USER)
+    assert exc.value.code == "invalid_name"
+    assert node_of(store, "agent").path == "agents/extractor"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "files/a.txt",
+        "agents/extractor",
+        "agents/extractor/workspace",
+        "agents/extractor/workflow/notes",
+        "agents/extractor/workflow/10-extract/scripts",
+        "agents/other/workflow/10-extract",
+    ],
+)
+async def test_a_stage_node_can_point_only_at_a_stage_folder_of_its_agent(store, path):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
+    stage = node_of(store, "stage")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=stage.id, path=path), USER)
+    assert exc.value.code == "invalid_name"
+    assert node_of(store, "stage").path == stage.path
+
+
+async def test_a_stage_node_with_no_agent_node_cannot_be_repointed(store):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    stage = next(n for n in canvas.nodes if n.type == "stage")
+    stage.parent = None
+    write_canvas(root, canvas)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=stage.id, path=stage.path), USER)
+    assert exc.value.code == "invalid_name"
+
+
+async def test_a_stage_node_cannot_take_another_spelling_of_a_folder(store):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    stage = node_of(store, "stage")
+    with pytest.raises(PathError) as exc:
+        await store.apply(
+            RepointNode(project="demo", node=stage.id, path="agents/extractor/workflow/10-EXTRACT"), USER
+        )
+    assert exc.value.code == "not_found"
+
+
+async def test_a_stage_node_can_point_at_a_stage_folder_that_does_not_exist(store):
+    """Repoint is the reconcile action (SPEC §12)."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    stage = node_of(store, "stage")
+    path = "agents/extractor/workflow/20-later"
+    await store.apply(RepointNode(project="demo", node=stage.id, path=path), USER)
+    view = next(n for n in store.get_project("demo").canvas.nodes if n.id == stage.id)
+    assert (view.path, view.status) == (path, "missing")
+
+
+async def test_an_agent_node_can_point_at_an_agent_folder_that_does_not_exist(store):
+    agent = node_of(store, "agent")
+    await store.apply(RepointNode(project="demo", node=agent.id, path="agents/not-yet"), USER)
+    view = next(n for n in store.get_project("demo").canvas.nodes if n.id == agent.id)
+    assert (view.path, view.status) == ("agents/not-yet", "missing")
+
+
+async def test_a_trailing_slash_is_no_part_of_a_repointed_path(store):
+    agent = node_of(store, "agent")
+    await store.apply(RepointNode(project="demo", node=agent.id, path="agents/fresh/"), USER)
+    assert node_of(store, "agent").path == "agents/fresh"
+
+
+async def test_an_agent_node_takes_its_stage_nodes_and_its_scripts_with_it(store):
+    """A folder renamed outside the app: one repoint repairs the whole agent,
+    and one undo puts it back."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    await store.apply(
+        CreateScript(project="demo", owner="agents/extractor/workspace", name="tool", position=ORIGIN), USER
+    )
+    root = store.project_root("demo")
+    (root / "agents/extractor").rename(root / "agents/renamed")
+    agent, stage, script = (node_of(store, kind).id for kind in ("agent", "stage", "script"))
+    await store.apply(RepointNode(project="demo", node=agent, path="agents/renamed"), USER)
+    canvas = read_canvas(root)
+    assert canvas.node(agent).path == "agents/renamed"
+    assert canvas.node(stage).path == "agents/renamed/workflow/10-extract"
+    assert canvas.node(script).path == "agents/renamed/workspace/tool.py"
+    assert all(n.status == "ok" for n in store.get_project("demo").canvas.nodes)
+    await store.undo("demo", USER)
+    canvas = read_canvas(root)
+    assert canvas.node(agent).path == "agents/extractor"
+    assert canvas.node(stage).path == "agents/extractor/workflow/10-extract"
+    assert canvas.node(script).path == "agents/extractor/workspace/tool.py"
+
+
+async def test_an_agent_node_off_its_folder_can_go_back_to_it(store):
+    """BUG-053: the agent's own stage nodes under the path stopped the repoint,
+    so the Assistant could not repair it alone. Nothing under the old path of
+    an agent off its folder moves with it: the old path is no agent's."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    await store.apply(
+        ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN), USER
+    )
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    agent = next(n for n in canvas.nodes if n.type == "agent")
+    agent.path = "files"
+    write_canvas(root, canvas)
+    await store.apply(RepointNode(project="demo", node=agent.id, path="agents/extractor"), USER)
+    assert node_of(store, "agent").path == "agents/extractor"
+    assert node_of(store, "stage").path == "agents/extractor/workflow/10-extract"
+    assert node_of(store, "input").path == "files/a.txt"
+
+
+async def test_stage_nodes_follow_their_agent_from_anywhere(store):
+    """A child by `parent` belongs under its agent, also when it was left
+    behind before."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    agent = next(n for n in canvas.nodes if n.type == "agent")
+    agent.path = "agents/gone"
+    write_canvas(root, canvas)
+    await store.apply(RepointNode(project="demo", node=agent.id, path="agents/fresh"), USER)
+    assert node_of(store, "stage").path == "agents/fresh/workflow/10-extract"
+
+
+async def test_an_agent_node_cannot_take_the_folder_of_another_agent_node(store):
+    await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
+    agent = node_of(store, "agent")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=agent.id, path="agents/other"), USER)
+    assert exc.value.code == "name_conflict"
+
+
+async def test_a_node_of_another_agent_still_stops_a_repoint(store):
+    """The exemption is for the agent's own children, by `parent`."""
+    second = await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
+    await store.apply(CreateStage(project="demo", agent="other", name="extract"), USER)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.nodes = [n for n in canvas.nodes if n.id != second.node_id]
+    write_canvas(root, canvas)
+    agent = node_of(store, "agent")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=agent.id, path="agents/other"), USER)
+    assert exc.value.code == "name_conflict"

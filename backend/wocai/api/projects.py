@@ -13,7 +13,7 @@ from wocai.api.deps import (
 from wocai.api.objects import assert_no_live_run
 from wocai.assistant.service import AssistantService
 from wocai.runtime.runs import RunManager
-from wocai.store.commands import Author, CreateProject, DeleteProject, RenameProject
+from wocai.store.commands import Author, CreateProject, DeleteProject, ProjectGuard, RenameProject
 from wocai.store.paths import PathError
 from wocai.store.store import ProjectStatus, ProjectStore, ProjectSummary, ProjectView
 from wocai.store.user_config import UserConfigStore
@@ -54,6 +54,19 @@ def _refuse_during_turn(assistant: AssistantService, project_id: str, *, action:
             f"The Assistant is still working in this project. {action} when the "
             "turn has ended, or cancel the turn.",
         )
+
+
+def _rename_or_delete_guard(
+    runs: RunManager, assistant: AssistantService, project_id: str
+) -> ProjectGuard:
+    """The check of a project rename or a delete: no run and no turn is live.
+    The route does it, and the handler again under the lock."""
+
+    def guard() -> None:
+        assert_no_live_run(runs, project_id)
+        _refuse_during_turn(assistant, project_id, action="Rename or delete it")
+
+    return guard
 
 
 @router.get("/projects")
@@ -98,9 +111,9 @@ async def rename_project(
     """The users' pins and layouts of the project follow it (R1), best
     effort: the rename has happened, so a config file that cannot be
     written is logged and is not an error."""
-    assert_no_live_run(runs, project_id)
-    _refuse_during_turn(assistant, project_id, action="Rename or delete it")
-    result = await store.apply(RenameProject(project=project_id, name=body.name), author)
+    guard = _rename_or_delete_guard(runs, assistant, project_id)
+    guard()
+    result = await store.apply(RenameProject(project=project_id, name=body.name, guard=guard), author)
     if result.project_id != project_id:
         user_config.rename_project(project_id, result.project_id)
     return ProjectIdView(id=result.project_id)
@@ -117,8 +130,8 @@ async def delete_project(
 ) -> Response:
     """The users' pins and layouts of the project follow it (R1), best
     effort."""
-    assert_no_live_run(runs, project_id)
-    _refuse_during_turn(assistant, project_id, action="Rename or delete it")
-    await store.apply(DeleteProject(project=project_id), author)
+    guard = _rename_or_delete_guard(runs, assistant, project_id)
+    guard()
+    await store.apply(DeleteProject(project=project_id, guard=guard), author)
     user_config.forget_project(project_id)
     return Response(status_code=204)

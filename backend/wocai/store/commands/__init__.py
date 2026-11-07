@@ -20,6 +20,7 @@ from wocai.store.commands.base import (
     PROJECT_HANDLERS,
     Command,
     CommandResult,
+    ProjectGuard,
     Revert,
     RevertGuard,
 )
@@ -62,6 +63,7 @@ from wocai.store.commands.files import (
     SaveCopy,
     WriteFile,
     WriteTurnPrompt,
+    require_project,
 )
 from wocai.store.commands.runs import (
     CopyRunFiles,
@@ -77,6 +79,7 @@ __all__ = [
     "FILE_HANDLERS",
     "Command",
     "CommandResult",
+    "ProjectGuard",
     "Revert",
     "RevertGuard",
     "AgentSettings",

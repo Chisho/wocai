@@ -56,6 +56,7 @@ from wocai.store.commands import (
     WriteTurnPrompt,
     read_agent_settings,
     require_agent,
+    require_project,
 )
 from wocai.store.commands.files import ImportCaps, import_os_errors
 from wocai.store.config import Defaults
@@ -756,10 +757,9 @@ class ProjectStore:
         self.projects_root.mkdir(parents=True, exist_ok=True)
 
     def project_root(self, project_id: str) -> Path:
-        root = self.projects_root / validate_project_id(project_id)
-        if not confined.folder_exists(root):
-            raise PathError("project_not_found", f"No project named {project_id!r}")
-        return root
+        """The folder of a project; `project_id` is its exact name
+        (`commands.require_project`)."""
+        return require_project(self.projects_root, project_id)
 
     def project_ids(self) -> list[str]:
         """The real folders of the projects root that hold a canvas.json,

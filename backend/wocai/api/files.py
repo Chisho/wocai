@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
@@ -269,7 +271,10 @@ async def move_file(
         # Folded: on NTFS `Agents/x` is `agents/x`, and the guard must see it.
         if len(parts) >= 2 and parts[0].casefold() == "agents":
             assert_free_agent(store, runs, project_id, parts[1])
-    return await run(store, MoveFile(project=project_id, path=body.path, to=body.to), author, project_id)
+    cmd = MoveFile(
+        project=project_id, path=body.path, to=body.to, guard=partial(runs.assert_no_live_run, project_id)
+    )
+    return await run(store, cmd, author, project_id)
 
 
 class CopyBody(BaseModel):

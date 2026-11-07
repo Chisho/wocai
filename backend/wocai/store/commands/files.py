@@ -25,6 +25,7 @@ from wocai.store.commands.base import (
     PROJECT_HANDLERS,
     Command,
     CommandResult,
+    ProjectGuard,
     shapes_the_canvas,
 )
 from wocai.store.history import sha256
@@ -71,8 +72,14 @@ class CreateProject(Command):
 
 
 class RenameProject(Command):
+    """`guard` is the caller's check that no run and no turn is live. The
+    caller does it before the lock, and the handler does it again under the
+    lock, with the exact id: a run can start while the command waits behind
+    a copy (as for `GuardedCommand.guard`)."""
+
     project: str
     name: str
+    guard: ProjectGuard | None = Field(default=None, exclude=True, repr=False)
 
     def locked_projects(self) -> tuple[str, ...]:
         # Both ends of the rename: another command must not be mid-transaction
@@ -81,7 +88,33 @@ class RenameProject(Command):
 
 
 class DeleteProject(Command):
+    """`guard`: as for `RenameProject`."""
+
     project: str
+    guard: ProjectGuard | None = Field(default=None, exclude=True, repr=False)
+
+
+def require_project(projects_root: Path, project_id: str) -> Path:
+    """The folder of `project_id`, which is the exact name of a real folder
+    in the projects root. NTFS also opens `demo` for `DEMO` and for an 8.3
+    name, but the live-run guards and the project lock compare the id as
+    text, so another spelling would pass them. A link is not a project. When
+    the folder has the name in another case, the message names the spelling
+    on disk. For a new id (a new project, an import) this check does not apply."""
+    validate_project_id(project_id)
+    folders = confined.listdir(projects_root, ".") if confined.folder_exists(projects_root) else []
+    if (project_id, "dir") in folders:
+        return projects_root / project_id
+    on_disk = next(
+        (name for name, what in folders if what == "dir" and name.casefold() == project_id.casefold()),
+        None,
+    )
+    if on_disk is None:
+        raise PathError("project_not_found", f"No project named {project_id!r}")
+    raise PathError(
+        "project_not_found",
+        f"No project named {project_id!r}. The folder on disk is {on_disk!r}: use that exact name.",
+    )
 
 
 def _project_exists(slug: str, name: str) -> PathError:
@@ -99,9 +132,9 @@ def _create_project(projects_root: Path, cmd: CreateProject) -> CommandResult:
 
 
 def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
-    old = projects_root / validate_project_id(cmd.project)
-    if not confined.folder_exists(old):
-        raise PathError("project_not_found", f"No project named {cmd.project!r}")
+    old = require_project(projects_root, cmd.project)
+    if cmd.guard is not None:
+        cmd.guard()
     slug = slugify(cmd.name)
     new = projects_root / slug
     if os.path.lexists(new) and new != old:
@@ -114,9 +147,9 @@ def _rename_project(projects_root: Path, cmd: RenameProject) -> CommandResult:
 
 
 def _delete_project(projects_root: Path, cmd: DeleteProject) -> CommandResult:
-    root = projects_root / validate_project_id(cmd.project)
-    if not confined.folder_exists(root):
-        raise PathError("project_not_found", f"No project named {cmd.project!r}")
+    root = require_project(projects_root, cmd.project)
+    if cmd.guard is not None:
+        cmd.guard()
     # shutil.rmtree removes a link or a junction inside the tree as a link.
     shutil.rmtree(root)
     return CommandResult(project_id=cmd.project)

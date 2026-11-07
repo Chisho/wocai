@@ -146,8 +146,10 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
             "add_node, it docks to the agent node the moment its template entry exists, "
             "as a placeholder until a run produces the file. 'order' (every stage folder "
             "of an agent, in the wanted order) renumbers the agent's stages. 'path' "
-            "re-points a node at a different backing file. Refused while the agent has a "
-            "run in progress."
+            "re-points a node at a different backing file: an agent node only at an agent "
+            "folder (agents/<name>), and its stage nodes and the nodes under its old path "
+            "go with it; a stage node only at a stage folder of its agent. Refused while "
+            "the agent has a run in progress."
         ),
         parameters={
             "type": "object",

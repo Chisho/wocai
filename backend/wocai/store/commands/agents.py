@@ -93,6 +93,26 @@ def require_exact_agent(root: Path, relpath: str) -> str | None:
     return agent
 
 
+def require_exact_stage(root: Path, relpath: str) -> None:
+    """A stage folder that NTFS finds at a node's `relpath` must have this
+    name exactly, on the way from `agents/`: a delete would take the folder,
+    and the node of the real name would stay. A name that nothing has
+    passes: a node may point at a path that is missing."""
+    agent = agent_of(relpath)
+    parts = PurePosixPath(relpath).parts
+    if agent is None or len(parts) < 4 or parts[2].casefold() != WORKFLOW_DIR:
+        return
+    workflow = workflow_relpath(agent)
+    stage = f"{workflow}/{parts[3]}"
+    if not confined.exists(root, stage):
+        return
+    spelled = "/".join(parts[:4])
+    if spelled != stage or parts[3] not in {name for name, _ in confined.listdir(root, workflow)}:
+        raise PathError(
+            "not_found", f"No stage folder {spelled!r}: the folder on disk has another spelling"
+        )
+
+
 def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:
     """Move every node at or beneath `old_prefix` to sit beneath `new_prefix`."""
     for node in canvas.nodes:
@@ -108,6 +128,16 @@ def _stage_folders(root: Path, agent: str) -> list[str]:
     if not confined.is_dir(root, workflow):
         raise PathError("not_found", f"Agent {agent!r} has no workflow")
     return [name for name, what in confined.listdir(root, workflow) if what == "dir"]
+
+
+def _require_stage_folder(root: Path, agent: str, folder: str) -> None:
+    """`folder` is the exact name of a numbered, real stage folder of `agent`.
+    NTFS would find `10-EXTRACT` too, and the node of `10-extract` would then
+    stay. A link or a junction is not listed as a folder."""
+    validate_segment(folder)
+    parse_stage_folder(folder)
+    if folder not in _stage_folders(root, agent):
+        raise PathError("not_found", f"No stage folder {folder!r}")
 
 
 def _stage_numbers(root: Path, agent: str) -> list[int]:
@@ -313,10 +343,9 @@ def _create_stage(tx: Tx, canvas: Canvas, cmd: CreateStage) -> CommandResult:
 
 def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
     require_free_agent(tx.root, cmd.agent, cmd.guard)
+    _require_stage_folder(tx.root, cmd.agent, cmd.folder)
     number, _ = parse_stage_folder(cmd.folder)
     prefix = workflow_relpath(cmd.agent)
-    if not confined.is_dir(tx.root, f"{prefix}/{cmd.folder}"):
-        raise PathError("not_found", f"No stage folder {cmd.folder!r}")
     new_folder = stage_folder(number, slugify(cmd.name))
     if new_folder != cmd.folder and confined.exists(tx.root, f"{prefix}/{new_folder}"):
         raise PathError("name_conflict", f"Stage folder {new_folder!r} already exists")
@@ -353,13 +382,7 @@ def _refuse_above_cap(tx: Tx, folder: str) -> None:
 
 def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
     require_free_agent(tx.root, cmd.agent, cmd.guard)
-    validate_segment(cmd.folder)
-    parse_stage_folder(cmd.folder)
-    # The name as the disk spells it, of a real folder: NTFS would find
-    # `10-EXTRACT` too, and the node of `10-extract` would then stay. A link
-    # or a junction is not listed as a folder.
-    if cmd.folder not in _stage_folders(tx.root, cmd.agent):
-        raise PathError("not_found", f"No stage folder {cmd.folder!r}")
+    _require_stage_folder(tx.root, cmd.agent, cmd.folder)
     if cmd.must_be_undoable:
         _refuse_above_cap(tx, f"agents/{cmd.agent}/workflow/{cmd.folder}")
     tx.rmtree(f"agents/{cmd.agent}/workflow/{cmd.folder}")
@@ -431,6 +454,8 @@ def _create_script(tx: Tx, canvas: Canvas, cmd: CreateScript) -> CommandResult:
     _assert_script_home(home)
     resolve_in_project(root, cmd.owner)
     require_agent(root, home.parts[1])
+    if len(home.parts) == 5:
+        _require_stage_folder(root, home.parts[1], home.parts[3])
     if not confined.is_dir(root, cmd.owner):
         raise PathError("not_found", f"{cmd.owner!r} is not a folder in this project")
     # Build the relpath from the normalized owner, never by string concatenation:
