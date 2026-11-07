@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from tests.copilot_helpers import finish_stage, say, use_fake_copilot, wocai_calls, write
-from tests.junctions import short_name
+from tests.junctions import make_junction, short_name
 from wocai.main import create_app
 from wocai.store.canvas import read_canvas, write_canvas
 
@@ -282,6 +282,122 @@ async def test_another_spelling_of_the_project_does_not_pass_the_guards(live, me
     assert response.json()["error"]["code"] == "project_not_found"
     assert "'demo'" in response.json()["error"]["message"]
     assert before == sorted(file.as_posix() for file in root.rglob("*") if "runs" not in file.parts)
+
+
+async def test_a_live_run_is_refused_by_its_exact_name(live):
+    http, _, held = live
+    response = await http.delete(f"/api/projects/demo/agents/extractor/runs/{held.run_id}")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
+    assert held.folder.is_dir()
+
+
+async def test_another_spelling_of_the_agent_does_not_delete_a_live_run(live):
+    """A review proved it: the route compared the text, and NTFS found the
+    folder."""
+    http, app, held = live
+    root = app.state.store.project_root("demo")
+    for agent in filter(None, ["EXTRACTOR", short_name(root / "agents/extractor")]):
+        response = await http.delete(f"/api/projects/demo/agents/{agent}/runs/{held.run_id}")
+        assert response.status_code == 404, agent
+        assert response.json()["error"]["code"] == "not_found"
+    assert (held.folder / "run.log").is_file()
+
+
+async def test_a_short_name_of_a_live_run_does_not_delete_it(live):
+    http, _, held = live
+    short = short_name(held.folder)
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    response = await http.delete(f"/api/projects/demo/agents/extractor/runs/{short}")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+    assert (held.folder / "run.log").is_file()
+
+
+async def test_a_run_folder_that_is_a_junction_is_no_run(live, tmp_path):
+    http, app, _ = live
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere/keep.md").write_text("x", encoding="utf-8")
+    runs_folder = app.state.store.project_root("demo") / "agents/extractor/runs"
+    make_junction(runs_folder / "20260101-000000", tmp_path / "elsewhere")
+    response = await http.delete("/api/projects/demo/agents/extractor/runs/20260101-000000")
+    assert response.status_code == 404
+    assert (tmp_path / "elsewhere/keep.md").is_file()
+
+
+async def test_deleting_a_run_checks_again_under_the_lock(live):
+    """A resume can hold the run while the delete waits behind a copy. The
+    id is held before the run has a task."""
+    http, app, _ = live
+    await http.post("/api/projects/demo/agents", json={"name": "other", "position": {"x": 1, "y": 1}})
+    store, runs = app.state.store, app.state.runs
+    folder = store.project_root("demo") / "agents/other/runs/20260101-000000"
+    folder.mkdir(parents=True)
+    key = "demo/other/20260101-000000"
+    async with store._hold(("demo",)):
+        waiting = asyncio.create_task(http.delete("/api/projects/demo/agents/other/runs/20260101-000000"))
+        await at_the_lock(store)
+        runs._kinds[key] = "agent"
+    response = await waiting
+    del runs._kinds[key]
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
+    assert folder.is_dir()
+
+
+async def test_the_route_refuses_a_run_that_is_held_with_no_task_yet(live):
+    http, app, _ = live
+    await http.post("/api/projects/demo/agents", json={"name": "other", "position": {"x": 1, "y": 1}})
+    runs = app.state.runs
+    folder = app.state.store.project_root("demo") / "agents/other/runs/20260101-000000"
+    folder.mkdir(parents=True)
+    runs._kinds["demo/other/20260101-000000"] = "agent"
+    response = await http.delete("/api/projects/demo/agents/other/runs/20260101-000000")
+    del runs._kinds["demo/other/20260101-000000"]
+    assert response.status_code == 409
+    assert folder.is_dir()
+
+
+async def test_a_finished_run_can_be_deleted_by_its_exact_name(live):
+    http, app, held = live
+    held.release()
+    await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
+    response = await http.delete(f"/api/projects/demo/agents/extractor/runs/{held.run_id}")
+    assert response.status_code == 200
+    assert not held.folder.exists()
+    held.folder.mkdir(parents=True)
+    (held.folder / "10-extract").mkdir()
+
+
+async def test_a_short_name_of_a_run_cannot_resume_it(live):
+    """The run would be held under the short name, and a delete by its
+    exact name would pass the held check."""
+    http, app, held = live
+    short = short_name(held.folder)
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    held.release()
+    await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
+    response = await http.post(f"/api/projects/demo/agents/extractor/runs/{short}/resume")
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_an_entry_with_a_folded_first_folder_is_refused_by_the_undo_guard(live):
+    """`agent_of`: on NTFS `Agents/x` is `agents/x`, and a hand edit of
+    canvas.json can leave that spelling in an entry."""
+    http, app, _ = live
+    node = await input_node(http)
+    root = app.state.store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node).path = "Agents/extractor/soul.md"
+    write_canvas(root, canvas)
+    moved = await http.patch(f"/api/projects/demo/nodes/{node}", json={"position": {"x": 5, "y": 5}})
+    assert moved.status_code == 200
+    response = await http.post("/api/projects/demo/history/undo", json={})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "run_in_progress"
 
 
 async def test_editing_a_file_is_still_allowed_while_a_run_is_live(live):

@@ -57,6 +57,7 @@ from wocai.store.commands import (
     read_agent_settings,
     require_agent,
     require_project,
+    require_run,
 )
 from wocai.store.commands.files import ImportCaps, import_os_errors
 from wocai.store.config import Defaults
@@ -1328,6 +1329,11 @@ class ProjectStore:
         (`commands.require_agent`). A caller does this before
         `assert_no_live_run`, which compares names as text."""
         require_agent(self.project_root(project_id), agent)
+
+    def require_run(self, project_id: str, agent: str, run_id: str) -> None:
+        """`agent` and `run_id` are the exact names of a run folder of this
+        project (`commands.require_run`)."""
+        require_run(self.project_root(project_id), agent, run_id)
 
     def stage_folders(self, project_id: str, agent: str) -> list[str]:
         """Stage folder names in execution order. A folder with no stage

@@ -9,8 +9,11 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import ClassVar
 
+from pydantic import Field
+
 from wocai.store import confined, transfer_format
-from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult
+from wocai.store.commands.agents import require_agent
+from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult, RunGuard
 from wocai.store.mirror import is_temp_path
 from wocai.store.paths import PathError, normalize_relpath, resolve_in_project, validate_segment
 from wocai.store.runstate import (
@@ -19,6 +22,7 @@ from wocai.store.runstate import (
     TERMINAL_STATUSES,
     RunState,
     run_dir,
+    runs_dir,
     source_path,
 )
 from wocai.store.sizes import size_text
@@ -51,6 +55,10 @@ class DeleteRun(Command):
     project: str
     agent: str
     run_id: str
+    guard: RunGuard | None = Field(default=None, exclude=True, repr=False)
+    """The caller's check that the run is not held. The handler does it under
+    the lock, with the exact names: a resume can hold the run while the
+    command waits behind a copy."""
 
 
 class CopyRunFiles(Command):
@@ -106,6 +114,19 @@ def _write_run_state(tx: Tx, cmd: "WriteRunState") -> CommandResult:
     )
 
 
+def require_run(root: Path, agent: str, run_id: str) -> None:
+    """`agent` and `run_id` are the exact names of a real run folder. NTFS
+    also opens it for another case of the agent and for an 8.3 name of the
+    run, but a run is held under its exact key, so another spelling would
+    pass the check of a held run. A link is not a run."""
+    require_agent(root, agent)
+    validate_segment(run_id)
+    folder = runs_dir(agent)
+    folders = confined.listdir(root, folder) if confined.is_dir(root, folder) else []
+    if (run_id, "dir") not in folders:
+        raise PathError("not_found", f"No run {run_id!r} for agent {agent!r}")
+
+
 def _delete_run(tx: Tx, cmd: DeleteRun) -> CommandResult:
     """Remove a run. It writes nothing else.
 
@@ -113,12 +134,10 @@ def _delete_run(tx: Tx, cmd: DeleteRun) -> CommandResult:
     instead" — this is that escape hatch, so it is deliberately NOT itself
     undoable (CR-002 delta G).
     """
-    validate_segment(cmd.agent)
-    validate_segment(cmd.run_id)
+    require_run(tx.root, cmd.agent, cmd.run_id)
+    if cmd.guard is not None:
+        cmd.guard(cmd.agent, cmd.run_id)
     relpath = run_dir(cmd.agent, cmd.run_id)
-    resolve_in_project(tx.root, relpath)
-    if not confined.is_dir(tx.root, relpath):
-        raise PathError("not_found", f"No run {cmd.run_id!r} for agent {cmd.agent!r}")
     tx.rmtree(relpath)
     return CommandResult(changed_paths=[relpath], canvas_changed=True)
 

@@ -9,7 +9,7 @@ from wocai.runtime.runs import RunManager
 from wocai.store.author import Author
 from wocai.store.commands import RevertGuard
 from wocai.store.history import EntryView, HistoryEntry, entry_view, undone_ids
-from wocai.store.paths import PathError
+from wocai.store.paths import PathError, agent_of
 from wocai.store.store import ProjectStore, ProjectView
 
 router = APIRouter()
@@ -109,8 +109,7 @@ def _paths_touched(entries: list[HistoryEntry]) -> list[str]:
 
 
 def _agents_touched(entries: list[HistoryEntry]) -> set[str]:
-    parts = (path.split("/") for path in _paths_touched(entries))
-    return {p[1] for p in parts if p[0] == "agents" and len(p) > 1 and p[1]}
+    return {agent for agent in map(agent_of, _paths_touched(entries)) if agent}
 
 
 def _guard(project_id: str, runs: RunManager, assistant: AssistantService) -> RevertGuard:

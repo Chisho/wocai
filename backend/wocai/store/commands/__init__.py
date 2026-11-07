@@ -23,6 +23,7 @@ from wocai.store.commands.base import (
     ProjectGuard,
     Revert,
     RevertGuard,
+    RunGuard,
 )
 from wocai.store.commands.agents import (
     AgentSettings,
@@ -71,6 +72,7 @@ from wocai.store.commands.runs import (
     CreateRunFolder,
     DeleteRun,
     WriteRunState,
+    require_run,
 )
 
 __all__ = [
@@ -83,6 +85,7 @@ __all__ = [
     "ProjectGuard",
     "Revert",
     "RevertGuard",
+    "RunGuard",
     "AgentSettings",
     "CreateAgent",
     "CreateScript",

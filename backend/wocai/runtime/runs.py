@@ -324,6 +324,17 @@ class RunManager:
                 "renaming, reordering or deleting anything it is using.",
             )
 
+    def assert_run_not_held(self, project: str, agent: str, run_id: str) -> None:
+        """Refuse a delete of a run that this manager holds: from the moment
+        its id is minted, or its resume spawns, to the end of its task. The
+        key is exact text, so the caller checks the exact names first
+        (`ProjectStore.require_run`)."""
+        key = f"{project}/{agent}/{run_id}"
+        if key in self._kinds or key in self._tasks:
+            raise PathError(
+                "run_in_progress", f"Run {run_id} is still running — cancel it before deleting it."
+            )
+
     async def start(self, project: str, agent: str, requested_by: Author) -> RunState:
         """`requested_by` is the human who asked (the inert auth seam); every
         write the run then performs is authored by the run itself."""
@@ -547,6 +558,7 @@ class RunManager:
         self._refuse_while_stopping()
         if self.active_run_for(project, agent):
             raise PathError("run_in_progress", f"Agent {agent!r} already has a run in progress")
+        self._store.require_run(project, agent, run_id)
         state = self._store.read_run(project, agent, run_id, live=self.live_run_ids(project))
         if state.kind == "script":
             raise PathError(

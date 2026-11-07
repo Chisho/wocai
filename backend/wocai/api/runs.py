@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -11,7 +12,6 @@ from wocai.runtime.runs import RunManager
 from wocai.runtime.stage_run import StageRunPlan
 from wocai.runtime.scripts import SCRIPT_ARG_MAX_CHARS, SCRIPT_ARGS_MAX, SCRIPT_ARGS_MAX_TOTAL_CHARS
 from wocai.store.commands import Author, DeleteRun
-from wocai.store.paths import PathError
 from wocai.store.runstate import RunState
 from wocai.store.store import ProjectStore
 
@@ -175,9 +175,7 @@ async def delete_run(
     runs: RunManager = Depends(get_runs),
     author: Author = Depends(current_author),
 ) -> MutationResponse:
-    if f"{agent}/{run_id}" in runs.live_run_ids(project_id, agent):
-        raise PathError(
-            "run_in_progress", f"Run {run_id} is still running — cancel it before deleting it."
-        )
-    cmd = DeleteRun(project=project_id, agent=agent, run_id=run_id)
+    guard = partial(runs.assert_run_not_held, project_id)
+    guard(agent, run_id)
+    cmd = DeleteRun(project=project_id, agent=agent, run_id=run_id, guard=guard)
     return await apply_command(store, cmd, author, project_id)
