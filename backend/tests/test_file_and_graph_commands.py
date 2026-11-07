@@ -17,7 +17,9 @@ from wocai.store.commands import (
     Disconnect,
     ImportedFile,
     ImportFiles,
+    MoveFile,
     MoveNode,
+    PlaceFile,
     PlaceStage,
     RemoveNode,
     RenameProject,
@@ -360,10 +362,11 @@ async def test_repointing_onto_a_store_owned_file_is_refused(store):
     assert exc.value.code == "store_owned"
 
 
-async def test_repointing_onto_a_path_that_swallows_another_node_is_refused(store):
+async def test_repointing_an_input_onto_an_agent_folder_is_refused(store):
     """The destructive case: repoint a stray Input node onto the agent's folder,
     then remove that Input node with delete_backing — _drop_subtree's prefix
-    matching would take the entire agent with it."""
+    matching would take the entire agent with it. An Input stands on a file
+    under files/."""
     await store.apply(
         ImportFiles(project="demo", files=[ImportedFile(path="a.txt", content=b"A")], place=ORIGIN),
         USER,
@@ -373,12 +376,12 @@ async def test_repointing_onto_a_path_that_swallows_another_node_is_refused(stor
         await store.apply(
             RepointNode(project="demo", node=node.id, path="agents/extractor"), USER
         )
-    assert exc.value.code == "name_conflict"
+    assert exc.value.code == "invalid_name"
     assert (store.project_root("demo") / "agents" / "extractor" / "soul.md").is_file()
 
 
-@pytest.mark.parametrize("path", ["agents", "AGENTS"])
-async def test_a_node_cannot_stand_on_the_folder_of_all_the_agents(store, path):
+@pytest.mark.parametrize("path,code", [("agents", "invalid_name"), ("AGENTS", "not_found")])
+async def test_a_node_cannot_stand_on_the_folder_of_all_the_agents(store, path, code):
     """RemoveNode(delete_backing=True) on it would delete every agent, and
     no agent's live-run guard covers it."""
     await store.apply(
@@ -388,7 +391,7 @@ async def test_a_node_cannot_stand_on_the_folder_of_all_the_agents(store, path):
     node = next(n for n in read_canvas(store.project_root("demo")).nodes if n.type == "input")
     with pytest.raises(PathError) as exc:
         await store.apply(RepointNode(project="demo", node=node.id, path=path), USER)
-    assert exc.value.code == "invalid_name"
+    assert exc.value.code == code
     assert read_canvas(store.project_root("demo")).node(node.id).path == "files/a.txt"
 
 
@@ -615,7 +618,7 @@ def node_of(store, node_type: str) -> Node:
 
 @pytest.mark.parametrize(
     "path",
-    ["files/a.txt", "agents/extractor/soul.md", "agents/extractor/workflow/10-extract", "Agents/extractor"],
+    ["files/a.txt", "agents/extractor/soul.md", "agents/extractor/workflow/10-extract"],
 )
 async def test_an_agent_node_can_point_only_at_an_agent_folder(store, path):
     """BUG-053: an agent node off its folder has no stages, no Outputs and no
@@ -757,8 +760,9 @@ async def test_an_agent_node_cannot_take_the_folder_of_another_agent_node(store)
     assert exc.value.code == "name_conflict"
 
 
-async def test_a_node_of_another_agent_still_stops_a_repoint(store):
-    """The exemption is for the agent's own children, by `parent`."""
+async def test_a_node_under_the_target_passes_when_no_agent_node_stands_on_it(store):
+    """Scripts and stage rows of a folder with no agent node are that
+    folder's: they do not stop an agent node that goes there."""
     second = await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
     await store.apply(CreateStage(project="demo", agent="other", name="extract"), USER)
     root = store.project_root("demo")
@@ -766,9 +770,228 @@ async def test_a_node_of_another_agent_still_stops_a_repoint(store):
     canvas.nodes = [n for n in canvas.nodes if n.id != second.node_id]
     write_canvas(root, canvas)
     agent = node_of(store, "agent")
+    await store.apply(RepointNode(project="demo", node=agent.id, path="agents/other"), USER)
+    assert node_of(store, "agent").path == "agents/other"
+    assert node_of(store, "stage").path == "agents/other/workflow/10-extract"
+
+
+async def test_an_agent_node_on_the_target_stops_a_repoint_with_nodes_under_it(store):
+    await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
+    await store.apply(CreateStage(project="demo", agent="other", name="extract"), USER)
+    agent = next(n for n in read_canvas(store.project_root("demo")).nodes if n.path == "agents/extractor")
     with pytest.raises(PathError) as exc:
         await store.apply(RepointNode(project="demo", node=agent.id, path="agents/other"), USER)
     assert exc.value.code == "name_conflict"
+
+
+async def input_on(store, name: str = "a.txt") -> str:
+    """An Input node on a new file under files/; gives its id."""
+    await store.apply(
+        ImportFiles(project="demo", files=[ImportedFile(path=name, content=b"A")], place=ORIGIN), USER
+    )
+    return next(n.id for n in read_canvas(store.project_root("demo")).nodes if n.path == f"files/{name}")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Agents/extractor",
+        "AGENTS/extractor/soul.md",
+        "Files",
+        "FILES/a.txt",
+        "files/A.TXT",
+        "agents/extractor/Workflow",
+        "agents/EXTRACTOR/workspace",
+    ],
+)
+async def test_a_repoint_refuses_another_spelling_at_every_level(store, path):
+    """A review proved it: `Agents/extractor`, then delete_backing, took the
+    folder of the agent past its guard."""
+    node = await input_on(store)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=node, path=path), USER)
+    assert exc.value.code == "not_found"
+    assert read_canvas(store.project_root("demo")).node(node).path == "files/a.txt"
+
+
+async def test_a_repoint_refuses_a_short_name_at_every_level(store):
+    node = await input_on(store)
+    root = store.project_root("demo")
+    short = short_name(root / "agents/extractor/workspace")
+    if short is None:
+        pytest.skip("this volume makes no 8.3 names")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=node, path=f"agents/extractor/{short}"), USER)
+    assert exc.value.code == "not_found"
+
+
+async def test_a_name_that_nothing_has_passes_below_a_real_folder(store):
+    node = await input_on(store)
+    await store.apply(RepointNode(project="demo", node=node, path="files/later/new.md"), USER)
+    assert read_canvas(store.project_root("demo")).node(node).path == "files/later/new.md"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".",
+        "files",
+        "files/folder",
+        "agents/extractor",
+        "agents/extractor/soul.md",
+        "agents/extractor/workspace",
+        "agents/extractor/workspace/tool.py",
+    ],
+)
+async def test_an_input_node_stands_on_a_file_under_files_only(store, path):
+    """The rule of PlaceFile and MoveFile. A folder here would let a delete
+    of the node take the folder."""
+    node = await input_on(store)
+    (store.project_root("demo") / "files/folder").mkdir()
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=node, path=path), USER)
+    assert exc.value.code == "invalid_name"
+    assert read_canvas(store.project_root("demo")).node(node).path == "files/a.txt"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".",
+        "files/tool.py",
+        "agents/extractor",
+        "agents/extractor/workspace",
+        "agents/extractor/workspace/notes.md",
+        "agents/extractor/soul.md",
+    ],
+)
+async def test_a_script_node_stands_on_a_script_path_only(store, path):
+    made = await store.apply(
+        CreateScript(project="demo", owner="agents/extractor/workspace", name="tool", position=ORIGIN), USER
+    )
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=made.node_id, path=path), USER)
+    assert exc.value.code == "invalid_name"
+
+
+async def test_a_script_node_can_go_to_another_script_path(store):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    made = await store.apply(
+        CreateScript(project="demo", owner="agents/extractor/workspace", name="tool", position=ORIGIN), USER
+    )
+    path = "agents/extractor/workflow/10-extract/scripts/later.py"
+    await store.apply(RepointNode(project="demo", node=made.node_id, path=path), USER)
+    assert read_canvas(store.project_root("demo")).node(made.node_id).path == path
+
+
+async def test_a_path_in_another_case_is_the_same_path_for_two_nodes(store):
+    """A repoint to a missing path: nothing on disk refuses the spelling, so
+    the collision check must."""
+    first = await input_on(store, "a.txt")
+    second = await input_on(store, "b.txt")
+    await store.apply(RepointNode(project="demo", node=first, path="files/not-yet.md"), USER)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=second, path="files/NOT-YET.MD"), USER)
+    assert exc.value.code == "name_conflict"
+
+
+async def test_a_path_in_another_case_is_an_ancestor_too(store):
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    await store.apply(CreateAgent(project="demo", name="other", position=ORIGIN), USER)
+    root = store.project_root("demo")
+    other = next(n for n in read_canvas(root).nodes if n.path == "agents/other")
+    with pytest.raises(PathError) as exc:
+        await store.apply(RepointNode(project="demo", node=other.id, path="agents/extractor"), USER)
+    assert exc.value.code == "name_conflict"
+
+
+async def test_placing_a_file_refuses_another_spelling(store):
+    """A review proved it: `files/NOTES.MD` gave a second node on the file,
+    and the delete of that node left the first one behind."""
+    await input_on(store)
+    root = store.project_root("demo")
+    (root / "agents/extractor/workspace/x.py").write_text("x", encoding="utf-8")
+    for path in ("files/A.TXT", "Files/a.txt", "agents/extractor/WORKSPACE/x.py", "Agents/extractor/workspace/x.py"):
+        with pytest.raises(PathError) as exc:
+            await store.apply(PlaceFile(project="demo", path=path, position=ORIGIN), USER)
+        assert exc.value.code == "not_found", path
+    assert [n.path for n in read_canvas(root).nodes if n.type == "input"] == ["files/a.txt"]
+
+
+async def test_a_node_in_another_case_counts_when_a_file_is_placed(store):
+    node = await input_on(store)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node).path = "files/A.TXT"
+    write_canvas(root, canvas)
+    with pytest.raises(PathError) as exc:
+        await store.apply(PlaceFile(project="demo", path="files/a.txt", position=ORIGIN), USER)
+    assert exc.value.code == "name_conflict"
+
+
+@pytest.mark.parametrize(
+    "path,to,code",
+    [
+        (
+            "agents/extractor/workflow/10-EXTRACT/scripts/a.py",
+            "agents/extractor/workflow/10-extract/scripts/b.py",
+            "not_found",
+        ),
+        (
+            "agents/extractor/workflow/10-extract/scripts/a.py",
+            "agents/extractor/workflow/10-EXTRACT/scripts/b.py",
+            "not_found",
+        ),
+        (
+            "agents/extractor/WORKFLOW/10-extract/scripts/a.py",
+            "agents/extractor/workflow/10-extract/scripts/b.py",
+            "invalid_name",
+        ),
+        ("files/A.TXT", "files/b.txt", "not_found"),
+        ("files/a.txt", "FILES/b.txt", "invalid_name"),
+    ],
+)
+async def test_a_move_refuses_another_spelling_at_both_ends(store, path, to, code):
+    """The file would move, and the node on its real path would stay."""
+    await store.apply(CreateStage(project="demo", agent="extractor", name="extract"), USER)
+    await input_on(store)
+    root = store.project_root("demo")
+    (root / "agents/extractor/workflow/10-extract/scripts").mkdir(exist_ok=True)
+    (root / "agents/extractor/workflow/10-extract/scripts/a.py").write_text("x", encoding="utf-8")
+    with pytest.raises(PathError) as exc:
+        await store.apply(MoveFile(project="demo", path=path, to=to), USER)
+    assert exc.value.code == code
+    assert (root / "agents/extractor/workflow/10-extract/scripts/a.py").is_file()
+    assert (root / "files/a.txt").is_file()
+
+
+@pytest.mark.parametrize("path", ["Files", "Agents/extractor", "agents/extractor/Workspace"])
+async def test_delete_backing_refuses_another_spelling_of_any_folder(store, path):
+    node = await input_on(store)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node).path = path
+    write_canvas(root, canvas)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RemoveNode(project="demo", node=node, delete_backing=True), USER)
+    assert exc.value.code == "not_found"
+    assert (root / "files/a.txt").is_file()
+    assert (root / "agents/extractor/soul.md").is_file()
+
+
+@pytest.mark.parametrize("path", [".", "agents"])
+async def test_delete_backing_refuses_the_project_and_the_folder_of_all_the_agents(store, path):
+    """A hand edit of canvas.json. No guard of one agent covers these."""
+    node = await input_on(store)
+    root = store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node).path = path
+    write_canvas(root, canvas)
+    with pytest.raises(PathError) as exc:
+        await store.apply(RemoveNode(project="demo", node=node, delete_backing=True), USER)
+    assert exc.value.code == "invalid_name"
+    assert (root / "canvas.json").is_file()
+    assert (root / "agents/extractor/soul.md").is_file()
 
 
 def viewed(store, node_id: str):

@@ -30,7 +30,6 @@ from wocai.store.layout import (
 )
 from wocai.store.paths import (
     PathError,
-    agent_of,
     assert_writable,
     normalize_relpath,
     refuse_unusable,
@@ -75,42 +74,23 @@ def require_free_agent(root: Path, agent: str, guard: AgentGuard | None) -> None
         guard(agent)
 
 
-def require_exact_agent(root: Path, relpath: str) -> str | None:
-    """The agent folder that a node's `relpath` names or is in, or None for
-    a path outside `agents/`. A folder that NTFS finds under this name must
-    have it exactly: the live-run guard and the other nodes compare paths as
-    text. A name that nothing has passes: a node may point at a path that is
-    missing. A node cannot stand on `agents` itself: its delete would take
-    every agent, and no one agent's guard covers that."""
-    agent = agent_of(relpath)
-    if agent is None:
-        parts = PurePosixPath(relpath).parts
-        if len(parts) == 1 and parts[0].casefold() == "agents":
-            raise PathError("invalid_name", f"{relpath!r} is the folder of all the agents, and a node cannot use it")
-        return None
-    if confined.exists(root, f"agents/{agent}"):
-        require_agent(root, agent)
-    return agent
-
-
-def require_exact_stage(root: Path, relpath: str) -> None:
-    """A stage folder that NTFS finds at a node's `relpath` must have this
-    name exactly, on the way from `agents/`: a delete would take the folder,
-    and the node of the real name would stay. A name that nothing has
-    passes: a node may point at a path that is missing."""
-    agent = agent_of(relpath)
-    parts = PurePosixPath(relpath).parts
-    if agent is None or len(parts) < 4 or parts[2].casefold() != WORKFLOW_DIR:
-        return
-    workflow = workflow_relpath(agent)
-    stage = f"{workflow}/{parts[3]}"
-    if not confined.exists(root, stage):
-        return
-    spelled = "/".join(parts[:4])
-    if spelled != stage or parts[3] not in {name for name, _ in confined.listdir(root, workflow)}:
-        raise PathError(
-            "not_found", f"No stage folder {spelled!r}: the folder on disk has another spelling"
-        )
+def require_exact_path(root: Path, relpath: str) -> None:
+    """Each component of `relpath` that exists is in the listing of its
+    parent folder, exactly. NTFS finds a file or a folder in any case and by
+    its 8.3 name, but the live-run guards and the other nodes compare paths
+    as text, so another spelling at any level would pass them. A name that
+    nothing has passes: a node may point at a path that is missing."""
+    parent = "."
+    for part in normalize_relpath(relpath).parts:
+        here = part if parent == "." else f"{parent}/{part}"
+        if not confined.exists(root, here):
+            return
+        names = [name for name, _ in confined.listdir(root, parent)]
+        if part not in names:
+            on_disk = next((name for name in names if name.casefold() == part.casefold()), None)
+            spelled = f": the name on disk is {on_disk!r}" if on_disk is not None else ""
+            raise PathError("not_found", f"{here!r} is another spelling of a name on disk{spelled}")
+        parent = here
 
 
 def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:

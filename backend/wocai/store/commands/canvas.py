@@ -8,7 +8,7 @@ by name and point at the template instead."""
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from wocai.store import confined
@@ -26,8 +26,7 @@ from wocai.store.canvas import (
 from wocai.store.commands.agents import (
     _repath_nodes,
     read_agent_settings,
-    require_exact_agent,
-    require_exact_stage,
+    require_exact_path,
     require_free_agent,
 )
 from wocai.store.commands.base import (
@@ -128,8 +127,10 @@ def _move_node(tx: Tx, canvas: Canvas, cmd: MoveNode) -> CommandResult:
     return CommandResult(node_id=cmd.node)
 
 
-def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
+def _assert_no_node_collision(canvas: Canvas, subject: Node, path: str) -> None:
     """Refuse repointing a node onto a path another node owns, or above one.
+    Folded: NTFS holds one file for `files/a.md` and `files/A.MD`, also while
+    the file is missing and no check of the disk sees the spelling.
 
     Equal or ancestor collisions turn an unrelated node into a wrecking ball:
     RemoveNode(delete_backing=True) on the repointed node would then delete —
@@ -137,8 +138,12 @@ def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
     A descendant collision (the new path already lives inside another node's
     owned folder) stays legal: that file was always going to disappear if the
     owning node's folder is removed, so nothing new becomes deletable.
+
+    An agent node owns what is under its folder: a node under the target is
+    no collision for it, and another agent node on the target is. So an
+    agent node off its folder can go back to it (BUG-053).
     """
-    subject = canvas.node(node_id)
+    target = path.casefold()
     # A node already nested under THIS node's own CURRENT path (a stage's
     # attached script, say) predates the repoint and makes nothing newly
     # deletable — it was always going to disappear with this node's folder,
@@ -146,23 +151,19 @@ def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
     # never be re-pointed back to its own original path once that path had
     # briefly gone missing and been restored, breaking SPEC §12 reconcile for
     # exactly the nodes most likely to need it (Phase 1 exit test finding).
-    own_prefix = f"{subject.path}/" if subject is not None else None
+    own_prefix = f"{subject.path}/".casefold()
     for other in canvas.nodes:
-        if other.id == node_id:
+        if other.id == subject.id:
             continue
-        if own_prefix is not None and other.path.startswith(own_prefix):
+        folded = other.path.casefold()
+        if folded.startswith(own_prefix):
             continue
-        # A stage node of THIS agent node (by `parent`) belongs at its folder
-        # wherever the agent node stands: an agent node off its folder must be
-        # able to go back to it, and `_move_agent_node` takes these nodes along.
-        if other.parent == node_id:
-            continue
-        if path == other.path:
+        if folded == target:
             raise PathError(
                 "name_conflict",
                 f"{path!r} is already the backing path of node {other.id!r}",
             )
-        if other.path.startswith(path + "/"):
+        if folded.startswith(target + "/") and subject.type != "agent":
             raise PathError(
                 "name_conflict",
                 f"{path!r} is an ancestor of node {other.id!r}'s path "
@@ -170,11 +171,21 @@ def _assert_no_node_collision(canvas: Canvas, node_id: str, path: str) -> None:
             )
 
 
-def _assert_node_fits(canvas: Canvas, node: Node, path: str) -> None:
+def _assert_node_fits(root: Path, canvas: Canvas, node: Node, path: str) -> None:
     """An agent node stands on an agent folder, and a stage node on a stage
     folder of its parent agent: a node elsewhere has no stages and no runs,
-    and its row in the agent node does not lead to its stage. The folder may
-    be missing, because repoint is the reconcile action (SPEC §12)."""
+    and its row in the agent node does not lead to its stage. An input or a
+    script node stands on a file where PlaceFile can put that node, never on
+    a folder: its delete would take the folder. The path may be missing,
+    because repoint is the reconcile action (SPEC §12)."""
+    if node.type in ("input", "script") and (
+        _node_type_for(path) != node.type or confined.is_dir(root, path)
+    ):
+        raise PathError(
+            "invalid_name",
+            f"A {node.type} node cannot point at {path!r}. An input stands on a file under files/, "
+            "a script on a .py file in an agent's workspace/ or in a stage's scripts/ folder.",
+        )
     if node.type == "agent" and agent_folder(path) is None:
         raise PathError(
             "invalid_name", f"An agent node can point only at an agent folder (agents/<name>), not at {path!r}"
@@ -217,12 +228,10 @@ def _repoint_node(tx: Tx, canvas: Canvas, cmd: RepointNode) -> CommandResult:
     path = normalize_relpath(cmd.path).as_posix()
     assert_writable(tx.root, path)
     resolve_in_project(tx.root, path)
-    require_exact_agent(tx.root, path)
+    require_exact_path(tx.root, path)
     node = _require_node(canvas, cmd.node)
-    _assert_node_fits(canvas, node, path)
-    if node.type == "stage":
-        require_exact_stage(tx.root, path)
-    _assert_no_node_collision(canvas, cmd.node, path)
+    _assert_node_fits(tx.root, canvas, node, path)
+    _assert_no_node_collision(canvas, node, path)
     if node.type == "agent":
         _move_agent_node(canvas, node, path)
     else:
@@ -237,8 +246,12 @@ def _remove_node(tx: Tx, canvas: Canvas, cmd: RemoveNode) -> CommandResult:
     if cmd.delete_backing:
         assert_writable(tx.root, node.path)
         resolve_in_project(tx.root, node.path)
-        agent = require_exact_agent(tx.root, node.path)
-        require_exact_stage(tx.root, node.path)
+        require_exact_path(tx.root, node.path)
+        if node.path in (".", "agents"):
+            # A hand edit of canvas.json: the repoint refuses these. A delete
+            # here would take every agent, and no one agent's guard covers that.
+            raise PathError("invalid_name", f"{node.path!r} holds every agent, and a node cannot delete it")
+        agent = agent_of(node.path)
         if agent is not None and cmd.guard is not None:
             cmd.guard(agent)
         what = confined.kind(tx.root, node.path)
@@ -276,7 +289,7 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
     resolve_in_project(tx.root, path)
     if not confined.is_file(tx.root, path):
         raise PathError("not_found", f"{cmd.path!r} is not a file in this project")
-    require_exact_agent(tx.root, path)
+    require_exact_path(tx.root, path)
     parts = PurePosixPath(path).parts
     if len(parts) >= 4 and parts[0] == "agents" and parts[2] == "runs":
         # SPEC §2, §12: what a run produced reaches the canvas through the
@@ -293,7 +306,8 @@ def _place_file(tx: Tx, canvas: Canvas, cmd: PlaceFile) -> CommandResult:
             f"{cmd.path!r} has no node of its own. Only a file under files/, or a .py file "
             "in an agent's workspace/ or in a stage's scripts/ folder, can be on the canvas.",
         )
-    if any(node.path == path for node in canvas.nodes):
+    # Folded: a node in another case stands on this same file.
+    if any(node.path.casefold() == path.casefold() for node in canvas.nodes):
         raise PathError("name_conflict", f"{cmd.path!r} already has a node")
     node = Node(id=new_id("n"), type=node_type, path=path, position=cmd.position)
     canvas.nodes.append(node)
@@ -339,6 +353,8 @@ def _move_file(tx: Tx, canvas: Canvas, cmd: MoveFile) -> CommandResult:
     _assert_renamable(to)
     assert_writable(tx.root, path)
     assert_writable(tx.root, to)
+    require_exact_path(tx.root, path)
+    require_exact_path(tx.root, to)
     what = confined.kind(tx.root, path)
     if what is None:
         raise PathError("not_found", f"{path!r} is not a file in this project")

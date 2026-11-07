@@ -358,7 +358,7 @@ async def test_update_node_needs_the_exact_name_of_the_agent(world):
     for name in filter(None, ["EXTRACTOR", short_name(root / "agents/extractor")]):
         for path in (f"agents/{name}", f"agents/{name}/soul.md"):
             refused = await call(toolset, "update_node", node_id=node, path=path)
-            assert refused.is_error and "No agent named" in refused.content
+            assert refused.is_error and "another spelling" in refused.content
     assert read_canvas(root).node(node).path == "files/notes.md"
 
 
@@ -369,7 +369,7 @@ async def test_add_node_of_a_file_needs_the_exact_name_of_the_agent(world):
     (root / "agents/extractor/workspace/x.py").write_text("x", encoding="utf-8")
     for name in filter(None, ["EXTRACTOR", short_name(root / "agents/extractor")]):
         refused = await call(toolset, "add_node", type="input", path=f"agents/{name}/workspace/x.py")
-        assert refused.is_error and "No agent named" in refused.content
+        assert refused.is_error and "another spelling" in refused.content
     assert "script" not in [node.type for node in read_canvas(root).nodes]
 
 
@@ -377,7 +377,7 @@ async def test_remove_node_folds_the_first_folder_of_the_path(world, monkeypatch
     store, _, runs, toolset = world
     await agent_with_stages(toolset, "extract")
     node = await input_node(store, toolset)
-    payload(await call(toolset, "update_node", node_id=node, path="Agents/extractor/soul.md"))
+    set_node_path(store, node, "Agents/extractor/soul.md")
     await store.apply(UpdateAgentSettings(project="demo", agent="extractor", model="fake-agent"), USER)
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, [{"wait_for": "release"}])))
     await runs.start("demo", "extractor", USER)
@@ -747,13 +747,16 @@ async def test_update_node_repairs_an_agent_node_off_its_folder_with_its_stages(
     """BUG-053: the Assistant repairs it alone, with one call."""
     store, _, _, toolset = world
     nodes = await agent_with_stages(toolset, "extract")
+    script = payload(await call(toolset, "add_node", type="script", agent="extractor", name="tool"))
     canvas = payload(await call(toolset, "get_canvas"))
     agent = canvas["agents"]["extractor"]["node_id"]
     set_node_path(store, agent, "files")
     payload(await call(toolset, "update_node", node_id=agent, path="agents/extractor"))
     canvas = payload(await call(toolset, "get_canvas"))
     assert canvas["agents"]["extractor"]["stages_not_on_canvas"] == []
-    assert read_canvas(store.project_root("demo")).node(nodes["10-extract"]).path == f"{WORKFLOW}/10-extract"
+    after = read_canvas(store.project_root("demo"))
+    assert after.node(nodes["10-extract"]).path == f"{WORKFLOW}/10-extract"
+    assert after.node(script["node_id"]).path == "agents/extractor/workspace/tool.py"
 
 
 async def test_remove_node_of_a_stage_node_with_a_one_part_path_is_no_crash(world):

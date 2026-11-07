@@ -159,11 +159,17 @@ async def test_the_move_route_folds_the_first_folder_too(live):
     assert (app.state.store.project_root("demo") / "agents/extractor/soul.md").is_file()
 
 
-async def test_the_node_routes_fold_the_first_folder_too(live):
+async def test_the_node_routes_take_the_exact_first_folder_and_fold_it_for_the_guard(live):
+    """The repoint refuses the spelling. A hand edit of canvas.json can
+    still hold it: the guard of the delete folds it."""
     http, app, _ = live
     node = await input_node(http)
     patched = await http.patch(f"/api/projects/demo/nodes/{node}", json={"path": "Agents/extractor/soul.md"})
-    assert patched.status_code == 200
+    assert patched.status_code == 404
+    root = app.state.store.project_root("demo")
+    canvas = read_canvas(root)
+    canvas.node(node).path = "Agents/extractor/soul.md"
+    write_canvas(root, canvas)
     response = await http.delete(f"/api/projects/demo/nodes/{node}", params={"delete_backing": "true"})
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "run_in_progress"
@@ -172,7 +178,7 @@ async def test_the_node_routes_fold_the_first_folder_too(live):
 
 @pytest.mark.parametrize(
     "path,code",
-    [("agents/EXTRACTOR", "not_found"), ("AGENTS", "invalid_name")],
+    [("agents/EXTRACTOR", "not_found"), ("AGENTS", "not_found"), ("agents", "invalid_name")],
 )
 async def test_a_hand_edited_node_path_does_not_pass_the_guard(live, path, code):
     """The handler checks the node's path under the lock: canvas.json can
