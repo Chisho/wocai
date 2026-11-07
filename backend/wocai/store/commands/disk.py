@@ -9,6 +9,7 @@ from pydantic import Field
 
 from wocai.store import confined
 from wocai.store.commands.base import FILE_HANDLERS, Command, CommandResult, shapes_the_canvas
+from wocai.store.layout import WORKFLOW_DIR
 from wocai.store.mirror import is_temp_path, on_surface
 from wocai.store.paths import PathError, normalize_relpath, resolve_in_project
 from wocai.store.tx import Tx
@@ -70,14 +71,31 @@ def _under_disk_path(tx: Tx, relpath: str) -> set[str]:
     return {path for path in found if not is_temp_path(path)}
 
 
+def _is_listed_folder(relpath: str) -> bool:
+    """An agent folder or a stage folder: the view lists these
+    (`agents_not_on_canvas`, `stage_folders`, `stages_error`), whether they
+    hold a file or not."""
+    parts = PurePosixPath(relpath).parts
+    return parts[:1] == ("agents",) and (
+        len(parts) == 2 or (len(parts) == 4 and parts[2] == WORKFLOW_DIR)
+    )
+
+
 def _reconcile_disk_change(tx: Tx, cmd: ReconcileDiskChange) -> CommandResult:
     mirror = tx.mirror
     changed: list[str] = []
     refreshed: list[str] = []
     canvas_changed = False
     paths: set[str] = set()
+    # A folder with no file, made or removed: no edit and no entry, but the
+    # view lists it. A folder with a file does not count: Windows reports it
+    # each time a file in it changes, and that must not send the whole view.
+    empty_folders: set[str] = set()
     for relpath in cmd.paths:
-        paths |= _under_disk_path(tx, relpath)
+        found = _under_disk_path(tx, relpath)
+        paths |= found
+        if found <= {relpath} and _is_listed_folder(relpath):
+            empty_folders.add(relpath)
     for relpath in sorted(paths):
         if not on_surface(relpath):
             # Under runs/ or a temp name: no entry, but a file appearing or
@@ -117,7 +135,8 @@ def _reconcile_disk_change(tx: Tx, cmd: ReconcileDiskChange) -> CommandResult:
             or shapes_the_canvas(relpath)
         ):
             canvas_changed = True
-    if not changed and not refreshed:
+    canvas_changed = canvas_changed or bool(empty_folders - set(changed))
+    if not changed and not refreshed and not canvas_changed:
         return CommandResult(noop=True)
     return CommandResult(changed_paths=changed, refreshed=refreshed, canvas_changed=canvas_changed)
 

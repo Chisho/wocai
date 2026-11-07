@@ -17,7 +17,7 @@ def node(id: str, type: str, path: str, x: float | None, y: float | None, parent
 
 
 def view(*nodes: NodeView) -> ProjectView:
-    return ProjectView(id="demo", canvas=CanvasView(nodes=list(nodes), edges=[]), not_on_canvas=[], not_on_canvas_hidden=0, agents_not_on_canvas=[], not_declared=[], not_declared_hidden=0)
+    return ProjectView(id="demo", canvas=CanvasView(nodes=list(nodes), edges=[]), not_on_canvas=[], not_on_canvas_hidden=0, agents_not_on_canvas=[], agents_not_on_canvas_hidden=0, not_declared=[], not_declared_hidden=0)
 
 
 def test_the_first_agent_goes_at_the_origin():

@@ -437,7 +437,7 @@ class AssistantToolset:
                 "node_id": node.id,
                 "model": model,
                 "time_limit_minutes": time_limit,
-                "stages": self._store.stage_listing(self._project, name)[0],
+                "stages": node.stage_folders,
                 # Exact, as the view is: a stage node in another case shows
                 # "missing", so its folder has no node that works.
                 "stages_not_on_canvas": node.stages_not_on_canvas,

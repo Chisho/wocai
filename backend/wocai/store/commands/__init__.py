@@ -40,6 +40,7 @@ from wocai.store.commands.agents import (
     UpdateAgentSettings,
     read_agent_settings,
     require_agent,
+    workflow_folders,
 )
 from wocai.store.commands.canvas import (
     Connect,

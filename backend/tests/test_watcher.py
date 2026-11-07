@@ -227,6 +227,64 @@ async def test_a_folder_that_arrives_or_leaves_whole_is_recorded_file_by_file(wo
     assert (root / "files" / "batch" / "a.txt").read_bytes() == b"a"
 
 
+@pytest.mark.parametrize(
+    "folder",
+    ["agents/x/workflow/30-empty", "agents/x/workflow/notes", "agents/copied"],
+)
+async def test_an_empty_folder_made_or_removed_outside_the_app_refreshes_the_canvas(world, folder):
+    """A folder with no file is no edit, so no entry, but the view lists it:
+    `stages_not_on_canvas`, `stages_error` or `agents_not_on_canvas`."""
+    store, root, events, _, _, _, _ = world
+    before = len(store.history("demo").entries)
+
+    def refreshes() -> int:
+        return sum(1 for i in events if i["command"] == "ReconcileDiskChange" and i["canvas_changed"])
+
+    start = refreshes()
+    (root / folder).mkdir()
+    assert await wait_for(lambda: refreshes() > start)
+    start = refreshes()
+    (root / folder).rmdir()
+    assert await wait_for(lambda: refreshes() > start)
+    assert len(store.history("demo").entries) == before
+
+
+async def test_reconciling_an_empty_folder_is_a_refresh_with_no_entry(world):
+    store, root, events, _, _, _, _ = world
+    (root / "agents/x/workflow/30-empty").mkdir()
+    before = len(store.history("demo").entries)
+    result = await store.apply(
+        ReconcileDiskChange(project="demo", paths=["agents/x/workflow/30-empty"]), Author(kind="disk_edit", id="watcher")
+    )
+    assert result.canvas_changed and not result.noop and result.changed_paths == []
+    assert len(store.history("demo").entries) == before
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["agents/x/workspace", "files/empty", "agents/x/workflow/10-a/scripts"],
+)
+async def test_another_empty_folder_stays_a_noop(world, path):
+    """Only the folders that the view lists refresh it."""
+    store, root, _, _, _, _, _ = world
+    (root / path).mkdir(parents=True, exist_ok=True)
+    result = await store.apply(
+        ReconcileDiskChange(project="demo", paths=[path]), Author(kind="disk_edit", id="watcher")
+    )
+    assert result.noop or result.canvas_changed is False
+
+
+async def test_a_folder_with_a_file_that_did_not_change_stays_a_noop(world):
+    """Windows reports a folder as changed when a file in it changes: such
+    an event must not send the whole view."""
+    store, root, _, _, _, _, _ = world
+    result = await store.apply(
+        ReconcileDiskChange(project="demo", paths=["agents/x", "agents/x/workflow/10-a"]),
+        Author(kind="disk_edit", id="watcher"),
+    )
+    assert result.noop
+
+
 async def test_an_agent_folder_that_arrives_whole_is_recorded(world):
     store, root, events, _, _, _, _ = world
     (root / "agents" / "y").mkdir()

@@ -139,6 +139,7 @@ def test_wiring_has_one_refusal_for_an_output_with_no_file():
             not_on_canvas=[],
             not_on_canvas_hidden=0,
             agents_not_on_canvas=[],
+            agents_not_on_canvas_hidden=0,
             not_declared=[],
             not_declared_hidden=0,
         )

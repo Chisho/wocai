@@ -5,6 +5,7 @@ Copilot is in test_copilot_turns.py."""
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -736,11 +737,29 @@ async def test_get_canvas_and_the_view_say_the_same(world):
 async def test_an_agent_node_on_a_file_of_its_folder_has_no_stages_in_the_snapshot(world):
     """A hand edit of canvas.json: the node is off its folder."""
     store, _, _, toolset = world
-    nodes = await agent_with_stages(toolset, "extract")
+    await agent_with_stages(toolset, "extract")
     canvas = payload(await call(toolset, "get_canvas"))
     set_node_path(store, canvas["agents"]["extractor"]["node_id"], "agents/extractor/soul.md")
-    assert nodes
     assert payload(await call(toolset, "get_canvas"))["agents"] == {}
+
+
+async def test_a_name_the_app_cannot_use_does_not_break_get_canvas_or_slip_into_a_run(world):
+    """A real folder with a lone surrogate in its name. No list holds the
+    name; `stages_error` says that the folder is there."""
+    store, _, runs, toolset = world
+    await agent_with_stages(toolset, "extract")
+    os.mkdir(store.project_root("demo") / WORKFLOW / "20-bad\ud800")
+    json.dumps(payload(await call(toolset, "get_canvas")), ensure_ascii=False).encode("utf-8")
+    agent = payload(await call(toolset, "get_canvas"))["agents"]["extractor"]
+    assert agent["stages"] == ["10-extract"]
+    assert agent["stages_not_on_canvas"] == []
+    assert "cannot use" in agent["stages_error"] and "No run can start" in agent["stages_error"]
+    with pytest.raises(PathError, match="the app cannot use this name") as exc:
+        await runs.start("demo", "extractor", USER)
+    assert exc.value.code == "invalid_name"
+    assert not (store.project_root("demo") / "agents/extractor/runs").exists() or not list(
+        (store.project_root("demo") / "agents/extractor/runs").iterdir()
+    )
 
 
 async def test_update_node_repairs_an_agent_node_off_its_folder_with_its_stages(world):

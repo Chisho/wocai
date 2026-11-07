@@ -1313,6 +1313,13 @@
             ],
             "title": "Resolved Path"
           },
+          "stage_folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stage Folders",
+            "type": "array"
+          },
           "stages_error": {
             "anyOf": [
               {
@@ -1791,6 +1798,10 @@
             "title": "Agents Not On Canvas",
             "type": "array"
           },
+          "agents_not_on_canvas_hidden": {
+            "title": "Agents Not On Canvas Hidden",
+            "type": "integer"
+          },
           "canvas": {
             "$ref": "#/components/schemas/CanvasView"
           },
@@ -1827,6 +1838,7 @@
           "not_on_canvas",
           "not_on_canvas_hidden",
           "agents_not_on_canvas",
+          "agents_not_on_canvas_hidden",
           "not_declared",
           "not_declared_hidden"
         ],

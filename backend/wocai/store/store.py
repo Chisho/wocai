@@ -58,6 +58,7 @@ from wocai.store.commands import (
     require_agent,
     require_project,
     require_run,
+    workflow_folders,
 )
 from wocai.store.commands.files import ImportCaps, import_os_errors
 from wocai.store.config import Defaults
@@ -93,6 +94,7 @@ from wocai.store.paths import (
     is_too_long,
     is_usable_relpath,
     normalize_relpath,
+    refuse_unusable,
     resolve_in_project,
     validate_project_id,
     validate_segment,
@@ -346,9 +348,12 @@ class NodeView(Node):
     """Agents only: why the output template could not be read — agent.json
     is gone or does not parse or validate. The agent then shows no Outputs,
     and this says why instead of an empty template saying nothing."""
+    stage_folders: list[str] = Field(default_factory=list)
+    """Agents only: every numbered stage folder that exists, in the order of
+    execution, with a node or not. A reorder lists these."""
     stages_not_on_canvas: list[str] = Field(default_factory=list)
-    """Agents only: the numbered stage folders with no stage node, in the
-    order of execution, compared exactly. A run executes them anyway."""
+    """Agents only: the ones of `stage_folders` with no stage node, compared
+    exactly. A run executes them anyway."""
     stages_error: str | None = None
     """Agents only: why no run can start (`_stage_listing`), or None."""
 
@@ -379,6 +384,9 @@ class ProjectView(BaseModel):
     agents_not_on_canvas: list[str]
     """Folders under agents/ that no agent node stands on, compared exactly.
     A run can start such an agent by name."""
+    agents_not_on_canvas_hidden: int
+    """Folders under agents/ that the list leaves out because the app cannot
+    use their names (SPEC §12)."""
     not_declared: list[str]
     """Files of each agent's latest run of each kind that neither the output
     template nor a stage declared — the "Not declared" mark (SPEC §4)."""
@@ -583,19 +591,22 @@ class _Listings:
 
 
 def _spelled_as_on_disk(path: str, listings: _Listings) -> bool:
-    """The agent of a path under `agents/<a>`, and the stage of a path under
-    its `workflow/<s>`, are spelled as on disk. NTFS finds a folder in any
-    case and by its 8.3 name, but the structural commands, the live-run
-    guards and the other nodes compare the text. Other paths are not checked."""
+    """A path under `agents/<a>` is spelled as on disk: the first folder, the
+    agent, and under its `workflow` that folder and the stage. NTFS finds a
+    folder in any case and by its 8.3 name, but the structural commands, the
+    live-run guards and the other nodes compare the text. Other paths are not
+    checked."""
     agent = agent_of(path)
     if agent is None:
         return True
-    if agent not in listings.names("agents"):
-        return False
     parts = PurePosixPath(path).parts
-    if len(parts) < 4 or parts[2].casefold() != WORKFLOW_DIR:
+    if parts[0] != "agents" or agent not in listings.names("agents"):
+        return False
+    if len(parts) < 3 or parts[2].casefold() != WORKFLOW_DIR:
         return True
-    return parts[3] in listings.names(workflow_relpath(agent))
+    if parts[2] != WORKFLOW_DIR:
+        return False
+    return len(parts) < 4 or parts[3] in listings.names(workflow_relpath(agent))
 
 
 def _status_for(root: Path, node: Node, listings: _Listings) -> str:
@@ -747,42 +758,37 @@ def _folders(root: Path, relpath: str) -> list[str]:
     ]
 
 
-def _workflow_folders(root: Path, agent: str) -> tuple[list[str], list[str]]:
-    """The real folders of the agent's workflow: the numbered stage folders
-    in execution order, and the stray ones, with no stage number."""
-    validate_segment(agent)
+def _no_run_text(agent: str, stray: list[str]) -> str:
+    """Why no run of `agent` can start: its stray folders by name. A name
+    that the app cannot use is counted, not named: it cannot go into a JSON
+    answer."""
     workflow = workflow_relpath(agent)
-    if not confined.is_dir(root, workflow):
-        raise PathError("not_found", f"Agent {agent!r} has no workflow")
-    numbered: list[tuple[int, str]] = []
-    stray: list[str] = []
-    for name, what in confined.listdir(root, workflow):
-        if what != "dir":
-            continue
-        try:
-            numbered.append((parse_stage_folder(name)[0], name))
-        except PathError:
-            stray.append(name)
-    return [name for _, name in sorted(numbered)], sorted(stray)
+    named = [name for name in stray if is_usable_relpath(f"{workflow}/{name}")]
+    clauses = []
+    if named:
+        names = ", ".join(repr(name) for name in named)
+        clauses.append(
+            f"holds folders with no stage number ({names}). Rename them like 30-name, or remove them."
+        )
+    if len(stray) > len(named):
+        clauses.append(f"holds folders that the app cannot use ({hidden_note(len(stray) - len(named))}).")
+    return f"No run can start: the workflow of {agent!r} " + " It also ".join(clauses)
 
 
 def _stage_listing(root: Path, agent: str) -> tuple[list[str], str | None]:
     """The numbered stage folders of `agent`, in order, and why no run can
-    start, or None. A folder with no stage number stops every run of the
-    agent (`ProjectStore.stage_folders`) but hides no stage. An agent name
-    that is not the exact name of a folder has no stages: it is the error."""
+    start, or None. A stray folder stops every run of the agent
+    (`ProjectStore.stage_folders`) but hides no stage. An agent name that is
+    not the exact name of a folder has no stages: it is the error. So is a
+    folder that goes during the check: one view must not fail on that."""
     try:
         require_agent(root, agent)
-        stages, stray = _workflow_folders(root, agent)
+        stages, stray = workflow_folders(root, agent)
     except PathError as exc:
         return [], exc.message
-    if not stray:
-        return stages, None
-    names = ", ".join(repr(name) for name in stray)
-    return stages, (
-        f"No run can start: the workflow of {agent!r} holds folders with no stage number "
-        f"({names}). Rename them like 30-name, or remove them."
-    )
+    except (FileNotFoundError, NotADirectoryError):
+        return [], f"Agent {agent!r} has no workflow"
+    return stages, _no_run_text(agent, stray) if stray else None
 
 
 def _latest_run_ids(root: Path, agent: str, runs: dict[str, RunState]) -> list[str]:
@@ -926,6 +932,7 @@ class ProjectStore:
             if slug is not None:
                 view.template_error = template_errors.get(slug)
                 stages, view.stages_error = _stage_listing(root, slug)
+                view.stage_folders = stages
                 view.stages_not_on_canvas = [
                     folder for folder in stages if f"{workflow_relpath(slug)}/{folder}" not in stage_nodes
                 ]
@@ -952,6 +959,7 @@ class ProjectStore:
             not_on_canvas=not_on_canvas,
             not_on_canvas_hidden=not_on_canvas_hidden,
             agents_not_on_canvas=[slug for slug in templates if slug not in placed],
+            agents_not_on_canvas_hidden=self._hidden_agents(root),
             not_declared=not_declared,
             not_declared_hidden=not_declared_hidden,
         )
@@ -1345,18 +1353,14 @@ class ProjectStore:
         """
         stages, stray = self.workflow_folders(project_id, agent)
         if stray:
+            refuse_unusable([f"{workflow_relpath(agent)}/{name}" for name in stray])
             parse_stage_folder(stray[0])
         return stages
 
     def workflow_folders(self, project_id: str, agent: str) -> tuple[list[str], list[str]]:
-        """The real folders of the agent's workflow (`_workflow_folders`)."""
-        return _workflow_folders(self.project_root(project_id), agent)
-
-    def stage_listing(self, project_id: str, agent: str) -> tuple[list[str], str | None]:
-        """The stage folders of an agent and why no run can start
-        (`_stage_listing`). It raises only for the project: the agent's own
-        faults are the text it gives."""
-        return _stage_listing(self.project_root(project_id), agent)
+        """The real folders of the agent's workflow
+        (`commands.workflow_folders`)."""
+        return workflow_folders(self.project_root(project_id), agent)
 
     def list_dir(self, project_id: str, relpath: str) -> FolderNames:
         """Project-relative paths of a folder's direct children, folders marked
@@ -2021,6 +2025,13 @@ class ProjectStore:
         if not confined.is_dir(root, "agents"):
             return []
         return _folders(root, "agents")
+
+    def _hidden_agents(self, root: Path) -> int:
+        """Folders under agents/ that `_agent_slugs` leaves out."""
+        if not confined.is_dir(root, "agents"):
+            return 0
+        folders = [name for name, what in confined.listdir(root, "agents") if what == "dir"]
+        return len(folders) - len(self._agent_slugs(root))
 
     @asynccontextmanager
     async def _hold(self, project_ids: tuple[str, ...]):

@@ -31,6 +31,7 @@ from wocai.store.layout import (
 from wocai.store.paths import (
     PathError,
     assert_writable,
+    is_usable_relpath,
     normalize_relpath,
     refuse_unusable,
     relpath_for_model,
@@ -102,12 +103,34 @@ def _repath_nodes(canvas: Canvas, old_prefix: str, new_prefix: str) -> None:
             node.path = new_prefix + node.path[len(old_prefix) :]
 
 
-def _stage_folders(root: Path, agent: str) -> list[str]:
-    """The names of the real folders in the agent's workflow folder."""
+def workflow_folders(root: Path, agent: str) -> tuple[list[str], list[str]]:
+    """The real folders of the agent's workflow: the numbered stage folders
+    in execution order, and the stray ones. A stray folder has no stage
+    number, or a name that the app cannot use (SPEC §12): that name is no
+    stage, and it cannot go into a JSON answer or a run's record."""
+    validate_segment(agent)
     workflow = workflow_relpath(agent)
     if not confined.is_dir(root, workflow):
         raise PathError("not_found", f"Agent {agent!r} has no workflow")
-    return [name for name, what in confined.listdir(root, workflow) if what == "dir"]
+    numbered: list[tuple[int, str]] = []
+    stray: list[str] = []
+    for name, what in confined.listdir(root, workflow):
+        if what != "dir":
+            continue
+        try:
+            if is_usable_relpath(f"{workflow}/{name}"):
+                numbered.append((parse_stage_folder(name)[0], name))
+            else:
+                stray.append(name)
+        except PathError:
+            stray.append(name)
+    return [name for _, name in sorted(numbered)], sorted(stray)
+
+
+def _stage_folders(root: Path, agent: str) -> list[str]:
+    """The names of the real folders in the agent's workflow folder."""
+    stages, stray = workflow_folders(root, agent)
+    return stages + stray
 
 
 def _require_stage_folder(root: Path, agent: str, folder: str) -> None:
@@ -336,8 +359,15 @@ def _rename_stage(tx: Tx, canvas: Canvas, cmd: RenameStage) -> CommandResult:
 
 def _reorder_stages(tx: Tx, canvas: Canvas, cmd: ReorderStages) -> CommandResult:
     require_free_agent(tx.root, cmd.agent, cmd.guard)
-    existing = set(_stage_folders(tx.root, cmd.agent))
-    if sorted(cmd.order) != sorted(existing):
+    stages, stray = workflow_folders(tx.root, cmd.agent)
+    if stray:
+        names = ", ".join(repr(name) for name in stray)
+        raise PathError(
+            "invalid_name",
+            f"The workflow of {cmd.agent!r} holds folders with no usable stage name ({names}), "
+            "and they stop the order. Rename them like 30-name, or remove them.",
+        )
+    if sorted(cmd.order) != sorted(stages):
         raise PathError("invalid_name", "The order must list every stage exactly once")
     _apply_stage_order(tx, canvas, cmd.agent, cmd.order)
     return CommandResult(changed_paths=[f"agents/{cmd.agent}/workflow"])
@@ -373,7 +403,8 @@ def _delete_stage(tx: Tx, canvas: Canvas, cmd: DeleteStage) -> CommandResult:
 class PlaceStage(Command):
     """A node for a stage folder that has none: a run executes the folder
     with or without a node (BUG-052). Only a node, as a row of its agent: no
-    file changes, so a live run does not stop it, and undo removes it."""
+    file changes, so a live run does not stop it, and undo removes it. A stage
+    node of this agent in another case of the folder takes the exact name."""
 
     project: str
     agent: str
@@ -389,9 +420,14 @@ def _place_stage(tx: Tx, canvas: Canvas, cmd: PlaceStage) -> CommandResult:
     path = f"{workflow_relpath(cmd.agent)}/{cmd.folder}"
     # Folded: NTFS finds this folder for a node of another case too, and two
     # nodes on one folder would let a delete of one leave the other behind.
-    taken = next((node for node in canvas.nodes if node.path.casefold() == path.casefold()), None)
-    if taken is not None:
-        raise PathError("name_conflict", f"{path!r} already has a node, {taken.id!r}")
+    taken = [node for node in canvas.nodes if node.path.casefold() == path.casefold()]
+    if len(taken) == 1 and taken[0].path != path and taken[0].type == "stage" and taken[0].parent == parent:
+        # This agent's row of this folder, in another case: it takes the
+        # exact name, and keeps its id and its edges.
+        _repath_nodes(canvas, taken[0].path, path)
+        return CommandResult(node_id=taken[0].id)
+    if taken:
+        raise PathError("name_conflict", f"{path!r} already has a node, {taken[0].id!r}")
     node = Node(id=new_id("n"), type="stage", path=path, parent=parent)
     canvas.nodes.append(node)
     return CommandResult(node_id=node.id)

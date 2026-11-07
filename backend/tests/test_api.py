@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -61,7 +62,23 @@ async def test_getting_a_project_returns_the_derived_view(client):
     async with http:
         await http.post("/api/projects", json={"name": "demo"})
         view = (await http.get("/api/projects/demo")).json()
-        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "not_on_canvas": [], "not_on_canvas_hidden": 0, "agents_not_on_canvas": [], "not_declared": [], "not_declared_hidden": 0}
+        assert view == {"id": "demo", "canvas": {"nodes": [], "edges": []}, "not_on_canvas": [], "not_on_canvas_hidden": 0, "agents_not_on_canvas": [], "agents_not_on_canvas_hidden": 0, "not_declared": [], "not_declared_hidden": 0}
+
+
+async def test_a_stage_folder_the_app_cannot_use_does_not_stop_the_route(client):
+    """A real folder with a lone surrogate in its name."""
+    http, app = client
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post("/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}})
+        await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
+        root = app.state.store.project_root("demo")
+        os.mkdir(root / "agents/extractor/workflow/20-bad\ud800")
+        response = await http.get("/api/projects/demo")
+        assert response.status_code == 200
+        agent = next(n for n in response.json()["canvas"]["nodes"] if n["type"] == "agent")
+        assert agent["stage_folders"] == ["10-extract"]
+        assert "cannot use" in agent["stages_error"]
 
 
 async def test_creating_an_agent_returns_the_new_canvas_and_node_id(client):
