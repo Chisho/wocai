@@ -1506,6 +1506,8 @@ export interface components {
             position?: components["schemas"]["Position"] | null;
             /** Resolved Path */
             resolved_path?: string | null;
+            /** Stage Folders */
+            stage_folders?: string[];
             /** Stages Error */
             stages_error?: string | null;
             /** Stages Not On Canvas */
@@ -1683,6 +1685,8 @@ export interface components {
         ProjectView: {
             /** Agents Not On Canvas */
             agents_not_on_canvas: string[];
+            /** Agents Not On Canvas Hidden */
+            agents_not_on_canvas_hidden: number;
             canvas: components["schemas"]["CanvasView"];
             /** Id */
             id: string;

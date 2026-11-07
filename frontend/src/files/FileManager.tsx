@@ -45,6 +45,7 @@ export function FileManager({ projectId }: { projectId: string }) {
   const notDeclared = useCanvasStore((s) => s.notDeclared)
   const notOnCanvasHidden = useCanvasStore((s) => s.notOnCanvasHidden)
   const notDeclaredHidden = useCanvasStore((s) => s.notDeclaredHidden)
+  const agentsNotOnCanvasHidden = useCanvasStore((s) => s.agentsNotOnCanvasHidden)
   const replaceFromServer = useCanvasStore((s) => s.replaceFromServer)
   const pushToast = useToastStore((s) => s.push)
   const openWindow = useOpenWindow()
@@ -97,7 +98,7 @@ export function FileManager({ projectId }: { projectId: string }) {
     filter === 'marked'
       ? scope === 'inputs'
         ? notOnCanvasHidden
-        : notDeclaredHidden
+        : notDeclaredHidden + agentsNotOnCanvasHidden
       : searching
         ? 0
         : (listing.listing?.hidden ?? 0),

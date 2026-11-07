@@ -31,6 +31,7 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   resolved_path: null,
   stale: null,
   template_error: null,
+  stage_folders: [],
   stages_not_on_canvas: [],
   stages_error: null,
   ...overrides,
@@ -180,7 +181,7 @@ describe('AgentNode', () => {
   it("lists a stage's declared outputs from the latest run and promotes one with name and description only", async () => {
     vi.spyOn(api, 'getAgentSettings').mockResolvedValue(noModel)
     const updateSpy = vi.spyOn(api, 'updateAgentSettings').mockResolvedValue({
-      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 },
+      project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], agents_not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
       edge_id: null, renamed: {},
       node_id: null,
     })
@@ -239,7 +240,7 @@ describe('AgentNode', () => {
     expect(promote.disabled).toBe(true)
 
     await act(async () =>
-      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 }, edge_id: null, node_id: null, renamed: {} }),
+      answer({ project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], agents_not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 }, edge_id: null, node_id: null, renamed: {} }),
     )
     expect(promote.disabled).toBe(false)
   })
@@ -391,6 +392,7 @@ describe('AgentNode stage folders with no node', () => {
       not_on_canvas: [],
       not_on_canvas_hidden: 0,
       agents_not_on_canvas: [],
+      agents_not_on_canvas_hidden: 0,
       not_declared: [],
       not_declared_hidden: 0,
     },
@@ -496,7 +498,7 @@ describe('AgentNode stage folders with no node', () => {
 
   it('moves a stage over a folder row in the middle: the order has every folder', async () => {
     const reorder = vi.spyOn(api, 'reorderStages').mockResolvedValue(mutation)
-    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    renderNode({ node: { ...withFolders('15-b'), stage_folders: ['10-x', '15-b', '20-y'] }, stages: okStages, outputs: [] })
     await screen.findByTestId('stage-folder-15-b')
 
     fireEvent.click(button('Move 10-x down'))
@@ -507,16 +509,89 @@ describe('AgentNode stage folders with no node', () => {
   })
 
   it('disables up and down at the ends of the full list, not of the stage nodes', async () => {
-    const { unmount } = renderNode({ node: withFolders('05-a', '40-z'), stages: okStages, outputs: [] })
+    const { unmount } = renderNode({
+      node: { ...withFolders('05-a', '40-z'), stage_folders: ['05-a', '10-x', '20-y', '40-z'] },
+      stages: okStages,
+      outputs: [],
+    })
     await screen.findByTestId('stage-folder-05-a')
     expect(button('Move 10-x up').disabled).toBe(false)
     expect(button('Move 20-y down').disabled).toBe(false)
     unmount()
 
-    renderNode({ node: withFolders('15-b'), stages: okStages, outputs: [] })
+    renderNode({ node: { ...withFolders('15-b'), stage_folders: ['10-x', '15-b', '20-y'] }, stages: okStages, outputs: [] })
     await screen.findByTestId('stage-folder-15-b')
     expect(button('Move 10-x up').disabled).toBe(true)
+    expect(button('Move 10-x down').disabled).toBe(false)
+    expect(button('Move 20-y up').disabled).toBe(false)
     expect(button('Move 20-y down').disabled).toBe(true)
+  })
+
+  describe('with a stage whose folder is gone', () => {
+    const stage = (name: string, status: NodeView['status'] = 'ok') =>
+      node({ id: `agents/a/workflow/${name}`, path: `agents/a/workflow/${name}`, label: name, status })
+    const threeStages = [stage('10-a'), stage('20-b', 'missing'), stage('30-c')]
+
+    it('skips it: the order holds only the folders on the disk', async () => {
+      const reorder = vi.spyOn(api, 'reorderStages').mockResolvedValue(mutation)
+      renderNode({ node: { ...agent, stage_folders: ['10-a', '30-c'] }, stages: threeStages, outputs: [] })
+      await screen.findByTestId('node-agents/a/workflow/30-c')
+
+      fireEvent.click(button('Move 30-c up'))
+      expect(reorder).toHaveBeenLastCalledWith('demo', 'a', ['30-c', '10-a'])
+      fireEvent.click(button('Move 10-a down'))
+      expect(reorder).toHaveBeenLastCalledWith('demo', 'a', ['30-c', '10-a'])
+      expect(button('Move 10-a up').disabled).toBe(true)
+      expect(button('Move 30-c down').disabled).toBe(true)
+      await act(async () => {})
+    })
+
+    it('gives that row no working up or down, and the title says why', async () => {
+      const reorder = vi.spyOn(api, 'reorderStages')
+      renderNode({ node: { ...agent, stage_folders: ['10-a', '30-c'] }, stages: threeStages, outputs: [] })
+      await screen.findByTestId('node-agents/a/workflow/20-b')
+
+      for (const name of ['Move 20-b up', 'Move 20-b down']) {
+        expect(button(name).disabled).toBe(true)
+        expect(button(name).title).toBe('This stage cannot move: no folder has this exact name on the disk.')
+        fireEvent.click(button(name))
+      }
+      expect(reorder).not.toHaveBeenCalled()
+      expect(button('Move 10-a down').title).toBe('')
+    })
+
+    it('treats another spelling on the disk as no folder', async () => {
+      renderNode({
+        node: { ...withFolders('20-B'), stage_folders: ['10-a', '20-B', '30-c'] },
+        stages: threeStages,
+        outputs: [],
+      })
+      await screen.findByTestId('stage-folder-20-B')
+      expect(button('Move 20-b up').disabled).toBe(true)
+      expect(button('Move 20-b down').disabled).toBe(true)
+    })
+
+    it('keeps up and down on a missing stage whose folder exists: only rules.md is gone', async () => {
+      const reorder = vi.spyOn(api, 'reorderStages').mockResolvedValue(mutation)
+      renderNode({ node: { ...agent, stage_folders: ['10-a', '20-b', '30-c'] }, stages: threeStages, outputs: [] })
+      await screen.findByTestId('node-agents/a/workflow/20-b')
+
+      expect(button('Move 20-b up').title).toBe('')
+      fireEvent.click(button('Move 20-b up'))
+      expect(reorder).toHaveBeenCalledWith('demo', 'a', ['20-b', '10-a', '30-c'])
+      await act(async () => {})
+    })
+  })
+
+  it('shows the refusal of a reorder as a toast', async () => {
+    const message = "The order cannot change: the workflow holds folders with no stage number ('drafts')."
+    vi.spyOn(api, 'reorderStages').mockRejectedValue(new ApiError(400, 'invalid_name', message))
+    renderNode({ node: { ...agent, stage_folders: ['10-x', '20-y'], stages_error: message }, stages: okStages, outputs: [] })
+    await screen.findByTestId(`node-${stages[0].id}`)
+
+    fireEvent.click(button('Move 10-x down'))
+    await act(async () => {})
+    expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([message])
   })
 
   it('shows "+" after each row but the last and inserts after the number of the row', async () => {
@@ -567,6 +642,25 @@ describe('AgentNode stage folders with no node', () => {
     expect(updateNodeInternals).not.toHaveBeenCalled()
 
     rerender(element({ node: agent, stages: okStages, outputs: [] }))
+    expect(updateNodeInternals).toHaveBeenCalledTimes(1)
+    expect(updateNodeInternals).toHaveBeenCalledWith('agents/a')
+  })
+
+  it('has React Flow measure the card again when a stage row and a folder row swap places', async () => {
+    const element = (data: AgentNodeData) => (
+      <ReactFlowProvider>
+        <AgentNode {...baseProps(data)} />
+      </ReactFlowProvider>
+    )
+    const placed = (path: string) => node({ id: 'n1', path, label: path.split('/').pop() })
+    const { rerender } = render(
+      element({ node: withFolders('20-y'), stages: [placed('agents/a/workflow/10-x')], outputs: [] }),
+    )
+    await screen.findByTestId('stage-folder-20-y')
+    updateNodeInternals.mockClear()
+
+    // One stage node, one folder row, and the card keeps its size.
+    rerender(element({ node: withFolders('10-y'), stages: [placed('agents/a/workflow/20-x')], outputs: [] }))
     expect(updateNodeInternals).toHaveBeenCalledTimes(1)
     expect(updateNodeInternals).toHaveBeenCalledWith('agents/a')
   })

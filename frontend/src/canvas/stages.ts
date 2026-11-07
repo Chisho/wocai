@@ -37,6 +37,21 @@ export function stageRows(stages: NodeView[], notOnCanvas: string[]): StageRow[]
   return rows.sort((a, b) => a.number - b.number || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0))
 }
 
+/**
+ * The order a reorder sends when `folder` swaps with its neighbour in
+ * `stageFolders` (`NodeView.stage_folders`: the folders on disk, each exactly
+ * once, which is what the server asks for), or null when it cannot: `folder`
+ * is at that end of the list, or it is not in the list at all.
+ */
+export function movedOrder(stageFolders: string[], folder: string, step: -1 | 1): string[] | null {
+  const from = stageFolders.indexOf(folder)
+  const to = from + step
+  if (from < 0 || to < 0 || to >= stageFolders.length) return null
+  const order = [...stageFolders]
+  ;[order[from], order[to]] = [order[to], order[from]]
+  return order
+}
+
 /** A stage's own folder name (e.g. `20-classify`) — what `RunView.stages[*].folder`
  *  keys its per-run state by, and what `stageNumber` derives its order from. */
 export function stageFolder(node: NodeView): string {

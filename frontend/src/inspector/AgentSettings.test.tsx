@@ -21,6 +21,7 @@ const agent: NodeView = {
   resolved_path: null,
   stale: null,
   template_error: null,
+  stage_folders: [],
   stages_not_on_canvas: [],
   stages_error: null,
 }

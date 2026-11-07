@@ -15,7 +15,7 @@ import { OpenInVsCode } from '../../vscode/OpenInVsCode'
 import { BROKEN_EDGE_HANDLE } from '../edgeAnchors'
 import { nameInRun } from '../outputs'
 import { staleSentence } from '../stale'
-import { stageOutputsOf, stageRows } from '../stages'
+import { movedOrder, stageOutputsOf, stageRows } from '../stages'
 import { useOpenWindow } from '../../windows/useOpenWindow'
 import { MissingBadge } from './MissingBadge'
 import type { ObjectNodeData } from './ObjectNode'
@@ -189,6 +189,9 @@ function stageRunBlocked(live: boolean): string | null {
   return live ? 'A run of this agent is in progress.' : null
 }
 
+/** The title of up and down on a row whose folder is not in `stage_folders`. */
+const NO_FOLDER_TO_MOVE = 'This stage cannot move: no folder has this exact name on the disk.'
+
 /**
  * A stage folder with no stage node (`stages_not_on_canvas`). A run executes
  * it, so the agent's list shows it (SPEC §12: the canvas never lies). It has
@@ -283,12 +286,14 @@ function AgentStages({
   // One "Add to canvas" per folder at a time: the second click would get a
   // refusal, because the first gave the folder its node.
   const placingRef = useRef(new Set<string>())
-  // A folder row that becomes a stage row, or a row that changes place, does
-  // not change the size of the card, so React Flow does not measure it again
-  // by itself. Without this it does not know the place of the row's handle.
+  const rows = stageRows(stages, agent.stages_not_on_canvas)
+  // A folder row that becomes a stage row, or rows of any kind that swap
+  // places, do not change the size of the card, so React Flow does not
+  // measure it again by itself. Without this it does not know the new place
+  // of a row's handle. The key is the sequence of the rows, of both kinds.
   const updateNodeInternals = useUpdateNodeInternals()
-  const handles = stages.map((stage) => stage.id).join('\n')
-  useEffect(() => updateNodeInternals(agent.id), [updateNodeInternals, agent.id, handles])
+  const rowSequence = rows.map((row) => row.stage?.id ?? row.folder).join('\n')
+  useEffect(() => updateNodeInternals(agent.id), [updateNodeInternals, agent.id, rowSequence])
 
   if (!projectId) return null
   const slug = agent.path.split('/')[1]
@@ -296,7 +301,6 @@ function AgentStages({
   const runningFolder = live?.stages.find((s) => s.status === 'running')?.folder ?? null
   const runBlocked = stageRunBlocked(live !== undefined)
   const templateNames = new Set(outputs.map((output) => output.label.toLowerCase()))
-  const rows = stageRows(stages, agent.stages_not_on_canvas)
 
   const submit = (promise: Promise<MutationResponse>) => {
     promise
@@ -358,12 +362,8 @@ function AgentStages({
     submit(api.createScript(projectId, `${stage.path}/scripts`, name, at))
   }
 
-  // The server asks for every stage folder exactly once, so the order has
-  // the folder rows too.
-  const move = (from: number, to: number) => {
-    const order = rows.map((row) => row.folder)
-    ;[order[from], order[to]] = [order[to], order[from]]
-    submit(api.reorderStages(projectId, slug, order))
+  const reorder = (order: string[] | null) => {
+    if (order) submit(api.reorderStages(projectId, slug, order))
   }
 
   const insertAfter = (afterNumber: number) => {
@@ -417,6 +417,9 @@ function AgentStages({
         }
         const missing = stage.status === 'missing'
         const stageOutputs = stageOutputsOf(stage, runs)
+        const orderUp = movedOrder(agent.stage_folders, folder, -1)
+        const orderDown = movedOrder(agent.stage_folders, folder, 1)
+        const moveBlocked = agent.stage_folders.includes(folder) ? undefined : NO_FOLDER_TO_MOVE
         return (
           <li key={stage.id} className="wf-stage-row-wrapper">
             <div
@@ -470,10 +473,11 @@ function AgentStages({
                 <button
                   type="button"
                   aria-label={`Move ${stage.label} up`}
-                  disabled={index === 0}
+                  title={moveBlocked}
+                  disabled={orderUp === null}
                   onClick={(event) => {
                     event.stopPropagation()
-                    move(index, index - 1)
+                    reorder(orderUp)
                   }}
                 >
                   ▲
@@ -481,10 +485,11 @@ function AgentStages({
                 <button
                   type="button"
                   aria-label={`Move ${stage.label} down`}
-                  disabled={index === rows.length - 1}
+                  title={moveBlocked}
+                  disabled={orderDown === null}
                   onClick={(event) => {
                     event.stopPropagation()
-                    move(index, index + 1)
+                    reorder(orderDown)
                   }}
                 >
                   ▼

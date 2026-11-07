@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunView, StageState } from '../api/runTypes'
 import type { NodeView } from '../api/types'
-import { folderNumber, stageFolder, stageNumber, stageOutputsOf, stageRows, stagesOf } from './stages'
+import { folderNumber, movedOrder, stageFolder, stageNumber, stageOutputsOf, stageRows, stagesOf } from './stages'
 
 const node = (overrides: Partial<NodeView>): NodeView => ({
   id: 'x',
@@ -16,6 +16,7 @@ const node = (overrides: Partial<NodeView>): NodeView => ({
   resolved_path: null,
   stale: null,
   template_error: null,
+  stage_folders: [],
   stages_not_on_canvas: [],
   stages_error: null,
   ...overrides,
@@ -101,6 +102,27 @@ describe('stageRows', () => {
     expect(shape(stageRows([], ['10-x']))).toEqual([['10-x', 10, null]])
     expect(stageRows([stage('10-x')], []).map((row) => row.folder)).toEqual(['10-x'])
     expect(stageRows([], [])).toEqual([])
+  })
+})
+
+describe('movedOrder', () => {
+  const folders = ['10-a', '20-b', '30-c']
+
+  it('swaps the folder with its neighbour and leaves the list as it was', () => {
+    expect(movedOrder(folders, '20-b', -1)).toEqual(['20-b', '10-a', '30-c'])
+    expect(movedOrder(folders, '20-b', 1)).toEqual(['10-a', '30-c', '20-b'])
+    expect(folders).toEqual(['10-a', '20-b', '30-c'])
+  })
+
+  it('is null at the ends of the list', () => {
+    expect(movedOrder(folders, '10-a', -1)).toBeNull()
+    expect(movedOrder(folders, '30-c', 1)).toBeNull()
+  })
+
+  it('is null for a folder that is not in the list, by the exact name', () => {
+    expect(movedOrder(folders, '20-gone', -1)).toBeNull()
+    expect(movedOrder(folders, '20-gone', 1)).toBeNull()
+    expect(movedOrder(folders, '20-B', 1)).toBeNull()
   })
 })
 

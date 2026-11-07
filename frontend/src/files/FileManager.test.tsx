@@ -31,7 +31,7 @@ const listings: Record<string, ListingEntry[]> = {
 }
 
 const mutation = (renamed: Record<string, string> = {}): MutationResponse => ({
-  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], not_declared: [], not_declared_hidden: 0 },
+  project: { id: 'demo', canvas: { nodes: [], edges: [] }, not_on_canvas: [], not_on_canvas_hidden: 0, agents_not_on_canvas: [], agents_not_on_canvas_hidden: 0, not_declared: [], not_declared_hidden: 0 },
   edge_id: null,
   node_id: null,
   renamed,
@@ -202,6 +202,25 @@ describe('FileManager', () => {
       expect(screen.getByTestId('files-hidden-note').textContent).toBe(ONE)
       act(() => useCanvasStore.setState({ notOnCanvasHidden: 2 }))
       expect(screen.getByTestId('files-hidden-note').textContent).toBe(TWO)
+    })
+
+    it('the "Not declared" list adds the agent folders with a name the app cannot use', async () => {
+      useFilesStore.setState({ folder: 'agents' })
+      useCanvasStore.setState({ agentsNotOnCanvasHidden: 1 })
+      render(<FileManager projectId="demo" />)
+      await screen.findByTestId('file-tile-agents/a')
+      fireEvent.click(screen.getByRole('radio', { name: 'Not declared' }))
+      expect(screen.getByTestId('files-hidden-note').textContent).toBe(ONE)
+      act(() => useCanvasStore.setState({ notDeclaredHidden: 1 }))
+      expect(screen.getByTestId('files-hidden-note').textContent).toBe(TWO)
+    })
+
+    it('the "Not on canvas" list of the Inputs scope does not count them', async () => {
+      useCanvasStore.setState({ agentsNotOnCanvasHidden: 1 })
+      render(<FileManager projectId="demo" />)
+      await screen.findByText('data.csv')
+      fireEvent.click(screen.getByRole('radio', { name: 'Not on canvas' }))
+      expect(screen.queryByTestId('files-hidden-note')).toBeNull()
     })
 
     it('the "Not declared" list gives its own count', async () => {
