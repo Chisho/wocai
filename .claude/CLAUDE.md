@@ -39,9 +39,11 @@ work. Design: `.docs/plans/copilot-local-design.md` (approved 2026-10-27, with
   Copilot's file tools; the file watcher records those edits with the turn as
   author, so "Undo this turn" reverts both (SPEC §6).
 - **The `wocai` command** (`backend/wocai/cli.py`, `.venv\Scripts\wocai.exe`)
-  calls `GET /api/copilot/tools` and `POST /api/copilot/call` with a call token
-  (`X-Wocai-Token`) for each stage attempt and each turn; the token names the
-  author (SPEC §6a).
+  reaches the app through files: it writes a request in `calls\` of the
+  attempt's folder (`<config root>\attempts\<hex>\`, `WOCAI_CALLS`) and reads
+  the answer. The app's exchange (`copilot/exchange.py`) answers. The folder
+  names the stage attempt or the turn, and so the author. There is no call
+  token and no HTTP route for the command (SPEC §6a).
 - **Scripts** run on this computer with the Python of `.venv`, cwd the run
   folder, each in a Windows Job Object (`backend/wocai/runtime/scripts.py`).
 - **Settings → Copilot**: the path to Copilot CLI, the model for agents and for
@@ -76,15 +78,16 @@ it in sync with this file and with the rules.
 `wocai/store/` (the project store on Windows: path-based confinement that
 refuses links and junctions, `replace_with_retry`/`rename_with_retry` for held
 files, the history log, `tx.py`, `revert.py`, `mirror.py`, `watcher.py`, the
-config store and `user_config.py`, export and import), `wocai/copilot/`
+config store and `user_config.py`, `attempts.py` the attempt folders and the
+file side of the exchange, export and import), `wocai/copilot/`
 (`runner.py` the Copilot runner and `copilot_args`, `events.py` the event map,
-`tokens.py` the call tokens, `check.py` the Copilot check, `stage.py` a stage
+`exchange.py` the exchange of the `wocai` command, `check.py` the Copilot check, `stage.py` a stage
 through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
 `wocai/runtime/` (`runs.py` the run manager, `scripts.py` the script executor
 and the Job Objects, `stage_run.py`, `report.py`, `wiring.py`),
 `wocai/assistant/` (the thirteen tools, the prompt, the turn service, the
 changelog, placement), `wocai/tooltypes.py`, `wocai/api/` (every JSON route
-typed, `api/copilot.py` the two routes of the command, `api/guard.py`;
+typed, `api/guard.py`;
 `api/schema.py` writes `backend/openapi.json`) and the WebSocket hub; React +
 TypeScript frontend (React Flow canvas with the compound agent node, a dockview
 shell, floating file windows on `react-rnd` with CodeMirror 6,
@@ -214,11 +217,11 @@ and copy the change into the rules section of `AGENTS.md`.
 Available in `.claude/agents/`:
 
 - **architect** *(read-only)* — system design, component boundaries, trade-offs, spec deltas
-- **agent-runtime-specialist** — the Copilot runner and the event module, stages and turns through Copilot, the call tokens and the `wocai` command, time limits, the fake Copilot
+- **agent-runtime-specialist** — the Copilot runner and the event module, stages and turns through Copilot, the exchange and the `wocai` command, time limits, the fake Copilot
 - **backend-developer** — FastAPI routes, the project store on Windows, the watcher, the history log, the WebSocket hub, the script executor, the PowerShell scripts
 - **frontend-developer** — React Flow canvas, inspector, Assistant panel, Runs panel and Console, Files panel, Settings and the Copilot check page, TypeScript
 - **code-reviewer** *(read-only)* — quality, correctness, invariant adherence
-- **security-expert** *(read-only)* — path confinement, the add-dirs and deny rules, the script executor, the call tokens, the GitHub tokens in Copilot's environment (SPEC.md §11)
+- **security-expert** *(read-only)* — path confinement, the add-dirs and deny rules, the script executor, the exchange folder, the GitHub tokens in Copilot's environment (SPEC.md §11)
 
 ## Context Files (load on demand)
 
