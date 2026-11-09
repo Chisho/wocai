@@ -27,7 +27,9 @@ from tests.copilot_helpers import (
     attempt_folders,
 )
 from wocai.copilot.events import CopilotEvent, event_log
-from wocai.copilot.runner import CopilotRunner
+from wocai.copilot.runner import SANDBOX_FLAGS, CopilotRunner
+from wocai.copilot import sandbox as sandbox_module
+from wocai.copilot.sandbox import fixed_roots
 from wocai.copilot.stage import (
     Deliverable,
     Manifest,
@@ -54,6 +56,14 @@ USER = Author()
 RUN_ID = "20261027-120000"
 RUN_REL = f"agents/x/runs/{RUN_ID}"
 INPUT = "files/raport ştiinţific.pdf"
+
+
+def make_run_records(run_folder: Path) -> None:
+    """The records that the runtime writes before a stage starts. In
+    sandbox mode they are read-only paths of the lists, and each path of
+    the lists must exist."""
+    for name in ("run.json", "run-report.md", "run.log"):
+        (run_folder / name).write_text("", encoding="utf-8")
 
 
 class World:
@@ -86,11 +96,13 @@ async def world(tmp_path: Path):
     await store.apply(
         CreateRunFolder(project="demo", agent="x", run_id=RUN_ID), Author(kind="agent_run", id=RUN_ID)
     )
-    return World(tmp_path, store)
+    world = World(tmp_path, store)
+    make_run_records(world.run_folder)
+    return world
 
 
 async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do the stage.\n",
-              attempt=1, command=None, model=None):
+              attempt=1, command=None, model=None, sandbox=True, reach=(INPUT,), finished=()):
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(world.tmp_path, actions)))
     events: list[CopilotEvent] = []
 
@@ -98,7 +110,7 @@ async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do
         events.append(event)
 
     outcome = await run_copilot_stage(
-        runner=CopilotRunner(command=command or fake_command(), venv_scripts=VENV_SCRIPTS),
+        runner=CopilotRunner(command=command or fake_command(), venv_scripts=VENV_SCRIPTS, sandbox=sandbox),
         attempts=world.attempts,
         store=world.store,
         project="demo",
@@ -106,7 +118,8 @@ async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do
         run_id=RUN_ID,
         stage="10-x",
         attempt=attempt,
-        reach=[INPUT],
+        reach=list(reach),
+        finished=list(finished),
         prompt=prompt,
         model=model,
         time_limit_s=time_limit_s,
@@ -291,8 +304,148 @@ def flags(world: World, flag: str) -> list[str]:
     return [value for name, value in zip(argv, argv[1:]) if name == flag]
 
 
-async def test_args_add_dirs(world, monkeypatch):
-    await run(world, monkeypatch, [], model="gpt-test")
+FIXED = [str(path) for path in fixed_roots(VENV_SCRIPTS)]
+"""The fixed roots at the head of each read-only list: the venv, the
+package `wocai` and the base Python."""
+
+
+def sandbox_record(world: World) -> dict:
+    """What the fake got in sandbox mode (`sandbox.json` of the fake)."""
+    return json.loads((world.run_folder / "10-x" / "sandbox.json").read_text(encoding="utf-8"))
+
+
+def policy_lists(world: World) -> tuple[list[str], list[str]]:
+    """(read-write, read-only) of the policy that the fake got."""
+    filesystem = sandbox_record(world)["settings"]["sandbox"]["userPolicy"]["filesystem"]
+    assert filesystem["deniedPaths"] == []
+    return filesystem["readwritePaths"], filesystem["readonlyPaths"]
+
+
+async def test_the_policy_of_a_stage_attempt(world, monkeypatch):
+    """SPEC §5: the workspace and the run folder are read-write, with the
+    attempt's calls and tmp; read-only are the fixed roots, the attached
+    scripts, the input file (not its folder) and the run's records."""
+    outcome, _ = await run(world, monkeypatch, [*finish_stage(report="Done.")])
+    assert outcome.status == "finished", outcome.reason
+    readwrite, readonly = policy_lists(world)
+    assert readwrite[:2] == [str(world.workspace), str(world.run_folder)]
+    calls, tmp = (Path(path) for path in readwrite[2:])
+    assert (calls.name, tmp.name) == ("calls", "tmp")
+    assert calls.parent == tmp.parent and calls.parent.parent == world.attempts.root
+    assert readonly == [
+        *FIXED,
+        str(world.root / "agents/x/workflow/10-x/scripts"),
+        str(world.root / INPUT),
+        *(str(world.run_folder / name) for name in ("run-report.md", "run.json", "run.log")),
+    ]
+    settings = sandbox_record(world)["settings"]
+    assert settings["autoUpdate"] is False
+    assert settings["sandbox"]["enabled"] is True
+    assert settings["sandbox"]["addCurrentWorkingDirectory"] is False
+    assert settings["sandbox"]["allowDevToolAccess"] is False
+    assert settings["sandbox"]["allowBypass"] is False
+    assert settings["sandbox"]["auth"] == {"git": False, "gh": False}
+    assert settings["sandbox"]["userPolicy"]["network"] == {"allowOutbound": False, "allowLocalNetwork": False}
+
+
+async def test_the_flags_of_a_sandboxed_stage(world, monkeypatch):
+    await run(world, monkeypatch, [])
+    argv = json.loads((world.run_folder / "10-x" / "argv.json").read_text(encoding="utf-8"))
+    for flag in SANDBOX_FLAGS:
+        assert flag in argv
+    assert "--add-dir" not in argv and "--deny-tool" not in argv and "--no-sandbox" not in argv
+
+
+async def test_the_environment_of_a_sandboxed_stage_is_short(world, monkeypatch):
+    """Sandbox design §4.2: the short list, the attempt's home and tmp, no
+    update. A token and a Copilot switch of the app do not come across."""
+    monkeypatch.setenv("GH_TOKEN", "gho_not_a_real_token")
+    monkeypatch.setenv("COPILOT_ENABLE_SOMETHING", "1")
+    monkeypatch.setenv("GIT_DIR", str(world.tmp_path))
+    await run(world, monkeypatch, [])
+    env = sandbox_record(world)["env"]
+    readwrite, _ = policy_lists(world)
+    allowed = {
+        *sandbox_module.PASSED_VARIABLES, "PATH", "VIRTUAL_ENV", "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "PIP_NO_INDEX",
+        "COPILOT_HOME", "TEMP", "TMP", "COPILOT_AUTO_UPDATE", "WOCAI_CALLS", "WOCAI_PROJECT",
+    }
+    assert set(env) <= allowed, set(env) - allowed
+    assert env["TEMP"] == env["TMP"] == readwrite[3]
+    assert env["WOCAI_CALLS"] == readwrite[2]
+    assert Path(env["COPILOT_HOME"]).parent == Path(readwrite[2]).parent
+    assert env["COPILOT_AUTO_UPDATE"] == "false"
+    assert env["PATH"].split(os.pathsep)[0] == str(VENV_SCRIPTS)
+
+
+async def test_the_home_gets_only_the_sign_in_keys(world, monkeypatch):
+    """F3: config.json of the attempt's home has the two sign-in keys of the
+    app's Copilot, and nothing else. A comment line of Copilot's file is
+    read."""
+    home = world.tmp_path / "app copilot home"
+    home.mkdir()
+    (home / "config.json").write_text(
+        '// a comment of Copilot\n{"loggedInUsers": [{"login": "ana"}], "lastLoggedInUser": {"login": "ana"},'
+        ' "trustedFolders": ["D:\\\\x"], "token": "not here"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    await run(world, monkeypatch, [])
+    assert sandbox_record(world)["config"] == {
+        "loggedInUsers": [{"login": "ana"}], "lastLoggedInUser": {"login": "ana"},
+    }
+
+
+async def test_a_later_attempt_reads_the_records_of_the_older_ones(world, monkeypatch):
+    """The prompt, the session and the report of attempt 1 are read-only in
+    attempt 2; the run folder stays read-write, so an output can be written
+    again."""
+    await run(world, monkeypatch, [write("{prompt_dir}/report.md", "First try.")])
+    await run(world, monkeypatch, [], attempt=2)
+    readwrite, readonly = policy_lists(world)
+    assert str(world.run_folder) in readwrite
+    stage = world.run_folder / "10-x"
+    assert readonly[-3:] == [str(stage / "prompt.md"), str(stage / "copilot-session.md"), str(stage / "report.md")]
+    assert str(stage / "prompt-2.md") not in readonly
+
+
+async def test_a_finished_stage_folder_is_read_only(world, monkeypatch):
+    (world.run_folder / "05-before").mkdir()
+    (world.run_folder / "10-x").mkdir()
+    await run(world, monkeypatch, [], finished=["05-before", "10-x"])
+    _, readonly = policy_lists(world)
+    assert str(world.run_folder / "05-before") in readonly
+    assert str(world.run_folder / "10-x") not in readonly
+
+
+@pytest.mark.parametrize("record", ["run.log", "run-report.md", "run.json"])
+async def test_a_missing_run_record_stops_the_attempt_before_copilot(world, monkeypatch, record):
+    """Stop 2 (SPEC §5): each path of the lists must exist. A missing
+    read-only record could be made by Copilot in its read-write run folder."""
+    (world.run_folder / record).unlink()
+    outcome, events = await run(world, monkeypatch, [say("never")])
+    assert outcome.status == "failed" and outcome.ended_by == "copilot_error"
+    assert record in outcome.reason and "does not exist" in outcome.reason
+    assert events == []
+    assert not (world.run_folder / "10-x" / "argv.json").exists()
+    assert attempt_folders(world.attempts) == []
+
+
+async def test_an_input_through_a_junction_stops_the_attempt_before_copilot(world, monkeypatch):
+    """Stop 2: a path of the lists goes through no link or junction."""
+    from tests.junctions import make_junction
+
+    outside = world.tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text("no", encoding="utf-8")
+    make_junction(world.root / "files" / "way", outside)
+    outcome, _ = await run(world, monkeypatch, [say("never")], reach=("files/way/secret.md",))
+    assert outcome.ended_by == "copilot_error"
+    assert "files/way/secret.md" in outcome.reason
+    assert not (world.run_folder / "10-x" / "argv.json").exists()
+
+
+async def test_args_add_dirs_in_mode_off(world, monkeypatch):
+    await run(world, monkeypatch, [], model="gpt-test", sandbox=False)
     scripts = world.root / "agents/x/workflow/10-x/scripts"
     assert flags(world, "--add-dir") == [
         str(world.workspace), str(world.run_folder), str(scripts), str(world.root / "files")
@@ -307,7 +460,7 @@ def run_records(world: World) -> list[str]:
 
 
 async def test_the_deny_rules_are_absolute_and_hold_the_attached_scripts(world, monkeypatch):
-    await run(world, monkeypatch, [])
+    await run(world, monkeypatch, [], sandbox=False)
     denied = flags(world, "--deny-tool")
     assert denied == [
         f"write({world.root / 'canvas.json'})",
@@ -323,7 +476,7 @@ async def test_the_deny_rules_are_absolute_and_hold_the_attached_scripts(world, 
 
 async def test_a_stage_with_no_scripts_folder_gets_no_scripts_dir_and_no_rule_for_it(world, monkeypatch):
     shutil.rmtree(world.root / "agents/x/workflow/10-x/scripts")
-    await run(world, monkeypatch, [])
+    await run(world, monkeypatch, [], sandbox=False)
     assert flags(world, "--add-dir") == [str(world.workspace), str(world.run_folder), str(world.root / "files")]
     assert flags(world, "--deny-tool") == [
         f"write({world.root / 'canvas.json'})",
@@ -341,14 +494,9 @@ async def test_each_reach_folder_is_read_only_but_not_the_own_folders(world, mon
     upstream = "agents/y/runs/r1/out.csv"
     (world.root / "agents/y/runs/r1").mkdir(parents=True)
     (world.root / upstream).write_text("a\n", encoding="utf-8")
-    monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(world.tmp_path, [])))
-    await run_copilot_stage(
-        runner=CopilotRunner(command=fake_command(), venv_scripts=VENV_SCRIPTS),
-        attempts=world.attempts, store=world.store, project="demo", agent="x",
-        run_id=RUN_ID, stage="10-x", attempt=1,
+    await run(
+        world, monkeypatch, [], sandbox=False,
         reach=[INPUT, upstream, f"{RUN_REL}/10-x/prompt.md", "agents/x/workspace/notes.md"],
-        prompt="Do the stage.\n", model=None, time_limit_s=60, author=world.author,
-        on_event=lambda event: asyncio.sleep(0),
     )
     denied = flags(world, "--deny-tool")
     assert denied[-2:] == [f"write({world.root / 'files'})", f"write({world.root / 'agents/y/runs/r1'})"]
@@ -389,15 +537,18 @@ async def test_one_spelling_of_the_root_through_a_junction(tmp_path, monkeypatch
         CreateRunFolder(project="demo", agent="x", run_id=RUN_ID), Author(kind="agent_run", id=RUN_ID)
     )
     world = World(tmp_path, store)
-    _, events = await run(world, monkeypatch, [shell("python", "-c", "import os; print(os.getcwd())")])
+    make_run_records(world.run_folder)
+    _, events = await run(world, monkeypatch, [shell("python", "-c", "import os; print(os.getcwd())")], reach=())
     prefix = str(target.resolve() / "demo")
     cwd = next(event for event in events if event.kind == "output").text.strip()
     argv = json.loads((world.run_folder / "10-x" / "argv.json").read_text(encoding="utf-8"))
     pointer = argv[argv.index("-p") + 1]
     assert cwd == str(target.resolve() / "demo" / "agents" / "x" / "workspace")
     assert f"Read the file {prefix}\\" in pointer
-    assert all(rule.startswith(f"write({prefix}\\") for rule in flags(world, "--deny-tool"))
-    assert all(folder.startswith(f"{prefix}\\") for folder in flags(world, "--add-dir"))
+    readwrite, readonly = policy_lists(world)
+    in_project = [*readwrite[:2], *readonly[len(FIXED):]]
+    assert len(in_project) == 6
+    assert all(path.startswith(f"{prefix}\\") for path in in_project)
 
 
 async def test_the_events_reach_the_caller(world, monkeypatch):
@@ -655,13 +806,13 @@ def test_a_long_event_is_cut_in_the_log():
 def test_a_reach_folder_in_an_own_folder_is_checked_as_it_resolves(world):
     """A reach path that is spelled in the workspace but leaves the project
     fails closed; it is not skipped as one of the stage's own folders."""
-    from wocai.copilot.stage import _reach_folders
+    from wocai.copilot.open_mode import reach_folders
     from wocai.store.paths import PathError
 
     own = ["agents/x/workspace", RUN_REL]
-    assert _reach_folders(world.root, own, ["agents/x/workspace/sub/a.md", INPUT]) == ["files"]
+    assert reach_folders(world.root, own, ["agents/x/workspace/sub/a.md", INPUT]) == ["files"]
     with pytest.raises(PathError):
-        _reach_folders(world.root, own, ["agents/x/workspace/../../../../outside/a.md"])
+        reach_folders(world.root, own, ["agents/x/workspace/../../../../outside/a.md"])
 
 
 async def test_an_oplock_in_the_attempt_does_not_stop_its_time_limit(world, monkeypatch):

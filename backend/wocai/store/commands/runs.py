@@ -44,6 +44,17 @@ class CreateRunFolder(Command):
     run_id: str
 
 
+class CreateRunsFolders(Command):
+    """Make the `runs` folder of each agent in `agents` that has none (SPEC
+    §6): a turn in sandbox mode makes each agent's `runs` read-only, and a
+    path of the lists must exist. `CreateAgent` makes the folder; an agent
+    made by hand or by an old import can lack it. A record, never
+    undoable."""
+
+    project: str
+    agents: list[str]
+
+
 class WriteRunState(Command):
     project: str
     agent: str
@@ -87,6 +98,20 @@ def _create_run_folder(tx: Tx, cmd: "CreateRunFolder") -> CommandResult:
         raise PathError("name_conflict", f"Run {cmd.run_id!r} already exists")
     tx.mkdir(relpath)
     return CommandResult(changed_paths=[relpath], canvas_changed=True)
+
+
+def _create_runs_folders(tx: Tx, cmd: "CreateRunsFolders") -> CommandResult:
+    made: list[str] = []
+    for agent in cmd.agents:
+        validate_segment(agent)
+        if not confined.is_dir(tx.root, f"agents/{agent}"):
+            raise PathError("not_found", f"No agent named {agent!r}")
+        relpath = runs_dir(agent)
+        resolve_in_project(tx.root, relpath)
+        if not confined.exists(tx.root, relpath):
+            tx.mkdir(relpath)
+            made.append(relpath)
+    return CommandResult(changed_paths=made)
 
 
 def _write_run_state(tx: Tx, cmd: "WriteRunState") -> CommandResult:
@@ -273,6 +298,7 @@ def _copy_source_size(root: Path, source_root: Path, source_run: str, source: st
 
 
 FILE_HANDLERS[CreateRunFolder] = _create_run_folder
+FILE_HANDLERS[CreateRunsFolders] = _create_runs_folders
 FILE_HANDLERS[WriteRunState] = _write_run_state
 FILE_HANDLERS[DeleteRun] = _delete_run
 FILE_HANDLERS[CopyRunFiles] = _copy_run_files

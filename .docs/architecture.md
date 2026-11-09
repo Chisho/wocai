@@ -126,11 +126,17 @@ never modified, and git-ignored on this branch).
 │   │   ├── tooltypes.py     # ToolSpec, ToolCall (name, arguments: dict), ToolResult — shared by both toolsets
 │   │   │                    #   and the exchange
 │   │   ├── copilot/
-│   │   │   ├── runner.py      # CopilotRunner (configured_command: env → Settings → PATH; run → CopilotRun),
-│   │   │   │                  #   copilot_args (every flag, in one place), PROMPT_POINTER, resolve_command and
+│   │   │   ├── runner.py      # CopilotRunner (configured_command: env → Settings → PATH; sandbox: the one
+│   │   │   │                  #   holder of the mode; run → CopilotRun), Mode = Sandboxed | Open, copilot_args
+│   │   │   │                  #   (every flag, in one place; SANDBOX_FLAGS), PROMPT_POINTER, resolve_command and
 │   │   │   │                  #   locate (an npm .cmd shim is run as node index.js), run_with_grant (the attempt
-│   │   │   │                  #   folder, the exchange, the WOCAI_* environment; the end removes the folder),
-│   │   │   │                  #   copilot_end, CopilotUnavailable, CopilotMissing
+│   │   │   │                  #   folder, the exchange, the lists and the policy, the environment; the end
+│   │   │   │                  #   removes the folder), copilot_end, CopilotUnavailable, CopilotMissing
+│   │   │   ├── sandbox.py     # sandbox mode: Sandboxed (project, readwrite, readonly), check_lists (stop 2),
+│   │   │   │                  #   fixed_roots, policy_settings, sandbox_env (PASSED_VARIABLES), SandboxRefused
+│   │   │   ├── open_mode.py   # mode off (temporary, TASK-094 deletes it): Open (add_dirs, deny_writes),
+│   │   │   │                  #   stage_open (reach_folders, stage_add_dirs, stage_deny_writes), turn_open
+│   │   │   │                  #   (turn_deny_writes), open_env
 │   │   │   ├── events.py      # THE ONLY MODULE THAT KNOWS COPILOT'S JSON LINES: parse_line → CopilotEvent
 │   │   │   │                  #   (message, tool, output, final, error, raw); event_log (Wocai's log line);
 │   │   │   │                  #   limit_text; LOG_TEXT_CAP (4,000)
@@ -141,7 +147,8 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   its own
 │   │   │   ├── stage.py       # one stage attempt: Manifest, PreviousAttempt, stage_prompt, StageToolset
 │   │   │   │                  #   (finish_stage, fail_stage), attempt_suffix, run_copilot_stage (the workspace check,
-│   │   │   │                  #   prompt file, add-dirs, deny rules, session file), StageOutcome, ended_words
+│   │   │   │                  #   prompt file, the lists of _stage_lists or stage_open, session file),
+│   │   │   │                  #   StageOutcome, ended_words
 │   │   │   └── check.py       # check_copilot (`--version` only, 20 s, contained), CopilotChecker (one at a time),
 │   │   │                      #   CopilotCheck, INSTALL_STEPS
 │   │   ├── api/
@@ -196,7 +203,7 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   (the time limit, the project snapshot, the last PRIOR_TURNS = 10 turns, the
 │   │   │   │                  #   message, the attachments)
 │   │   │   ├── service.py     # AssistantService: one turn = one Copilot process; the prompt file, the grant with
-│   │   │   │                  #   _RecordFirst (reconcile before each call, the calls in flight), _deny_writes,
+│   │   │   │                  #   _RecordFirst (reconcile before each call, the calls in flight), _turn_lists,
 │   │   │   │                  #   live_turn_for, the live view (LIVE_STEPS = 50), the terminal record,
 │   │   │   │                  #   _direct_changes, stop() at shutdown (backend_stopping)
 │   │   │   ├── changelog.py   # summarize(): a turn's Change list -> one compact line
@@ -213,7 +220,8 @@ never modified, and git-ignored on this branch).
 │   │       ├── layout.py      # folder conventions, stage numbering arithmetic, child_position
 │   │       ├── scaffold.py    # project / agent / stage folder creation + stubs; AGENT_JSON_STUB
 │   │       ├── config.py      # ConfigStore: <config root>/app.json, read strictly (extra="forbid" →
-│   │       │                  #   invalid_config); Defaults (the Copilot settings, the script limits, the history caps)
+│   │       │                  #   invalid_config); Defaults (the sandbox key, the Copilot settings, the script
+│   │       │                  #   limits, the history caps); sandbox_mode; save_app_settings keeps the sandbox key
 │   │       ├── user_config.py # UserConfigStore: <config root>/users/<author id>/ — settings.json (appearance, pins),
 │   │       │                  #   layouts/<project>.json (at most 65,536 bytes)
 │   │       ├── runstate.py    # RunState (kind agent|stage|script) / StageState (time_limit_s, session_file, ended_by)
@@ -540,17 +548,24 @@ stage; the route's project, agent and run id are the run's identity, and a
    `attempt_suffix`) through the store as the run, then checks that the
    workspace exists (else the attempt fails as `copilot_error` with a
    reason that names the folder, before Copilot starts), builds
-   `StageToolset`, computes the reach folders (`_reach_folders`: the
-   parent folder of each input and upstream output that is not the
-   workspace, the run folder or the scripts folder, nor in one), the
-   add-dirs (`_add_dirs`: the workspace, the run folder,
-   `workflow/<stage>/scripts` when `list_dir` finds it, then the reach
-   folders; each through `resolve_in_project`) and the deny rules
-   (`_deny_writes`: `canvas.json`, `history`, `agents/<a>/agent.json`, the
-   scripts folder, the run's `run-report.md`, `run.json` and `run.log`,
-   and each reach folder — absolute, as they resolve), and calls
-   `run_with_grant` with cwd = the workspace and
-   `--share <run>/<stage>/copilot-session.md`. The report draft of the
+   `StageToolset` and picks the mode of the runner (`runner.sandbox`). In
+   sandbox mode, `_stage_lists` gives a `Sandboxed`: read-write the
+   workspace and the run folder; read-only `workflow/<stage>/scripts` when
+   `list_dir` finds it, each input and upstream output file, the run's
+   `run-report.md`, `run.json` and `run.log`, the folder of each finished
+   stage (`finished`, from `run.json`; not this stage) and the records of
+   the older attempts of this stage that exist (`ATTEMPT_RECORDS`:
+   `prompt`, `copilot-session`, `report`, with `attempt_suffix`). In mode
+   off, `stage_open` (`copilot/open_mode.py`) computes the reach folders
+   (`reach_folders`: the parent folder of each input and upstream output
+   that is not the workspace, the run folder or the scripts folder, nor in
+   one), the add-dirs (`stage_add_dirs`: the workspace, the run folder,
+   the scripts folder, then the reach folders; each through
+   `resolve_in_project`) and the deny rules (`stage_deny_writes`:
+   `canvas.json`, `history`, `agents/<a>/agent.json`, the scripts folder,
+   the run's `run-report.md`, `run.json` and `run.log`, and each reach
+   folder — absolute, as they resolve). It calls `run_with_grant` with
+   cwd = the workspace and `--share <run>/<stage>/copilot-session.md`. The report draft of the
    prompt is `<run>/<stage>/report.md` (`report-<n>.md`).
 4. Each `CopilotEvent` goes to `observe`, which appends
    `log_line(now, *event_log(stage.folder, event))` to `run.log`.
@@ -617,17 +632,23 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   line gives the script, and the argv is `[node, index.js, …]` (the
   `node.exe` beside the shim, else `node` on PATH). A missing program is
   `CopilotMissing`; a shim it cannot use is `CopilotUnavailable`.
+- **The mode** (`CopilotRunner.sandbox`, the one holder): `create_app`
+  reads `ConfigStore.sandbox_mode()` one time (`Defaults.sandbox`, a
+  `StrictBool` or None; None and true are on). A stage and a turn pick
+  `Sandboxed` or `Open` from it; `run_with_grant` has the one `isinstance`
+  and `copilot_args` the one `match`.
 - **The flags** (`copilot_args`, the one place): `-p PROMPT_POINTER`,
   `--output-format json`, `--no-ask-user`, `--no-color`,
-  `--allow-all-tools`, one `--add-dir` per folder, one `--deny-tool
-  write(<path>)` per path, `--share <file>`, `--model <m>` when set.
+  `--allow-all-tools`; in sandbox mode `SANDBOX_FLAGS` (`--sandbox`,
+  `--no-auto-update`, `--disallow-temp-dir`, `--allow-all-paths`,
+  `--disable-builtin-mcps`, `--no-custom-instructions`); in mode off
+  `--no-sandbox`, one `--add-dir` per folder and one `--deny-tool
+  write(<path>)` per path; then `--share <file>`, `--model <m>` when set.
+  `--available-tools` waits for the live check (sandbox design §11).
 - **The process** (`CopilotRunner.run`): `start_contained` (a new job,
   `CREATE_NEW_PROCESS_GROUP`, stdin `DEVNULL`, a 16 MiB line limit), the
-  environment of `_env` (the app's, with the `WOCAI_*` variables, and
-  `venv_env` of `runtime/scripts.py`: the venv's Scripts folder first on
-  PATH, `VIRTUAL_ENV`, `PYTHONUTF8=1`, `PYTHONDONTWRITEBYTECODE=1`,
-  `PIP_NO_INDEX=1`; the GitHub tokens stay, Copilot signs in with them),
-  `_read_events` (every line through
+  environment that `run_with_grant` gives (whole, never merged with the
+  app's), `_read_events` (every line through
   `parse_line`; it always reads to the end, so Copilot never blocks on a full
   pipe; the first exception of `on_event` is raised after the run), stderr
   into a 64 KiB `Capture`, `ended_in_time` for the time limit, then
@@ -637,10 +658,25 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   time limit), `final`, `last_message`, `stderr`, `timed_out`.
 - **The grant** (`run_with_grant`): makes the attempt folder
   (`AttemptStore.make`), starts its `Exchange` (which writes
-  `calls/tools.json`), runs Copilot with `WOCAI_CALLS` and `WOCAI_PROJECT`,
-  then in every case (`finally`) stops the exchange and removes the folder,
-  and gives `(CopilotRun, None)` or `(None, reason)` when Copilot could not
-  start (also when the folder cannot be made). `copilot_end(ran, unavailable, limit, unit)`
+  `calls/tools.json`). In sandbox mode it then checks the lists
+  (`check_lists`, stop 2: each project path exists, as a real folder for
+  read-write and a real file or folder for read-only, with no link or
+  junction on its way through `confined.kind`; each fixed root is a real
+  folder), adds the fixed roots (`fixed_roots`: the venv, the package
+  `wocai`, the base Python) at the head of the read-only list and the
+  attempt's `calls/` and `tmp/` at the end of the read-write list, writes
+  the policy (`AttemptStore.write_policy`: `home/settings.json` from
+  `policy_settings`, `home/config.json` with the two sign-in keys of
+  `copilot_home()`, and `tmp/`), and gives Copilot `sandbox_env` (the
+  Windows, proxy and certificate variables of `PASSED_VARIABLES`, a
+  `PATH` of the venv's Scripts and the Windows folders, `venv_env`,
+  `COPILOT_HOME`, `TEMP` and `TMP` of the attempt,
+  `COPILOT_AUTO_UPDATE=false`). In mode off it gives `open_env` (the
+  app's environment with `venv_env`; the GitHub tokens stay). Both add
+  `WOCAI_CALLS` and `WOCAI_PROJECT`. Then in every case (`finally`) it
+  stops the exchange and removes the folder, and gives `(CopilotRun,
+  None)` or `(None, reason)` when Copilot could not start or a path of the
+  lists failed its check (`SandboxRefused`). `copilot_end(ran, unavailable, limit, unit)`
   gives the run or `("copilot_error" | "time_limit", reason)`, with the same
   texts for a stage and a turn.
 - **The event module** (`events.py`): the only module that reads a raw
@@ -673,7 +709,10 @@ attempt names the attempt, so the author of each call.
 - **The attempt folder** (`store/attempts.py`, `AttemptStore`):
   `<config root>/attempts/<16 hex>/` with `held` (open while the attempt
   lives: Windows then refuses a rename of the folder), `calls/` and
-  `taken/`. `make` before Copilot starts (a cancel during the make does
+  `taken/`; in sandbox mode also `home/` (`COPILOT_HOME`: the policy
+  `settings.json` and the sign-in keys `config.json`, on no list of the
+  policy) and `tmp/` (`TEMP` and `TMP`, read-write), from
+  `write_policy`. `make` before Copilot starts (a cancel during the make does
   not stop it: the new folder is removed when it is there); `remove` at
   the end (`rmtree`,
   five tries; a folder that stays is a log line, never a failure). A
@@ -866,12 +905,17 @@ the project), reconciles the project, mints the turn id, writes the
 `[start]` log line and the `running` record, builds `AssistantToolset` and
 `turn_prompt`, sets the live view, notifies, and spawns the supervisor.
 `_drive` writes the prompt (`WriteTurnPrompt`, `assistant/turns/<id>.md`),
-builds `copilot_args` (cwd and the one add-dir = the project folder;
-`_deny_writes`: `canvas.json`, `history`, `assistant/transcript.jsonl`,
+picks the mode of the runner — in sandbox mode `_turn_lists` (read-write
+`TURN_READWRITE` = `files`, `agents`; read-only `canvas.json`,
+`assistant`, each `agents/<a>/agent.json` that exists and each
+`agents/<a>/runs`; a missing `runs` is made first with
+`CreateRunsFolders`, a record that is never undoable), in mode off
+`turn_open` (the one add-dir = the project folder; `turn_deny_writes`:
+`canvas.json`, `history`, `assistant/transcript.jsonl`,
 `assistant/transcript.md`, `assistant/assistant.log`, `agents/*/agent.json`,
-`agents/*/runs`, absolute; `--share assistant/turns/<id>-session.md`; the
-model `Defaults.assistant_model`), and calls `run_with_grant` with the turn
-grant and the limit `Defaults.turn_time_limit_minutes * 60`. `observe`
+`agents/*/runs`, absolute) — and calls `run_with_grant` with cwd = the
+project folder, `--share assistant/turns/<id>-session.md`, the model
+`Defaults.assistant_model`, the turn grant and the limit `Defaults.turn_time_limit_minutes * 60`. `observe`
 appends one `assistant.log` line per event, appends a `Step` (`_step_for`)
 to the live view and keeps the newest `LIVE_STEPS` = 50, appends each
 message's full text to `view.messages`, and notifies. `_outcome` gives
@@ -1125,8 +1169,17 @@ through `ProjectStore.apply`: config is not project state. `Defaults`:
 the text is the value of `--model`; `AgentSettings.model` and the agent
 settings route use the same type), `stage_time_limit_minutes` (20, 1..600),
 `turn_time_limit_minutes` (15, 1..120), `script_timeout_s` (120),
-`script_output_cap_bytes` (65,536), and the four history caps. The
-frontend edits them in one draft (`settings/sharedSettings.ts`) across the
+`script_output_cap_bytes` (65,536), and the four history caps.
+`Defaults.sandbox` (`StrictBool` or None, `exclude=True`) is the mode of
+SPEC §5: None (no key) and true are sandbox mode, false is mode off
+(temporary, TASK-094 deletes it). `sandbox_mode()` gives it; `create_app`
+reads it one time and gives it to `CopilotRunner`, so a change needs a
+restart. Only a hand edit sets it: the API never gives it (`exclude`), a
+`PUT /api/config/app` that carries it is refused with `sandbox_setting`
+(400), and `save_app_settings` writes the key back as the file holds it
+(and refuses with `invalid_config` when the file is not valid now, because
+the key that it holds is not known). The frontend edits the other settings
+in one draft (`settings/sharedSettings.ts`) across the
 Copilot, Scripts and History sections. `AgentSettings` (in `agent.json`)
 has `model` and `time_limit_minutes` with the same bounds.
 
@@ -1154,7 +1207,8 @@ has `model` and `time_limit_minutes` with the same bounds.
 | `unsupported_media_type`, `file_too_large` | 415, 413 | `GET /raw`; a file over a limit |
 | `backend_stopping` | 503 | a run start or resume after `RunManager.stop` began |
 | `arguments_too_large` | 400 | script arguments over the caps (the route answers 422 first) |
-| `invalid_config` | 409 | `app.json` or a user's `settings.json` that is not valid |
+| `invalid_config` | 409 | `app.json` or a user's `settings.json` that is not valid; a save of the settings over an `app.json` that is not valid |
+| `sandbox_setting` | 400 | a `PUT /api/config/app` that carries `defaults.sandbox` (only a hand edit of `app.json` sets the mode) |
 | `layout_too_large` | 413 | a layout over 65,536 bytes |
 | `import_target`, `import_source` | 400 | a Files-panel import into or from a place that is not allowed |
 | `import_too_large`, `import_too_many` | 413 | the import caps |

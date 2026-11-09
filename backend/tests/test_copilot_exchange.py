@@ -525,6 +525,7 @@ async def test_only_ids_that_stay_in_calls_are_skipped(live):
 
 async def test_a_cancel_during_the_make_removes_the_new_folder(tmp_path, monkeypatch):
     """Round 2, item 5: no folder and no open `held` file stay."""
+    from wocai.copilot.open_mode import Open
     from wocai.copilot.runner import CopilotRunner, run_with_grant
 
     attempts = AttemptStore(tmp_path / "config")
@@ -547,7 +548,10 @@ async def test_a_cancel_during_the_make_removes_the_new_folder(tmp_path, monkeyp
             attempts,
             turn_grant(GateToolset()),
             cwd=tmp_path,
-            args=[],
+            prompt_file=tmp_path / "prompt.md",
+            model=None,
+            mode=Open(),
+            share_file=tmp_path / "session.md",
             time_limit_s=60,
             on_event=no_event,
         )

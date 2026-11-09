@@ -238,6 +238,21 @@ Decisions of the user:
 - If the sandbox cannot start, the attempt stops. The UI shows the mode, and
   `run-report.md` records it (the user's approval of 2026-11-07).
 
+Progress (design §14):
+
+- Done: step 0 (BUG-055), step 2 (the SPEC and the rules), step 3 (the
+  exchange folder, no HTTP and no token), steps 4 and 5 (the mode key, the
+  mode holder `CopilotRunner.sandbox`, `Sandboxed` and `Open`,
+  `copilot/open_mode.py`, the lists of a stage and a turn, stop 2, the
+  flags, the short environment, the policy file in the attempt's home,
+  `CreateRunsFolders`). The tests run in sandbox mode with the fake
+  Copilot; the fake does not enforce the policy.
+- Open: step 6 (stops 1 and 3 to 6, the runner's stop path), step 7
+  (scripts in sandbox mode, the report lines, the copy of the records and
+  the `--share` move, `RuntimeView`), step 8 (the UI), step 9
+  (`probe-sandbox.ps1`, one live check here, then at work).
+  `--available-tools` waits for the live check.
+
 #### TASK-093 — Connect to the company's MCP tools — **Low** (waits for the company)
 
 The user's note of 2026-11-06: the company plans to open MCP access to its own

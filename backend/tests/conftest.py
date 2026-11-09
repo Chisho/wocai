@@ -24,6 +24,15 @@ F17). So a test that does not give the fake Copilot gets "Copilot CLI was
 not found", and never starts the real Copilot that is signed in on a work
 machine and spends its requests. A test that needs the fake sets the
 variable again, or gives the runner its command.
+
+`COPILOT_HOME` is an empty folder of the suite: the attempt store copies
+the sign-in keys of the app's Copilot from there (`login_keys`), so no test
+reads `~/.copilot` of the user.
+
+The tests run in sandbox mode (sandbox design §9). Its environment is a
+short list (`PASSED_VARIABLES` of wocai/copilot/sandbox.py); the suite adds
+the two variables of the fake Copilot to it, so the fake still reads its
+script or its policy. Only the tests of script runs set mode off.
 """
 
 import atexit
@@ -32,6 +41,8 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+
+import pytest
 
 _SUITE_ROOT = Path(tempfile.mkdtemp(prefix="wocai-suite-"))
 atexit.register(shutil.rmtree, _SUITE_ROOT, ignore_errors=True)
@@ -42,3 +53,16 @@ os.environ["WOCAI_PROJECTS_ROOT"] = str(_SUITE_ROOT / "projects")
 os.environ["WOCAI_CONFIG_ROOT"] = str(_SUITE_ROOT / "config")
 os.environ["WOCAI_EXPORTS_ROOT"] = str(_SUITE_ROOT / "exports")
 os.environ["WOCAI_COPILOT_COMMAND"] = json.dumps(["wocai-test-no-such-copilot"])
+os.environ["COPILOT_HOME"] = str(_SUITE_ROOT / "copilot-home")
+
+
+@pytest.fixture(autouse=True)
+def _fake_copilot_variables_pass(monkeypatch):
+    """The two variables of the fake Copilot reach it in sandbox mode. A
+    fixture, not an import here: an import of `wocai` at the load of this
+    file changes the timing of the tests of the exchange."""
+    from wocai.copilot import sandbox
+
+    monkeypatch.setattr(
+        sandbox, "PASSED_VARIABLES", (*sandbox.PASSED_VARIABLES, "FAKE_COPILOT_SCRIPT", "FAKE_COPILOT_POLICY")
+    )

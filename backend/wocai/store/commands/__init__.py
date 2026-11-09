@@ -71,6 +71,7 @@ from wocai.store.commands.files import (
 from wocai.store.commands.runs import (
     CopyRunFiles,
     CreateRunFolder,
+    CreateRunsFolders,
     DeleteRun,
     WriteRunState,
     require_run,
@@ -123,6 +124,7 @@ __all__ = [
     "WriteTurnPrompt",
     "CopyRunFiles",
     "CreateRunFolder",
+    "CreateRunsFolders",
     "DeleteRun",
     "WriteRunState",
 ]

@@ -131,9 +131,10 @@ also after the checklist, so no number changes."""
 
 WOCAI_FLAGS = (
     "-p", "--output-format", "--no-ask-user", "--no-color", "--allow-all-tools",
-    "--add-dir", "--deny-tool", "--share", "--model",
+    "--no-sandbox", "--add-dir", "--deny-tool", "--share", "--model",
 )
-"""The flags that `copilot_args` gives Copilot."""
+"""The flags that `copilot_args` gives Copilot in mode off (`Open`), the
+mode of this probe."""
 
 PREAMBLE = (
     "This is a test of GitHub Copilot CLI for the Wocai app. Do only what this file says. "
@@ -439,9 +440,12 @@ class Probe:
         run = Run(key=key, cwd=cwd, args=args, env_notes=notes, share=share)
         self.runs[key] = run
         assert self.argv_start is not None
-        # The environment of a Copilot run of Wocai (`CopilotRunner._env`):
-        # the app's environment, the venv's Scripts first on PATH, UTF-8.
-        env = self.runner._env({})
+        # The environment of a Copilot run of Wocai in mode off
+        # (`open_env`): the app's environment, the venv's Scripts first on
+        # PATH, UTF-8.
+        from wocai.copilot.open_mode import open_env
+
+        env = open_env({}, self.runner.venv_scripts)
         for name, value in env_changes.items():
             if value is None:
                 env.pop(name, None)
@@ -556,6 +560,7 @@ class Probe:
         stop_after_s: float | None = None,
     ) -> Run:
         """A run with a prompt file, with the flags of `copilot_args`."""
+        from wocai.copilot.open_mode import Open
         from wocai.copilot.runner import copilot_args
 
         place.make()
@@ -563,8 +568,7 @@ class Probe:
         args = copilot_args(
             prompt_file=place.prompt,
             model=model,
-            add_dirs=[place.work, place.run, *(add_dirs or [])],
-            deny_writes=deny or [],
+            mode=Open(add_dirs=[place.work, place.run, *(add_dirs or [])], deny_writes=deny or []),
             share_file=place.share,
         ) + (extra_args or [])
         return await self.start(
@@ -1496,7 +1500,7 @@ def checklist(p: Probe) -> list[str]:
         f".venv first: {_yes(f.get('shell_venv', False))}; wocai found: {_yes(f.get('shell_wocai', False))}",
         lambda: "OK" if f["shell_python"] and f.get("shell_wocai") else "CHANGE",
         "If `python` is not the one of .venv, or `wocai` was not found, the PATH of Copilot's shell is not the one "
-        "that Wocai gives: change `_env` in `backend/wocai/copilot/runner.py`. The tool name of the shell goes "
+        "that Wocai gives: change `open_env` in `backend/wocai/copilot/open_mode.py`. The tool name of the shell goes "
         "into `.docs/copilot-connection.md`.",
     )
     add(

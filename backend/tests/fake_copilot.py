@@ -55,7 +55,10 @@ It checks that `-p` is there and that the file that the `-p` text names
 exists, and writes its argv to `argv.json` next to that file (in its cwd
 when the check fails). So a stage's argv stays in the stage's folder of the
 run, not in the agent's workspace. When `--share` is
-in argv, it writes a short Markdown text to that file when it stops.
+in argv, it writes a short Markdown text to that file when it stops. When
+`--sandbox` is in argv, it also writes `sandbox.json` there: the
+`settings.json` and `config.json` of its `COPILOT_HOME`, and its
+environment (`_record_sandbox`).
 """
 
 from __future__ import annotations
@@ -193,6 +196,23 @@ def _fill(value, names: dict[str, str]):
     return value
 
 
+def _record_sandbox(path: Path) -> None:
+    """What a sandboxed start got: the policy and the sign-in keys of its
+    COPILOT_HOME, and its environment. The attempt folder goes at the end of
+    the attempt, so a test reads them here. The fake does not enforce the
+    policy: it proves Wocai's half only."""
+    home = Path(os.environ["COPILOT_HOME"])
+
+    def read(name: str):
+        file = home / name
+        return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else None
+
+    path.write_text(
+        json.dumps({"settings": read("settings.json"), "config": read("config.json"), "env": dict(os.environ)}),
+        encoding="utf-8",
+    )
+
+
 def main() -> None:
     argv = sys.argv[1:]
     sys.stdout.reconfigure(encoding="utf-8")
@@ -211,6 +231,8 @@ def main() -> None:
         _finish(argv, 2)
     prompt_file = Path(match["path"])
     (prompt_file.parent / "argv.json").write_text(json.dumps(argv), encoding="utf-8")
+    if "--sandbox" in argv:
+        _record_sandbox(prompt_file.parent / "sandbox.json")
     actions = _actions(prompt_file)
     if actions is None:
         print(

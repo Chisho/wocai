@@ -105,6 +105,8 @@ _STATUS_FOR_CODE = {
     # Pass 8 (CR-019).
     "copy_too_large": 413,
     "copy_source": 400,
+    # TASK-092 (the sandbox).
+    "sandbox_setting": 400,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -204,6 +206,8 @@ def create_app() -> FastAPI:
         command=settings.copilot_command,
         venv_scripts=settings.venv_scripts,
         settings_path=lambda: config.app_settings().defaults.copilot_path,
+        # Read one time: a change of the mode needs a restart (SPEC §5).
+        sandbox=config.sandbox_mode(),
     )
     copilot_checker = CopilotChecker()
     runs = RunManager(

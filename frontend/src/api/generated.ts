@@ -13,7 +13,12 @@ export interface paths {
         };
         /** Read App Settings */
         get: operations["read_app_settings_api_config_app_get"];
-        /** Write App Settings */
+        /**
+         * Write App Settings
+         * @description Save the settings. The sandbox mode is not one of them: only a hand
+         *     edit of `app.json` sets it, and the app reads it when it starts (SPEC
+         *     §5). A body that carries `defaults.sandbox` is refused.
+         */
         put: operations["write_app_settings_api_config_app_put"];
         post?: never;
         delete?: never;

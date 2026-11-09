@@ -552,7 +552,7 @@ async def test_the_prompt_file_is_a_trail_and_no_history_entry(world):
     assert (root / "assistant" / "turns" / f"{view.turn_id}-session.md").is_file()
     assert all("assistant/" not in path for e in store.history("demo").entries for path in e.paths)
     argv = json.loads((root / "assistant" / "turns" / "argv.json").read_text(encoding="utf-8"))
-    assert argv[argv.index("--add-dir") + 1] == str(root.resolve())
+    assert "--sandbox" in argv and "--add-dir" not in argv
 
 
 async def test_an_edit_made_before_the_turn_is_not_the_turns(world):
@@ -596,6 +596,10 @@ class TimeLimits:
     def __init__(self, runner) -> None:
         self._runner = runner
         self.seen: list[float] = []
+
+    def __getattr__(self, name: str):
+        # The mode and the venv of the real runner (`run_with_grant`).
+        return getattr(self._runner, name)
 
     async def run(self, **fields):
         self.seen.append(fields["time_limit_s"])

@@ -252,9 +252,10 @@ Write the result in "Results at work" (below): only the deny rules, the
 file watcher and Undo guard the files.
 
 **19.11 The form of a deny rule (sections 8.1 to 8.4).** The deny rules
-come from `_deny_writes` in `backend/wocai/copilot/stage.py` (a stage:
-`canvas.json`, `history`, the agent's `agent.json`, the stage's `scripts`
-folder) and `_deny_writes` in `backend/wocai/assistant/service.py` (a turn:
+of mode off come from `stage_deny_writes` in
+`backend/wocai/copilot/open_mode.py` (a stage: `canvas.json`, `history`,
+the agent's `agent.json`, the stage's `scripts` folder) and
+`turn_deny_writes` in the same file (a turn:
 `canvas.json`, `history`, `assistant\transcript.jsonl`,
 `assistant\transcript.md`, `assistant\assistant.log`,
 `agents\*\agent.json`, `agents\*\runs`). Both give absolute paths with
@@ -277,13 +278,14 @@ changes.
 
 **19.12 A folder rule and a file in the folder (section 8.5).** If the
 rule of a folder does not guard the files in it, add a rule for its files
-(for example `<folder>\*` or `<folder>\**`, in the form that held) in both
-`_deny_writes` functions: for `history` and the scripts folder of a stage
-in `stage.py`, and for `history` and `agents\*\runs` in `service.py`.
+(for example `<folder>\*` or `<folder>\**`, in the form that held) in
+`stage_deny_writes` (for `history` and the scripts folder of a stage) and
+`turn_deny_writes` (for `history` and `agents\*\runs`), both in
+`open_mode.py`.
 
 **19.13 The * patterns of the Assistant (section 8.6).** If a `*` rule did
-not hold, list each agent by its name in `_deny_writes` of
-`backend/wocai/assistant/service.py` (`agents\<name>\agent.json` and
+not hold, list each agent by its name in `turn_deny_writes` of
+`backend/wocai/copilot/open_mode.py` (`agents\<name>\agent.json` and
 `agents\<name>\runs`). The function then needs the list of agents: read it
 from the store before the turn starts. An agent that the turn adds has no
 rule; write that limit in SPEC §6.

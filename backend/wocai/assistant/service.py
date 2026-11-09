@@ -26,29 +26,27 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from pathlib import Path
 
 from wocai.assistant.changelog import summarize
 from wocai.assistant.prompt import INSTRUCTIONS, turn_prompt
 from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.events import CopilotEvent, event_log
-from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_end, run_with_grant
+from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_end, run_with_grant
 from wocai.copilot.exchange import Grant
+from wocai.copilot.open_mode import turn_open
+from wocai.copilot.sandbox import Sandboxed
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 from wocai.runtime.runs import RunManager
 from wocai.store.attempts import AttemptStore
 from wocai.store.author import Author
-from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt
+from wocai.store.commands import AppendAssistantLog, CreateRunsFolders, RecordAssistantTurn, WriteTurnPrompt
 from wocai.store.commands.files import turn_prompt_path
 from wocai.store.config import ConfigStore, Defaults
-from wocai.store.paths import CANVAS_FILE, PathError, normalize_relpath, resolve_in_project
+from wocai.store.paths import CANVAS_FILE, PathError, normalize_relpath
 from wocai.store.store import ProjectStore
 from wocai.store.transcript import (
     ASSISTANT_DIR,
-    ASSISTANT_LOG,
     STEP_TEXT_CAP,
-    TRANSCRIPT_JSONL,
-    TRANSCRIPT_MD,
     Change,
     Step,
     TurnRecord,
@@ -94,30 +92,11 @@ def _session_path(turn_id: str) -> str:
     return turn_prompt_path(turn_id).removesuffix(".md") + "-session.md"
 
 
-def _deny_writes(root: Path) -> list[str]:
-    """The paths that Copilot may not write, absolute as they resolve: the
-    files of the project store (canvas.json, history, the transcript and the
-    log of the Assistant), each agent's settings and each agent's run
-    records. assistant/turns/ stays writable: Copilot writes its session
-    there (`--share`). If Copilot does not keep to a rule, an edit of
-    canvas.json or an agent.json is on the watcher's surface: it is recorded
-    as part of the turn, and "Undo this turn" removes it (copilot-local
-    design §8.3). The watcher does not record an edit under history/,
-    assistant/ or runs/; the rules and the instructions are the only guard
-    there."""
-    base = root.resolve()
-    owned = [
-        CANVAS_FILE,
-        "history",
-        f"{ASSISTANT_DIR}/{TRANSCRIPT_JSONL}",
-        f"{ASSISTANT_DIR}/{TRANSCRIPT_MD}",
-        f"{ASSISTANT_DIR}/{ASSISTANT_LOG}",
-    ]
-    return [
-        *(str(resolve_in_project(root, name)) for name in owned),
-        str(base / "agents" / "*" / "agent.json"),
-        str(base / "agents" / "*" / "runs"),
-    ]
+TURN_READWRITE = ("files", "agents")
+"""The read-write paths of a turn in sandbox mode (SPEC §6). The project
+folder itself is not read-write (F25), so `.git`, `AGENTS.md`, `.github`
+and the temporary name of `canvas.json` are closed, and `history` is on no
+list."""
 
 
 def _outcome(
@@ -553,26 +532,55 @@ class AssistantService:
                 view.messages.append(event.text)
             await self._notify(view)
 
-        args = copilot_args(
-            prompt_file=root / turn_prompt_path(view.turn_id),
-            model=view.model,
-            add_dirs=[root.resolve()],
-            deny_writes=_deny_writes(root),
-            share_file=root / _session_path(view.turn_id),
-        )
+        mode = await self._turn_lists(project, author) if self._runner.sandbox else turn_open(root)
         grant = Grant(project=project, author=author, toolset=calls)
         ran, unavailable = await run_with_grant(
             self._runner,
             self._attempts,
             grant,
             cwd=root,
-            args=args,
+            prompt_file=root / turn_prompt_path(view.turn_id),
+            model=view.model,
+            mode=mode,
+            share_file=root / _session_path(view.turn_id),
             time_limit_s=time_limit_s,
             on_event=observe,
         )
         status, reason, reply = _outcome(ran, unavailable, time_limit_s)
         view.reply_text = reply
         return status, reason
+
+    async def _turn_lists(self, project: str, author: Author) -> Sandboxed:
+        """The lists of a turn in sandbox mode (SPEC §6): `TURN_READWRITE`;
+        read-only: `canvas.json`, the `assistant` folder, and each agent's
+        `agent.json` and `runs`. A `runs` folder that is missing is made
+        first (`CreateRunsFolders`), so the agent's run records are
+        read-only too. `run_with_grant` adds the fixed roots and the turn's
+        own folders, and checks every path: a missing `files` or `agents`
+        folder fails the turn there."""
+        try:
+            agents = [
+                path.removeprefix("agents/").removesuffix("/")
+                for path in self._store.list_dir(project, "agents").paths
+                if path.endswith("/")
+            ]
+        except PathError:
+            agents = []
+        names = {agent: set(self._store.list_dir(project, f"agents/{agent}").paths) for agent in agents}
+        missing = [
+            agent for agent in agents
+            if f"agents/{agent}/runs/" not in names[agent] and f"agents/{agent}/runs" not in names[agent]
+        ]
+        if missing:
+            await self._store.apply(CreateRunsFolders(project=project, agents=missing), author)
+        readonly = [CANVAS_FILE, ASSISTANT_DIR]
+        for agent in agents:
+            if f"agents/{agent}/agent.json" in names[agent]:
+                readonly.append(f"agents/{agent}/agent.json")
+            readonly.append(f"agents/{agent}/runs")
+        return Sandboxed(
+            project=self._store.project_root(project), readwrite=TURN_READWRITE, readonly=tuple(readonly)
+        )
 
     def _direct_changes(self, project: str, turn_id: str) -> list[tuple[int, Change]]:
         """The turn's edits made with Copilot's own file tools: the file

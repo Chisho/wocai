@@ -13,6 +13,7 @@ from wocai.copilot.check import CopilotCheck, CopilotChecker
 from wocai.copilot.runner import CopilotRunner
 from wocai.store.commands import AgentSettings, Author, OutputEntry, UpdateAgentSettings
 from wocai.store.config import AppSettings, ConfigStore, CopilotModel
+from wocai.store.paths import PathError
 from wocai.store.store import ProjectStore
 
 router = APIRouter()
@@ -44,6 +45,15 @@ async def write_app_settings(
     config: ConfigStore = Depends(get_config),
     author: Author = Depends(current_author),
 ) -> AppSettings:
+    """Save the settings. The sandbox mode is not one of them: only a hand
+    edit of `app.json` sets it, and the app reads it when it starts (SPEC
+    §5). A body that carries `defaults.sandbox` is refused."""
+    if body.defaults.sandbox is not None:
+        raise PathError(
+            "sandbox_setting",
+            "The sandbox mode is not a setting of this page. It is set only in app.json, "
+            "and the app reads it when it starts.",
+        )
     config.save_app_settings(body)
     return config.app_settings()
 

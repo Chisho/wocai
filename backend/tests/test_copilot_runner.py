@@ -14,14 +14,17 @@ import pytest
 
 from tests.copilot_helpers import REPO, VENV_SCRIPTS, fake_command, write_script
 from wocai.copilot.events import CopilotEvent
+from wocai.copilot.open_mode import Open, open_env
 from wocai.copilot.runner import (
     PROMPT_POINTER,
+    SANDBOX_FLAGS,
     CopilotMissing,
     CopilotRunner,
     CopilotUnavailable,
     copilot_args,
     resolve_command,
 )
+from wocai.copilot.sandbox import Sandboxed
 
 
 @pytest.fixture
@@ -50,8 +53,13 @@ def runner() -> CopilotRunner:
 
 def args_for(project: Path, *, prompt: str = "prompt.md") -> list[str]:
     return copilot_args(
-        prompt_file=project / prompt, model=None, add_dirs=[], deny_writes=[], share_file=project / "session.md"
+        prompt_file=project / prompt, model=None, mode=Open(), share_file=project / "session.md"
     )
+
+
+def fake_env(script: Path) -> dict[str, str]:
+    """The environment of mode off, with the script of the fake."""
+    return open_env({"FAKE_COPILOT_SCRIPT": str(script)}, VENV_SCRIPTS)
 
 
 async def run_fake(project, tmp_path, actions, *, time_limit_s=60.0, on_event=None, args=None):
@@ -59,7 +67,7 @@ async def run_fake(project, tmp_path, actions, *, time_limit_s=60.0, on_event=No
     return await runner().run(
         cwd=project,
         args=args or args_for(project),
-        env={"FAKE_COPILOT_SCRIPT": str(script)},
+        env=fake_env(script),
         time_limit_s=time_limit_s,
         on_event=on_event or Collector(),
     )
@@ -72,17 +80,36 @@ def alive(pid: int) -> bool:
     return f'"{pid}"' in listing
 
 
-def test_args():
+def test_args_in_sandbox_mode():
+    """Sandbox mode: the flags of the sandbox, and no --add-dir and no deny
+    rule (the policy file holds the lists)."""
     args = copilot_args(
         prompt_file=Path("D:/Ana Maria/proiect ş/prompt.md"),
         model=None,
-        add_dirs=[Path("D:/a b"), Path("D:/c")],
-        deny_writes=["D:/a b/soul.md"],
+        mode=Sandboxed(project=Path("D:/p"), readwrite=("files",), readonly=("canvas.json",)),
         share_file=Path("D:/x/session.md"),
     )
     assert args == [
         "-p", PROMPT_POINTER.format(path=Path("D:/Ana Maria/proiect ş/prompt.md")),
         "--output-format", "json", "--no-ask-user", "--no-color", "--allow-all-tools",
+        "--sandbox", "--no-auto-update", "--disallow-temp-dir", "--allow-all-paths",
+        "--disable-builtin-mcps", "--no-custom-instructions",
+        "--share", str(Path("D:/x/session.md")),
+    ]
+    assert tuple(args[7:13]) == SANDBOX_FLAGS
+
+
+def test_args_in_mode_off():
+    args = copilot_args(
+        prompt_file=Path("D:/Ana Maria/proiect ş/prompt.md"),
+        model=None,
+        mode=Open(add_dirs=[Path("D:/a b"), Path("D:/c")], deny_writes=["D:/a b/soul.md"]),
+        share_file=Path("D:/x/session.md"),
+    )
+    assert args == [
+        "-p", PROMPT_POINTER.format(path=Path("D:/Ana Maria/proiect ş/prompt.md")),
+        "--output-format", "json", "--no-ask-user", "--no-color", "--allow-all-tools",
+        "--no-sandbox",
         "--add-dir", str(Path("D:/a b")), "--add-dir", str(Path("D:/c")),
         "--deny-tool", "write(D:/a b/soul.md)",
         "--share", str(Path("D:/x/session.md")),
@@ -90,7 +117,7 @@ def test_args():
 
 
 def test_args_with_a_model():
-    args = copilot_args(prompt_file=Path("p.md"), model="gpt-5", add_dirs=[], deny_writes=[], share_file=Path("s.md"))
+    args = copilot_args(prompt_file=Path("p.md"), model="gpt-5", mode=Open(), share_file=Path("s.md"))
     assert args[-2:] == ["--model", "gpt-5"]
 
 
@@ -187,7 +214,7 @@ async def test_cancel_kills_tree(project, tmp_path):
     script = write_script(tmp_path, [{"child_sleep": 60}, {"sleep": 60}])
     task = asyncio.ensure_future(
         runner().run(
-            cwd=project, args=args_for(project), env={"FAKE_COPILOT_SCRIPT": str(script)},
+            cwd=project, args=args_for(project), env=fake_env(script),
             time_limit_s=120, on_event=Collector(),
         )
     )

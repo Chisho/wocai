@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
 from wocai.store.confined import replace_with_retry, temp_name_for
 from wocai.store.paths import PathError
@@ -51,6 +53,14 @@ class Defaults(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    sandbox: SkipJsonSchema[StrictBool | None] = Field(default=None, exclude=True)
+    """The mode of Copilot (SPEC §5): None (the key is not in the file) and
+    true are sandbox mode; false is mode off, temporary, for tests only
+    (TASK-094 deletes the key). The app reads it one time, when it starts
+    (`sandbox_mode`). Only a hand edit of `app.json` sets it: the API never
+    gives it (`exclude`) and its schema does not name it
+    (`SkipJsonSchema`), a PUT that carries it is refused, and
+    `save_app_settings` keeps what the file holds."""
     copilot_path: str | None = None
     agent_model: CopilotModel | None = None
     assistant_model: CopilotModel | None = None
@@ -133,5 +143,17 @@ class ConfigStore:
                 detail=problem,
             ) from exc
 
+    def sandbox_mode(self) -> bool:
+        """True unless `app.json` has `"sandbox": false` (`Defaults.sandbox`)."""
+        return self.app_settings().defaults.sandbox is not False
+
     def save_app_settings(self, settings: AppSettings) -> None:
-        _write_atomic(self.config_root / APP_FILE, settings.model_dump_json(indent=2) + "\n")
+        """Write `settings` to `app.json`. The `sandbox` key stays as the
+        file holds it: a save never adds, changes or removes it. A file that
+        is not valid now raises `invalid_config`: the key it holds is not
+        known, so the file must be corrected first."""
+        held = self.app_settings().defaults.sandbox
+        data = settings.model_dump(mode="json")
+        if held is not None:
+            data["defaults"] = {"sandbox": held, **data["defaults"]}
+        _write_atomic(self.config_root / APP_FILE, json.dumps(data, indent=2, ensure_ascii=False) + "\n")

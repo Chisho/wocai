@@ -41,6 +41,7 @@ from wocai.store.commands import (
     CopyRunFiles,
     CreateProject,
     CreateRunFolder,
+    CreateRunsFolders,
     DeleteProject,
     DeleteRun,
     ImportedFile,
@@ -142,7 +143,7 @@ EXPORT_SPACE_MARGIN_BYTES = 64 * 1024 * 1024
 TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt})
 # Records of a run: logged so the panel shows "run started", never captured,
 # never undoable (SPEC §7.1; DeleteRun per CR-002 delta G).
-NEVER_UNDOABLE = frozenset({CreateRunFolder, CopyRunFiles, DeleteRun})
+NEVER_UNDOABLE = frozenset({CreateRunFolder, CreateRunsFolders, CopyRunFiles, DeleteRun})
 
 
 def _is_trail_append(cmd: Command) -> bool:

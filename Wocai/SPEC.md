@@ -1986,8 +1986,11 @@ finds one; until then, the check gives the version only.
   (§5).
 - The key is not in Settings. The app reads it one time when it starts, so
   a change needs a restart. No save adds or removes the key:
-  `PUT /api/config/app` does not carry it, and a save of the shared
-  settings keeps what the file holds.
+  `GET /api/config/app` does not give it, a `PUT /api/config/app` that
+  carries it is refused (`sandbox_setting`, 400), and a save of the shared
+  settings keeps what the file holds. A save over an `app.json` that is
+  not valid is refused (`invalid_config`): the key that the file holds is
+  not known.
 - `GET /api/runtime` gives `sandbox` (a boolean) and the Copilot version
   that the app observed. The status of the app shows "Sandbox on" or
   "Sandbox off" (§4).

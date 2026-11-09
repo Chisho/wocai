@@ -10,6 +10,10 @@ Before a stage attempt or a turn starts Copilot, `AttemptStore.make` makes
     calls\\      the exchange: the `wocai` command writes its requests here,
                 and the app writes `tools.json` and the answers
     taken\\      the app's own: each request is moved here before it is read
+    home\\       sandbox mode only: COPILOT_HOME, with the policy
+                (settings.json) and the sign-in keys (config.json); on no
+                list of the policy (`write_policy`)
+    tmp\\        sandbox mode only: TEMP and TMP of the attempt, read-write
 
 The folder goes at the end of the attempt (`remove`). At the start of the
 app, `sweep` removes the folders that a crash left.
@@ -37,6 +41,7 @@ that `calls\\` is a plain folder (`CallsFolderRefused`).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -56,7 +61,17 @@ log = logging.getLogger(__name__)
 ATTEMPTS_DIR = "attempts"
 CALLS_DIR = "calls"
 TAKEN_DIR = "taken"
+HOME_DIR = "home"
+TMP_DIR = "tmp"
 HOLD_FILE = "held"
+POLICY_FILE = "settings.json"
+LOGIN_FILE = "config.json"
+LOGIN_KEYS = ("loggedInUsers", "lastLoggedInUser")
+"""The keys of Copilot's `config.json` that the home of an attempt gets
+(F3): the sign-in works with them, and no token is among them. Copilot
+keeps the token in the credential store of Windows."""
+_COMMENT_LINE = re.compile(r"^\s*//.*$", re.MULTILINE)
+"""A comment line of Copilot's `config.json`: Copilot writes some."""
 TOOLS_FILE = "tools.json"  # Keep equal to TOOLS_FILE in wocai/cli.py: the command must not import the store.
 REQUEST_SUFFIX = ".request.json"  # Keep equal to REQUEST_SUFFIX in wocai/cli.py.
 RESPONSE_SUFFIX = ".response.json"  # Keep equal to RESPONSE_SUFFIX in wocai/cli.py.
@@ -117,6 +132,14 @@ class AttemptFolder:
     def taken(self) -> Path:
         return self.path / TAKEN_DIR
 
+    @property
+    def home(self) -> Path:
+        return self.path / HOME_DIR
+
+    @property
+    def tmp(self) -> Path:
+        return self.path / TMP_DIR
+
     def close(self) -> None:
         """Close the open files: the folder can then be removed."""
         if self.tools is not None:
@@ -148,6 +171,31 @@ def _request_id(name: str) -> str | None:
         return None
     call_id = name.removesuffix(REQUEST_SUFFIX)
     return call_id if CALL_ID.fullmatch(call_id) else None
+
+
+def copilot_home() -> Path:
+    """The home of the app's own Copilot CLI: `COPILOT_HOME` of the app,
+    else `~/.copilot`."""
+    configured = os.environ.get("COPILOT_HOME")
+    return Path(configured) if configured else Path.home() / ".copilot"
+
+
+def login_keys(home: Path) -> dict:
+    """`LOGIN_KEYS` of `home\\config.json`, the keys that are there. An empty
+    dict when the file is not there or cannot be read (a log line): then
+    Copilot is not signed in, and it says so."""
+    path = home / LOGIN_FILE
+    try:
+        data = json.loads(_COMMENT_LINE.sub("", path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        log.warning("the sign-in keys of Copilot CLI in %s cannot be read: %s", path, exc)
+        return {}
+    if not isinstance(data, dict):
+        log.warning("the sign-in keys of Copilot CLI in %s cannot be read: not a JSON object", path)
+        return {}
+    return {key: data[key] for key in LOGIN_KEYS if key in data}
 
 
 def _check_calls(folder: AttemptFolder) -> None:
@@ -251,6 +299,21 @@ class AttemptStore:
                 continue
             removed += 1
         return removed
+
+    def write_policy(self, folder: AttemptFolder, settings: dict) -> None:
+        """The home of Copilot for a sandboxed attempt (sandbox design
+        §4.1): `home\\settings.json`, the policy (`settings`), and
+        `home\\config.json`, the sign-in keys of the app's Copilot
+        (`LOGIN_KEYS` only, so a token cannot come across); and `tmp\\`,
+        TEMP and TMP of the attempt. `home\\` is on no list of the policy,
+        so code in the sandbox cannot change its policy. Blocks: call it in a
+        worker thread. Raises OSError when a folder or a file cannot be
+        made."""
+        for name in (HOME_DIR, TMP_DIR):
+            (folder.path / name).mkdir()
+        confined.write_text(folder.path, f"{HOME_DIR}/{POLICY_FILE}", json.dumps(settings, indent=2) + "\n")
+        login = login_keys(copilot_home())
+        confined.write_text(folder.path, f"{HOME_DIR}/{LOGIN_FILE}", json.dumps(login, indent=2) + "\n")
 
     # -- the exchange: each function blocks; call it in a worker thread ----
 

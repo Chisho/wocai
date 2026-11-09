@@ -325,3 +325,37 @@ async def test_append_output_through_the_settings_route(app_http):
     assert again.status_code == 409 and again.json()["error"]["code"] == "name_conflict"
     assert both.status_code == 400 and both.json()["error"]["code"] == "invalid_name"
     assert history["entries"][0]["summary"] == "changed extractor's output template"  # newest first
+
+
+async def test_the_api_never_gives_the_sandbox_key(app_http):
+    http, tmp_path = app_http
+    (tmp_path / "config" / "app.json").write_text(json.dumps({"defaults": {"sandbox": False}}), encoding="utf-8")
+    async with http:
+        read = await http.get("/api/config/app")
+    assert read.status_code == 200
+    assert "sandbox" not in read.json()["defaults"]
+
+
+async def test_a_put_that_carries_the_sandbox_key_is_refused(app_http):
+    """Only a hand edit of app.json sets the mode (sandbox design §8)."""
+    http, tmp_path = app_http
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["sandbox"] = False
+        refused = await http.put("/api/config/app", json=current)
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "sandbox_setting"
+    assert not (tmp_path / "config" / "app.json").exists()
+
+
+async def test_a_put_keeps_the_sandbox_key_of_the_file(app_http):
+    http, tmp_path = app_http
+    path = tmp_path / "config" / "app.json"
+    path.write_text(json.dumps({"defaults": {"sandbox": False}}), encoding="utf-8")
+    async with http:
+        current = (await http.get("/api/config/app")).json()
+        current["defaults"]["turn_time_limit_minutes"] = 11
+        saved = await http.put("/api/config/app", json=current)
+    assert saved.status_code == 200, saved.text
+    held = json.loads(path.read_text(encoding="utf-8"))["defaults"]
+    assert held["sandbox"] is False and held["turn_time_limit_minutes"] == 11

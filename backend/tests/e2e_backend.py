@@ -7,7 +7,8 @@ folder under %TEMP% that holds the projects root, the config root and the
 export area. Copilot is the fake Copilot (tests/fake_copilot.py) in its
 policy mode, started with the Python of the repo's .venv: it reads each
 prompt file and plays the stage or the Assistant turn. No Copilot request
-is spent.
+is spent. The app runs in sandbox mode; the fake does not enforce the
+lists (it proves Wocai's half only).
 
 It refuses to start when a root is relative, or is (or is in) the repo's
 own config/, config-copilot/ or projects/ folder, or the default projects
@@ -82,6 +83,9 @@ def e2e_environment(base: Path) -> dict[str, str]:
         "WOCAI_STATIC_ROOT": "",
         "WOCAI_COPILOT_COMMAND": json.dumps([str(VENV_PYTHON), str(FAKE_COPILOT)]),
         "FAKE_COPILOT_POLICY": "prompt",
+        # The attempt store copies the sign-in keys from here: an empty
+        # folder, not ~/.copilot of the developer.
+        "COPILOT_HOME": str(base / "copilot-home"),
     }
 
 
@@ -114,6 +118,11 @@ def main() -> None:
         for name in foreign_variables(list(os.environ)):
             del os.environ[name]
         os.environ.update(environment)
+        # The app runs in sandbox mode, with a short environment for
+        # Copilot: the fake needs its policy variable in it.
+        from wocai.copilot import sandbox
+
+        sandbox.PASSED_VARIABLES = (*sandbox.PASSED_VARIABLES, "FAKE_COPILOT_POLICY")
         print(f"e2e backend: temporary folder {base}", flush=True)
 
         # The app's own recipe: the Proactor loop and the shutdown limit.

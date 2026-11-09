@@ -46,7 +46,8 @@ The adversaries that matter:
 - Every API-supplied and `wocai`-supplied path resolved and validated inside the owning project before use (`store/paths.py`, `store/confined.py`) — not merely string-prefixed
 - `..` traversal, absolute paths, drive letters, Windows-invalid and reserved names, NTFS alternate streams (`a:b`), 8.3 short names and case variants of store-owned names
 - Symbolic links and junctions (name-surrogate reparse points) at any component, including ones that a run or Copilot made; zip-slip in a project import
-- The add-dirs (`_add_dirs` in `wocai/copilot/stage.py`) and deny rules (`_deny_writes` in `stage.py` and `wocai/assistant/service.py`) resolve inside the project and cover the store-owned files
+- Sandbox mode: the lists of a stage (`_stage_lists` in `wocai/copilot/stage.py`) and of a turn (`_turn_lists` in `wocai/assistant/service.py`) hold only the paths of SPEC §5 and §6; `check_lists` (`wocai/copilot/sandbox.py`) refuses a missing path, a link or junction on the way and a fixed root that is not a real folder; the policy (`policy_settings`) has no denied path, no network, no bypass and no tool folders; the home of the attempt is on no list; the environment (`sandbox_env`) is the short list
+- Mode off (temporary): the add-dirs and deny rules (`stage_open` and `turn_open` in `wocai/copilot/open_mode.py`) resolve inside the project and cover the store-owned files
 
 ### Process rails
 

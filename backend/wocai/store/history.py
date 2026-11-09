@@ -494,6 +494,7 @@ def describe(command_name: str, cmd, result) -> str:
         "DeleteFile": lambda: f"deleted {g('path')}",
         "AppendFile": lambda: f"appended to {g('path')}",
         "CreateRunFolder": lambda: f"run {g('run_id')} of {g('agent')} started",
+        "CreateRunsFolders": lambda: "made the runs folder of " + ", ".join(g("agents", [])),
         "UpdateAgentSettings": lambda: _settings_summary(cmd),
         "MoveNode": lambda: "moved a node",
         "RepointNode": lambda: f"re-pointed a node at {g('path')}",

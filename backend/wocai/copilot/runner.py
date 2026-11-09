@@ -35,7 +35,9 @@ from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent, limit_text, parse_line
 from wocai.copilot.exchange import Exchange, Grant, in_pool
-from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained, venv_env
+from wocai.copilot.open_mode import Open, open_env
+from wocai.copilot.sandbox import Sandboxed, SandboxRefused, check_lists, fixed_roots, policy_settings, sandbox_env
+from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
 from wocai.store.attempts import AttemptFolder, AttemptStore
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
@@ -102,11 +104,29 @@ def copilot_end(
     return ran
 
 
-def copilot_args(
-    *, prompt_file: Path, model: str | None, add_dirs: list[Path], deny_writes: list[str], share_file: Path
-) -> list[str]:
-    """Every Copilot flag, in one place. `deny_writes` are paths: each one
-    becomes a `--deny-tool write(<path>)` rule."""
+Mode = Sandboxed | Open
+"""How Copilot runs: in its sandbox, with the lists of the attempt; or in
+mode off, with the folders and the deny rules of the attempt (temporary,
+TASK-094)."""
+
+SANDBOX_FLAGS = (
+    "--sandbox",
+    "--no-auto-update",
+    "--disallow-temp-dir",
+    "--allow-all-paths",
+    "--disable-builtin-mcps",
+    "--no-custom-instructions",
+)
+"""The flags of sandbox mode (sandbox design §4.2). The policy file holds
+the lists, so there is no `--add-dir`: its folder is always read-write.
+`--allow-all-paths` turns off Copilot's own check of a path by its text, so
+the policy is the one limit (F24)."""
+
+
+def copilot_args(*, prompt_file: Path, model: str | None, mode: Mode, share_file: Path) -> list[str]:
+    """Every Copilot flag, in one place. In mode off, each folder of
+    `mode.add_dirs` becomes an `--add-dir`, and each path of
+    `mode.deny_writes` a `--deny-tool write(<path>)` rule."""
     args = [
         "-p", PROMPT_POINTER.format(path=prompt_file),
         "--output-format", "json",
@@ -114,10 +134,15 @@ def copilot_args(
         "--no-color",
         "--allow-all-tools",
     ]
-    for folder in add_dirs:
-        args += ["--add-dir", str(folder)]
-    for path in deny_writes:
-        args += ["--deny-tool", f"write({path})"]
+    match mode:
+        case Sandboxed():
+            args += SANDBOX_FLAGS
+        case Open(add_dirs=add_dirs, deny_writes=deny_writes):
+            args.append("--no-sandbox")
+            for folder in add_dirs:
+                args += ["--add-dir", str(folder)]
+            for path in deny_writes:
+                args += ["--deny-tool", f"write({path})"]
     args += ["--share", str(share_file)]
     if model:
         args += ["--model", model]
@@ -215,14 +240,19 @@ class CopilotRunner:
         command: tuple[str, ...] | None,
         venv_scripts: Path,
         settings_path: Callable[[], str | None] = lambda: None,
+        sandbox: bool = True,
     ) -> None:
         """`command` is `WOCAI_COPILOT_COMMAND` (`Settings.copilot_command`).
         `settings_path` gives the path to Copilot of Settings
         (`Defaults.copilot_path`); it is read at each start of Copilot, so a
-        change in Settings applies to the next stage or turn."""
+        change in Settings applies to the next stage or turn. `sandbox` is
+        the mode (`defaults.sandbox` of `app.json`, read one time when the
+        app starts): the one holder of the mode. A stage and a turn pick
+        `Sandboxed` or `Open` from it."""
         self.command = command
         self.venv_scripts = venv_scripts
         self._settings_path = settings_path
+        self.sandbox = sandbox
 
     def configured_command(self) -> tuple[str, ...] | None:
         """The command that starts Copilot now (ruling R5): the environment's
@@ -231,14 +261,6 @@ class CopilotRunner:
             return self.command
         path = self._settings_path()
         return (path,) if path else None
-
-    def _env(self, env: dict[str, str]) -> dict[str, str]:
-        """The environment of the app, with `env` added and the venv of
-        Wocai (`venv_env`: PATH, VIRTUAL_ENV, UTF-8, no .pyc files, no
-        package index for pip), so the shell of Copilot uses the venv's
-        `python` and `wocai`. The tokens of the app stay: Copilot needs them
-        to sign in."""
-        return venv_env({**os.environ, **env}, self.venv_scripts)
 
     async def run(
         self,
@@ -249,7 +271,8 @@ class CopilotRunner:
         time_limit_s: float,
         on_event: Callable[[CopilotEvent], Awaitable[None]],
     ) -> CopilotRun:
-        """Run Copilot with `args` in `cwd` and report what happened.
+        """Run Copilot with `args` in `cwd` and report what happened. `env`
+        is the whole environment of Copilot (`sandbox_env` or `open_env`).
 
         Raises CopilotUnavailable (CopilotMissing, when it is not installed)
         when Copilot cannot start. A non-zero exit, a message on stderr and
@@ -262,7 +285,7 @@ class CopilotRunner:
             proc = await start_contained(
                 *argv,
                 cwd=str(cwd),
-                env=self._env(env),
+                env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -352,33 +375,52 @@ async def run_with_grant(
     grant: Grant,
     *,
     cwd: Path,
-    args: list[str],
+    prompt_file: Path,
+    model: str | None,
+    mode: Mode,
+    share_file: Path,
     time_limit_s: float,
     on_event: Callable[[CopilotEvent], Awaitable[None]],
 ) -> tuple[CopilotRun | None, str | None]:
     """Run Copilot for `grant`: a stage attempt or a turn.
 
     Makes the attempt folder (`AttemptStore.make`) and starts its exchange
-    (`Exchange`) before Copilot starts. The environment gives the `wocai`
-    command its context: `WOCAI_CALLS` (the absolute path of the folder of
-    the exchange) and `WOCAI_PROJECT`. Gives (the run, None), or (None, the
-    reason) when Copilot cannot start. A folder that cannot be made, or a
-    tools file that cannot be written, is a fault of Wocai, not of Copilot:
-    its OSError goes up. The exchange stops and the folder goes in every
-    case, also on a cancel, which this raises after Copilot's process tree
-    ended. Every file call is in a worker thread (`in_pool`)."""
+    (`Exchange`) before Copilot starts. In sandbox mode (`Sandboxed`), it
+    then checks the lists (`check_lists`, with the fixed roots and the
+    attempt's `calls\\` and `tmp\\`), writes the policy into the attempt's
+    `home\\` and gives Copilot the short environment (`sandbox_env`). In mode
+    off (`Open`), Copilot gets the environment of the app (`open_env`). The
+    environment gives the `wocai` command its context: `WOCAI_CALLS` (the
+    absolute path of the folder of the exchange) and `WOCAI_PROJECT`.
+
+    Gives (the run, None), or (None, the reason) when Copilot cannot start
+    or a path of the lists fails its check. A folder that cannot be made,
+    or a tools file or a policy that cannot be written, is a fault of
+    Wocai, not of Copilot: its OSError goes up. The exchange stops and the
+    folder goes in every case, also on a cancel, which this raises after
+    Copilot's process tree ended. Every file call is in a worker thread
+    (`in_pool`)."""
     folder = await _make_folder(attempts)
     exchange = Exchange(attempts, folder, grant)
     try:
         await exchange.start()
+        extra = {CALLS_VARIABLE: str(folder.calls), "WOCAI_PROJECT": grant.project}
+        if isinstance(mode, Sandboxed):
+            readwrite, readonly = await in_pool(
+                check_lists, mode, fixed_roots(runner.venv_scripts), (folder.calls, folder.tmp)
+            )
+            await in_pool(attempts.write_policy, folder, policy_settings(readwrite, readonly))
+            env = {**sandbox_env(dict(os.environ), runner.venv_scripts, home=folder.home, tmp=folder.tmp), **extra}
+        else:
+            env = open_env(extra, runner.venv_scripts)
         ran = await runner.run(
             cwd=cwd,
-            args=args,
-            env={CALLS_VARIABLE: str(folder.calls), "WOCAI_PROJECT": grant.project},
+            args=copilot_args(prompt_file=prompt_file, model=model, mode=mode, share_file=share_file),
+            env=env,
             time_limit_s=time_limit_s,
             on_event=on_event,
         )
-    except CopilotUnavailable as exc:
+    except (CopilotUnavailable, SandboxRefused) as exc:
         return None, str(exc)
     finally:
         await exchange.stop()

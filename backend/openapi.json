@@ -2961,6 +2961,7 @@
         "summary": "Read App Settings"
       },
       "put": {
+        "description": "Save the settings. The sandbox mode is not one of them: only a hand\nedit of `app.json` sets it, and the app reads it when it starts (SPEC\n\u00a75). A body that carries `defaults.sandbox` is refused.",
         "operationId": "write_app_settings_api_config_app_put",
         "requestBody": {
           "content": {

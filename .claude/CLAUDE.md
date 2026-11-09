@@ -81,8 +81,9 @@ files, the history log, `tx.py`, `revert.py`, `mirror.py`, `watcher.py`, the
 config store and `user_config.py`, `attempts.py` the attempt folders and the
 file side of the exchange, export and import), `wocai/copilot/`
 (`runner.py` the Copilot runner and `copilot_args`, `events.py` the event map,
-`exchange.py` the exchange of the `wocai` command, `check.py` the Copilot check, `stage.py` a stage
-through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
+`exchange.py` the exchange of the `wocai` command, `sandbox.py` the lists, the
+policy and the environment of sandbox mode, `open_mode.py` mode off (temporary),
+`check.py` the Copilot check, `stage.py` a stage through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
 `wocai/runtime/` (`runs.py` the run manager, `scripts.py` the script executor
 and the Job Objects, `stage_run.py`, `report.py`, `wiring.py`),
 `wocai/assistant/` (the thirteen tools, the prompt, the turn service, the

@@ -33,6 +33,7 @@ from tests.copilot_helpers import (
     write,
 )
 from tests.test_copilot_runner import alive
+from wocai.copilot.runner import SANDBOX_FLAGS
 from wocai.main import create_app
 from wocai.store.attempts import AttemptStore
 from wocai.store.config import AppSettings, ConfigStore, Defaults
@@ -308,15 +309,109 @@ async def test_attachment_paths_in_prompt(world):
     assert f"files/{ATTACHMENT}" in prompt
 
 
+def turn_record(root: Path) -> dict:
+    """What the fake got in sandbox mode (`sandbox.json` of the fake)."""
+    return json.loads((root / "assistant/turns/sandbox.json").read_text(encoding="utf-8"))
+
+
 async def test_turn_args(world):
-    """The project folder is the working folder and the one --add-dir; the
-    deny rules are absolute; no --model when Settings name none."""
+    """Sandbox mode: the flags of the sandbox and no folder flag; the
+    project folder is the working folder; no --model when Settings name
+    none."""
     http, script, root = world
     queue_runs(script, [[final("ok")]])
     turn_id = await start_turn(http, "Hello.")
     assert (await wait_turn(http, turn_id))["status"] == "finished"
     argv = json.loads((root / "assistant/turns/argv.json").read_text(encoding="utf-8"))
+    for flag in SANDBOX_FLAGS:
+        assert flag in argv
+    assert "--add-dir" not in argv and "--deny-tool" not in argv
+    assert "--model" not in argv
+    assert argv[argv.index("--share") + 1] == str(root / "assistant/turns" / f"{turn_id}-session.md")
+    assert (root / "assistant/turns" / f"{turn_id}-session.md").is_file()
+
+
+async def test_the_policy_of_a_turn(world):
+    """SPEC §6: files and agents are read-write, with the turn's calls and
+    tmp; read-only are the fixed roots, canvas.json, the assistant folder,
+    and each agent's agent.json and runs. The project folder is not
+    read-write, and history is on no list."""
+    http, script, root = world
+    queue_runs(script, [build_actions(), [final("ok")]])
+    first = await start_turn(http, "Make an extractor agent.")
+    assert (await wait_turn(http, first))["status"] == "finished"
+    second = await start_turn(http, "Hello.")
+    assert (await wait_turn(http, second))["status"] == "finished"
+    filesystem = turn_record(root)["settings"]["sandbox"]["userPolicy"]["filesystem"]
+    folder = root.resolve()
+    readwrite = filesystem["readwritePaths"]
+    assert readwrite[:2] == [str(folder / "files"), str(folder / "agents")]
+    assert [Path(path).name for path in readwrite[2:]] == ["calls", "tmp"]
+    assert filesystem["readonlyPaths"][3:] == [
+        str(folder / "canvas.json"),
+        str(folder / "assistant"),
+        str(folder / "agents/extractor/agent.json"),
+        str(folder / "agents/extractor/runs"),
+    ]
+    assert filesystem["deniedPaths"] == []
+    every = [*readwrite, *filesystem["readonlyPaths"]]
+    assert str(folder) not in every
+    assert not any(Path(path).name == "history" for path in every)
+
+
+async def test_a_turn_makes_a_missing_runs_folder_first(world):
+    """An agent made by hand has no runs folder: the turn makes it, as a
+    record that "Undo this turn" does not revert, and lists it read-only."""
+    http, script, root = world
+    (root / "agents/handmade/workspace").mkdir(parents=True)
+    (root / "agents/handmade/agent.json").write_text("{}", encoding="utf-8")
+    queue_runs(script, [[final("ok")]])
+    turn_id = await start_turn(http, "Hello.")
+    assert (await wait_turn(http, turn_id))["status"] == "finished"
+    assert (root / "agents/handmade/runs").is_dir()
+    readonly = turn_record(root)["settings"]["sandbox"]["userPolicy"]["filesystem"]["readonlyPaths"]
+    assert str(root.resolve() / "agents/handmade/runs") in readonly
+    made = [entry for entry in await history(http) if entry["command"] == "CreateRunsFolders"]
+    assert len(made) == 1 and made[0]["reversible"] is False
+
+
+async def test_a_turn_with_a_runs_folder_that_is_a_junction_fails_before_copilot(world):
+    """Stop 2: a path of the lists goes through no link or junction."""
+    from tests.junctions import make_junction
+
+    http, script, root = world
+    outside = root.parent.parent / "outside"
+    outside.mkdir()
+    (root / "agents/linked").mkdir(parents=True)
+    make_junction(root / "agents/linked/runs", outside)
+    queue_runs(script, [[final("never")]])
+    turn_id = await start_turn(http, "Hello.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert "agents/linked/runs" in turn["reason"]
+    assert not (root / "assistant/turns/argv.json").exists()
+
+
+async def test_turn_args_in_mode_off(tmp_path: Path, monkeypatch):
+    """Mode off (`"sandbox": false` in app.json, temporary): the project
+    folder is the one --add-dir; the deny rules are absolute."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/app.json").write_text(json.dumps({"defaults": {"sandbox": False}}), encoding="utf-8")
+    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
+    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
+    use_fake_copilot(monkeypatch, tmp_path, [[final("ok")]])
+    app = create_app()
+    with live_app(app) as url:
+        async with httpx.AsyncClient(base_url=url, timeout=60) as http:
+            await http.post("/api/projects", json={"name": "demo"})
+            turn_id = await start_turn(http, "Hello.")
+            assert (await wait_turn(http, turn_id))["status"] == "finished"
+    root = projects / "demo"
+    argv = json.loads((root / "assistant/turns/argv.json").read_text(encoding="utf-8"))
     folder = str(root.resolve())
+    assert "--no-sandbox" in argv and "--sandbox" not in argv
     add_dirs = [argv[i + 1] for i, part in enumerate(argv) if part == "--add-dir"]
     assert add_dirs == [folder]
     denied = [argv[i + 1] for i, part in enumerate(argv) if part == "--deny-tool"]
@@ -331,9 +426,7 @@ async def test_turn_args(world):
     ]
     # Copilot writes its session in assistant/turns/: no rule names it.
     assert not any("turns" in rule for rule in denied)
-    assert "--model" not in argv
-    assert argv[argv.index("--share") + 1] == str(root / "assistant/turns" / f"{turn_id}-session.md")
-    assert (root / "assistant/turns" / f"{turn_id}-session.md").is_file()
+    assert not (root / "assistant/turns/sandbox.json").exists()
 
 
 async def test_the_assistant_model_of_the_settings_is_passed(tmp_path: Path, monkeypatch):

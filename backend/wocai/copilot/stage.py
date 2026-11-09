@@ -24,12 +24,14 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent
-from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_end, run_with_grant
+from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_end, run_with_grant
 from wocai.copilot.exchange import Grant
+from wocai.copilot.open_mode import stage_open
+from wocai.copilot.sandbox import Sandboxed
 from wocai.store.attempts import AttemptStore
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
-from wocai.store.paths import CANVAS_FILE, PathError, resolve_in_project
+from wocai.store.paths import PathError, resolve_in_project
 from wocai.store.runstate import RUNTIME_OWNED, EndedBy, plain_path, run_dir
 from wocai.store.store import ProjectStore, hidden_note
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
@@ -509,50 +511,43 @@ def _folder_exists(store: ProjectStore, project: str, folder: str) -> bool:
     return True
 
 
-def _reach_folders(root: Path, own: list[str], reach: list[str]) -> list[str]:
-    """The folder of each input and upstream output that is not one of the
-    stage's `own` folders and not in one, each one time, in order. Each
-    folder is compared as it resolves; a folder that leaves the project
-    fails closed (PathError)."""
-    own_resolved = [resolve_in_project(root, folder) for folder in own]
-    folders: list[str] = []
-    for path in reach:
-        parent = PurePosixPath(path).parent.as_posix()
-        resolved = resolve_in_project(root, parent)
-        if any(resolved == folder or folder in resolved.parents for folder in own_resolved):
-            continue
-        if parent not in folders:
-            folders.append(parent)
-    return folders
+ATTEMPT_RECORDS = ("prompt", "copilot-session", "report")
+"""The records of one attempt in its stage folder: `<name>.md`, and
+`<name>-<n>.md` for attempt n from 2 on (`attempt_suffix`)."""
 
 
-def _add_dirs(root: Path, own: list[str], reach_folders: list[str]) -> list[Path]:
-    """The folders Copilot may use: `own` (the workspace, the run folder
-    and, when it exists, the stage's scripts folder), then the reach
-    folders, as each one resolves: a path that leaves the project fails
-    closed. Copilot cannot tell read from write per --add-dir folder (U7):
-    the deny rules make a reach folder read-only (`_deny_writes`)."""
-    return [resolve_in_project(root, folder) for folder in [*own, *reach_folders]]
-
-
-def _deny_writes(
-    root: Path, agent: str, run_rel: str, scripts: str | None, reach_folders: list[str]
-) -> list[str]:
-    """The paths that Copilot may not write, absolute as they resolve: the
-    files of the project store (canvas.json, history), the agent's settings,
-    the stage's attached scripts, the records of the run (run.json,
-    run-report.md, run.log: the runtime writes them), and each reach folder
-    (the folders of the inputs and of the upstream outputs, which the agent
-    only reads: copilot-local design §8.3)."""
-    names = [
-        CANVAS_FILE,
-        "history",
-        f"agents/{agent}/agent.json",
-        *([scripts] if scripts else []),
-        *(f"{run_rel}/{name}" for name in sorted(RUNTIME_OWNED)),
-        *reach_folders,
+def _stage_lists(
+    store: ProjectStore,
+    project: str,
+    *,
+    workspace: str,
+    run_rel: str,
+    stage: str,
+    attempt: int,
+    scripts: str | None,
+    reach: list[str],
+    finished: list[str],
+) -> Sandboxed:
+    """The lists of one attempt in sandbox mode (SPEC §5): the workspace and
+    the run folder are read-write. Read-only, also inside the run folder:
+    the stage's scripts folder, each input and upstream output file (not
+    its folder), the run's records that the runtime writes, the folder of
+    each `finished` stage and the records of the older attempts of this
+    stage (those that exist). `run_with_grant` adds the fixed roots and the
+    attempt's own folders, and checks every path."""
+    older = [
+        f"{run_rel}/{stage}/{name}{attempt_suffix(number)}.md"
+        for number in range(1, attempt)
+        for name in ATTEMPT_RECORDS
     ]
-    return [str(resolve_in_project(root, name)) for name in names]
+    readonly = [
+        *([scripts] if scripts else []),
+        *dict.fromkeys(reach),
+        *(f"{run_rel}/{name}" for name in sorted(RUNTIME_OWNED)),
+        *(f"{run_rel}/{folder}" for folder in finished if folder != stage),
+        *(path for path in older if store.file_exists(project, path)),
+    ]
+    return Sandboxed(project=store.project_root(project), readwrite=(workspace, run_rel), readonly=tuple(readonly))
 
 
 async def run_copilot_stage(
@@ -566,6 +561,7 @@ async def run_copilot_stage(
     stage: str,
     attempt: int,
     reach: list[str],
+    finished: list[str],
     prompt: str,
     model: str | None,
     time_limit_s: int,
@@ -574,7 +570,10 @@ async def run_copilot_stage(
 ) -> StageOutcome:
     """Run one attempt of `stage`, and say how it ended.
 
-    `reach` is the project-relative inputs and upstream outputs of the run.
+    `reach` is the project-relative inputs and upstream outputs of the run,
+    and `finished` the folders of the run's finished stages. Copilot runs
+    in the mode of the runner (`CopilotRunner.sandbox`): with the lists of
+    `_stage_lists`, or in mode off with the folders of `stage_open`.
     The prompt is saved as `<stage>/prompt.md` in the run folder, and
     Copilot's session as `<stage>/copilot-session.md`; a later attempt adds
     `-<attempt>` to each name, so the files of each attempt stay. Writes go
@@ -601,22 +600,24 @@ async def run_copilot_stage(
         )
     scripts_rel = f"agents/{agent}/workflow/{stage}/scripts"
     scripts = scripts_rel if _folder_exists(store, project, scripts_rel) else None
-    own = [workspace, run_rel, *([scripts] if scripts else [])]
-    reach_folders = _reach_folders(root, own, reach)
     toolset = StageToolset(store=store, project=project, agent=agent, run_id=run_id)
-    args = copilot_args(
-        prompt_file=root / prompt_rel,
-        model=model,
-        add_dirs=_add_dirs(root, own, reach_folders),
-        deny_writes=_deny_writes(root, agent, run_rel, scripts, reach_folders),
-        share_file=root / run_rel / session_rel,
+    mode = (
+        _stage_lists(
+            store, project, workspace=workspace, run_rel=run_rel, stage=stage, attempt=attempt,
+            scripts=scripts, reach=reach, finished=finished,
+        )
+        if runner.sandbox
+        else stage_open(root, agent, run_rel, [workspace, run_rel, *([scripts] if scripts else [])], scripts, reach)
     )
     ran, unavailable = await run_with_grant(
         runner,
         attempts,
         Grant(project=project, author=author, toolset=toolset),
         cwd=root / workspace,
-        args=args,
+        prompt_file=root / prompt_rel,
+        model=model,
+        mode=mode,
+        share_file=root / run_rel / session_rel,
         time_limit_s=time_limit_s,
         on_event=on_event,
     )
