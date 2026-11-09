@@ -21,7 +21,17 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.copilot_helpers import WOCAI_EXE, final, finish_stage, live_app, queue_runs, shell, use_fake_copilot, write
+from tests.copilot_helpers import (
+    WOCAI_EXE,
+    attempt_folders,
+    final,
+    finish_stage,
+    live_app,
+    queue_runs,
+    shell,
+    use_fake_copilot,
+    write,
+)
 from tests.test_copilot_runner import alive
 from wocai.main import create_app
 from wocai.store.attempts import AttemptStore
@@ -224,7 +234,7 @@ async def test_turn_copilot_not_installed(tmp_path: Path, monkeypatch):
             turn = await wait_turn(http, turn_id)
     assert turn["status"] == "failed"
     assert turn["reason"].startswith("Copilot CLI was not found (no-such-copilot-here).")
-    assert AttemptStore(tmp_path / "config").folders() == []
+    assert attempt_folders(AttemptStore(tmp_path / "config")) == []
 
 
 async def test_turn_time_limit(tmp_path: Path, monkeypatch):

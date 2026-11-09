@@ -6,11 +6,15 @@ import codecs
 import json
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.copilot_helpers import WOCAI_EXE, EchoToolset, ThreadExchange, exchange_thread, turn_grant
+from tests.junctions import held_exclusively
 from wocai import cli
 from wocai.copilot import runner
 from wocai.store import attempts as attempt_files
@@ -245,3 +249,53 @@ def test_the_help_names_the_calls_folder_and_says_json_comes_from_a_file(world):
     assert "--position @pos.json" in done.stdout
     helped = world.run("help", "shape")
     assert "--position @pos.json" in helped.stdout
+
+
+def test_a_tools_file_of_a_wrong_shape_is_exit_3(world):
+    """S4: an entry with no name, no description, or parameters that are not
+    an object is read as a broken session, not as a traceback."""
+    tools = world.calls / "tools.json"
+    for entries in ([{"name": 1}], [{"name": "echo", "description": "d"}], ["echo"], {"name": "echo"}):
+        with open(tools, "w", encoding="utf-8") as handle:  # the app keeps it open, and shares the write
+            json.dump(entries, handle)
+        done = world.run("tools")
+        assert done.returncode == 3, done.stderr
+        assert "cannot be read" in done.stderr and "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize(
+    "answer", [{"outcome": "maybe", "content": "x"}, {"outcome": "done", "content": 5}, [1], {"content": "x"}]
+)
+def test_an_answer_of_an_unknown_shape_is_exit_3(tmp_path, monkeypatch, answer):
+    """L4: never exit 1 or a traceback for an answer that the command cannot
+    read."""
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    spec = {"name": "echo", "description": "Give the text back.", "parameters": {"type": "object"}}
+    (calls / "tools.json").write_text(json.dumps([spec]), encoding="utf-8")
+    (calls / f"{'f' * 32}.response.json").write_text(json.dumps(answer), encoding="utf-8")
+    monkeypatch.setenv("WOCAI_CALLS", str(calls))
+    monkeypatch.setattr(cli, "secrets", SimpleNamespace(token_hex=lambda size: "f" * 32))
+    with pytest.raises(cli.Failure) as failure:
+        cli._run(["echo"])
+    assert failure.value.code == 3
+    assert failure.value.message == "The answer of Wocai cannot be read."
+
+
+def test_a_request_that_another_program_holds_for_a_moment_is_renamed(tmp_path):
+    """W5: a virus scanner can hold the new request for a moment."""
+    temporary = tmp_path / "x.request.tmp"
+    temporary.write_text("{}", encoding="utf-8")
+    opened = threading.Event()
+
+    def hold_for_a_moment() -> None:
+        with held_exclusively(temporary):
+            opened.set()
+            time.sleep(0.3)
+
+    holder = threading.Thread(target=hold_for_a_moment)
+    holder.start()
+    assert opened.wait(5)
+    cli._rename_request(temporary, tmp_path / "x.request.json")
+    holder.join()
+    assert (tmp_path / "x.request.json").read_text(encoding="utf-8") == "{}"

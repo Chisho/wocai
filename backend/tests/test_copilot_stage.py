@@ -24,6 +24,7 @@ from tests.copilot_helpers import (
     shell,
     write,
     write_script,
+    attempt_folders,
 )
 from wocai.copilot.events import CopilotEvent, event_log
 from wocai.copilot.runner import CopilotRunner
@@ -214,7 +215,7 @@ async def test_copilot_not_installed_is_a_copilot_error(world, monkeypatch):
     assert outcome.status == "failed"
     assert outcome.ended_by == "copilot_error"
     assert "was not found" in outcome.reason
-    assert world.attempts.folders() == []
+    assert attempt_folders(world.attempts) == []
 
 
 async def test_time_limit(world, monkeypatch):
@@ -252,7 +253,7 @@ async def test_the_exchange_ends_with_the_attempt(world, monkeypatch):
     )
     assert late.returncode == 3, late.stderr
     assert "has ended" in late.stderr
-    assert world.attempts.folders() == []
+    assert attempt_folders(world.attempts) == []
 
 
 async def test_prompt_file_saved(world, monkeypatch):
@@ -661,3 +662,56 @@ def test_a_reach_folder_in_an_own_folder_is_checked_as_it_resolves(world):
     assert _reach_folders(world.root, own, ["agents/x/workspace/sub/a.md", INPUT]) == ["files"]
     with pytest.raises(PathError):
         _reach_folders(world.root, own, ["agents/x/workspace/../../../../outside/a.md"])
+
+
+async def test_an_oplock_in_the_attempt_does_not_stop_its_time_limit(world, monkeypatch):
+    """H1: code in the attempt holds a batch oplock on the answer name of
+    its request. The answer waits in a worker thread; the event loop goes
+    on, the time limit ends the attempt, kill_tree ends the holder and its
+    oplock, and the attempt folder goes."""
+    from tests.test_copilot_runner import alive
+
+    holder = Path(__file__).with_name("oplock_holder.py")
+    pid_file = world.tmp_path / "holder.pid"
+    loop = asyncio.get_running_loop()
+    gaps: list[float] = []
+    done = asyncio.Event()
+
+    async def tick() -> None:
+        last = loop.time()
+        while not done.is_set():
+            await asyncio.sleep(0.01)
+            now = loop.time()
+            gaps.append(now - last)
+            last = now
+
+    ticker = asyncio.create_task(tick())
+    started = loop.time()
+    try:
+        outcome, _ = await run(
+            world, monkeypatch,
+            [shell("python", str(holder), "--background", "-", "a" * 32, "120", str(pid_file)), {"sleep": 120}],
+            time_limit_s=4,
+        )
+    finally:
+        done.set()
+        await ticker
+    assert outcome.ended_by == "time_limit"
+    assert loop.time() - started < 30
+    assert max(gaps) < 0.5
+    assert not alive(int(pid_file.read_text(encoding="utf-8")))
+    assert attempt_folders(world.attempts) == []
+
+
+async def test_a_tools_file_that_cannot_be_written_is_a_fault_of_wocai(world, monkeypatch):
+    """W6: not a Copilot error: the OSError goes up (the run manager records
+    internal_error), Copilot never starts, and the folder still goes."""
+
+    def broken(folder, text):
+        raise OSError(28, "There is not enough space on the disk")
+
+    monkeypatch.setattr(world.attempts, "write_tools", broken)
+    with pytest.raises(OSError, match="not enough space"):
+        await run(world, monkeypatch, [say("never")])
+    assert attempt_folders(world.attempts) == []
+    assert not (world.run_folder / "10-x" / "argv.json").exists()

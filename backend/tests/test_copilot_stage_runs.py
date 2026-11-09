@@ -33,6 +33,7 @@ from tests.copilot_helpers import (
     live_app,
     use_fake_copilot,
     write,
+    attempt_folders,
 )
 from wocai.copilot import runner as runner_module
 from wocai.copilot.exchange import Exchange
@@ -213,9 +214,9 @@ async def test_the_stage_exchange_and_the_run_records_carry_the_runs_author(worl
     run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
     await settle(app)
 
-    assert [(grant.kind, grant.author.kind, grant.author.id) for grant in grants] == [
-        ("stage", "agent_run", run_id),
-        ("stage", "agent_run", run_id),
+    assert [(grant.author.kind, grant.author.id) for grant in grants] == [
+        ("agent_run", run_id),
+        ("agent_run", run_id),
     ]
     prompts = [
         entry
@@ -361,7 +362,7 @@ async def test_one_stage_through_the_real_app_under_uvicorn(tmp_path: Path, monk
     assert "WOCAI_URL" not in kept and "WOCAI_TOKEN" not in kept
     assert Path(kept["WOCAI_CALLS"]).parent.parent == (tmp_path / "config" / "attempts").absolute()
     assert kept["WOCAI_PROJECT"] == "demo"
-    assert AttemptStore(tmp_path / "config").folders() == []
+    assert attempt_folders(AttemptStore(tmp_path / "config")) == []
     log = (projects / "demo/agents/x/runs" / run_id / "run.log").read_text(encoding="utf-8")
     assert "is not on disk" in log
     assert "Wrote out.md." in (projects / "demo/agents/x/runs" / run_id / "run-report.md").read_text(encoding="utf-8")

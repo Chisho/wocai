@@ -135,9 +135,10 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   (message, tool, output, final, error, raw); event_log (Wocai's log line);
 │   │   │   │                  #   limit_text; LOG_TEXT_CAP (4,000)
 │   │   │   ├── exchange.py    # the exchange of the `wocai` command (sandbox design §5.1): Grant (project,
-│   │   │   │                  #   author, kind stage|turn, toolset), Exchange (one task per attempt checks calls/
-│   │   │   │                  #   every 100 ms; one task per request), CallRequest, CallAnswer, ToolView; no file
-│   │   │   │                  #   call of its own
+│   │   │   │                  #   author, toolset), Exchange (one task per attempt checks calls/ every 100 ms;
+│   │   │   │                  #   one task per request), CallRequest, CallAnswer, ToolView, in_pool (every file
+│   │   │   │                  #   call in a thread of its own pool, never on the event loop); no file call of
+│   │   │   │                  #   its own
 │   │   │   ├── stage.py       # one stage attempt: Manifest, PreviousAttempt, stage_prompt, StageToolset
 │   │   │   │                  #   (finish_stage, fail_stage), attempt_suffix, run_copilot_stage (the workspace check,
 │   │   │   │                  #   prompt file, add-dirs, deny rules, session file), StageOutcome, ended_words
@@ -673,12 +674,20 @@ attempt names the attempt, so the author of each call.
   `<config root>/attempts/<16 hex>/` with `held` (open while the attempt
   lives: Windows then refuses a rename of the folder), `calls/` and
   `taken/`. `make` before Copilot starts; `remove` at the end (`rmtree`,
-  five tries; a folder that stays is a log line, never a failure); `sweep`
+  five tries; a folder that stays is a log line, never a failure). A
+  folder that cannot be made, or a `tools.json` that cannot be written, is
+  a fault of Wocai: the OSError goes up, and the run records
+  `internal_error` (a turn: a failure with the exception). `sweep`
   at the start of the app renames each old folder to `<name>.<8 hex>.gone`
   and removes it, and skips a folder whose rename Windows refuses (an
   attempt of another app on the same config root). The file side of the
   exchange is here too: `write_tools`, `pending`, `take`, `read_request`,
-  `answer`.
+  `answer`. Each of these blocks, and the exchange calls it only in a
+  worker thread. `write_tools` keeps `calls/tools.json` open until
+  `remove` (no delete sharing), so `calls/` is never empty and Windows
+  refuses to make it a junction (ERROR_DIR_NOT_EMPTY); `pending`, `take`
+  and `answer` also check that `calls/` is a plain folder
+  (`CallsFolderRefused`).
 - **`cli.py`** uses the standard library only (it must not import the
   store: `TOOLS_FILE`, `REQUEST_SUFFIX`, `RESPONSE_SUFFIX`, the 128-bit id
   and `CALLS_VARIABLE` are written in both places, with a "keep equal"
@@ -687,30 +696,47 @@ attempt names the attempt, so the author of each call.
   builds one argparse parser from the spec's JSON schema (scalars typed;
   an array of scalars is an `append` option; an object or a list of objects
   is JSON; `@file` reads UTF-8 with a BOM ignored; `--args-file` merges, the
-  command line wins). A call writes `{name, arguments}` to
-  `<id>.request.tmp`, renames it to `<id>.request.json` (`<id>`: 128 random
-  bits in hex), and polls every 50 ms for `<id>.response.json`, with no
+  command line wins). A `tools.json` of a wrong shape is exit 3. A call
+  writes `{name, arguments}` to `<id>.request.tmp`, renames it to
+  `<id>.request.json` (`<id>`: 128 random bits in hex; a refused rename is
+  tried again for about 2 s), and polls every 50 ms for `<id>.response.json`, with no
   time limit (the attempt has one). It reads and removes the answer, prints
   `content`, and exits 0 (`done`), 1 (`said_no`) or 3 (`refused`, with the
-  app's message on stderr); a usage error is exit 2. When `calls` goes
+  app's message on stderr; also an answer that it cannot read); a usage
+  error is exit 2. When `calls` goes
   during the wait, it exits 3.
 - **`copilot/exchange.py`** (`Exchange`, no file call of its own): one
-  task per attempt checks `calls/` every 100 ms. The seven rules: (1) no
-  token, the task holds the `Grant`; (2) a request is moved into `taken/`
-  first and read only there, and a failed move means no dispatch, so a
-  request runs one time; (3) one task per request, the check never waits
-  for `dispatch`, at most `MAX_IN_FLIGHT` (16) calls of one attempt at one
-  time; (4) regular files only (a name that `fullmatch`es, no link, no
-  reparse point, one hard link), at most `MAX_TAKEN_PER_CHECK` (16) per
-  check; (5) a read to 32 MiB plus one byte, a typed model
-  (`CallRequest`, `extra="forbid"`), and an error answer for bad JSON, a
-  wrong shape (the message and the place, never the input), a `PathError`
-  and every other exception of `dispatch`; (6) an answer is written in
-  `taken/` and renamed into `calls/` with one try, and a folder that is
-  gone is accepted; (7) `stop` ends the check, does not cancel the calls in
+  task per attempt checks `calls/` every 100 ms. Every file call runs in a
+  thread of the exchange's own pool (`in_pool`, 8 threads; not the
+  default pool, which the import staging uses), never on the event loop:
+  code in the attempt can make a file call in `calls/` wait as long as it
+  wants (a batch oplock on a request or an answer name), and on the loop
+  that would also stop the time limit and Stop. In a thread only that call
+  waits, and `kill_tree` at the time limit ends the code and its oplock.
+  The seven rules: (1) no token, the task holds the `Grant`; (2) a request
+  is moved into `taken/` first and read only there, and a failed move
+  means no dispatch, so a request runs one time; an id that was taken or
+  refused is never looked at again, and an id that stays held is given up
+  after `MAX_TAKE_TRIES` (50) checks; (3) one task per request, the check
+  never waits for `dispatch`, at most `MAX_IN_FLIGHT` (16) calls of one
+  attempt at one time; (4) regular files only (a name that `fullmatch`es,
+  no link, no reparse point, one hard link), at most `MAX_TAKEN_PER_CHECK`
+  (16) per check, and a name that is skipped does not count; (5) a read to
+  32 MiB plus one byte and a typed model (`CallRequest`, `extra="forbid"`),
+  in a worker thread, at most two reads and parses at one time for the
+  whole app (`_PARSES`), and an error answer for bad JSON, a wrong shape
+  (the message and the place, never the input, and not the name of an
+  unknown key), a `PathError` and every other exception of `dispatch`;
+  (6) an answer is written in `taken/` and renamed into `calls/`, with 3
+  tries 100 ms apart in the worker thread, and a folder that is gone is
+  accepted; (7) `stop` (async) ends the check, does not cancel the calls in
   flight (so `_RecordFirst.settled` waits for them), and answers each
   request that waits then with "This wocai call belongs to a stage or turn
-  that has ended."
+  that has ended."; a request that was taken but not yet given to its tool
+  gets the same answer (the check of `_ended` is directly before
+  `dispatch`). A check that fails is one full log line and then debug
+  lines; a `calls/` that is not a plain folder stops the check with one
+  log line.
 - **The toolsets behind an exchange.** A stage grant has `StageToolset`
   (`finish_stage`, `fail_stage`), author `agent_run/<run id>`. A turn grant
   has `_RecordFirst(AssistantToolset)`, author `assistant/<turn id>`;

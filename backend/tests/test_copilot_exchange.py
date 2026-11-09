@@ -8,6 +8,8 @@ import asyncio
 import json
 import logging
 import os
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -15,14 +17,15 @@ import pytest
 from tests.copilot_helpers import WOCAI_EXE, EchoToolset, turn_grant
 from tests.junctions import held_exclusively, make_junction
 from wocai.copilot import exchange as exchange_module
-from wocai.copilot.exchange import ENDED_MESSAGE, Exchange
-from wocai.store.attempts import REQUEST_MAX_BYTES, AttemptFolder, AttemptStore
+from wocai.copilot.exchange import ENDED_MESSAGE, Exchange, in_pool
+from wocai.store.attempts import REQUEST_MAX_BYTES, AttemptFolder, AttemptStore, CallsFolderRefused
 from wocai.store.paths import PathError
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 ID_A = "a" * 32
 ID_B = "b" * 32
 ID_C = "c" * 32
+HOLDER = Path(__file__).with_name("oplock_holder.py")
 
 
 class GateToolset(EchoToolset):
@@ -105,16 +108,16 @@ class Live:
 @pytest.fixture
 async def live(tmp_path: Path):
     attempts = AttemptStore(tmp_path / "config")
-    folder = attempts.make()
+    folder = await in_pool(attempts.make)
     toolset = GateToolset()
     exchange = Exchange(attempts, folder, turn_grant(toolset), interval_s=0.02)
-    exchange.start()
+    await exchange.start()
     yield Live(attempts, folder, exchange, toolset)
     for gate in toolset.gates.values():
         gate.set()
-    await _until(lambda: exchange.in_flight == 0)
-    exchange.stop()
-    await attempts.remove(folder)
+    await _until(lambda: not exchange._calls)
+    await exchange.stop()
+    await in_pool(attempts.remove, folder)
 
 
 async def test_the_tools_are_written_one_time_at_the_start(live):
@@ -164,7 +167,7 @@ async def test_a_long_call_does_not_hold_another_call(live):
     """Rule 3: one task for each request; a `wait_for_run` of minutes does
     not stop the check."""
     long_call = asyncio.create_task(live.wocai("wait", "--args-file", str(_args(live, {"key": "long"}))))
-    await _until(lambda: live.exchange.in_flight == 1)
+    await _until(lambda: len(live.exchange._calls) == 1)
     assert await live.wocai("echo", "--text", "meanwhile") == (0, "meanwhile\n", "")
     assert not long_call.done()
     live.toolset.gate("long").set()
@@ -174,7 +177,7 @@ async def test_a_long_call_does_not_hold_another_call(live):
 async def test_the_calls_in_flight_are_capped(live, monkeypatch):
     monkeypatch.setattr(exchange_module, "MAX_IN_FLIGHT", 1)
     live.put(ID_A, {"name": "wait", "arguments": {"key": "a"}})
-    await _until(lambda: live.exchange.in_flight == 1)
+    await _until(lambda: len(live.exchange._calls) == 1)
     live.put(ID_B, {"name": "echo", "arguments": {"text": "second"}})
     await asyncio.sleep(0.3)
     assert (live.folder.calls / f"{ID_B}.request.json").is_file()
@@ -193,12 +196,12 @@ async def test_one_check_takes_at_most_its_cap(tmp_path, monkeypatch):
     try:
         for digit in "01234":
             (folder.calls / f"{digit * 32}.request.json").write_text('{"name": "refuse"}', encoding="utf-8")
-        exchange._check_once()
+        await exchange._check_once()
         assert len(list(folder.taken.iterdir())) == 2
-        await _until(lambda: exchange.in_flight == 0)
+        await _until(lambda: not exchange._calls)
     finally:
-        exchange.stop()
-        await attempts.remove(folder)
+        await exchange.stop()
+        await in_pool(attempts.remove, folder)
 
 
 async def test_a_link_a_folder_or_a_hard_link_at_a_request_name_never_runs(live, tmp_path):
@@ -229,7 +232,7 @@ async def test_a_link_a_folder_or_a_hard_link_at_a_request_name_never_runs(live,
     [
         (b"{not json SECRET", "not a valid wocai call"),
         (b'{"name": "echo", "arguments": ["SECRET"]}', "arguments"),
-        (b'{"name": "echo", "arguments": {}, "token": "SECRET"}', "token"),
+        (b'{"name": "echo", "arguments": {}, "SECRET": 1}', "the request has an unknown key"),
         (b'["SECRET"]', "not a valid wocai call"),
         (b"\xff\xfeSECRET", "not a valid wocai call"),
     ],
@@ -272,11 +275,11 @@ async def test_an_answer_for_a_folder_that_is_gone_is_accepted(live, caplog):
     answer goes nowhere, with no error."""
     live.put(ID_A, {"name": "wait", "arguments": {"key": "a"}})
     await _until(lambda: len(live.toolset.calls) == 1)
-    live.exchange.stop()
-    await live.attempts.remove(live.folder)
+    await live.exchange.stop()
+    await in_pool(live.attempts.remove, live.folder)
     with caplog.at_level(logging.WARNING, logger="wocai.copilot.exchange"):
         live.toolset.gate("a").set()
-        await _until(lambda: live.exchange.in_flight == 0)
+        await _until(lambda: not live.exchange._calls)
     assert live.toolset.ended == ["a"]
     assert caplog.text == ""
 
@@ -287,25 +290,179 @@ async def test_a_request_found_at_the_end_gets_the_answer_of_an_ended_attempt(tm
     folder = attempts.make()
     toolset = GateToolset()
     exchange = Exchange(attempts, folder, turn_grant(toolset), interval_s=60)
-    exchange.start()
-    await asyncio.sleep(0)  # the first check has run: the folder was empty
+    await exchange.start()
+    await asyncio.sleep(0.3)  # the first check has run: the folder was empty
     (folder.calls / f"{ID_A}.request.json").write_text('{"name": "echo", "arguments": {"text": "late"}}')
-    exchange.stop()
+    await exchange.stop()
     answer = json.loads((folder.calls / f"{ID_A}.response.json").read_text(encoding="utf-8"))
     assert answer == {"outcome": "refused", "content": ENDED_MESSAGE}
     assert toolset.calls == []
-    await attempts.remove(folder)
+    await in_pool(attempts.remove, folder)
 
 
 async def test_the_command_exits_3_when_the_calls_folder_goes_during_a_call(live):
     """Rule 7: `wocai` that waits for an answer stops when the attempt ends."""
     call = asyncio.create_task(live.wocai("wait", "--args-file", str(_args(live, {"key": "never"}))))
-    await _until(lambda: live.exchange.in_flight == 1)
-    live.exchange.stop()
-    await live.attempts.remove(live.folder)
+    await _until(lambda: len(live.exchange._calls) == 1)
+    await live.exchange.stop()
+    await in_pool(live.attempts.remove, live.folder)
     code, _, err = await call
     assert code == 3
     assert "has ended" in err
+
+
+async def test_a_call_taken_before_the_end_records_nothing_after_it(live, monkeypatch):
+    """W1: the request is taken, the attempt ends while its read runs, and
+    the tool gets no call: the answer is the one of an ended attempt."""
+    release = threading.Event()
+    reading = threading.Event()
+    real_read = live.attempts.read_request
+
+    def slow_read(folder, call_id):
+        reading.set()
+        release.wait(10)
+        return real_read(folder, call_id)
+
+    monkeypatch.setattr(live.attempts, "read_request", slow_read)
+    live.put(ID_A, {"name": "echo", "arguments": {"text": "late"}})
+    await _until(reading.is_set)
+    await live.exchange.stop()
+    release.set()
+    answer = await live.answer(ID_A)
+    assert answer == {"outcome": "refused", "content": ENDED_MESSAGE}
+    assert live.toolset.calls == []
+
+
+async def test_names_that_stay_in_calls_do_not_starve_a_new_request(live, monkeypatch):
+    """S1: replays of used ids stay in calls, but they are never looked at
+    again, so they do not fill the requests of one check."""
+    monkeypatch.setattr(exchange_module, "MAX_TAKEN_PER_CHECK", 2)
+    for call_id in (ID_A, ID_B):
+        live.put(call_id, {"name": "echo", "arguments": {"text": call_id[0]}})
+        await live.answer(call_id)
+        live.answer_path(call_id).unlink()
+        live.put(call_id, {"name": "echo", "arguments": {"text": "replay"}})
+    live.put(ID_C, {"name": "echo", "arguments": {"text": "new"}})
+    assert (await live.answer(ID_C))["content"] == "new"
+    assert [call.arguments["text"] for call in live.toolset.calls] == ["a", "b", "new"]
+
+
+async def test_a_calls_folder_that_is_refused_stops_the_check_with_one_log_line(live, monkeypatch, caplog):
+    """S2: when calls is not a plain folder, the check stops and says so one
+    time; it does not write a traceback every 100 ms."""
+
+    def refused(*args):
+        raise CallsFolderRefused(f"{live.folder.calls} is not a plain folder")
+
+    with caplog.at_level(logging.DEBUG, logger="wocai.copilot.exchange"):
+        monkeypatch.setattr(live.attempts, "pending", refused)
+        await _until(lambda: live.exchange._check is not None and live.exchange._check.done())
+        await asyncio.sleep(0.2)
+    records = [record for record in caplog.records if record.name == "wocai.copilot.exchange"]
+    assert len(records) == 1
+    assert "stops" in records[0].getMessage()
+
+
+async def test_the_check_goes_on_after_a_failure_and_logs_a_repeat_once(live, monkeypatch, caplog):
+    """S2 and S3: a check that raises does not end the exchange; the same
+    failure is one full log line, and its repeats are at debug level."""
+    real_pending = live.attempts.pending
+    failures = [0]
+
+    def flaky(*args):
+        if failures[0] < 5:
+            failures[0] += 1
+            raise RuntimeError("the disk is busy")
+        return real_pending(*args)
+
+    with caplog.at_level(logging.DEBUG, logger="wocai.copilot.exchange"):
+        monkeypatch.setattr(live.attempts, "pending", flaky)
+        live.put(ID_A, {"name": "echo", "arguments": {"text": "after"}})
+        assert (await live.answer(ID_A))["content"] == "after"
+    levels = [record.levelno for record in caplog.records if "failed" in record.getMessage()]
+    assert levels.count(logging.ERROR) == 1
+    assert levels.count(logging.DEBUG) == 4
+
+
+async def test_an_answer_that_cannot_be_written_is_a_log_line(live, monkeypatch, caplog):
+    """S3, rule 6: an answer that cannot be written after its tries is a log
+    line; the exchange goes on."""
+    real_answer = live.attempts.answer
+    broken = [True]
+
+    def answer(folder, call_id, text):
+        if broken[0]:
+            broken[0] = False
+            raise PermissionError(13, "Access is denied")
+        return real_answer(folder, call_id, text)
+
+    monkeypatch.setattr(live.attempts, "answer", answer)
+    with caplog.at_level(logging.ERROR, logger="wocai.copilot.exchange"):
+        live.put(ID_A, {"name": "echo", "arguments": {"text": "lost"}})
+        await _until(lambda: "could not be written" in caplog.text)
+    live.put(ID_B, {"name": "echo", "arguments": {"text": "next"}})
+    assert (await live.answer(ID_B))["content"] == "next"
+    assert not live.answer_path(ID_A).exists()
+
+
+async def test_an_oplock_on_an_answer_name_does_not_stop_the_event_loop(live):
+    """H1: code in the attempt takes a batch oplock on the answer name of its
+    request. The answer waits in a worker thread until that code ends; the
+    event loop, and so other calls, the time limit and Stop, go on."""
+    holder = await asyncio.create_subprocess_exec(
+        sys.executable, str(HOLDER), str(live.folder.calls), ID_A, "60",
+        stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        assert (await asyncio.wait_for(holder.stdout.readline(), 30)).strip() == b"ready"
+        await _until(lambda: (live.folder.taken / f"{ID_A}.request.json").exists())
+        gaps = await _loop_gaps(1.0)
+        assert max(gaps) < 0.3
+        # The answer waits. (The test must not open the answer name: an open
+        # would wait for the oplock too.)
+        assert len(live.exchange._calls) == 1
+        live.put(ID_B, {"name": "echo", "arguments": {"text": "meanwhile"}})
+        assert (await live.answer(ID_B))["content"] == "meanwhile"
+    finally:
+        if holder.returncode is None:
+            holder.kill()
+        await holder.wait()
+    assert (await _answer_written(live, ID_A))["content"] == "held"
+
+
+async def test_a_large_request_is_parsed_off_the_event_loop(live):
+    """M2: the parse of a request of a hostile shape runs in a worker
+    thread; the event loop goes on."""
+    count = (8 * 1024 * 1024) // 3
+    body = b'{"name": "echo", "arguments": {"text": "x", "a": [' + b"[]," * (count - 1) + b"[]]}}"
+    live.put(ID_A, body)
+    waiting = asyncio.create_task(live.answer(ID_A, timeout_s=60))
+    gaps = await _loop_gaps(1.0)
+    assert max(gaps) < 0.3
+    assert (await waiting)["content"] == "x"
+
+
+async def _answer_written(live: Live, call_id: str, timeout_s: float = 30) -> dict:
+    """The answer, once it is more than the empty file of the holder."""
+    path = live.answer_path(call_id)
+    for _ in range(int(timeout_s / 0.05)):
+        if path.exists() and path.stat().st_size:
+            return json.loads(path.read_text(encoding="utf-8"))
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"no answer for {call_id}")
+
+
+async def _loop_gaps(seconds: float) -> list[float]:
+    """The times between ticks of 10 ms on the event loop, for `seconds`."""
+    loop = asyncio.get_running_loop()
+    gaps: list[float] = []
+    last = start = loop.time()
+    while loop.time() - start < seconds:
+        await asyncio.sleep(0.01)
+        now = loop.time()
+        gaps.append(now - last)
+        last = now
+    return gaps
 
 
 def _text(data: bytes) -> str:

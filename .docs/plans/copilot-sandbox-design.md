@@ -230,8 +230,12 @@ The rules, all required:
 5. **Size and shape.** Read to 32 MiB plus one byte. Validate with a typed
    model. JSON that does not parse, a wrong shape and each exception of
    `dispatch` give an error answer. `wocai` never waits with no answer.
-6. **Answers.** Write in `taken\`, then rename into `calls\`, with one try and
-   no sleep on the event loop. Accept a folder that is gone.
+6. **Answers.** Write in `taken\`, then rename into `calls\`, in a worker
+   thread, never on the event loop. A refused write or rename (a virus
+   scanner holds the file) is tried 3 times, 100 ms apart, with no sleep on
+   the event loop. Accept a folder that is gone. (Changed in fix round 1 of
+   step 3: one try lost an answer, and `wocai` then waited until the time
+   limit.)
 7. **The end.** When the attempt ends, the task stops, and calls in flight are
    not cancelled, so `_RecordFirst.settled` stays as it is. A request found
    after the end gets the error answer of a dead attempt, as a dead token does

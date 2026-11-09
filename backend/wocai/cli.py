@@ -47,6 +47,9 @@ TEMP_SUFFIX = ".request.tmp"
 """The name of a request while it is written: the app takes only a
 `.request.json` name."""
 POLL_S = 0.05
+RENAME_TRIES = 40
+"""The tries of the rename of a request, 50 ms apart (about 2 s): another
+program (a virus scanner) can hold the new file for a moment."""
 # A call has no time limit here: the stage or the turn that runs this command
 # has one, and it ends the command.
 ENDED = (
@@ -175,9 +178,40 @@ def _fetch_specs() -> list[dict]:
         raise Failure(3, ENDED if not folder.is_dir() else missing) from None
     except (OSError, ValueError) as error:
         raise Failure(3, f"The tools of this session cannot be read: {error}") from None
-    if not isinstance(specs, list):
-        raise Failure(3, f"The tools of this session are not a list ({TOOLS_FILE}).")
+    if not isinstance(specs, list) or not all(_good_spec(spec) for spec in specs):
+        raise Failure(3, f"The tools of this session cannot be read: {TOOLS_FILE} does not have the right shape.")
     return specs
+
+
+def _good_spec(spec: Any) -> bool:
+    """One entry of tools.json as the app writes it: a name, a description
+    and a JSON schema whose properties are objects."""
+    if not isinstance(spec, dict):
+        return False
+    name, description, parameters = spec.get("name"), spec.get("description"), spec.get("parameters")
+    if not isinstance(name, str) or not isinstance(description, str) or not isinstance(parameters, dict):
+        return False
+    properties = parameters.get("properties", {})
+    required = parameters.get("required", [])
+    return (
+        isinstance(properties, dict)
+        and all(isinstance(definition, dict) for definition in properties.values())
+        and isinstance(required, list)
+        and all(isinstance(item, str) for item in required)
+    )
+
+
+def _rename_request(temporary: Path, request: Path) -> None:
+    """Rename the written request to its final name, so the app sees it
+    whole. A refused rename is tried again for about 2 s."""
+    for attempt in range(1, RENAME_TRIES + 1):
+        try:
+            os.rename(temporary, request)
+            return
+        except PermissionError:
+            if attempt == RENAME_TRIES:
+                raise
+            time.sleep(POLL_S)
 
 
 def _call(body: dict) -> dict:
@@ -189,7 +223,7 @@ def _call(body: dict) -> dict:
     try:
         with open(temporary, "x", encoding="utf-8") as handle:
             json.dump(body, handle)
-        os.rename(temporary, folder / (call_id + REQUEST_SUFFIX))
+        _rename_request(temporary, folder / (call_id + REQUEST_SUFFIX))
     except OSError as error:
         raise Failure(3, ENDED if not folder.is_dir() else f"The request cannot be written: {error}") from None
     while True:
@@ -212,6 +246,8 @@ def _call(body: dict) -> dict:
         outcome, content = answer["outcome"], answer["content"]
     except (ValueError, KeyError, TypeError):
         raise Failure(3, "The answer of Wocai cannot be read.") from None
+    if outcome not in ("done", "said_no", "refused") or not isinstance(content, str):
+        raise Failure(3, "The answer of Wocai cannot be read.")
     if outcome == "refused":
         raise Failure(3, str(content))
     return {"ok": outcome == "done", "content": content}

@@ -560,7 +560,7 @@ class AssistantService:
             deny_writes=_deny_writes(root),
             share_file=root / _session_path(view.turn_id),
         )
-        grant = Grant(project=project, author=author, kind="turn", toolset=calls)
+        grant = Grant(project=project, author=author, toolset=calls)
         ran, unavailable = await run_with_grant(
             self._runner,
             self._attempts,

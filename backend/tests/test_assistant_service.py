@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import final, queue_runs, say, shell, use_fake_copilot, write
+from tests.copilot_helpers import attempt_folders, final, queue_runs, say, shell, use_fake_copilot, write
 from tests.local_runs import assistant_service
 from wocai.assistant.service import ATTACHMENTS_CAP, AssistantService
 from wocai.store.attempts import AttemptStore
@@ -125,7 +125,7 @@ async def test_a_turn_builds_something_and_is_recorded(world):
     assert events[-1].steps[0].tool == "shell"
     assert events[-1].steps[1].tool == "shell" and "agents/extractor" in events[-1].steps[1].text
     assert events[-1].steps[2].text == "Added the extractor agent and wrote its soul."
-    assert attempts.folders() == []
+    assert attempt_folders(attempts) == []
 
 
 async def test_every_write_of_a_turn_is_authored_by_the_turn(world, monkeypatch):
@@ -216,7 +216,7 @@ async def test_a_copilot_error_fails_the_turn_with_its_last_stderr_line(world):
     assert turn.status == "failed"
     assert turn.reason == "Error: the model gpt-x is not available."
     assert turn.reply_text is None
-    assert attempts.folders() == []
+    assert attempt_folders(attempts) == []
 
 
 async def test_a_copilot_that_ends_with_no_message_finishes_and_says_so(world):
@@ -327,7 +327,7 @@ async def test_cancel_ends_the_turn_and_keeps_what_landed(world):
     assert [c.command for c in cancelled.changes] == ["CreateAgent"]
     assert (store.project_root("demo") / "agents" / "a").is_dir()
     assert "demo" not in service._live
-    assert attempts.folders() == []
+    assert attempt_folders(attempts) == []
 
 
 async def test_a_cancel_whose_record_fails_still_ends_the_turn_visibly(world, monkeypatch):
@@ -615,3 +615,20 @@ async def test_the_turn_time_limit_of_the_settings_reaches_the_run(world, tmp_pa
     await service.start("demo", "x", USER)
     await settle(service)
     assert spy.seen == [seconds]
+
+
+async def test_a_turn_whose_attempt_folder_cannot_be_made_fails_with_the_error(world, monkeypatch):
+    """W6: the turn records the exception, not "Copilot did not start"."""
+    store, attempts, gate, make = world
+
+    def broken():
+        raise OSError(28, "There is not enough space on the disk")
+
+    monkeypatch.setattr(attempts, "make", broken)
+    service = make([final("never")])
+    view = await service.start("demo", "Hello.", USER)
+    await settle(service)
+    turn = next(turn for turn in service.list_turns("demo") if turn.turn_id == view.turn_id)
+    assert turn.status == "failed"
+    assert turn.reason.startswith("OSError")
+    assert attempt_folders(attempts) == []

@@ -18,6 +18,7 @@ from tests.copilot_helpers import (
     say,
     shell,
     write,
+    attempt_folders,
 )
 from tests.local_runs import run_manager
 from wocai.copilot.runner import CopilotRunner
@@ -246,7 +247,7 @@ async def test_copilot_that_is_not_installed_fails_the_run_as_a_copilot_error(wo
     assert final.status == "failed"
     assert final.stages[0].ended_by == "copilot_error"
     assert "was not found" in final.reason
-    assert world.attempts.folders() == []
+    assert attempt_folders(world.attempts) == []
 
 
 async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log_line(world):
@@ -438,7 +439,7 @@ async def test_cancelling_a_run_records_it_as_cancelled(world):
     assert final.status == "cancelled"
     assert final.stages[0].ended_by == "cancelled"
     assert runner.active_run_for("demo", "extractor") is None
-    assert world.attempts.folders() == []
+    assert attempt_folders(world.attempts) == []
     assert "(CANCELLED)" in world.text(state.run_id, "run-report.md")
 
 
@@ -733,7 +734,7 @@ async def test_stopping_the_backend_cancels_a_live_run_and_leaves_it_interrupted
     assert on_disk.stages[0].status == "running"
     assert "(CANCELLED)" not in world.text(state.run_id, "run-report.md")
     assert world.read(state.run_id).status == "interrupted"
-    assert world.attempts.folders() == []
+    assert attempt_folders(world.attempts) == []
 
 
 async def test_stopping_waits_a_bounded_time_for_a_run_that_does_not_end(world, monkeypatch):
@@ -841,3 +842,20 @@ async def test_a_resume_after_a_cancel_reports_the_cancel_not_an_older_failure(w
         "Its message: Cancelled by the user"
     ) in resume
     assert "an old need" not in resume
+
+
+async def test_an_attempt_folder_that_cannot_be_made_is_an_internal_error(world, monkeypatch):
+    """W6: a fault of Wocai, not of Copilot."""
+
+    def broken(self):
+        raise OSError(28, "There is not enough space on the disk")
+
+    monkeypatch.setattr(AttemptStore, "make", broken)
+    world.queue(finished())
+    runner = world.manager()
+    state = await runner.start("demo", "extractor", USER)
+    await settle(runner)
+    final = world.read(state.run_id)
+    assert final.status == "failed"
+    assert final.stages[0].ended_by == "internal_error"
+    assert "not enough space" in final.reason

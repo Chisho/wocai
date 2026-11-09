@@ -15,7 +15,7 @@ import uvicorn
 from fastapi import FastAPI
 
 import wocai
-from wocai.copilot.exchange import Exchange, Grant
+from wocai.copilot.exchange import Exchange, Grant, in_pool
 from wocai.store.attempts import AttemptFolder, AttemptStore
 from wocai.store.author import Author
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
@@ -138,9 +138,15 @@ class EchoToolset:
         return ToolResult(content="No.", is_error=True)
 
 
+def attempt_folders(attempts: AttemptStore) -> list[str]:
+    """The names in the attempts folder: each one an attempt that lives, or
+    the leftover of one that did not end cleanly."""
+    return sorted(path.name for path in attempts.root.iterdir()) if attempts.root.exists() else []
+
+
 def turn_grant(toolset, project: str = "demo") -> Grant:
     """A grant of a turn for `toolset`."""
-    return Grant(project=project, author=Author(kind="assistant", id="t1"), kind="turn", toolset=toolset)
+    return Grant(project=project, author=Author(kind="assistant", id="t1"), toolset=toolset)
 
 
 class ThreadExchange:
@@ -159,14 +165,14 @@ class ThreadExchange:
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(30)
 
     async def _start(self, grant: Grant) -> tuple[AttemptFolder, Exchange]:
-        folder = self._attempts.make()
+        folder = await in_pool(self._attempts.make)
         exchange = Exchange(self._attempts, folder, grant)
-        exchange.start()
+        await exchange.start()
         return folder, exchange
 
     async def _end(self) -> None:
-        self.exchange.stop()
-        await self._attempts.remove(self.folder)
+        await self.exchange.stop()
+        await in_pool(self._attempts.remove, self.folder)
 
     def end(self) -> None:
         """End the attempt: the exchange stops and the folder goes."""

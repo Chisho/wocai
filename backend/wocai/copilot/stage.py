@@ -614,7 +614,7 @@ async def run_copilot_stage(
     ran, unavailable = await run_with_grant(
         runner,
         attempts,
-        Grant(project=project, author=author, kind="stage", toolset=toolset),
+        Grant(project=project, author=author, toolset=toolset),
         cwd=root / workspace,
         args=args,
         time_limit_s=time_limit_s,

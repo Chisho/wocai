@@ -1786,7 +1786,8 @@ one time, when the attempt or the turn starts, so `wocai tools` and
 `wocai help` read the tools from it. For each call, the command writes
 `calls\<128 random bits>.request.json` (`{name, arguments}`) under a
 temporary name, then renames it to its final name, and waits for
-`<same>.response.json` (`{ok, content}`). It reads the answer and
+`<same>.response.json` (`{outcome, content}`, where `outcome` is
+`done`, `said_no` or `refused`: exit 0, 1 or 3). It reads the answer and
 removes it. A call has no time limit of its own: the stage or the turn
 that runs the command has one. The file names are in `cli.py` and in the
 project store, with a note to keep them equal, because `cli.py` must not
@@ -1814,8 +1815,9 @@ It has these rules, all required:
    a wrong shape and each exception of the call give an error answer.
    `wocai` never waits with no answer.
 6. **Answers.** The task writes an answer in `taken\`, then renames it
-   into `calls\`, with one try and no sleep on the event loop. A folder
-   that is gone is accepted.
+   into `calls\`, in a worker thread. A refused write or rename is tried 3
+   times, 100 ms apart, with no sleep on the event loop. A folder that is
+   gone is accepted.
 7. **The end.** When the attempt or the turn ends, the task stops. Calls
    in flight are not cancelled, so the recorded result of a stage stays as
    it is. A request that is found after the end gets the error answer "This

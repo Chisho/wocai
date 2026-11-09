@@ -1,6 +1,6 @@
 ---
 name: security-expert
-description: Security specialist for Wocai's safety rails on the copilot-local branch — API path confinement, the add-dirs and deny rules of Copilot, the script executor, the call tokens, and the GitHub tokens in Copilot's environment. Use when reviewing changes for security risk or auditing the §11 rails.
+description: Security specialist for Wocai's safety rails on the copilot-local branch — API path confinement, the add-dirs and deny rules of Copilot, the script executor, the exchange folder of the `wocai` command, and the GitHub tokens in Copilot's environment. Use when reviewing changes for security risk or auditing the §11 rails.
 tools: Read, Grep, Glob, Bash
 model: inherit
 color: yellow
@@ -19,7 +19,7 @@ The `copilot-local` branch is a **demo on one Windows computer with one trusted 
 The known limits of this branch, per SPEC.md §11 (do not report them as new findings; do report anything that widens them):
 
 1. Copilot and every script can read and write **every file of the user**, not only the project. Wocai is not a sandbox.
-2. Copilot's environment holds the user's **GitHub sign-in tokens** (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` when set). A shell command of Copilot can print one into `run.log`, `assistant.log`, a session file or a workspace file. There is no redaction. Scripts that Wocai starts get none of these tokens and no `WOCAI_TOKEN`.
+2. Copilot's environment holds the user's **GitHub sign-in tokens** (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` when set). A shell command of Copilot can print one into `run.log`, `assistant.log`, a session file or a workspace file. There is no redaction. Scripts that Wocai starts get none of these tokens and no `WOCAI_CALLS`.
 3. The store checks links and junctions **by name**, with no race guard (no `O_NOFOLLOW`, no descriptor-relative access on Windows).
 4. The API has **no authentication**. A process on the computer can call it. The Host and Origin guards (kept, the user's decision of 2026-10-27) stop a web page, not a local process.
 5. An edit outside the watcher's surface (a new file in the project root, `history/`, `assistant/`, a run folder) is not recorded, and "Undo this turn" does not remove it.

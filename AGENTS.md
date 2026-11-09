@@ -28,8 +28,8 @@ The branch `copilot-local` runs Wocai on **native Windows**, with
 - Each Assistant turn is one `copilot -p` process in the project folder
   (SPEC §6).
 - The `wocai` command (`backend/wocai/cli.py`) is how Copilot changes the
-  structure of a project. Each call carries a call token that names its
-  author (SPEC §6a).
+  structure of a project. It writes each call as a file in the folder of
+  its stage attempt or turn, and that folder names the author (SPEC §6a).
 - There is no Docker, no script worker, no egress proxy, no own LLM loop,
   no model adapter and no API key. Scripts run on this computer with the
   Python of `.venv`, in Windows Job Objects.

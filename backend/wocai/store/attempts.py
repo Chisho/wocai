@@ -21,19 +21,33 @@ app moves the request into `taken\\` (`take`) and reads it only there
 (`read_request`). It writes the answer in `taken\\` and renames it into
 `calls\\` (`answer`). The names are also in `wocai/cli.py`, which must not
 import the store: keep the two equal.
+
+Code that runs in the attempt can write in `calls\\`. A file call there can
+wait as long as such code wants (an oplock), so every function of this
+module that touches an attempt folder blocks, and the exchange calls it in
+a worker thread, never on the event loop. `answer` and `remove` sleep
+between their tries for the same reason.
+
+`calls\\tools.json` stays open in the app for the whole attempt (Python's
+`open` does not share delete). So the folder is never empty, and Windows
+refuses to make it a junction or another reparse point
+(ERROR_DIR_NOT_EMPTY). Each move into or out of `calls\\` also checks
+that `calls\\` is a plain folder (`CallsFolderRefused`).
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import re
 import secrets
+import shutil
 import stat as st
+import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
 from wocai.store import confined
 
@@ -48,7 +62,7 @@ REQUEST_SUFFIX = ".request.json"  # Keep equal to REQUEST_SUFFIX in wocai/cli.py
 RESPONSE_SUFFIX = ".response.json"  # Keep equal to RESPONSE_SUFFIX in wocai/cli.py.
 CALL_ID = re.compile(r"[0-9a-f]{32}")
 """The name of one call: 128 random bits in hex (`secrets.token_hex(16)` in
-wocai/cli.py). Keep equal to CALL_ID_HEX_CHARS in wocai/cli.py."""
+wocai/cli.py). Keep equal to CALL_ID_BYTES in wocai/cli.py."""
 REQUEST_MAX_BYTES = 32 * 1024 * 1024
 """The largest request that the app reads (32 MiB). A larger one gets an
 error answer and is never parsed."""
@@ -60,9 +74,16 @@ it. No attempt uses such a name."""
 _MAKE_TRIES = 3
 _REMOVE_TRIES = 5
 _REMOVE_DELAY_S = 0.2
+_ANSWER_TRIES = 3
+_ANSWER_DELAY_S = 0.1
 _PENDING_EXAMINE = 4096
 """The entries of `calls\\` that one check looks at, at most: a folder of a
 million names costs a fixed number of steps."""
+
+Taken = Literal["taken", "held", "refused"]
+"""How a `take` ended: the request is in `taken\\`; Windows refused the move
+for now (another program holds the file: try again later); or the move can
+never be made (the file is gone, or its name was used before)."""
 
 
 class RequestRefused(Exception):
@@ -74,13 +95,19 @@ class RequestRefused(Exception):
         self.message = message
 
 
+class CallsFolderRefused(Exception):
+    """`calls\\` is not a plain folder (a link, a junction or another reparse
+    point): no request is taken from it and no answer goes into it."""
+
+
 @dataclass
 class AttemptFolder:
-    """The folder of one attempt, and the open `held` file that keeps
-    another app's sweep away from it."""
+    """The folder of one attempt, the open `held` file that keeps another
+    app's sweep away from it, and the open `calls\\tools.json`."""
 
     path: Path
     hold: BinaryIO
+    tools: BinaryIO | None = None
 
     @property
     def calls(self) -> Path:
@@ -89,6 +116,12 @@ class AttemptFolder:
     @property
     def taken(self) -> Path:
         return self.path / TAKEN_DIR
+
+    def close(self) -> None:
+        """Close the open files: the folder can then be removed."""
+        if self.tools is not None:
+            self.tools.close()
+        self.hold.close()
 
 
 def _plain_entry(info: os.stat_result) -> bool:
@@ -107,6 +140,22 @@ def _call_id(value: str) -> str:
     if CALL_ID.fullmatch(value) is None:
         raise ValueError(f"{value!r} is not the name of a call")
     return value
+
+
+def _request_id(name: str) -> str | None:
+    """The id of a request file name, or None for another name."""
+    if not name.endswith(REQUEST_SUFFIX):
+        return None
+    call_id = name.removesuffix(REQUEST_SUFFIX)
+    return call_id if CALL_ID.fullmatch(call_id) else None
+
+
+def _check_calls(folder: AttemptFolder) -> None:
+    """Raise CallsFolderRefused unless `calls\\` is a plain folder. Raises
+    FileNotFoundError when it is gone."""
+    info = os.lstat(folder.calls)
+    if not st.S_ISDIR(info.st_mode) or info.st_file_attributes & st.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise CallsFolderRefused(f"{folder.calls} is not a plain folder")
 
 
 class AttemptStore:
@@ -136,23 +185,26 @@ class AttemptStore:
                 continue
             try:
                 hold = open(path / HOLD_FILE, "xb")
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
+                # Gone, or a delete of it waits: a sweep took it.
                 continue
             try:
                 (path / CALLS_DIR).mkdir()
                 (path / TAKEN_DIR).mkdir()
             except BaseException:
                 hold.close()
+                shutil.rmtree(path, ignore_errors=True)
                 raise
             return AttemptFolder(path=path, hold=hold)
         raise FileExistsError(f"No new attempt folder could be made in {self.root}.")
 
-    async def remove(self, folder: AttemptFolder) -> None:
-        """Remove the folder of an ended attempt. A file that another program
-        holds makes Windows refuse the removal for a short time, so it is
-        tried again. A folder that stays is a log line, never a failure:
-        the next start of the app removes it (`sweep`)."""
-        folder.hold.close()
+    def remove(self, folder: AttemptFolder) -> None:
+        """Remove the folder of an ended attempt. Blocks: call it in a worker
+        thread. A file that another program holds makes Windows refuse the
+        removal for a short time, so it is tried again. A folder that stays
+        is a log line, never a failure: the next start of the app removes
+        it (`sweep`)."""
+        folder.close()
         for attempt in range(1, _REMOVE_TRIES + 1):
             try:
                 confined.rmtree(self.root, folder.path.name)
@@ -163,15 +215,7 @@ class AttemptStore:
                 if attempt == _REMOVE_TRIES:
                     log.warning("the attempt folder %s stays: %s", folder.path, exc)
                     return
-                await asyncio.sleep(_REMOVE_DELAY_S * attempt)
-
-    def folders(self) -> list[str]:
-        """The names in the attempts folder (each one an attempt that lives, or
-        the leftover of one that did not end cleanly)."""
-        try:
-            return [name for name, _ in confined.listdir(self.root, ".")]
-        except FileNotFoundError:
-            return []
+                time.sleep(_REMOVE_DELAY_S * attempt)
 
     def sweep(self) -> int:
         """Remove the attempt folders that a crash left (at the start of the
@@ -208,39 +252,56 @@ class AttemptStore:
             removed += 1
         return removed
 
-    # -- the exchange ------------------------------------------------------
+    # -- the exchange: each function blocks; call it in a worker thread ----
 
     def write_tools(self, folder: AttemptFolder, text: str) -> None:
-        """`calls\\tools.json`: the tools of the attempt, written one time."""
+        """`calls\\tools.json`: the tools of the attempt, written one time and
+        then kept open until `remove` (see the module text)."""
         confined.write_text(folder.path, f"{CALLS_DIR}/{TOOLS_FILE}", text)
+        folder.tools = open(folder.calls / TOOLS_FILE, "rb")
 
-    def pending(self, folder: AttemptFolder, *, limit: int) -> list[str]:
+    def pending(self, folder: AttemptFolder, limit: int, skip: Collection[str]) -> list[str]:
         """The ids of at most `limit` requests in `calls\\`. Only a regular file
-        whose name is `<id>.request.json` counts; a link, a reparse point, a
-        folder or another name is never taken. An empty list when the
-        folder is gone."""
+        whose name is `<id>.request.json`, and whose id is not in `skip`,
+        counts; a link, a reparse point, a folder or another name is never
+        taken, and it does not count toward the limit. An empty list when
+        the folder is gone; CallsFolderRefused when it is not a plain
+        folder."""
         try:
-            found, _ = confined.scan_capped(
-                folder.path,
-                CALLS_DIR,
-                limit=limit,
-                examine=_PENDING_EXAMINE,
-                keep=lambda name, kind: kind == "file" and _request_id(name) is not None,
-            )
+            _check_calls(folder)
         except FileNotFoundError:
             return []
-        return [name.removesuffix(REQUEST_SUFFIX) for name, _, info in found if _plain_entry(info)]
+        found: list[str] = []
+        try:
+            with os.scandir(folder.calls) as entries:
+                for looked, entry in enumerate(entries, 1):
+                    if looked > _PENDING_EXAMINE or len(found) == limit:
+                        break
+                    call_id = _request_id(entry.name)
+                    if call_id is None or call_id in skip:
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue  # gone between the listing and the stat
+                    if _plain_entry(info):
+                        found.append(call_id)
+        except FileNotFoundError:
+            return []
+        return found
 
-    def take(self, folder: AttemptFolder, call_id: str) -> bool:
-        """Move a request from `calls\\` into `taken\\`, with one try. False when
-        the move failed (the file is held, gone, or its name was taken
-        before): then the request must not run."""
+    def take(self, folder: AttemptFolder, call_id: str) -> Taken:
+        """Move a request from `calls\\` into `taken\\`, with one try. Only
+        "taken" lets the request run."""
         name = _call_id(call_id) + REQUEST_SUFFIX
         try:
+            _check_calls(folder)
             os.rename(folder.calls / name, folder.taken / name)
+        except PermissionError:
+            return "held"
         except OSError:
-            return False
-        return True
+            return "refused"
+        return "taken"
 
     def read_request(self, folder: AttemptFolder, call_id: str) -> bytes:
         """The bytes of a taken request. Raises RequestRefused for a request
@@ -260,21 +321,22 @@ class AttemptStore:
 
     def answer(self, folder: AttemptFolder, call_id: str, text: str) -> None:
         """Write the answer of a call in `taken\\`, then rename it into
-        `calls\\`, with one try each. A folder that is gone (the attempt
-        ended) is accepted: nobody waits for the answer. Another OSError
-        raises."""
+        `calls\\`. Another program (a virus scanner) can hold a file for a
+        moment, so a refused write or rename is tried 3 times, 100 ms apart.
+        A folder that is gone (the attempt ended) is accepted: nobody waits
+        for the answer. CallsFolderRefused when `calls\\` is not a plain
+        folder; the last other OSError raises."""
         name = _call_id(call_id) + RESPONSE_SUFFIX
         staged = folder.taken / name
-        try:
-            staged.write_text(text, encoding="utf-8", newline="\n")
-            os.replace(staged, folder.calls / name)
-        except FileNotFoundError:
-            return
-
-
-def _request_id(name: str) -> str | None:
-    """The id of a request file name, or None for another name."""
-    if not name.endswith(REQUEST_SUFFIX):
-        return None
-    call_id = name.removesuffix(REQUEST_SUFFIX)
-    return call_id if CALL_ID.fullmatch(call_id) else None
+        for attempt in range(1, _ANSWER_TRIES + 1):
+            try:
+                staged.write_text(text, encoding="utf-8", newline="\n")
+                _check_calls(folder)
+                os.replace(staged, folder.calls / name)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                if attempt == _ANSWER_TRIES:
+                    raise
+                time.sleep(_ANSWER_DELAY_S)

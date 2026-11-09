@@ -33,7 +33,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent, limit_text, parse_line
-from wocai.copilot.exchange import Exchange, Grant
+from wocai.copilot.exchange import Exchange, Grant, in_pool
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained, venv_env
 from wocai.store.attempts import AttemptStore
 
@@ -335,19 +335,15 @@ async def run_with_grant(
     (`Exchange`) before Copilot starts. The environment gives the `wocai`
     command its context: `WOCAI_CALLS` (the absolute path of the folder of
     the exchange) and `WOCAI_PROJECT`. Gives (the run, None), or (None, the
-    reason) when Copilot cannot start. The exchange stops and the folder
-    goes in every case, also on a cancel, which this raises after Copilot's
-    process tree ended."""
-    try:
-        folder = attempts.make()
-    except OSError as exc:
-        return None, f"Wocai could not make the folder of the attempt: {exc}"
+    reason) when Copilot cannot start. A folder that cannot be made, or a
+    tools file that cannot be written, is a fault of Wocai, not of Copilot:
+    its OSError goes up. The exchange stops and the folder goes in every
+    case, also on a cancel, which this raises after Copilot's process tree
+    ended. Every file call is in a worker thread (`in_pool`)."""
+    folder = await in_pool(attempts.make)
     exchange = Exchange(attempts, folder, grant)
     try:
-        try:
-            exchange.start()
-        except OSError as exc:
-            return None, f"Wocai could not write the tools of the attempt: {exc}"
+        await exchange.start()
         ran = await runner.run(
             cwd=cwd,
             args=args,
@@ -358,6 +354,6 @@ async def run_with_grant(
     except CopilotUnavailable as exc:
         return None, str(exc)
     finally:
-        exchange.stop()
-        await attempts.remove(folder)
+        await exchange.stop()
+        await in_pool(attempts.remove, folder)
     return ran, None
