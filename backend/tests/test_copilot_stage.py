@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -959,3 +960,107 @@ async def test_a_settings_file_of_copilot_in_the_working_folder_stops_the_attemp
     assert outcome.reason.startswith("Sandbox stop (the lists): ")
     assert target.name in outcome.reason and "its own settings" in outcome.reason
     assert events == []
+
+
+
+# -- the sandbox stops after the lists (SPEC §5, stops 1 and 3 to 6) --------
+
+UNSANDBOXED_SHELL = {
+    "emit": {
+        "type": "tool.execution_complete",
+        "data": {"toolCallId": "call_x", "toolName": "powershell", "result": {"content": "ran"}},
+    }
+}
+
+
+async def test_stop_1_a_version_whose_sandbox_was_not_checked(world, monkeypatch):
+    from wocai.copilot import sandbox
+
+    monkeypatch.setattr(sandbox, "TESTED_VERSIONS", frozenset({"9.9.9"}))
+    outcome, events = await run(world, monkeypatch, [say("never")])
+    assert outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (the version): Copilot CLI 1.2.3 ")
+    assert "9.9.9" in outcome.reason
+    assert events == []
+    assert not (world.run_folder / "10-x" / "argv.json").exists()
+    assert attempt_folders(world.attempts) == []
+
+
+async def test_stop_3_a_line_of_standard_error_ends_copilot_at_once(world, monkeypatch):
+    started = time.monotonic()
+    outcome, _ = await run(
+        world, monkeypatch, [{"stderr": "error: the sandbox is unavailable on this computer"}, {"sleep": 60}],
+        time_limit_s=120,
+    )
+    assert time.monotonic() - started < 40
+    assert outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (standard error): ")
+    assert "unavailable" in outcome.reason
+
+
+async def test_stop_4_a_policy_with_a_path_that_wocai_did_not_list(world, monkeypatch):
+    started = time.monotonic()
+    outcome, _ = await run(
+        world, monkeypatch,
+        [{"policy_extra": "C:\\Windows\\Temp"}, shell("python", "-c", "print(1)"), {"sleep": 60}],
+        time_limit_s=120,
+    )
+    assert time.monotonic() - started < 40
+    assert outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (the policy): ")
+    assert "c:\\windows\\temp" in outcome.reason
+
+
+async def test_stop_4_a_shell_command_with_no_policy_file(world, monkeypatch):
+    outcome, _ = await run(
+        world, monkeypatch, [{"policy_remove": True}, shell("python", "-c", "print(1)"), {"sleep": 60}],
+        time_limit_s=120,
+    )
+    assert outcome.reason == "Sandbox stop (the policy): a shell command ran, and Copilot wrote no policy file."
+
+
+async def test_stop_5_a_shell_command_with_no_sandbox(world, monkeypatch):
+    started = time.monotonic()
+    outcome, _ = await run(world, monkeypatch, [UNSANDBOXED_SHELL, {"sleep": 60}], time_limit_s=120)
+    assert time.monotonic() - started < 40
+    assert outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (the shell): ")
+
+
+async def test_stop_5_a_shell_start_with_no_complete_counts_at_the_end_before_finish_stage(world, monkeypatch):
+    """A sandbox stop comes first: a recorded finish-stage cannot hide it."""
+    start = {"emit": {"type": "tool.execution_start", "data": {"toolCallId": "call_open", "toolName": "powershell"}}}
+    outcome, _ = await run(world, monkeypatch, [*finish_stage(report="Done."), start])
+    assert outcome.status == "failed" and outcome.ended_by == "copilot_error"
+    assert outcome.reason == "Sandbox stop (the end): a shell command of Copilot started and did not complete."
+
+
+async def test_stop_5_a_dropped_line_counts_at_the_end(world, monkeypatch):
+    from wocai.copilot import runner as runner_module
+
+    monkeypatch.setattr(runner_module, "_MAX_LINE_BYTES", 4096)
+    outcome, events = await run(world, monkeypatch, [say("x" * 10_000)])
+    assert any(event.kind == "raw" and "was dropped" in event.text for event in events)
+    assert outcome.reason == "Sandbox stop (the end): a line of Copilot's output was too long and was not read."
+
+
+async def test_stop_6_a_policy_that_changed_after_the_last_tool(world, monkeypatch):
+    """Stop 6 compares all policy files again at the end, before the end of
+    the attempt is decided; it comes before the recorded finish-stage."""
+    outcome, _ = await run(
+        world, monkeypatch, [*finish_stage(report="Done."), {"policy_extra": "D:\\elsewhere", "list": "readwritePaths"}]
+    )
+    assert outcome.status == "failed" and outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (the policy): ")
+    assert "d:\\elsewhere" in outcome.reason
+
+
+async def test_a_time_limit_with_a_shell_command_in_flight_is_a_time_limit(world, monkeypatch):
+    start = {"emit": {"type": "tool.execution_start", "data": {"toolCallId": "call_long", "toolName": "powershell"}}}
+    outcome, _ = await run(world, monkeypatch, [start, {"sleep": 60}], time_limit_s=3)
+    assert outcome.ended_by == "time_limit"
+
+
+async def test_mode_off_has_no_stops(world, monkeypatch):
+    outcome, _ = await run(world, monkeypatch, [UNSANDBOXED_SHELL, *finish_stage(report="Done.")], sandbox=False)
+    assert outcome.status == "finished", outcome.reason

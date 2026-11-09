@@ -1158,15 +1158,19 @@ is no other `ended_by` value for a stop.
    could change how Copilot starts there later.
 3. **Standard error, live.** A line that says that the sandbox is not
    available or is ignored stops the attempt at once.
-4. **The policy, at the first tool start.** The policy files of the
-   session (`policies\*.json`) must exist, and each effective list must be
-   equal to Wocai's lists plus the paths that Copilot adds by itself. An
-   extra path stops the attempt.
+4. **The policy.** At each tool start and each shell complete, the app
+   reads the policy files of the session (`policies\*.json`) that are new.
+   Each list must be equal to Wocai's lists plus the paths that Copilot
+   adds by itself (a path in the attempt's `home\`, and its own `builtin`
+   folder, read-only). An extra path, a missing path, a denied path or a
+   file that is not JSON stops the attempt. A shell complete when no
+   policy file exists stops the attempt too.
 5. **The shell.** The event module matches each tool start to its tool
    complete by `toolCallId`, and it knows the names of the shell tools. A
    shell complete without `sandboxApplied: "true"` stops the attempt. A
    shell start with no complete, and a dropped event line, count as a
-   failure at the end.
+   failure at the end when Copilot ended by itself (not at the time limit,
+   where a command can be in flight).
 6. **The end.** Before the end of the attempt is decided, the app compares
    all policy files again. A sandbox stop comes first in the end of a
    stage and of a turn, so a recorded `finish-stage` cannot hide it.

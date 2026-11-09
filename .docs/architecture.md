@@ -660,11 +660,17 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   app's), `_read_events` (every line through
   `parse_line`; it always reads to the end, so Copilot never blocks on a full
   pipe; the first exception of `on_event` is raised after the run), stderr
-  into a 64 KiB `Capture`, `ended_in_time` for the time limit, then
+  into a 64 KiB `Capture` (in sandbox mode line by line, `_read_stderr`),
+  `_ended_or_stopped` for the time limit or a sandbox stop, then
   `kill_tree` always (also after a normal exit, ruling R14), and a bounded
   wait for the pipes. A cancel kills first and then re-raises; a second
-  cancel does not stop the kill. `CopilotRun` holds `exit_code` (None at the
-  time limit), `final`, `last_message`, `stderr`, `timed_out`.
+  cancel does not stop the kill. **The stop path:** with a `SandboxWatch`
+  (sandbox mode), each event goes to `watch.event` and each line of
+  standard error to `watch.stderr_line` while they arrive; the first stop
+  sets `_Reading.stop`, `_ended_or_stopped` returns at once, and
+  `kill_tree` ends the tree (it does not wait for the end of the run).
+  `CopilotRun` holds `exit_code` (None at the time limit and after a
+  stop), `final`, `last_message`, `stderr`, `timed_out`, `sandbox_stop`.
 - **The grant** (`run_with_grant`): makes the attempt folder
   (`AttemptStore.make`), starts its `Exchange` (which writes
   `calls/tools.json`). In sandbox mode it then checks the lists
@@ -687,18 +693,42 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   `COPILOT_HOME`, `TEMP` and `TMP` of the attempt,
   `COPILOT_AUTO_UPDATE=false`). In mode off it gives `open_env` (the
   app's environment with `venv_env`; the GitHub tokens stay). Both add
-  `WOCAI_CALLS` and `WOCAI_PROJECT`. Then in every case (`finally`) it
-  stops the exchange and removes the folder, and gives `(CopilotRun,
-  None)` or `(None, reason)` when Copilot could not start or a path of the
-  lists failed its check (`SandboxRefused`). `copilot_end(ran, unavailable, limit, unit)`
-  gives the run or `("copilot_error" | "time_limit", reason)`, with the same
-  texts for a stage and a turn.
+  `WOCAI_CALLS` and `WOCAI_PROJECT`. In sandbox mode, stop 1 comes
+  first (`_check_version`: `check_copilot`, and the version must be in
+  `sandbox.TESTED_VERSIONS`, read at each start; else `SandboxRefused`
+  "Sandbox stop (the version): …"), and after the run stop 6
+  (`watch.finish`: all policy files again; with `ended_by_itself`, also a
+  shell start with no complete and a dropped line) puts its reason into
+  `CopilotRun.sandbox_stop`. Then in every case (`finally`) it stops the
+  exchange and removes the folder, and gives `(CopilotRun, None)` or
+  `(None, reason)` when Copilot could not start, its version is not a
+  checked one, or a path of the lists failed its check
+  (`SandboxRefused`). `copilot_end(ran, unavailable, limit, unit)` gives
+  the run or `("copilot_error" | "time_limit", reason)`, with the same
+  texts for a stage and a turn; a `sandbox_stop` comes first, and a
+  stage's `_outcome` puts it before a recorded `finish-stage`.
+- **The watch** (`SandboxWatch`, `copilot/sandbox.py`): stop 3
+  (`stderr_line`: a line with "sandbox" and a word of not available,
+  ignored or failed to start); stop 4 (at each tool start and each shell
+  complete, the policy files that are new, from
+  `AttemptStore.policy_files`: `home/session-state/*/policies/*.json`,
+  at most 64 files of 1 MiB; `compare` gives a stop for a path that Wocai
+  did not list, a listed path that is missing, a denied path or a file
+  that is not JSON; Copilot's own paths are allowed: any path in the
+  attempt's home, and a read-only `builtin` folder in a folder named for
+  Copilot; a shell complete with no policy file is a stop); stop 5 (a
+  shell complete without `sandbox_applied`); stop 6 (`finish`). Each
+  reason is `stop_text(<stop>, <text>)`: "Sandbox stop (<stop>): …".
 - **The event module** (`events.py`): the only module that reads a raw
   Copilot line. The map (an assumption until the probe):
   `assistant.message` → `message`, `tool.execution_start` → `tool`
   (`toolName`, `arguments`), `tool.execution_complete` → `output`
   (`result.content`, `toolName`), `result` → `final`, `error` /
   `session.error` → `error`; anything else → `raw` with the whole line.
+  A tool event also gives `call_id` (`toolCallId`), `shell` (a name of
+  `SHELL_TOOLS`, `shellToolInfo` on a start, `shellExecution` on a
+  complete) and, on a complete, `sandbox_applied`
+  (`toolTelemetry.properties.sandboxApplied == "true"`; measured, F20).
   `event_log(prefix, event)` gives Wocai's log line (kinds `message` for
   message and final, `tool`, `output`, `raw`, `error`; each text cut at
   `LOG_TEXT_CAP` = 4,000 characters).

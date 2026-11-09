@@ -307,6 +307,14 @@ did not read the file, the scripts folder of a stage is not readable.
 Change `stage_add_dirs` in `backend/wocai/copilot/open_mode.py`. The tests:
 `backend/tests/test_copilot_stage.py`.
 
+**The sandbox stops read these fields too** (sandbox mode, SPEC §5):
+`toolCallId`, the shell tool name (`SHELL_TOOLS`), `shellToolInfo`,
+`shellExecution` and `toolTelemetry.properties.sandboxApplied`, in
+`parse_line` of `backend/wocai/copilot/events.py`. If the work computer's
+Copilot gives them in another form, change `parse_line` and
+`test_a_measured_shell_pair_of_copilot_1_0_107` in
+`backend/tests/test_copilot_events.py`, not the stops.
+
 **19.17 The shell of Copilot (section 10).** `python` must be the Python of
 `.venv`, and `wocai` must be found. If not, the `PATH` of Copilot's shell
 is not the one that Wocai gives: change `open_env` in

@@ -490,8 +490,11 @@ def _outcome(
     time_limit_s: int,
     session_file: str | None,
 ) -> StageOutcome:
-    """The end of an attempt: the toolset's result first; else why Copilot
-    ended without one."""
+    """The end of an attempt: a sandbox stop first, so a recorded
+    `finish-stage` cannot hide it (SPEC §5); then the toolset's result;
+    else why Copilot ended without one."""
+    if ran is not None and ran.sandbox_stop is not None:
+        return _failed("copilot_error", ran.sandbox_stop, session_file)
     if result is not None:
         return StageOutcome(
             status=result.status,

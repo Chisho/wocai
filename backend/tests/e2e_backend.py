@@ -123,6 +123,8 @@ def main() -> None:
         from wocai.copilot import sandbox
 
         sandbox.PASSED_VARIABLES = (*sandbox.PASSED_VARIABLES, "FAKE_COPILOT_POLICY")
+        # The fake Copilot says that it is version 1.2.3 (stop 1).
+        sandbox.TESTED_VERSIONS = sandbox.TESTED_VERSIONS | {"1.2.3"}
         print(f"e2e backend: temporary folder {base}", flush=True)
 
         # The app's own recipe: the Proactor loop and the shutdown limit.

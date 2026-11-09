@@ -746,3 +746,20 @@ async def test_a_turn_live_when_the_app_stops_reads_back_interrupted(tmp_path: P
     trail = (projects / "demo/assistant/assistant.log").read_text(encoding="utf-8")
     assert f"[end] {turn_id} interrupted: the backend stopped" in trail
     assert "Cancelled" not in trail
+
+
+
+async def test_a_sandbox_stop_ends_a_turn(world):
+    """Stop 5 in a turn: a shell command with no sandbox fails the turn."""
+    http, script, root = world
+    unsandboxed = {
+        "emit": {
+            "type": "tool.execution_complete",
+            "data": {"toolCallId": "call_x", "toolName": "powershell", "result": {"content": "ran"}},
+        }
+    }
+    queue_runs(script, [[unsandboxed, {"sleep": 60}, final("never")]])
+    turn_id = await start_turn(http, "Hello.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert turn["reason"].startswith("Sandbox stop (the shell): ")

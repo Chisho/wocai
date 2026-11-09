@@ -32,6 +32,10 @@ The actions:
   pid to `child.pid` (wait until the file is there)
 - {"stderr": "text"}
 - {"exit": code}: stop with this exit code
+- {"policy_extra": "<path>", "list": "readonlyPaths" | "readwritePaths"}:
+  add a path to the policy file (sandbox mode), as a Copilot that does not
+  keep to Wocai's lists would
+- {"policy_remove": true}: remove the policy file (sandbox mode)
 
 The policy of FAKE_COPILOT_POLICY=prompt has no state. It reads only the
 prompt file:
@@ -58,7 +62,13 @@ run, not in the agent's workspace. When `--share` is
 in argv, it writes a short Markdown text to that file when it stops. When
 `--sandbox` is in argv, it also writes `sandbox.json` there: the
 `settings.json` and `config.json` of its `COPILOT_HOME`, and its
-environment (`_record_sandbox`).
+environment (`_record_sandbox`). In sandbox mode it acts as Copilot does
+for the sandbox stops of Wocai (SPEC §5): it writes a policy file in
+`COPILOT_HOME/session-state/<id>/policies/` with the lists of
+`settings.json` and the paths that Copilot adds by itself (sandbox design
+F1, F4), and each shell action gives a `tool.execution_complete` with a
+`toolCallId` and `sandboxApplied: "true"` (F20). The fake does not enforce
+the policy: it proves Wocai's half only.
 """
 
 from __future__ import annotations
@@ -213,6 +223,40 @@ def _record_sandbox(path: Path) -> None:
     )
 
 
+_POLICY: Path | None = None
+"""The policy file that the fake wrote, in sandbox mode."""
+
+
+def _write_policy() -> None:
+    """The policy file of a sandboxed session, as Copilot writes it (F1, F4):
+    Wocai's lists, and the session files and the logs in COPILOT_HOME."""
+    global _POLICY
+    home = Path(os.environ["COPILOT_HOME"])
+    settings = json.loads((home / "settings.json").read_text(encoding="utf-8"))
+    filesystem = settings["sandbox"]["userPolicy"]["filesystem"]
+    session = home / "session-state" / "0f0f0f0f-fake-fake-fake-0f0f0f0f0f0f"
+    (session / "policies").mkdir(parents=True, exist_ok=True)
+    _POLICY = session / "policies" / "fake0001.json"
+    policy = {
+        "version": "1.0.0",
+        "network": {"egress": {"default": "deny"}, "ingress": {"default": "allow", "hostLoopback": "allow"}},
+        "filesystem": {
+            "readonlyPaths": [*filesystem["readonlyPaths"], str(session / "events.jsonl"), str(home / "logs")],
+            "readwritePaths": [*filesystem["readwritePaths"], str(session / "files")],
+            "deniedPaths": [],
+            "clearPolicyOnExit": True,
+        },
+    }
+    _POLICY.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+
+
+def _policy_extra(path: str, which: str) -> None:
+    assert _POLICY is not None, "policy_extra needs --sandbox"
+    policy = json.loads(_POLICY.read_text(encoding="utf-8"))
+    policy["filesystem"][which].append(path)
+    _POLICY.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+
+
 def main() -> None:
     argv = sys.argv[1:]
     sys.stdout.reconfigure(encoding="utf-8")
@@ -231,8 +275,10 @@ def main() -> None:
         _finish(argv, 2)
     prompt_file = Path(match["path"])
     (prompt_file.parent / "argv.json").write_text(json.dumps(argv), encoding="utf-8")
-    if "--sandbox" in argv:
+    sandboxed = "--sandbox" in argv
+    if sandboxed:
         _record_sandbox(prompt_file.parent / "sandbox.json")
+        _write_policy()
     actions = _actions(prompt_file)
     if actions is None:
         print(
@@ -251,10 +297,11 @@ def main() -> None:
             done = subprocess.run(
                 command, capture_output=True, text=True, encoding="utf-8", env=os.environ.copy()
             )
-            _emit({
-                "type": "tool.execution_complete",
-                "data": {"toolName": "shell", "result": {"content": done.stdout + done.stderr}},
-            })
+            data: dict = {"toolName": "shell", "result": {"content": done.stdout + done.stderr}}
+            if sandboxed:
+                data["toolCallId"] = f"call_fake_{time.monotonic_ns()}"
+                data["toolTelemetry"] = {"properties": {"sandboxApplied": "true"}}
+            _emit({"type": "tool.execution_complete", "data": data})
         elif "sleep" in action:
             time.sleep(action["sleep"])
         elif "wait_for" in action:
@@ -267,6 +314,11 @@ def main() -> None:
             print(action["stderr"], file=sys.stderr, flush=True)
         elif "exit" in action:
             _finish(argv, action["exit"])
+        elif "policy_extra" in action:
+            _policy_extra(action["policy_extra"], action.get("list", "readonlyPaths"))
+        elif "policy_remove" in action:
+            assert _POLICY is not None, "policy_remove needs --sandbox"
+            _POLICY.unlink()
     _finish(argv, 0)
 
 

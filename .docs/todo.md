@@ -246,7 +246,17 @@ Progress (design §14):
   flags, the short environment, the policy file in the attempt's home,
   `CreateRunsFolders`). The tests run in sandbox mode with the fake
   Copilot; the fake does not enforce the policy.
-- Open: step 6 (stops 1 and 3 to 6, the runner's stop path), step 7
+- Done: step 6 (stops 1 and 3 to 6, the runner's stop path,
+  `SandboxWatch`). The checked versions are 1.0.107 only (run i): until
+  `probe-sandbox.ps1` passes on the work computer and adds its version
+  (1.0.88), each stage and each turn there stops with "Sandbox stop (the
+  version)". The stop 3 words and the shell tool names are from two
+  versions only; the probe checks them.
+- Unstable test: `test_a_flood_of_large_requests_does_not_hold_another_attempt`
+  (`backend/tests/test_copilot_exchange.py`, a 1-second bound while two
+  16 MiB requests are parsed) fails about 1 time in 8 when the computer is
+  busy, on the code before step 6 too.
+- Open: step 7
   (scripts in sandbox mode, the report lines, the copy of the records and
   the `--share` move, `RuntimeView`), step 8 (the UI), step 9
   (`probe-sandbox.ps1`, one live check here, then at work).

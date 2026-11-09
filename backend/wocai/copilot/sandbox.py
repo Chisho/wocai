@@ -21,13 +21,18 @@ host process is not sandboxed.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import wocai
+from wocai.copilot.events import CopilotEvent
+from wocai.copilot.exchange import in_pool
 from wocai.runtime.scripts import venv_env
 from wocai.store import confined
 from wocai.store.attempts import copilot_home
@@ -249,3 +254,172 @@ def sandbox_env(environ: dict[str, str], venv_scripts: Path, *, home: Path, tmp:
     env["TEMP"] = env["TMP"] = str(tmp)
     env["COPILOT_AUTO_UPDATE"] = "false"
     return env
+
+
+# -- the stops after the start (SPEC §5, "The sandbox stops") ---------------
+
+TESTED_VERSIONS = frozenset({"1.0.107"})
+"""The versions of Copilot CLI whose sandbox Wocai's policy was checked on
+(stop 1). 1.0.107: the live run i on the computer of the build
+(2026-11-07). `probe-sandbox.ps1` adds the version of a work computer
+after it passed there. A version that is not here does not start in
+sandbox mode: an update can change the sandbox (F14)."""
+
+_STDERR_SANDBOX = re.compile(r"sandbox", re.IGNORECASE)
+_STDERR_FAULT = re.compile(
+    r"unavailable|not available|not supported|unsupported|ignor|disabled|(?:failed to|could not|cannot) (?:start|initiali|create|launch|apply|enable)",
+    re.IGNORECASE,
+)
+
+
+def stop_text(stop: str, text: str) -> str:
+    """The reason of a sandbox stop: it names the stop (SPEC §5)."""
+    return f"Sandbox stop ({stop}): {text}"
+
+
+def _key(path: str) -> str:
+    """A path as Windows compares it: one spelling of the separators and of
+    the case."""
+    return os.path.normcase(os.path.normpath(path))
+
+
+class SandboxWatch:
+    """Stops 3 to 6 of one sandboxed attempt or turn (SPEC §5). The runner
+    gives it each event and each line of standard error while they arrive,
+    and `run_with_grant` asks it at the end. Each method gives the reason
+    of a stop, or None. The first stop is kept: later ones do not replace
+    it.
+
+    `read_policies` gives the policy files that Copilot wrote in the
+    attempt's home (`session-state\\<id>\\policies\\*.json`, F1) as (name,
+    bytes); it blocks, so the watch calls it in a worker thread. A policy
+    must hold Wocai's lists and no other path, except the paths that
+    Copilot adds by itself (F4): a path in the attempt's home (its session
+    files and its logs, read-write or read-only) and its own `builtin`
+    folder (read-only, in a folder of Copilot)."""
+
+    def __init__(
+        self,
+        *,
+        home: Path,
+        readwrite: list[Path],
+        readonly: list[Path],
+        read_policies: Callable[[], list[tuple[str, bytes]]],
+    ) -> None:
+        self._home = _key(str(home))
+        self._readwrite = {_key(str(path)) for path in readwrite}
+        self._readonly = {_key(str(path)) for path in readonly}
+        self._read_policies = read_policies
+        self._checked: set[str] = set()
+        self._open_shells: set[str] = set()
+        self._dropped = False
+        self.stopped: str | None = None
+
+    def _stop(self, reason: str | None) -> str | None:
+        if reason is not None and self.stopped is None:
+            self.stopped = reason
+        return reason
+
+    # -- stop 3 --
+
+    def stderr_line(self, line: str) -> str | None:
+        """Stop 3: a line of standard error that says that the sandbox is
+        not available or is ignored."""
+        if _STDERR_SANDBOX.search(line) and _STDERR_FAULT.search(line):
+            return self._stop(stop_text("standard error", f"Copilot CLI said: {line.strip()[:300]}"))
+        return None
+
+    # -- stops 4 and 5 --
+
+    async def event(self, event: CopilotEvent) -> str | None:
+        """Stops 4 and 5 for one event: a tool start or a shell complete
+        checks the policy files that are new; a shell complete must say
+        that the sandbox was applied, and there must then be a policy."""
+        if event.kind == "tool":
+            if event.shell and event.call_id:
+                self._open_shells.add(event.call_id)
+            return self._stop(await self._check_policies(require=False))
+        if event.kind == "output" and event.shell:
+            if event.call_id:
+                self._open_shells.discard(event.call_id)
+            if not event.sandbox_applied:
+                return self._stop(
+                    stop_text(
+                        "the shell",
+                        f"a shell command of Copilot ({event.detail or 'a shell tool'}) ran with no sandbox.",
+                    )
+                )
+            return self._stop(await self._check_policies(require=True))
+        return None
+
+    def dropped_line(self) -> None:
+        """A line of standard output was too long and was dropped: its event
+        is not known (stop 5 counts it at the end)."""
+        self._dropped = True
+
+    # -- stop 6 --
+
+    async def finish(self, *, ended_by_itself: bool) -> str | None:
+        """Stop 6: all the policy files again, also the ones that were
+        checked. `ended_by_itself`: Copilot exited by itself (no time limit,
+        no other stop); only then is a shell start with no complete, or a
+        dropped line, a fault."""
+        if self.stopped is not None:
+            return self.stopped
+        self._checked.clear()
+        reason = await self._check_policies(require=False)
+        if reason is None and ended_by_itself:
+            if self._open_shells:
+                reason = stop_text("the end", "a shell command of Copilot started and did not complete.")
+            elif self._dropped:
+                reason = stop_text("the end", "a line of Copilot's output was too long and was not read.")
+        return self._stop(reason)
+
+    # -- the compare --
+
+    async def _check_policies(self, *, require: bool) -> str | None:
+        try:
+            files = await in_pool(self._read_policies)
+        except OSError as exc:
+            # Never an exception for the reader of the events: it must read
+            # on, so Copilot never blocks on a full pipe.
+            return stop_text("the policy", f"the policy files cannot be read: {exc}")
+        if require and not files:
+            return stop_text("the policy", "a shell command ran, and Copilot wrote no policy file.")
+        for name, data in files:
+            if name in self._checked:
+                continue
+            reason = self.compare(name, data)
+            if reason is not None:
+                return reason
+            self._checked.add(name)
+        return None
+
+    def compare(self, name: str, data: bytes) -> str | None:
+        """Stop 4 for one policy file: its lists must be Wocai's lists plus
+        what Copilot adds by itself, and it denies no path."""
+        try:
+            policy = json.loads(data.decode("utf-8-sig"))
+            filesystem = policy["filesystem"]
+            readwrite = [_key(path) for path in filesystem.get("readwritePaths", [])]
+            readonly = [_key(path) for path in filesystem.get("readonlyPaths", [])]
+            denied = filesystem.get("deniedPaths", [])
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return stop_text("the policy", f"the policy file {name} cannot be read: {exc}")
+        extra = [path for path in readwrite if path not in self._readwrite and not self._own(path)]
+        extra += [path for path in readonly if path not in self._readonly and not self._own(path, builtin=True)]
+        if extra:
+            return stop_text("the policy", f"the policy file {name} gives a path that Wocai did not list: {extra[0]}")
+        missing = (self._readwrite - set(readwrite)) | (self._readonly - set(readonly) - set(readwrite))
+        if missing:
+            return stop_text("the policy", f"the policy file {name} does not hold the path {sorted(missing)[0]}")
+        if denied:
+            return stop_text("the policy", f"the policy file {name} denies paths, and Wocai denies none.")
+        return None
+
+    def _own(self, path: str, *, builtin: bool = False) -> bool:
+        """A path that Copilot adds by itself (F4)."""
+        if path == self._home or path.startswith(self._home + os.sep):
+            return True
+        parts = Path(path).parts
+        return builtin and parts[-1] == "builtin" and any("copilot" in part for part in parts[:-1])

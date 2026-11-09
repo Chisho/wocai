@@ -70,6 +70,9 @@ LOGIN_KEYS = ("loggedInUsers", "lastLoggedInUser")
 """The keys of Copilot's `config.json` that the home of an attempt gets
 (F3): the sign-in works with them, and no token is among them. Copilot
 keeps the token in the credential store of Windows."""
+POLICY_MAX_BYTES = 1024 * 1024
+POLICY_MAX_FILES = 64
+"""The policy files that one check reads, at most (`policy_files`)."""
 _COMMENT_LINE = re.compile(r"^\s*//.*$", re.MULTILINE)
 """A comment line of Copilot's `config.json`: Copilot writes some."""
 TOOLS_FILE = "tools.json"  # Keep equal to TOOLS_FILE in wocai/cli.py: the command must not import the store.
@@ -337,6 +340,41 @@ class AttemptStore:
         confined.write_text(folder.path, f"{HOME_DIR}/{POLICY_FILE}", json.dumps(settings, indent=2) + "\n")
         login = login_keys(copilot_home())
         confined.write_text(folder.path, f"{HOME_DIR}/{LOGIN_FILE}", json.dumps(login, indent=2) + "\n")
+
+    def policy_files(self, folder: AttemptFolder) -> list[tuple[str, bytes]]:
+        """The policy files that Copilot wrote for its sandbox (F1):
+        `home\\session-state\\<id>\\policies\\*.json`, as (a name for a
+        message, the bytes), sorted. A link, a folder or a file over
+        `POLICY_MAX_BYTES` is given with empty bytes, so its check fails.
+        At most `POLICY_MAX_FILES`. Blocks: call it in a worker thread.
+        `home\\` is on no list of the sandbox: only Copilot's host writes
+        there."""
+        found: list[tuple[str, bytes]] = []
+        sessions = folder.home / "session-state"
+        try:
+            ids = sorted(os.scandir(sessions), key=lambda entry: entry.name)
+        except FileNotFoundError:
+            return []
+        for session in ids:
+            if not session.is_dir(follow_symlinks=False):
+                continue
+            try:
+                policies = sorted(os.scandir(Path(session.path) / "policies"), key=lambda entry: entry.name)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            for entry in policies:
+                if not entry.name.endswith(".json"):
+                    continue
+                name = f"{session.name}/policies/{entry.name}"
+                info = entry.stat(follow_symlinks=False)
+                data = b""
+                if _plain_entry(info) and info.st_size <= POLICY_MAX_BYTES:
+                    with open(entry.path, "rb") as handle:
+                        data = handle.read(POLICY_MAX_BYTES + 1)
+                found.append((name, data))
+                if len(found) >= POLICY_MAX_FILES:
+                    return found
+        return found
 
     # -- the exchange: each function blocks; call it in a worker thread ----
 

@@ -24,7 +24,33 @@ def test_tool_event():
 
 def test_output_event():
     event = parse_line(line("tool.execution_complete", {"toolName": "shell", "result": {"content": "ok"}}))
-    assert event == CopilotEvent(kind="output", text="ok", detail="shell")
+    assert event == CopilotEvent(kind="output", text="ok", detail="shell", shell=True)
+
+
+def test_a_measured_shell_pair_of_copilot_1_0_107():
+    """Sandbox design F20, the live run of 2026-11-07 (shortened): the shell
+    tool is `powershell`; its complete says that the sandbox was applied."""
+    start = parse_line(line("tool.execution_start", {
+        "toolCallId": "call_fni1GhaGeeIsdgtIfaf6ZK3T", "toolName": "powershell",
+        "arguments": {"command": "python probe.py", "mode": "sync"},
+        "shellToolInfo": {"possiblePaths": ["probe.py"], "hasWriteFileRedirection": False},
+    }))
+    complete = parse_line(line("tool.execution_complete", {
+        "toolCallId": "call_fni1GhaGeeIsdgtIfaf6ZK3T", "success": True,
+        "shellExecution": {"exitCode": 1}, "result": {"content": "error"},
+        "toolTelemetry": {"properties": {"sandboxApplied": "true", "sandboxOptOutRequested": "false"}},
+    }))
+    assert (start.kind, start.call_id, start.shell) == ("tool", "call_fni1GhaGeeIsdgtIfaf6ZK3T", True)
+    assert (complete.kind, complete.call_id, complete.shell, complete.sandbox_applied) == (
+        "output", "call_fni1GhaGeeIsdgtIfaf6ZK3T", True, True,
+    )
+
+
+def test_a_file_tool_is_not_a_shell_and_a_shell_without_the_mark_is_not_sandboxed():
+    view = parse_line(line("tool.execution_complete", {"toolCallId": "c1", "toolName": "view", "result": {"content": "x"}}))
+    bare = parse_line(line("tool.execution_complete", {"toolCallId": "c2", "toolName": "powershell", "result": {}}))
+    assert view.shell is False and view.sandbox_applied is False
+    assert bare.shell is True and bare.sandbox_applied is False
 
 
 def test_final_event():

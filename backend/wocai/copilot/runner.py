@@ -36,7 +36,17 @@ from pydantic import BaseModel
 from wocai.copilot.events import CopilotEvent, limit_text, parse_line
 from wocai.copilot.exchange import Exchange, Grant, in_pool
 from wocai.copilot.open_mode import Open, open_env
-from wocai.copilot.sandbox import Sandboxed, SandboxRefused, check_lists, fixed_roots, policy_settings, sandbox_env
+from wocai.copilot import sandbox as sandbox_policy
+from wocai.copilot.sandbox import (
+    Sandboxed,
+    SandboxRefused,
+    SandboxWatch,
+    check_lists,
+    fixed_roots,
+    policy_settings,
+    sandbox_env,
+    stop_text,
+)
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
 from wocai.store.attempts import AttemptFolder, AttemptStore
 
@@ -75,6 +85,9 @@ class CopilotRun(BaseModel):
     stderr: str
     """Standard error, at most 64 KiB."""
     timed_out: bool
+    sandbox_stop: str | None = None
+    """The reason of the sandbox stop that ended the run (SPEC §5, stops 3
+    to 6), or None. It comes first in the end of a stage and of a turn."""
 
 
 def _error_line(ran: CopilotRun) -> str:
@@ -97,6 +110,8 @@ def copilot_end(
     limit: "stage" or "turn". A stage and a turn give these same texts."""
     if ran is None:
         return "copilot_error", unavailable or "Copilot CLI did not start."
+    if ran.sandbox_stop is not None:
+        return "copilot_error", ran.sandbox_stop
     if ran.timed_out:
         return "time_limit", f"The {unit} passed its time limit of {limit_text(time_limit_s)}."
     if ran.exit_code != 0:
@@ -198,12 +213,24 @@ def resolve_command(command: tuple[str, ...] | None) -> list[str]:
 
 
 class _Reading:
-    """What the reader of standard output keeps."""
+    """What the readers of standard output and standard error keep, and the
+    stop path: the first sandbox stop sets `stop`, and the runner then ends
+    the process tree at once."""
 
-    def __init__(self) -> None:
+    def __init__(self, watch: SandboxWatch | None) -> None:
         self.final: str | None = None
         self.last_message: str | None = None
         self.callback_error: BaseException | None = None
+        self.watch = watch
+        self.stop = asyncio.Event()
+
+    @property
+    def sandbox_stop(self) -> str | None:
+        return None if self.watch is None else self.watch.stopped
+
+    def stopped(self, reason: str | None) -> None:
+        if reason is not None:
+            self.stop.set()
 
 
 async def _read_events(
@@ -211,12 +238,15 @@ async def _read_events(
 ) -> None:
     """Read standard output line by line until it closes. It always reads
     to the end, so Copilot never blocks on a full pipe, even when `on_event`
-    failed; the first failure is raised by the runner after the run."""
+    failed; the first failure is raised by the runner after the run. In
+    sandbox mode, each event goes to the watch first (stops 4 and 5)."""
     while True:
         try:
             raw = await stream.readline()
         except ValueError:
             event = CopilotEvent(kind="raw", text=f"[wocai: a line over {_MAX_LINE_BYTES} bytes was dropped]")
+            if reading.watch is not None:
+                reading.watch.dropped_line()
         else:
             if not raw:
                 return
@@ -228,11 +258,30 @@ async def _read_events(
                 reading.last_message = event.text
             elif event.kind == "final" and event.text:
                 reading.final = event.text
+            if reading.watch is not None and reading.watch.stopped is None:
+                reading.stopped(await reading.watch.event(event))
         if reading.callback_error is None:
             try:
                 await on_event(event)
             except Exception as exc:
                 reading.callback_error = exc
+
+
+async def _read_stderr(stream: asyncio.StreamReader, capture: Capture, reading: _Reading) -> None:
+    """Read standard error to its end into `capture`, one line at a time,
+    so the watch sees each line while it arrives (stop 3)."""
+    while True:
+        try:
+            raw = await stream.readline()
+        except ValueError:
+            # A line over the limit: the reader drops it. Keep reading.
+            capture.feed(b"[wocai: a line of standard error was too long]\n")
+            continue
+        if not raw:
+            return
+        capture.feed(raw)
+        if reading.watch is not None and reading.watch.stopped is None:
+            reading.stopped(reading.watch.stderr_line(raw.decode("utf-8", errors="replace")))
 
 
 class CopilotRunner:
@@ -272,9 +321,13 @@ class CopilotRunner:
         env: dict[str, str],
         time_limit_s: float,
         on_event: Callable[[CopilotEvent], Awaitable[None]],
+        watch: SandboxWatch | None = None,
     ) -> CopilotRun:
         """Run Copilot with `args` in `cwd` and report what happened. `env`
         is the whole environment of Copilot (`sandbox_env` or `open_env`).
+        In sandbox mode, `watch` sees each event and each line of standard
+        error; its first stop ends the process tree at once, and the run
+        records the stop (`CopilotRun.sandbox_stop`).
 
         Raises CopilotUnavailable (CopilotMissing, when it is not installed)
         when Copilot cannot start. A non-zero exit, a message on stderr and
@@ -298,16 +351,18 @@ class CopilotRunner:
             raise CopilotUnavailable(f"Copilot CLI did not start: {exc}") from exc
         assert proc.stdout is not None and proc.stderr is not None  # PIPE was requested
 
-        reading = _Reading()
+        reading = _Reading(watch)
         err = Capture(_STDERR_CAP_BYTES)
         pumps = asyncio.gather(
-            _read_events(proc.stdout, reading, on_event), pump(proc.stderr, err), return_exceptions=True
+            _read_events(proc.stdout, reading, on_event),
+            _read_stderr(proc.stderr, err, reading) if watch is not None else pump(proc.stderr, err),
+            return_exceptions=True,
         )
         pumps.add_done_callback(ignore_result)
 
         timed_out = False
         try:
-            timed_out = not await ended_in_time(proc, time_limit_s)
+            timed_out = not await _ended_or_stopped(proc, time_limit_s, reading.stop)
             # Ends what is left (nothing, when Copilot and all it started
             # ended), and releases the job.
             await kill_tree(proc, grace_s=_STOP_GRACE_S)
@@ -331,15 +386,32 @@ class CopilotRunner:
 
         if reading.callback_error is not None:
             raise reading.callback_error
+        stopped = reading.sandbox_stop is not None
         return CopilotRun(
+            sandbox_stop=reading.sandbox_stop,
             # At the time limit the exit code is the one the kill gave, and
             # it reads like Copilot's own.
-            exit_code=None if timed_out else proc.returncode,
+            exit_code=None if timed_out or stopped else proc.returncode,
             final=reading.final,
             last_message=reading.last_message,
             stderr=err.text(),
             timed_out=timed_out,
         )
+
+
+async def _ended_or_stopped(proc: asyncio.subprocess.Process, time_limit_s: float, stop: asyncio.Event) -> bool:
+    """`ended_in_time`, or True at once when a sandbox stop sets `stop`
+    first: the caller then ends the process tree (it does not wait for the
+    end of the run, SPEC §5). False only at the time limit."""
+    ended = asyncio.ensure_future(ended_in_time(proc, time_limit_s))
+    stopped = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({ended, stopped}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stopped.cancel()
+        if not ended.done():
+            ended.cancel()
+    return ended.result() if ended.done() and not ended.cancelled() else True
 
 
 async def _make_folder(attempts: AttemptStore) -> AttemptFolder:
@@ -371,6 +443,30 @@ def _remove_made(attempts: AttemptStore, making: asyncio.Future) -> None:
 CALLS_VARIABLE = "WOCAI_CALLS"  # Keep equal to CALLS_VARIABLE in wocai/cli.py.
 
 
+async def _check_version(runner: CopilotRunner) -> None:
+    """Stop 1 (SPEC §5): `copilot --version` must give a version of
+    `TESTED_VERSIONS`. Raises CopilotUnavailable when Copilot does not
+    answer, and SandboxRefused for a version that is not a tested one."""
+    # check.py imports this module: an import at the top would be a cycle.
+    from wocai.copilot.check import check_copilot
+
+    checked = await check_copilot(runner.configured_command())
+    if not checked.found:
+        raise CopilotUnavailable(checked.message)
+    # Read at each start: probe-sandbox.ps1 and the tests add a version.
+    tested_versions = sandbox_policy.TESTED_VERSIONS
+    if checked.version not in tested_versions:
+        tested = ", ".join(sorted(tested_versions))
+        raise SandboxRefused(
+            stop_text(
+                "the version",
+                f"Copilot CLI {checked.version or '(no version)'} is not a version whose sandbox was "
+                f"checked (checked: {tested}). Run probe-sandbox.ps1 for this version, or install a "
+                "checked version.",
+            )
+        )
+
+
 async def run_with_grant(
     runner: CopilotRunner,
     attempts: AttemptStore,
@@ -395,8 +491,14 @@ async def run_with_grant(
     environment gives the `wocai` command its context: `WOCAI_CALLS` (the
     absolute path of the folder of the exchange) and `WOCAI_PROJECT`.
 
-    Gives (the run, None), or (None, the reason) when Copilot cannot start
-    or a path of the lists fails its check. A folder that cannot be made,
+    In sandbox mode, the version of Copilot must be a tested one (stop 1,
+    `_check_version`) before anything else starts, a `SandboxWatch` sees
+    the run (stops 3 to 5), and at the end it compares the policy files
+    again (stop 6): its reason goes into `CopilotRun.sandbox_stop`.
+
+    Gives (the run, None), or (None, the reason) when Copilot cannot start,
+    its version is not a tested one, or a path of the lists fails its
+    check. A folder that cannot be made,
     or a tools file or a policy that cannot be written, is a fault of
     Wocai, not of Copilot: its OSError goes up. The exchange stops and the
     folder goes in every case, also on a cancel, which this raises after
@@ -407,12 +509,20 @@ async def run_with_grant(
     try:
         await exchange.start()
         extra = {CALLS_VARIABLE: str(folder.calls), "WOCAI_PROJECT": grant.project}
+        watch: SandboxWatch | None = None
         if isinstance(mode, Sandboxed):
+            await _check_version(runner)
             readwrite, readonly = await in_pool(
                 check_lists, mode, fixed_roots(runner.venv_scripts), (folder.calls, folder.tmp)
             )
             await in_pool(attempts.write_policy, folder, policy_settings(readwrite, readonly))
             env = {**sandbox_env(dict(os.environ), runner.venv_scripts, home=folder.home, tmp=folder.tmp), **extra}
+            watch = SandboxWatch(
+                home=folder.home,
+                readwrite=readwrite,
+                readonly=readonly,
+                read_policies=functools.partial(attempts.policy_files, folder),
+            )
         else:
             env = open_env(extra, runner.venv_scripts)
         ran = await runner.run(
@@ -421,7 +531,13 @@ async def run_with_grant(
             env=env,
             time_limit_s=time_limit_s,
             on_event=on_event,
+            watch=watch,
         )
+        if watch is not None:
+            # Stop 6: before the end of the attempt is decided.
+            reason = await watch.finish(ended_by_itself=not ran.timed_out and ran.sandbox_stop is None)
+            if reason is not None and ran.sandbox_stop is None:
+                ran = ran.model_copy(update={"sandbox_stop": reason})
     except (CopilotUnavailable, SandboxRefused) as exc:
         return None, str(exc)
     finally:

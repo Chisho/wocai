@@ -57,6 +57,10 @@ os.environ["WOCAI_COPILOT_COMMAND"] = json.dumps(["wocai-test-no-such-copilot"])
 os.environ["COPILOT_HOME"] = str(_SUITE_ROOT / "copilot-home")
 
 
+FAKE_VERSION = "1.2.3"
+"""The version of the fake Copilot (tests/fake_copilot.py `VERSION`)."""
+
+
 @pytest.fixture(autouse=True)
 def _fake_copilot_variables_pass(monkeypatch):
     """The two variables of the fake Copilot reach it in sandbox mode. A
@@ -67,3 +71,5 @@ def _fake_copilot_variables_pass(monkeypatch):
     monkeypatch.setattr(
         sandbox, "PASSED_VARIABLES", (*sandbox.PASSED_VARIABLES, "FAKE_COPILOT_SCRIPT", "FAKE_COPILOT_POLICY")
     )
+    # The fake Copilot says that it is version 1.2.3 (stop 1).
+    monkeypatch.setattr(sandbox, "TESTED_VERSIONS", sandbox.TESTED_VERSIONS | {FAKE_VERSION})

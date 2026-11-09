@@ -17,6 +17,15 @@ types:
 - `tool.execution_complete`: `data.result.content` is the output, and
   `data.toolName` names the tool -> kind "output" (text: the output,
   detail: the tool name).
+
+For the sandbox stops (SPEC §5, stops 4 and 5), a tool event also gives
+`call_id` (`data.toolCallId`) and `shell` (a shell tool: its name is in
+`SHELL_TOOLS`, a start has `data.shellToolInfo`, or a complete has
+`data.shellExecution`), and a complete gives `sandbox_applied`
+(`data.toolTelemetry.properties.sandboxApplied` is the text "true"). This
+was measured with Copilot CLI 1.0.103 and 1.0.107 (sandbox design F20):
+the shell tool was `powershell`, and a file tool's complete has no
+`sandboxApplied`.
 - `result`: `data.content` is the final message -> kind "final".
 - `error` and `session.error`: `data.message` -> kind "error".
 
@@ -42,6 +51,27 @@ class CopilotEvent(BaseModel):
     kind: Literal["message", "tool", "output", "final", "error", "raw"]
     text: str
     detail: str | None = None
+    call_id: str | None = None
+    """The tool call that a "tool" or an "output" event belongs to."""
+    shell: bool = False
+    """True for a "tool" or an "output" event of a shell tool."""
+    sandbox_applied: bool = False
+    """For an "output" event: Copilot says that the command ran in its
+    sandbox."""
+
+
+SHELL_TOOLS = frozenset({"powershell", "shell", "bash", "pwsh", "cmd"})
+"""The names of Copilot's shell tools (`powershell` was measured)."""
+
+
+def _call_id(data: Any) -> str | None:
+    value = _field(data, "toolCallId")
+    return value if isinstance(value, str) and value else None
+
+
+def _is_shell(data: Any, marker: str) -> bool:
+    name = _field(data, "toolName")
+    return (isinstance(name, str) and name.casefold() in SHELL_TOOLS) or isinstance(_field(data, marker), dict)
 
 
 def _text(value: Any) -> str:
@@ -80,6 +110,8 @@ def parse_line(line: str) -> CopilotEvent:
                 kind="tool",
                 text=_text(_field(data, "toolName")),
                 detail=None if arguments is None else _text(arguments),
+                call_id=_call_id(data),
+                shell=_is_shell(data, "shellToolInfo"),
             )
         case "tool.execution_complete":
             tool = _field(data, "toolName")
@@ -87,6 +119,9 @@ def parse_line(line: str) -> CopilotEvent:
                 kind="output",
                 text=_text(_field(data, "result", "content")),
                 detail=None if tool is None else _text(tool),
+                call_id=_call_id(data),
+                shell=_is_shell(data, "shellExecution"),
+                sandbox_applied=_field(data, "toolTelemetry", "properties", "sandboxApplied") == "true",
             )
         case "result":
             return CopilotEvent(kind="final", text=_text(_field(data, "content")))
