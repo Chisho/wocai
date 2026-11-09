@@ -209,8 +209,8 @@ Start work only after the plan is approved.
 
 **4. Test** (on Windows, in PowerShell; each command starts and ends in the repo root)
 
-- Backend: `Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the call tokens and the `wocai` command, and the script executor (time limit, output cap, cwd, the Job Object).
-- Runtime: drive a real stage and a real Assistant turn with the **fake Copilot** (`backend/tests/fake_copilot.py`, started through `WOCAI_COPILOT_COMMAND`) — including a deliberately crashing script that the "agent" then fixes, to prove self-recovery. A test that lets the fake call `wocai` starts the app on a free 127.0.0.1 port (`tests/copilot_helpers.live_app`). **No automated test spends a Copilot request.**
+- Backend: `Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the sandbox policy, its lists and its stops, the exchange and the `wocai` command, and the script executor (mode off: time limit, output cap, cwd, the Job Object).
+- Runtime: drive a real stage and a real Assistant turn with the **fake Copilot** (`backend/tests/fake_copilot.py`, started through `WOCAI_COPILOT_COMMAND`) — including a deliberately crashing script that the "agent" then fixes, to prove self-recovery. A test that lets the fake call `wocai` uses the exchange folder of its attempt or turn, so it needs no app on a port. The tests run in sandbox mode; only the tests of script runs set mode off. The fake proves Wocai's half (the lists, the flags, the exchange, the stops), not the sandbox of Copilot. **No automated test spends a Copilot request.**
 - Frontend: `npm --prefix frontend test`, `npm --prefix frontend run lint`, `npm --prefix frontend run build` (it runs `tsc -b`). The browser suite: `npm --prefix frontend run e2e` (the fake Copilot in its policy mode; `npx playwright test` alone finds no backend).
 - Live checks against the real Copilot CLI are **manual and explicit** (`probe-copilot.ps1`, one demo workflow; `.docs/copilot-connection.md`) — never part of an automated run.
 - Until a test exists for a change, say so plainly instead of claiming the change is verified.
@@ -231,11 +231,11 @@ Use `~`, `$HOME`, `$env:USERPROFILE` or `<repo>`, never absolute paths with a us
 Use specialized agents (`.claude/agents/`) for domain-specific tasks. Agents can run in foreground or background. Always tell the user which agent you are invoking and why before launching it. (A GitHub Copilot CLI session has no such agents: it does the work itself and reads the agent files as checklists.)
 
 - **architect** *(read-only)* — component boundaries, data flow, phase sequencing, trade-off calls. Use before any change that crosses component seams.
-- **agent-runtime-specialist** — the Copilot runner and the event module, a stage through Copilot (the prompt file, add-dirs, deny rules, the endings), an Assistant turn through Copilot, the call tokens and the `wocai` command, time limits, the fake Copilot. Use for anything under SPEC.md §5, §6, §6a, §8.
+- **agent-runtime-specialist** — the Copilot runner and the event module, a stage through Copilot (the prompt file, the sandbox policy and its lists, the add-dirs and deny rules of mode off, the stops, the endings), an Assistant turn through Copilot, the exchange and the `wocai` command, time limits, the fake Copilot. Use for anything under SPEC.md §5, §6, §6a, §8.
 - **backend-developer** — FastAPI routes, WebSocket hub, project store on Windows, file watcher, history log, the script executor, the PowerShell scripts.
 - **frontend-developer** — React Flow canvas, palette, inspector, Assistant chat panel, Runs panel and Console, Files panel, Settings sheet, the Copilot check page.
 - **code-reviewer** *(read-only)* — invoke after any non-trivial change; it checks the invariants below as well as ordinary quality.
-- **security-expert** *(read-only)* — invoke on anything touching path resolution, the add-dirs and deny rules, the script executor, the call tokens, or the GitHub tokens in Copilot's environment.
+- **security-expert** *(read-only)* — invoke on anything touching path resolution, the sandbox policy and its lists, the add-dirs and deny rules of mode off, the script executor, the exchange folder, or Copilot's environment and the GitHub tokens in it.
 
 ---
 
@@ -245,29 +245,30 @@ These derive from `Wocai/SPEC.md`. They are invariants, not preferences — if a
 
 ### The spec is authoritative
 
-`Wocai/SPEC.md` defines intended behavior. Do not silently deviate from it. If implementation reveals the spec is wrong or under-specified, **say so and propose the amendment** — do not quietly implement something else. Spec changes require the user's explicit approval before code follows. The design of this branch is `.docs/plans/copilot-local-design.md` (with its §17, "Changes after approval").
+`Wocai/SPEC.md` defines intended behavior. Do not silently deviate from it. If implementation reveals the spec is wrong or under-specified, **say so and propose the amendment** — do not quietly implement something else. Spec changes require the user's explicit approval before code follows. The design of this branch is `.docs/plans/copilot-local-design.md` (with its §17, "Changes after approval"). The design of the sandbox is `.docs/plans/copilot-sandbox-design.md`.
 
 ### One AI provider: GitHub Copilot CLI
 
 - Each agent stage attempt and each Assistant turn is one `copilot -p` process, started by the Copilot runner (`wocai/copilot/runner.py`). Wocai has no LLM loop, no model adapter, no API key, no budget, no masking and no compaction. Do not add them back.
 - Every Copilot flag is in `copilot_args` (`wocai/copilot/runner.py`). Do not build a Copilot argv anywhere else.
 - `wocai/copilot/events.py` (`parse_line`) is the only code that reads a raw Copilot line. To change how Wocai reads Copilot's output, follow `.docs/copilot-connection.md`.
-- Copilot changes the structure of a project only through the `wocai` command (`wocai/cli.py` → `POST /api/copilot/call`), with the call token of its stage attempt or turn. The token names the author of each call. A stage token gives `finish-stage` and `fail-stage`; a turn token gives the thirteen tools of the Assistant.
+- Copilot changes the structure of a project only through the `wocai` command (`wocai/cli.py`). The command writes a request file into the `calls\` folder of its stage attempt or turn, and the app answers it (the exchange, SPEC §6a). There is no call token and no HTTP route for the command. The folder names the author of each call. A stage attempt gives `finish-stage` and `fail-stage`; a turn gives the twelve tools of the Assistant (thirteen in mode off, with `run-script`).
+- Sandbox mode (`defaults.sandbox` in `app.json`; a missing key means on) runs each stage attempt and each turn with `--sandbox` and a policy of its own, in an attempt folder `<config root>\attempts\<random>\` (SPEC §5). If the sandbox cannot start, or a stop finds a fault, the attempt or the turn ends with `copilot_error`. Copilot never runs without the sandbox on purpose. Mode off (`--no-sandbox`) is temporary, for tests only: TASK-094 removes it, with the script runs.
 
 ### No worker, no containers
 
-There is no Docker, no script worker and no egress proxy on this branch. The app is one process on `127.0.0.1` (`python -m wocai`, `wocai/__main__.py` `make_server`, the Proactor event loop). Scripts run on this computer with the Python of `<repo>\.venv`, each in a Windows Job Object (`wocai/runtime/scripts.py`).
+There is no Docker, no script worker and no egress proxy on this branch. The app is one process on `127.0.0.1` (`python -m wocai`, `wocai/__main__.py` `make_server`, the Proactor event loop). Scripts run on this computer with the Python of `<repo>\.venv`. In sandbox mode, a script runs in the sandboxed shell of Copilot, and Wocai's script executor does not run (`sandbox_mode`). In mode off, the script executor runs each script in a Windows Job Object (`wocai/runtime/scripts.py`).
 
 ### File-first: state is files
 
-- A project is a folder of human-readable files. **If a file exists, the work it represents is done.** Nothing a human should be able to read lives only in a database or in app memory. (The call tokens are the one thing in memory only: they die with their attempt or turn.)
+- A project is a folder of human-readable files. **If a file exists, the work it represents is done.** Nothing a human should be able to read lives only in a database or in app memory.
 - `canvas.json` holds only what files cannot: node positions, edge wiring, and the node-id → backing-path registry. Never duplicate file content into it.
 - An agent's identity (`soul.md`) and every stage's behavior (`rules.md`) live in markdown a human can read, diff and edit directly. One `.md` per object in v1.
 - Project folders are portable. Wocai writes **no secret** into them: Wocai holds no API key, and Copilot signs in by itself. Never write a token into a project, a log or a report. (Copilot or a script can still write one: SPEC §11, "Known limits".)
 
 ### One write path
 
-Every mutation — UI drag-and-drop, inspector save, a `wocai` call of Copilot, watcher-detected disk edit — goes through the same API into the project store, which writes the file and appends the history entry. Never add a second route that touches disk or mutates state directly. Copilot's own file-tool edits reach the history through the file watcher, with the stage run or the turn as author. Assistant edits and manual edits must be indistinguishable to the history system.
+Every mutation — UI drag-and-drop, inspector save, a `wocai` call of Copilot (through the exchange folder), watcher-detected disk edit — goes through the same commands into the project store, which writes the file and appends the history entry. Never add a second route that touches disk or mutates state directly. Copilot's own file-tool edits reach the history through the file watcher, with the stage run or the turn as author. The sandbox records of an attempt or a turn (the policy files, `denials.json`, the session file) go through the store too (`store.apply`). Assistant edits and manual edits must be indistinguishable to the history system.
 
 ### The project store is the only component that touches disk
 
@@ -275,13 +276,14 @@ It is the migration seam for the future database backend. Its interface is defin
 
 - `wocai.api.static` serves the built frontend from `frontend/dist` (a read of the app's own files, not of project or config state), and `wocai.settings` checks that the folder exists.
 - The script executor (`wocai/runtime/scripts.py`), the Copilot runner (`wocai/copilot/runner.py`) and the Copilot check (`wocai/copilot/check.py`) start processes. They write no file themselves; what a script or Copilot writes comes back through the file watcher. The runner reads an npm `.cmd` shim of Copilot to find the program that it runs.
-- The `wocai` command (`wocai/cli.py`) is a separate process. It reads the files that its `@file` and `--args-file` values name.
+- The `wocai` command (`wocai/cli.py`) is a separate process. It reads the files that its `@file` and `--args-file` values name. It writes its request files in the `calls\` folder of its attempt or turn (`WOCAI_CALLS`), and it reads and removes its answer files there. It does not import the store: the file names of the exchange are in `cli.py` and in the store, with a note to keep them equal.
 
 ### Path confinement is non-negotiable
 
 - **Wocai's API:** every path in every API call and every `wocai` call is resolved and validated to sit inside the owning project. No `..` traversal, no absolute path, no drive letter, no name that Windows cannot use, no symbolic link or junction (a name-surrogate reparse point) at any component. Validate at the boundary (`store/paths.py`, `store/confined.py`), fail closed.
-- **Copilot's folders:** a stage's add-dirs are the workspace, the run folder, the stage's `workflow/<stage>/scripts` folder (when it exists) and the folders of the inputs and upstream outputs; its deny rules (absolute paths) are `canvas.json`, the agent's `agent.json`, `history`, the scripts folder, the run's `run.json`, `run-report.md` and `run.log`, and the folder of each input and upstream output (`_add_dirs`, `_reach_folders`, `_deny_writes` in `wocai/copilot/stage.py`). A turn's add-dir is the project folder; its deny rules are `canvas.json`, `history`, `assistant\transcript.jsonl`, `assistant\transcript.md`, `assistant\assistant.log`, `agents\*\agent.json` and `agents\*\runs` (`_deny_writes` in `wocai/assistant/service.py`). Every add-dir and deny path resolves inside the project; a path that leaves it fails closed.
-- Wocai does not enforce Copilot's own limits: `--allow-all-tools` lets Copilot do what the user can (design U7). Do not claim more protection than this.
+- **Copilot's lists (sandbox mode):** a stage reads and writes the workspace, the run folder and the attempt's `calls\` and `tmp\`; it reads only `<repo>\.venv`, `<repo>\backend\wocai`, the base Python, the stage's `workflow/<stage>/scripts` folder (when it exists), each input file and upstream output file (not their folders), the run's `run.json`, `run-report.md` and `run.log`, the folder of each finished stage and the files of the older attempts of this stage. A turn reads and writes `files`, `agents` and its `calls\` and `tmp\`; it reads only `<repo>\.venv`, `<repo>\backend\wocai`, the base Python, `canvas.json`, the `assistant` folder, each `agents\*\agent.json` and each `agents\*\runs`. Every other path is on no list: no access. Wocai lists no denied path (Copilot makes an empty folder for a denied path that does not exist). Every path of the lists is inside the project (with the link check of the store) or is a fixed root: `<repo>\.venv`, `<repo>\backend\wocai`, the base Python or the attempt folder. Any other path fails closed (`wocai/copilot/sandbox.py`).
+- **Copilot's folders (mode off, temporary):** a stage's add-dirs are the workspace, the run folder, the stage's `workflow/<stage>/scripts` folder (when it exists) and the folders of the inputs and upstream outputs; its deny rules (absolute paths) are `canvas.json`, the agent's `agent.json`, `history`, the scripts folder, the run's `run.json`, `run-report.md` and `run.log`, and the folder of each input and upstream output. A turn's add-dir is the project folder; its deny rules are `canvas.json`, `history`, `assistant\transcript.jsonl`, `assistant\transcript.md`, `assistant\assistant.log`, `agents\*\agent.json` and `agents\*\runs` (`_add_dirs` and the two `_deny_writes`, in `wocai/copilot/open_mode.py`). Every add-dir and deny path resolves inside the project; a path that leaves it fails closed.
+- **What the sandbox gives, and no more:** the operating system enforces the lists for Copilot's shell and every program that it starts. Copilot's file tools are not sandboxed by the operating system: they keep to the lists as a behavior of Copilot. Copilot's host process is not sandboxed, and it uses the network for model calls. The stops detect and limit: a first command can run before most of them. In mode off, `--allow-all-tools` lets Copilot do what the user can (design U7). Do not claim more protection than this (SPEC §11, "Sandbox").
 
 ### The canvas never lies
 
@@ -290,7 +292,7 @@ If `canvas.json` references a file that vanished, the node renders in a "missing
 ### Fail loudly — and only when the stage truly cannot continue
 
 - A crashing script is **a result for Copilot, not a run failure**. Copilot sees the traceback in its shell and is free to fix the script. Inside its workspace and run folder the agent has full freedom: no approval gates, no confirmation prompts.
-- A stage attempt fails only on `wocai fail-stage`, an end without `wocai finish-stage`, a Copilot error, the time limit, or infrastructure breakage (the `ended_by` values of SPEC §5). A failed run halts at its stage, keeps every file produced so far (including failed attempts and the Copilot session files — that trail is the point), and re-runs resume from the failed stage.
+- A stage attempt fails only on `wocai fail-stage`, an end without `wocai finish-stage`, a Copilot error (also a sandbox stop, which comes before a recorded result), the time limit, or infrastructure breakage (the `ended_by` values of SPEC §5). A failed run halts at its stage, keeps every file produced so far (including failed attempts and the Copilot session files — that trail is the point), and re-runs resume from the failed stage.
 - Missing prerequisites stop the run and **name what must run first** (Req_Extractor's rule, generalized). Never fabricate a missing upstream artifact.
 
 ### Run-report discipline
@@ -311,7 +313,7 @@ The main line built Phases 1 to 9 (SPEC.md §15). This branch has three parts: 1
 
 ### Respect the non-goals of this branch
 
-Not multi-user (the auth seam is built but inert — every API route carries an author identity, always `local`). Not a sandbox. Windows only. One AI provider, Copilot CLI, and no MCP server. The Host and Origin guards stay (the user's decision of 2026-10-27).
+Not multi-user (the auth seam is built but inert — every API route carries an author identity, always `local`). Not a full sandbox: Copilot runs in the sandbox of Copilot CLI, which does not cover its host process or its file tools (SPEC §11, "Sandbox"), and mode off gives no isolation. Windows only. One AI provider, Copilot CLI, and no MCP server. The Host and Origin guards stay (the user's decision of 2026-10-27).
 
 ### `archive/` is read-only reference
 
