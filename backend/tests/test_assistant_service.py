@@ -1,7 +1,7 @@
 """The Assistant service (copilot-local design §8.3): one turn is one start
 of the fake Copilot in the project folder. The fake runs `wocai` commands
-through a call server whose calls run on the test's event loop, and edits
-files itself. A `wait_for` action holds a turn until the test writes the
+through the exchange of the turn, whose calls run on the test's event loop,
+and edits files itself. A `wait_for` action holds a turn until the test writes the
 gate file. No Copilot request is spent."""
 
 import asyncio
@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import call_server, final, queue_runs, say, shell, use_fake_copilot, write
+from tests.copilot_helpers import final, queue_runs, say, shell, use_fake_copilot, write
 from tests.local_runs import assistant_service
 from wocai.assistant.service import ATTACHMENTS_CAP, AssistantService
-from wocai.copilot.tokens import TokenRegistry
+from wocai.store.attempts import AttemptStore
 from wocai.store.commands import Author, CreateProject, RecordAssistantTurn, WriteFile
 from wocai.store.config import AppSettings, ConfigStore, Defaults
 from wocai.store.paths import PathError
@@ -37,24 +37,22 @@ async def world(tmp_path: Path, monkeypatch):
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="demo"), USER)
     script = use_fake_copilot(monkeypatch, tmp_path)
-    tokens = TokenRegistry()
+    attempts = AttemptStore(tmp_path / "config")
     gate = tmp_path / "gate"
 
-    with call_server(tokens, asyncio.get_running_loop()) as url:
+    def make(*turns: list[dict], events: list | None = None) -> AssistantService:
+        """A service whose next turns are `turns`, done by the fake Copilot."""
+        queue_runs(script, list(turns))
 
-        def make(*turns: list[dict], events: list | None = None) -> AssistantService:
-            """A service whose next turns are `turns`, done by the fake Copilot."""
-            queue_runs(script, list(turns))
+        async def emit(project, view):
+            if events is not None:
+                events.append(view.model_copy(deep=True))
 
-            async def emit(project, view):
-                if events is not None:
-                    events.append(view.model_copy(deep=True))
+        return assistant_service(store=store, config=config, attempts=attempts, emit=emit)
 
-            return assistant_service(store=store, config=config, tokens=tokens, base_url=url, emit=emit)
-
-        yield store, tokens, gate, make
-        # A held turn that a test left: let it end before the server stops.
-        gate.write_text("go", encoding="utf-8")
+    yield store, attempts, gate, make
+    # A held turn that a test left: let it end before the test ends.
+    gate.write_text("go", encoding="utf-8")
 
 
 async def settle(service: AssistantService) -> None:
@@ -84,7 +82,7 @@ def prompt_of(store: ProjectStore, turn_id: str) -> str:
 
 
 async def test_a_turn_builds_something_and_is_recorded(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     events = []
     service = make(
         [
@@ -127,11 +125,11 @@ async def test_a_turn_builds_something_and_is_recorded(world):
     assert events[-1].steps[0].tool == "shell"
     assert events[-1].steps[1].tool == "shell" and "agents/extractor" in events[-1].steps[1].text
     assert events[-1].steps[2].text == "Added the extractor agent and wrote its soul."
-    assert tokens.live_count() == 0
+    assert attempts.folders() == []
 
 
 async def test_every_write_of_a_turn_is_authored_by_the_turn(world, monkeypatch):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     seen = []
     original = store.apply
 
@@ -153,7 +151,7 @@ async def test_every_write_of_a_turn_is_authored_by_the_turn(world, monkeypatch)
 
 
 async def test_one_live_turn_per_project(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([held(gate), final("done")])
     await service.start("demo", "first", USER)
     with pytest.raises(PathError) as exc:
@@ -168,7 +166,7 @@ async def test_a_failed_start_does_not_leak_the_live_slot(world):
     """A start() that raises after the turn_in_progress guard (here: a
     corrupt canvas.json, hit while building the snapshot for the prompt)
     must not leave the project wedged behind a phantom live turn."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     root = store.project_root("demo")
     (root / "canvas.json").write_text("not json", encoding="utf-8")
     service = make()
@@ -190,7 +188,7 @@ async def test_a_record_failure_still_ends_the_turn_visibly(world, monkeypatch):
 
     Only the TERMINAL record is made to fail: `start` writes its own
     `running` record on the way in, and that one must still land."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     events = []
     original = store.apply
 
@@ -210,7 +208,7 @@ async def test_a_record_failure_still_ends_the_turn_visibly(world, monkeypatch):
 
 
 async def test_a_copilot_error_fails_the_turn_with_its_last_stderr_line(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([{"stderr": "Starting."}, {"stderr": "Error: the model gpt-x is not available."}, {"exit": 2}])
     await service.start("demo", "x", USER)
     await settle(service)
@@ -218,11 +216,11 @@ async def test_a_copilot_error_fails_the_turn_with_its_last_stderr_line(world):
     assert turn.status == "failed"
     assert turn.reason == "Error: the model gpt-x is not available."
     assert turn.reply_text is None
-    assert tokens.live_count() == 0
+    assert attempts.folders() == []
 
 
 async def test_a_copilot_that_ends_with_no_message_finishes_and_says_so(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([])
     await service.start("demo", "x", USER)
     await settle(service)
@@ -233,7 +231,7 @@ async def test_a_copilot_that_ends_with_no_message_finishes_and_says_so(world):
 
 
 async def test_an_error_event_is_an_error_step(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     events = []
     service = make([{"emit": {"type": "session.error", "data": {"message": "rate limited"}}}, final("ok")], events=events)
     await service.start("demo", "x", USER)
@@ -247,7 +245,7 @@ async def test_intermediate_replies_are_live_in_order_and_on_disk_at_the_end(wor
     the live view at once, so a reload during the turn (`list_turns`) has
     it, and in assistant.log. transcript.jsonl gets no line for it: one line
     at the start and one at the end, with every message."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make(
         [
             say("Looking at the canvas first."),
@@ -277,7 +275,7 @@ async def test_intermediate_replies_are_live_in_order_and_on_disk_at_the_end(wor
 
 
 async def test_a_failed_turn_keeps_the_replies_it_gave(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([say("Here is what I found so far."), {"stderr": "Error: lost the session"}, {"exit": 1}])
     await service.start("demo", "x", USER)
     await settle(service)
@@ -290,7 +288,7 @@ async def test_a_failed_turn_keeps_the_replies_it_gave(world):
 async def test_a_full_length_reply_is_persisted_uncapped(world):
     """`STEP_TEXT_CAP` (200 characters) bounds the live `Step` only —
     `TurnRecord.messages` keeps the full reply (D10)."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     long_reply = "A" * 250
     service = make([final(long_reply)])
     await service.start("demo", "x", USER)
@@ -303,7 +301,7 @@ async def test_a_full_length_reply_is_persisted_uncapped(world):
 async def test_live_is_registered_before_notify_so_a_read_in_the_gap_sees_running(world):
     """D10 delta 4: a read landing between the running record and the
     first event must see this turn as `running`, not `interrupted`."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([held(gate), final("done")])
     seen: list[str] = []
 
@@ -318,7 +316,7 @@ async def test_live_is_registered_before_notify_so_a_read_in_the_gap_sees_runnin
 
 
 async def test_cancel_ends_the_turn_and_keeps_what_landed(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([shell("wocai", "add-node", "--type", "agent", "--name", "a"), held(gate), final("never")])
     view = await service.start("demo", "x", USER)
     await wait_until(lambda: (store.project_root("demo") / "agents" / "a").is_dir())
@@ -329,13 +327,13 @@ async def test_cancel_ends_the_turn_and_keeps_what_landed(world):
     assert [c.command for c in cancelled.changes] == ["CreateAgent"]
     assert (store.project_root("demo") / "agents" / "a").is_dir()
     assert "demo" not in service._live
-    assert tokens.live_count() == 0
+    assert attempts.folders() == []
 
 
 async def test_a_cancel_whose_record_fails_still_ends_the_turn_visibly(world, monkeypatch):
     """The cancel branch of supervise() has the same fallback as the
     failure branch: a terminal event, and no live turn left behind."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     events = []
     original = store.apply
 
@@ -356,7 +354,7 @@ async def test_a_cancel_whose_record_fails_still_ends_the_turn_visibly(world, mo
 
 
 async def test_a_cancelled_turn_keeps_the_reply_it_gave_before_the_cancel(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([say("Adding it now."), held(gate), final("never")])
     view = await service.start("demo", "x", USER)
     await wait_until(lambda: service.list_turns("demo")[0].messages)
@@ -366,7 +364,7 @@ async def test_a_cancelled_turn_keeps_the_reply_it_gave_before_the_cancel(world)
 
 
 async def test_list_turns_shows_finished_ones_and_the_live_one(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([final("one")])
     await service.start("demo", "first", USER)
     await settle(service)
@@ -381,7 +379,7 @@ async def test_list_turns_shows_finished_ones_and_the_live_one(world):
 
 
 async def test_a_turn_is_on_disk_as_running_from_its_start(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([held(gate), final("done")])
     view = await service.start("demo", "first", USER)
     on_disk = store.list_turns("demo", live={view.turn_id})
@@ -417,7 +415,7 @@ async def _seed_turns(store, n: int) -> list[str]:
 
 
 async def test_paging_with_no_before_returns_the_newest_page_oldest_first(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make()
     ids = await _seed_turns(store, 5)
     page, has_more = service.list_turns_page("demo", limit=3)
@@ -426,7 +424,7 @@ async def test_paging_with_no_before_returns_the_newest_page_oldest_first(world)
 
 
 async def test_paging_with_before_returns_the_older_page_and_has_more_false_at_the_start(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make()
     ids = await _seed_turns(store, 5)
     page, has_more = service.list_turns_page("demo", before=ids[-3], limit=3)
@@ -435,7 +433,7 @@ async def test_paging_with_before_returns_the_older_page_and_has_more_false_at_t
 
 
 async def test_paging_an_unknown_before_id_is_a_clear_not_found(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make()
     await _seed_turns(store, 2)
     with pytest.raises(PathError) as exc:
@@ -447,7 +445,7 @@ async def test_a_turns_own_running_record_is_not_fed_back_as_its_own_prior_conte
     """The running record `start` writes for THIS turn must not show up in
     the earlier turns of this same turn's prompt — or every turn would open
     by being told it just attempted and interrupted itself."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([final("first reply")], [final("second reply")])
 
     first = await service.start("demo", "first message", USER)
@@ -465,7 +463,7 @@ async def test_a_turns_own_running_record_is_not_fed_back_as_its_own_prior_conte
 
 
 async def test_the_prompt_gives_the_last_ten_turns_only(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     ids = await _seed_turns(store, 12)
     service = make([final("ok")])
     view = await service.start("demo", "next", USER)
@@ -477,7 +475,7 @@ async def test_the_prompt_gives_the_last_ten_turns_only(world):
 async def test_turn_ids_do_not_collide_within_a_second(world, monkeypatch):
     import wocai.assistant.service as service_module
 
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     fixed = service_module.datetime(2026, 9, 16, 12, 0, 0, tzinfo=service_module.timezone.utc)
 
     class FrozenDatetime(service_module.datetime):
@@ -499,7 +497,7 @@ async def test_turn_ids_do_not_collide_within_a_second(world, monkeypatch):
 
 
 async def test_an_attachment_is_named_in_the_prompt_and_persisted(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     await store.apply(WriteFile(project="demo", path="files/source.pdf", text="%PDF"), USER)
     service = make([final("Looked at it.")])
     view = await service.start("demo", "please describe this", USER, attachments=["files/source.pdf"])
@@ -512,7 +510,7 @@ async def test_an_attachment_is_named_in_the_prompt_and_persisted(world):
 
 
 async def test_an_attachment_that_does_not_exist_refuses_the_turn_before_any_record(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make()
     with pytest.raises(PathError) as exc:
         await service.start("demo", "x", USER, attachments=["files/ghost.pdf"])
@@ -521,7 +519,7 @@ async def test_an_attachment_that_does_not_exist_refuses_the_turn_before_any_rec
 
 
 async def test_more_than_the_cap_of_attachments_refuses_the_turn_before_any_record(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make()
     too_many = [f"files/f{i}.txt" for i in range(ATTACHMENTS_CAP + 1)]
     with pytest.raises(PathError) as exc:
@@ -531,7 +529,7 @@ async def test_more_than_the_cap_of_attachments_refuses_the_turn_before_any_reco
 
 
 async def test_a_later_turns_prompt_names_an_earlier_attachment(world):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     await store.apply(WriteFile(project="demo", path="files/source.pdf", text="%PDF"), USER)
     service = make([final("first reply")], [final("second reply")])
     await service.start("demo", "first message", USER, attachments=["files/source.pdf"])
@@ -545,7 +543,7 @@ async def test_a_later_turns_prompt_names_an_earlier_attachment(world):
 async def test_the_prompt_file_is_a_trail_and_no_history_entry(world):
     """The prompt and the session are the turn's records: the store writes
     the prompt, and neither is an undoable change."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     service = make([final("ok")])
     view = await service.start("demo", "hello", USER)
     await settle(service)
@@ -561,7 +559,7 @@ async def test_an_edit_made_before_the_turn_is_not_the_turns(world):
     """The project is reconciled before the turn is live: an edit that the
     watcher has not recorded yet stays the watcher's, and "Undo this turn"
     does not take it."""
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     root = store.project_root("demo")
     (root / "files").mkdir(exist_ok=True)
     (root / "files" / "early.md").write_text("made in VS Code", encoding="utf-8")
@@ -580,7 +578,7 @@ async def test_the_live_view_keeps_the_newest_steps_only(world):
     the last LIVE_STEPS steps; assistant.log has them all."""
     from wocai.assistant.service import LIVE_STEPS
 
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     events = []
     service = make([*(say(f"step {i}") for i in range(LIVE_STEPS + 10)), final("ok")], events=events)
     view = await service.start("demo", "x", USER)
@@ -606,7 +604,7 @@ class TimeLimits:
 
 @pytest.mark.parametrize(("minutes", "seconds"), [(None, 900), (2, 120)])
 async def test_the_turn_time_limit_of_the_settings_reaches_the_run(world, tmp_path, minutes, seconds):
-    store, tokens, gate, make = world
+    store, attempts, gate, make = world
     if minutes is not None:
         ConfigStore(config_root=tmp_path / "config").save_app_settings(
             AppSettings(defaults=Defaults(turn_time_limit_minutes=minutes))

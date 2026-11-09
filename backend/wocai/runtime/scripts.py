@@ -53,9 +53,11 @@ a script left behind."""
 
 _ENV_DROPPED = (
     "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
-    "WOCAI_TOKEN",
+    "WOCAI_CALLS",
 )
-"""The tokens of the app's environment that a script never gets."""
+"""The tokens of the app's environment that a script never gets, and the
+calls folder of the `wocai` command: a script that Wocai starts is not a
+stage attempt or a turn, so it has no exchange."""
 
 
 class ScriptLimits(BaseModel):

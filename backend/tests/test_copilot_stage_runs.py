@@ -3,13 +3,11 @@
 Copilot in place of the model).
 
 Real: the API, the store, the run manager, the stage prompt, the Copilot
-runner and its Job Object, the `wocai` command, real subprocesses and real
-files. Not real: Copilot (the fake Copilot), and in most tests the server
-that the `wocai` command calls: the app runs on the test's event loop (an
-ASGI transport), and the command calls a call server, a small app of the
-tests with the two `wocai` routes and the app's tokens. The last test runs
-one stage through the real app under uvicorn (`live_app`), so the command
-calls the app's own routes and its own error mapping.
+runner and its Job Object, the `wocai` command and the exchange of each
+attempt, real subprocesses and real files. Not real: Copilot (the fake
+Copilot). In most tests the app runs on the test's event loop (an ASGI
+transport), and so does the exchange. The last test runs one stage through
+the real app under uvicorn with its lifespan (`live_app`).
 The projects root has a space and non-ASCII letters in its name, and so has
 the wired input (Review Focus 3).
 """
@@ -34,10 +32,12 @@ from tests.copilot_helpers import (
     shell,
     live_app,
     use_fake_copilot,
-    wocai_calls,
     write,
 )
+from wocai.copilot import runner as runner_module
+from wocai.copilot.exchange import Exchange
 from wocai.main import create_app
+from wocai.store.attempts import AttemptStore
 
 BROKEN = "import sys\nrows = ['a', 'b']\nopen(sys.argv[1] + '/10-items.csv', 'w').write(rows)\n"
 FIXED = (
@@ -87,38 +87,37 @@ async def world(tmp_path: Path, monkeypatch):
     script = use_fake_copilot(monkeypatch, tmp_path)
     app = create_app()
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    with wocai_calls(app):
-        async with http:
-            await http.post("/api/projects", json={"name": "demo"})
-            agent = await http.post(
-                "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
-            )
-            agent_id = agent.json()["node_id"]
-            for name in ("extract", "report"):
-                done = await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
-                assert done.status_code == 200, done.text
-            imported = await http.post(
-                "/api/projects/demo/files",
-                data={"x": "0", "y": "200"},
-                files={"uploads": (INPUT_NAME, b"a\nb\n", "text/csv")},
-            )
-            input_id = next(
-                node["id"] for node in imported.json()["project"]["canvas"]["nodes"] if node["type"] == "input"
-            )
-            edge = await http.post(
-                "/api/projects/demo/edges", json={"source": input_id, "target": agent_id, "type": "data_in"}
-            )
-            assert edge.status_code == 200, edge.text
-            settings = await http.patch(
-                "/api/projects/demo/agents/extractor/settings",
-                json={
-                    "model": "gpt-test",
-                    "time_limit_minutes": 5,
-                    "outputs": [{"name": "report.md", "description": "The report."}],
-                },
-            )
-            assert settings.status_code == 200, settings.text
-            yield http, app, script, projects / "demo", agent_id
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        agent = await http.post(
+            "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
+        )
+        agent_id = agent.json()["node_id"]
+        for name in ("extract", "report"):
+            done = await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
+            assert done.status_code == 200, done.text
+        imported = await http.post(
+            "/api/projects/demo/files",
+            data={"x": "0", "y": "200"},
+            files={"uploads": (INPUT_NAME, b"a\nb\n", "text/csv")},
+        )
+        input_id = next(
+            node["id"] for node in imported.json()["project"]["canvas"]["nodes"] if node["type"] == "input"
+        )
+        edge = await http.post(
+            "/api/projects/demo/edges", json={"source": input_id, "target": agent_id, "type": "data_in"}
+        )
+        assert edge.status_code == 200, edge.text
+        settings = await http.patch(
+            "/api/projects/demo/agents/extractor/settings",
+            json={
+                "model": "gpt-test",
+                "time_limit_minutes": 5,
+                "outputs": [{"name": "report.md", "description": "The report."}],
+            },
+        )
+        assert settings.status_code == 200, settings.text
+        yield http, app, script, projects / "demo", agent_id
 
 
 async def settle(app) -> None:
@@ -193,23 +192,23 @@ async def test_a_two_stage_run_recovers_from_a_crash_and_its_output_resolves(wor
     assert output["resolved_path"] == f"agents/extractor/runs/{run_id}/report.md"
 
 
-async def test_the_stage_token_and_the_run_records_carry_the_runs_author(world):
+async def test_the_stage_exchange_and_the_run_records_carry_the_runs_author(world, monkeypatch):
     """Carried from Task 4. The stage toolset writes nothing and so makes no
     history entry: finish_stage and fail_stage only give the run its result,
     which the run manager writes to run.json (a trail write, which has no
     history entry either). So the test checks the three places where the
-    author shows: the grant of the stage token is the run's author, the
-    run's own writes (the prompt files) are history entries of the run that
-    cannot be undone, and run.json carries the stage's result."""
+    author shows: the grant of the attempt's exchange is the run's author,
+    the run's own writes (the prompt files) are history entries of the run
+    that cannot be undone, and run.json carries the stage's result."""
     http, app, script, root, _ = world
     grants = []
-    issue = app.state.tokens.issue
 
-    def spy(grant):
-        grants.append(grant)
-        return issue(grant)
+    class Spy(Exchange):
+        def __init__(self, attempts, folder, grant, **options) -> None:
+            grants.append(grant)
+            super().__init__(attempts, folder, grant, **options)
 
-    app.state.tokens.issue = spy
+    monkeypatch.setattr(runner_module, "Exchange", Spy)
     queue_runs(script, [[write("{run_dir}/a.md", "a"), *finish_stage("{run_dir}/a.md")], stage_20()])
     run_id = (await http.post("/api/projects/demo/agents/extractor/runs")).json()["run_id"]
     await settle(app)
@@ -313,18 +312,18 @@ async def test_a_stage_run_copies_the_earlier_results_and_runs_one_stage(world):
 
 
 async def test_one_stage_through_the_real_app_under_uvicorn(tmp_path: Path, monkeypatch):
-    """The `wocai` command calls the app's own routes: a refusal of the
-    toolset is exit 1 with its message, a good call finishes the stage, and
-    a call with the stage's token after the stage ended is the app's 401
-    (exit 3)."""
+    """The whole app with its lifespan: a refusal of the toolset is exit 1
+    with its message, a good call finishes the stage, and a call with the
+    stage's environment after the stage ended is exit 3: the attempt folder
+    is gone. The environment has no address and no token of the app."""
     projects = tmp_path / "Ana Maria" / "Wocai ş"
     projects.mkdir(parents=True)
     (tmp_path / "config").mkdir()
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(projects))
     monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
     keep = (
-        "import json, os; json.dump({k: os.environ[k] for k in ('WOCAI_URL', 'WOCAI_TOKEN'"
-        ", 'WOCAI_PROJECT')}, open('wocai-env.json', 'w'))"
+        "import json, os; json.dump({k: v for k, v in os.environ.items() if k.startswith('WOCAI_')}"
+        ", open('wocai-env.json', 'w'))"
     )
     use_fake_copilot(
         monkeypatch,
@@ -359,7 +358,10 @@ async def test_one_stage_through_the_real_app_under_uvicorn(tmp_path: Path, monk
             )
     assert final["status"] == "finished", final["reason"]
     assert final["stages"][0]["outputs"] == [f"agents/x/runs/{run_id}/out.md"]
-    assert kept["WOCAI_URL"] == url
+    assert "WOCAI_URL" not in kept and "WOCAI_TOKEN" not in kept
+    assert Path(kept["WOCAI_CALLS"]).parent.parent == (tmp_path / "config" / "attempts").absolute()
+    assert kept["WOCAI_PROJECT"] == "demo"
+    assert AttemptStore(tmp_path / "config").folders() == []
     log = (projects / "demo/agents/x/runs" / run_id / "run.log").read_text(encoding="utf-8")
     assert "is not on disk" in log
     assert "Wrote out.md." in (projects / "demo/agents/x/runs" / run_id / "run-report.md").read_text(encoding="utf-8")

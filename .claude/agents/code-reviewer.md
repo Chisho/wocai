@@ -27,7 +27,7 @@ You are a senior code reviewer working on **Wocai** — a Python/FastAPI + React
 - **One write path** — does the change mutate state anywhere except through the API → project store path? Does it produce a history entry with an author?
 - **Store isolation** — any disk access (`open`, `pathlib` writes, `os` filesystem calls, `shutil`) outside the project store and the sanctioned exceptions of `.claude/rules/rules.md`?
 - **Path confinement** — is every externally-supplied path (API and `wocai` calls) resolved and validated inside the owning project? Any `..`, absolute path, link or junction escape? Do the add-dirs and deny rules of a stage or turn resolve inside the project?
-- **Secrets** — Wocai holds no key. Does the change write a token into a project, a log or a report, or give a script the GitHub tokens or `WOCAI_TOKEN`?
+- **Secrets** — Wocai holds no key. Does the change write a token into a project, a log or a report, or give a script the GitHub tokens or `WOCAI_CALLS`?
 - **Failure semantics** — is a crashing script still a result for Copilot rather than a run failure? Do real failures keep produced files (prompt and session files too) and halt at the stage?
 - **Copilot formats** — does any code other than `wocai/copilot/events.py` read a raw Copilot line, or build Copilot flags outside `copilot_args`?
 - **Processes** — does every `start_contained` end with `kill_tree`, so no process is left?

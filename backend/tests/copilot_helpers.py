@@ -12,13 +12,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
 import wocai
-from wocai.api import copilot as copilot_routes
-from wocai.copilot.tokens import TokenRegistry
-from wocai.store.paths import PathError
+from wocai.copilot.exchange import Exchange, Grant
+from wocai.store.attempts import AttemptFolder, AttemptStore
+from wocai.store.author import Author
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 
 REPO = Path(wocai.__file__).parents[2]
@@ -45,16 +44,12 @@ def live_app(app: FastAPI) -> Iterator[str]:
     """Run `app` under uvicorn in a background thread on a free port of
     127.0.0.1, and give its base URL (`http://127.0.0.1:<port>`).
 
-    A subprocess, such as `wocai.exe` run by the fake Copilot, cannot reach
-    Starlette's TestClient, so it needs a real socket. The thread runs a
-    Proactor event loop (`loop="asyncio"`), which the app requires. The app
-    runs its lifespan: start and stop happen inside this context. On exit the
-    server stops and the thread ends; if the server does not stop in 10
-    seconds the context raises. Give the URL to the subprocess in `WOCAI_URL`.
-
-    When the app has a run manager and an Assistant service, their
-    `base_url` becomes this URL, so the `wocai` command of a stage or a turn
-    calls this server.
+    For a test of the whole app with its lifespan (the file watcher, the
+    sweeps, the stop of runs and turns): start and stop happen inside this
+    context. The thread runs a Proactor event loop (`loop="asyncio"`), which
+    the app requires. On exit the server stops and the thread ends; if the
+    server does not stop in 10 seconds the context raises. The `wocai`
+    command of a stage or a turn needs no server: it uses the exchange.
     """
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -70,12 +65,7 @@ def live_app(app: FastAPI) -> Iterator[str]:
             if time.monotonic() > deadline:
                 raise RuntimeError("The test server did not start in 20 seconds.")
             time.sleep(0.02)
-        url = f"http://127.0.0.1:{port}"
-        for name in ("runs", "assistant"):
-            user = getattr(app.state, name, None)
-            if user is not None:
-                user.base_url = url
-        yield url
+        yield f"http://127.0.0.1:{port}"
     finally:
         server.should_exit = True
         thread.join(10)
@@ -148,73 +138,63 @@ class EchoToolset:
         return ToolResult(content="No.", is_error=True)
 
 
-class _OnLoop:
-    """A toolset whose calls run on `loop`, the event loop of the app that
-    owns the toolset. The store's locks belong to that loop: an Assistant
-    toolset writes through the store, so a call server on its own thread
-    must not run the call there."""
-
-    def __init__(self, toolset, loop: asyncio.AbstractEventLoop) -> None:
-        self._toolset = toolset
-        self._loop = loop
-
-    def specs(self) -> list[ToolSpec]:
-        return self._toolset.specs()
-
-    async def dispatch(self, call: ToolCall) -> ToolResult:
-        return await asyncio.wrap_future(
-            asyncio.run_coroutine_threadsafe(self._toolset.dispatch(call), self._loop)
-        )
+def turn_grant(toolset, project: str = "demo") -> Grant:
+    """A grant of a turn for `toolset`."""
+    return Grant(project=project, author=Author(kind="assistant", id="t1"), kind="turn", toolset=toolset)
 
 
-class _TokensOnLoop:
-    """The tokens of a registry, each grant's toolset run on `loop`."""
+class ThreadExchange:
+    """An attempt folder and its exchange on an event loop of a thread of
+    its own (`exchange_thread`)."""
 
-    def __init__(self, tokens: TokenRegistry, loop: asyncio.AbstractEventLoop) -> None:
-        self._tokens = tokens
-        self._loop = loop
+    def __init__(self, attempts: AttemptStore, grant: Grant) -> None:
+        self._attempts = attempts
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
+        self._thread.start()
+        self.folder, self.exchange = self._on_loop(self._start(grant))
+        self._ended = False
 
-    def resolve(self, token: str):
-        grant = self._tokens.resolve(token)
-        return grant.model_copy(update={"toolset": _OnLoop(grant.toolset, self._loop)})
+    def _on_loop(self, coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(30)
 
+    async def _start(self, grant: Grant) -> tuple[AttemptFolder, Exchange]:
+        folder = self._attempts.make()
+        exchange = Exchange(self._attempts, folder, grant)
+        exchange.start()
+        return folder, exchange
 
-@contextmanager
-def call_server(tokens: TokenRegistry, loop: asyncio.AbstractEventLoop | None = None) -> Iterator[str]:
-    """A live server with the two routes of the `wocai` command only, for
-    the tokens of `tokens`; gives its base URL.
+    async def _end(self) -> None:
+        self.exchange.stop()
+        await self._attempts.remove(self.folder)
 
-    For a test whose app runs on the test's own event loop (an ASGI
-    transport) or that has no app: the `wocai` command needs a real socket.
-    With `loop`, each call runs on that loop (the loop of the app, whose
-    store an Assistant toolset writes through); without it, on the thread
-    of this server, which is safe only for a toolset that does no write and
-    takes no lock, such as a stage toolset."""
-    app = FastAPI()
-    app.state.tokens = tokens if loop is None else _TokensOnLoop(tokens, loop)
-    app.include_router(copilot_routes.router, prefix="/api")
+    def end(self) -> None:
+        """End the attempt: the exchange stops and the folder goes."""
+        if not self._ended:
+            self._ended = True
+            self._on_loop(self._end())
 
-    @app.exception_handler(PathError)
-    async def refused(request: Request, exc: PathError) -> JSONResponse:
-        status = 401 if exc.code.startswith("token_") else 400
-        return JSONResponse(
-            status_code=status,
-            content={"error": {"code": exc.code, "message": exc.message, "detail": exc.detail}},
-        )
-
-    with live_app(app) as url:
-        yield url
+    def close(self) -> None:
+        try:
+            self.end()
+        finally:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(10)
+            self._loop.close()
 
 
 @contextmanager
-def wocai_calls(app: FastAPI) -> Iterator[str]:
-    """A `call_server` for the tokens of `app`, with the base URL of the
-    app's run manager and Assistant service set to it. Use it in a test
-    whose app runs on the test's event loop: each call runs on that loop."""
-    with call_server(app.state.tokens, asyncio.get_running_loop()) as url:
-        app.state.runs.base_url = url
-        app.state.assistant.base_url = url
-        yield url
+def exchange_thread(attempts: AttemptStore, grant: Grant) -> Iterator[ThreadExchange]:
+    """An attempt folder and its exchange for `grant`, on an event loop of a
+    thread of its own. For a test that runs `wocai` with `subprocess.run`,
+    which blocks the test's own loop. Only for a toolset that takes no lock
+    of another loop (`EchoToolset`). At the end the exchange stops and the
+    folder goes, as at the end of an attempt."""
+    live = ThreadExchange(attempts, grant)
+    try:
+        yield live
+    finally:
+        live.close()
 
 
 def use_fake_copilot(monkeypatch, tmp_path: Path, runs: list[list[dict]] | None = None) -> Path:

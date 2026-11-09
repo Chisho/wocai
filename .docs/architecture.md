@@ -34,8 +34,9 @@ viewer, pinned projects, themes and accents, and the Host and Origin guards
 (the user's decision of 2026-10-27).
 
 What it adds: `wocai/copilot/` (the Copilot runner, the event module, the
-call tokens, the Copilot check, the stage through Copilot), `wocai/cli.py`
-(the `wocai` command) and `api/copilot.py` (its two routes), a local script
+exchange of the `wocai` command, the Copilot check, the stage through
+Copilot), `wocai/cli.py` (the `wocai` command), `store/attempts.py` (the
+folder of each stage attempt and each turn), a local script
 executor with Windows Job Objects (`runtime/scripts.py`), the Copilot
 settings, the PowerShell scripts (`setup.ps1`, `start.ps1`, `dev.ps1`,
 `probe-copilot.ps1`), `start.cmd`, and a fake Copilot for the tests
@@ -109,30 +110,34 @@ never modified, and git-ignored on this branch).
 │   │   ├── settings.py      # Settings from the environment: projects_root, config_root (<repo>/config-copilot),
 │   │   │                    #   watch_force_polling, watch_poll_ms, static_root, allowed_hosts, exports_root
 │   │   │                    #   (<repo>/.tmp/exports), venv_scripts (<repo>/.venv/Scripts), copilot_command
-│   │   │                    #   (WOCAI_COPILOT_COMMAND, a JSON array), port (WOCAI_PORT, 8700), base_url; REPO
-│   │   ├── main.py          # app factory: the stores, the script executor, the token registry, the Copilot runner,
+│   │   │                    #   (WOCAI_COPILOT_COMMAND, a JSON array), port (WOCAI_PORT, 8700); REPO
+│   │   ├── main.py          # app factory: the stores, the script executor, the attempt store, the Copilot runner,
 │   │   │                    #   the Copilot checker, RunManager, AssistantService, the watcher; routers then the static
 │   │   │                    #   mount; RequestSizeGuard, OriginGuard, TrustedHostMiddleware; the error envelope
-│   │   │                    #   (_STATUS_FOR_CODE); event fan-out; the lifespan (the Proactor check, the export and
-│   │   │                    #   staging sweeps, the startup scan, the watcher; at shutdown the hub's close, RunManager.stop,
+│   │   │                    #   (_STATUS_FOR_CODE); event fan-out; the lifespan (the Proactor check, the export,
+│   │   │                    #   staging and attempt sweeps, the startup scan, the watcher; at shutdown the hub's close, RunManager.stop,
 │   │   │                    #   the checker's close)
 │   │   ├── hub.py           # WebSocket connection registry, per-topic seq, broadcast; a topic is a project id
 │   │   │                    #   or `user:<author id>` (user_topic)
-│   │   ├── cli.py           # the `wocai` command (standard library only): tools, help, <tool>; one HTTP request
-│   │   │                    #   per call with X-Wocai-Token, never through a proxy; options from the tool's JSON
-│   │   │                    #   schema; @file values (utf-8-sig); --args-file; exit codes 0/1/2/3
+│   │   ├── cli.py           # the `wocai` command (standard library only): tools, help, <tool>; no network: it
+│   │   │                    #   reads calls/tools.json and writes one request file per call in WOCAI_CALLS, then
+│   │   │                    #   waits for the answer file; options from the tool's JSON schema; @file values
+│   │   │                    #   (utf-8-sig); --args-file; exit codes 0/1/2/3
 │   │   ├── tooltypes.py     # ToolSpec, ToolCall (name, arguments: dict), ToolResult — shared by both toolsets
-│   │   │                    #   and the call route
+│   │   │                    #   and the exchange
 │   │   ├── copilot/
 │   │   │   ├── runner.py      # CopilotRunner (configured_command: env → Settings → PATH; run → CopilotRun),
 │   │   │   │                  #   copilot_args (every flag, in one place), PROMPT_POINTER, resolve_command and
-│   │   │   │                  #   locate (an npm .cmd shim is run as node index.js), run_with_grant (the token,
-│   │   │   │                  #   the WOCAI_* environment, revoke), copilot_end, CopilotUnavailable, CopilotMissing
+│   │   │   │                  #   locate (an npm .cmd shim is run as node index.js), run_with_grant (the attempt
+│   │   │   │                  #   folder, the exchange, the WOCAI_* environment; the end removes the folder),
+│   │   │   │                  #   copilot_end, CopilotUnavailable, CopilotMissing
 │   │   │   ├── events.py      # THE ONLY MODULE THAT KNOWS COPILOT'S JSON LINES: parse_line → CopilotEvent
 │   │   │   │                  #   (message, tool, output, final, error, raw); event_log (Wocai's log line);
 │   │   │   │                  #   limit_text; LOG_TEXT_CAP (4,000)
-│   │   │   ├── tokens.py      # Grant (project, author, kind stage|turn, toolset), TokenRegistry (issue, resolve,
-│   │   │   │                  #   revoke, live_count) — in memory only
+│   │   │   ├── exchange.py    # the exchange of the `wocai` command (sandbox design §5.1): Grant (project,
+│   │   │   │                  #   author, kind stage|turn, toolset), Exchange (one task per attempt checks calls/
+│   │   │   │                  #   every 100 ms; one task per request), CallRequest, CallAnswer, ToolView; no file
+│   │   │   │                  #   call of its own
 │   │   │   ├── stage.py       # one stage attempt: Manifest, PreviousAttempt, stage_prompt, StageToolset
 │   │   │   │                  #   (finish_stage, fail_stage), attempt_suffix, run_copilot_stage (the workspace check,
 │   │   │   │                  #   prompt file, add-dirs, deny rules, session file), StageOutcome, ended_words
@@ -141,9 +146,7 @@ never modified, and git-ignored on this branch).
 │   │   ├── api/
 │   │   │   ├── __init__.py    # router, /health
 │   │   │   ├── deps.py        # current_author() — the inert auth seam — plus get_store/config/user_config/runner/
-│   │   │   │                  #   copilot_checker/runs/assistant/exports/tokens/hub
-│   │   │   ├── copilot.py     # the two routes of the `wocai` command (include_in_schema=False): GET /copilot/tools,
-│   │   │   │                  #   POST /copilot/call; grant_for_request (X-Wocai-Token → token_missing, token_expired)
+│   │   │   │                  #   copilot_checker/runs/assistant/exports/hub
 │   │   │   ├── config.py      # GET/PUT /config/app (AppSettings), POST /copilot/check, GET/PATCH agent settings
 │   │   │   │                  #   (model, time_limit_minutes, outputs, append_output)
 │   │   │   ├── projects.py    # project lifecycle; rename and delete refuse during a live run or turn
@@ -174,7 +177,7 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   ended_by, the report sections, resume, stop() at shutdown (backend_stopping),
 │   │   │   │                  #   start_script and _drive_script, plan_stage, start_stage, the copy step, busy()
 │   │   │   ├── scripts.py     # LocalScriptExecutor (the venv's Python, cwd, time limit, output cap, an environment
-│   │   │   │                  #   without the GitHub tokens and WOCAI_TOKEN); start_contained and kill_tree (one
+│   │   │   │                  #   without the GitHub tokens and WOCAI_CALLS); start_contained and kill_tree (one
 │   │   │   │                  #   Windows Job Object per process, kill on close); Capture, pump, ended_in_time,
 │   │   │   │                  #   ignore_result (shared with the runner and the check); ScriptLimits, ScriptResult,
 │   │   │   │                  #   ScriptStartError; the argument caps (256, 4,096, 32,000) and the NUL refusal
@@ -244,8 +247,10 @@ never modified, and git-ignored on this branch).
 │   └── tests/
 │       ├── fake_copilot.py                        # the fake Copilot: script mode (FAKE_COPILOT_SCRIPT) and policy mode
 │       │                                          #   (FAKE_COPILOT_POLICY=prompt); --version prints 1.2.3
-│       ├── copilot_helpers.py                     # live_app (the app under uvicorn on a free 127.0.0.1 port), the
-│       │                                          #   fake's actions (write, finish_stage, call_server), WOCAI_EXE
+│       ├── copilot_helpers.py                     # live_app (the app under uvicorn on a free 127.0.0.1 port, with
+│       │                                          #   its lifespan), exchange_thread (an exchange on a thread of its
+│       │                                          #   own, for `subprocess.run`), the fake's actions (write,
+│       │                                          #   finish_stage), WOCAI_EXE
 │       ├── local_runs.py                          # the run manager, executor and Assistant service wired as main.py
 │       ├── phase_harness.py, run_fixtures.py      # the world of the phase exit tests; run folders through the store
 │       ├── junctions.py                           # make_junction (`mklink /J`): a link that needs no privilege
@@ -255,9 +260,9 @@ never modified, and git-ignored on this branch).
 │       ├── e2e_backend.py                         # the browser tests' backend: 127.0.0.1:8701, temp roots, the fake
 │       │                                          #   Copilot in policy mode; refuses the repo's real roots
 │       ├── zip_helpers.py, transfer_fixtures.py   # hostile zips; a project and an export to start from
-│       ├── test_copilot_*.py                      # the event module, the runner, the tokens, the routes, the check,
+│       ├── test_copilot_*.py                      # the event module, the runner, the exchange, the check,
 │       │                                          #   a stage, agent and stage runs end to end, Assistant turns end to end
-│       ├── test_cli.py                            # every `wocai` command as a real subprocess against a live app
+│       ├── test_cli.py                            # every `wocai` command as a real subprocess against a real exchange
 │       ├── test_local_scripts.py, test_script_runs.py  # the executor (Job Object, limits, environment); script runs
 │       ├── test_confined_windows.py, test_paths.py, test_name_limit.py  # the store on Windows; names; the 255 limit
 │       ├── test_server.py, test_settings.py, test_scripts_ps1.py  # make_server; the environment; the PowerShell scripts
@@ -445,12 +450,12 @@ processes, each in a Windows Job Object.
 | Component | Responsibility | Tech | State |
 |---|---|---|---|
 | **Frontend** | a dockview panel shell (canvas with the Palette, inspector, Assistant, Files, Console, Runs, History) plus floating file windows; the Settings sheet, the project picker and the Copilot check page | React + TypeScript, React Flow, dockview-react, react-rnd, CodeMirror 6, react-markdown, lucide-react, Zustand, Vite | built |
-| **API layer** | REST for all mutations/queries + WebSocket hub for live events; the two routes of the `wocai` command | FastAPI, uvicorn | built |
+| **API layer** | REST for all mutations/queries + WebSocket hub for live events | FastAPI, uvicorn | built |
 | **Project store** | project folders, `canvas.json`, path-safety validation, the run read model, the transcript store, the history log and blobs, undo/redo, the mirror and the file watcher. *The only component that touches disk.* | Python, watchfiles | built |
 | **Run manager** | run folders, stage sequencing, the prompt of each attempt, how each attempt ended, reports, resume, stage runs, script runs, cancel, stop | Python (async) | built |
-| **Copilot runner** | `wocai/copilot/`: the command line, the environment, the events, the contained process tree, the call tokens, the Copilot check | Python (async, ctypes) | built |
-| **Assistant service** | one turn as one Copilot process: the prompt file, the turn's toolset behind its token, the live view, the record, the changelog | Python (async) | built |
-| **`wocai` command** | `wocai/cli.py`: the command that Copilot runs in its shell; one HTTP request per call | Python standard library | built |
+| **Copilot runner** | `wocai/copilot/`: the command line, the environment, the events, the contained process tree, the exchange of the `wocai` command, the Copilot check | Python (async, ctypes) | built |
+| **Assistant service** | one turn as one Copilot process: the prompt file, the turn's toolset behind its exchange, the live view, the record, the changelog | Python (async) | built |
+| **`wocai` command** | `wocai/cli.py`: the command that Copilot runs in its shell; one request file and one answer file per call | Python standard library | built |
 | **Script executor** | `runtime/scripts.py`: one script with the venv's Python, in a Job Object, with a time limit and an output cap | Python (async, ctypes) | built |
 | **User config** | one user's settings and panel layouts in `<config root>/users/<author id>/`, behind the `/me` routes | Python (`store/user_config.py`) | built |
 | **Export and import** | one project as a `.zip` and back (`store/export.py`, `store/project_import.py`, `api/transfer.py`) | Python (`zipfile`), FastAPI | built |
@@ -470,11 +475,13 @@ There is no per-project environment.
   through `Tx`, diffs the canvas, appends the history entry and updates the
   mirror, all inside the project lock → `canvas.changed` / `file.changed` /
   `history.changed` over the hub → canvas and history panel update.
-- **A `wocai` call:** Copilot runs `wocai <tool> …` in its shell →
-  `POST /api/copilot/call` with `X-Wocai-Token` → `grant_for_request` →
-  `grant.toolset.dispatch(ToolCall)` → the same store command or run-manager
-  method as the UI route, authored by the grant's author → `{ok, content}`
-  → the command prints `content` and exits 0 or 1.
+- **A `wocai` call:** Copilot runs `wocai <tool> …` in its shell → the
+  command writes `<id>.request.json` in the `calls` folder of its attempt
+  (`WOCAI_CALLS`) → the attempt's `Exchange` moves it into `taken`, reads
+  and checks it, and calls `grant.toolset.dispatch(ToolCall)` → the same
+  store command or run-manager method as the UI route, authored by the
+  grant's author → `<id>.response.json` (`{outcome, content}`) in `calls`
+  → the command prints `content` and exits 0, 1 or 3.
 - **Undo:** `POST …/history/undo` (or `redo`, `undo-turn`) → the route's
   guard (no live turn, no live run on a touched agent) → `ProjectStore.undo`
   builds a `Revert` command → `revert.dry_run` checks every op against disk
@@ -493,7 +500,7 @@ There is no per-project environment.
   (`disk_edit/startup`).
 - **Run:** `POST …/runs` → `RunManager` resolves wiring, creates the run
   folder, and for each stage: writes the prompt file, `run_copilot_stage`
-  issues a token, starts Copilot (`CopilotRunner.run`), writes one
+  makes the attempt folder and its exchange, starts Copilot (`CopilotRunner.run`), writes one
   `run.log` line per event; Copilot works in the workspace and runs `wocai
   finish-stage` → `StageToolset` records the result → the attempt ends →
   report section and `run.json` → `run.changed` over the hub → the canvas
@@ -627,9 +634,12 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   wait for the pipes. A cancel kills first and then re-raises; a second
   cancel does not stop the kill. `CopilotRun` holds `exit_code` (None at the
   time limit), `final`, `last_message`, `stderr`, `timed_out`.
-- **The grant** (`run_with_grant`): issues the token, runs, revokes it in
-  every case (`finally`), and gives `(CopilotRun, None)` or `(None, reason)`
-  when Copilot could not start. `copilot_end(ran, unavailable, limit, unit)`
+- **The grant** (`run_with_grant`): makes the attempt folder
+  (`AttemptStore.make`), starts its `Exchange` (which writes
+  `calls/tools.json`), runs Copilot with `WOCAI_CALLS` and `WOCAI_PROJECT`,
+  then in every case (`finally`) stops the exchange and removes the folder,
+  and gives `(CopilotRun, None)` or `(None, reason)` when Copilot could not
+  start (also when the folder cannot be made). `copilot_end(ran, unavailable, limit, unit)`
   gives the run or `("copilot_error" | "time_limit", reason)`, with the same
   texts for a stage and a turn.
 - **The event module** (`events.py`): the only module that reads a raw
@@ -654,34 +664,60 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   tests use the real format) and `check.py` (a login check), as
   `.docs/copilot-connection.md` describes.
 
-### The `wocai` command and the call tokens (SPEC.md §6a)
+### The `wocai` command and the exchange (SPEC.md §6a; sandbox design §5.1)
 
-- **`cli.py`** uses the standard library only (it must not import FastAPI;
-  `TOKEN_HEADER` is written in both files, with a comment). It reads
-  `WOCAI_URL` (the bare base address) and `WOCAI_TOKEN` (exit 3 when one is
-  not set), fetches the tool specs (`GET /api/copilot/tools`, 30 s) and
+There is no token and no HTTP route for the command. The folder of the
+attempt names the attempt, so the author of each call.
+
+- **The attempt folder** (`store/attempts.py`, `AttemptStore`):
+  `<config root>/attempts/<16 hex>/` with `held` (open while the attempt
+  lives: Windows then refuses a rename of the folder), `calls/` and
+  `taken/`. `make` before Copilot starts; `remove` at the end (`rmtree`,
+  five tries; a folder that stays is a log line, never a failure); `sweep`
+  at the start of the app renames each old folder to `<name>.<8 hex>.gone`
+  and removes it, and skips a folder whose rename Windows refuses (an
+  attempt of another app on the same config root). The file side of the
+  exchange is here too: `write_tools`, `pending`, `take`, `read_request`,
+  `answer`.
+- **`cli.py`** uses the standard library only (it must not import the
+  store: `TOOLS_FILE`, `REQUEST_SUFFIX`, `RESPONSE_SUFFIX`, the 128-bit id
+  and `CALLS_VARIABLE` are written in both places, with a "keep equal"
+  comment, and `test_cli.py` checks them). It reads `WOCAI_CALLS` (exit 3
+  when it is not set or the folder is gone), reads `calls/tools.json` and
   builds one argparse parser from the spec's JSON schema (scalars typed;
   an array of scalars is an `append` option; an object or a list of objects
   is JSON; `@file` reads UTF-8 with a BOM ignored; `--args-file` merges, the
-  command line wins). It posts `{name, arguments}` to `POST
-  /api/copilot/call` with no time limit, prints `content`, and exits 0 or 1
-  on `ok`. An HTTP error gives exit 3 with the app's message; a usage error
-  exit 2. Its opener has an empty `ProxyHandler`, so `HTTP_PROXY` is never
-  used.
-- **`api/copilot.py`**: `grant_for_request` reads `X-Wocai-Token`; none →
-  `token_missing` (401), dead → `token_expired` (401). The routes are not
-  in the OpenAPI schema. Neither takes an author from the request: the
-  grant's author is the author of what the call records.
-- **`copilot/tokens.py`**: `TokenRegistry.issue` makes
-  `secrets.token_urlsafe(32)` and keeps the `Grant` in memory;
-  `revoke` kills it; `resolve` gives the grant or `token_expired`.
-- **The toolsets behind a token.** A stage grant has `StageToolset`
+  command line wins). A call writes `{name, arguments}` to
+  `<id>.request.tmp`, renames it to `<id>.request.json` (`<id>`: 128 random
+  bits in hex), and polls every 50 ms for `<id>.response.json`, with no
+  time limit (the attempt has one). It reads and removes the answer, prints
+  `content`, and exits 0 (`done`), 1 (`said_no`) or 3 (`refused`, with the
+  app's message on stderr); a usage error is exit 2. When `calls` goes
+  during the wait, it exits 3.
+- **`copilot/exchange.py`** (`Exchange`, no file call of its own): one
+  task per attempt checks `calls/` every 100 ms. The seven rules: (1) no
+  token, the task holds the `Grant`; (2) a request is moved into `taken/`
+  first and read only there, and a failed move means no dispatch, so a
+  request runs one time; (3) one task per request, the check never waits
+  for `dispatch`, at most `MAX_IN_FLIGHT` (16) calls of one attempt at one
+  time; (4) regular files only (a name that `fullmatch`es, no link, no
+  reparse point, one hard link), at most `MAX_TAKEN_PER_CHECK` (16) per
+  check; (5) a read to 32 MiB plus one byte, a typed model
+  (`CallRequest`, `extra="forbid"`), and an error answer for bad JSON, a
+  wrong shape (the message and the place, never the input), a `PathError`
+  and every other exception of `dispatch`; (6) an answer is written in
+  `taken/` and renamed into `calls/` with one try, and a folder that is
+  gone is accepted; (7) `stop` ends the check, does not cancel the calls in
+  flight (so `_RecordFirst.settled` waits for them), and answers each
+  request that waits then with "This wocai call belongs to a stage or turn
+  that has ended."
+- **The toolsets behind an exchange.** A stage grant has `StageToolset`
   (`finish_stage`, `fail_stage`), author `agent_run/<run id>`. A turn grant
   has `_RecordFirst(AssistantToolset)`, author `assistant/<turn id>`;
   `_RecordFirst.dispatch` reconciles the project first, so the history is
   in the order in which Copilot worked, and counts the calls in flight
-  (`settled`). The route gives the toolset `ToolCall(name, arguments)`
-  with the arguments as the dict that `CallBody` checked.
+  (`settled`). The exchange gives the toolset `ToolCall(name, arguments)`
+  with the arguments as the dict that `CallRequest` checked.
 
 ### Script runs and the Job Objects (SPEC.md §5, §11)
 
@@ -698,7 +734,7 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   <args>` with cwd = the run folder (ruling R12), stdin `DEVNULL`, the
   environment of `_child_env` (the app's, without `COPILOT_GITHUB_TOKEN`,
   `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
-  `GITHUB_ENTERPRISE_TOKEN`, `WOCAI_TOKEN`; `venv_env`: the venv first on
+  `GITHUB_ENTERPRISE_TOKEN`, `WOCAI_CALLS`; `venv_env`: the venv first on
   PATH, `VIRTUAL_ENV`, `PYTHONUTF8`, `PYTHONDONTWRITEBYTECODE`,
   `PIP_NO_INDEX`; and `PYTHONUNBUFFERED`), captures each stream up to the output cap
   (with a note), waits for the time limit, then gives the job 0.5 s
@@ -1095,7 +1131,6 @@ has `model` and `time_limit_minutes` with the same bounds.
 | `import_busy`, `import_blocked` | 409 | another import; the staging folder cannot be used |
 | `copy_too_large` | 413 | a stage run's copy over 256 MiB a file or 1 GiB in all |
 | `copy_source` | 400 | Save a copy of a source it does not accept |
-| `token_missing`, `token_expired` | 401 | a `wocai` call with no token, or with a dead one |
 
 `main.py` also translates `ENOENT`/`ENOTDIR` to `not_found` and
 `EISDIR`/`EEXIST` to `name_conflict`. Anything else is left to surface as a
@@ -1181,15 +1216,18 @@ These are the load-bearing rules. Full statements live in
   could start an Assistant turn or set `copilot_path`, and Copilot runs
   shell commands. The built UI is served by the same process, so the
   browser's origin is the app's own.
-- **Copilot ↔ API** — the `wocai` command uses only `GET
-  /api/copilot/tools` and `POST /api/copilot/call` with its token; a stage
-  token reaches two tools, a turn token thirteen. The token lives in memory,
-  dies with its attempt or turn, and is never written to a file by Wocai.
-  The command never uses a proxy. The token is not an access control:
-  there is no authentication, so any program on this computer, also
-  Copilot's shell and every script, can call every route of the UI as the
-  user, with no token. The token only says who made a change; a change
-  made through a UI route is not in "Undo this turn".
+- **Copilot ↔ the app** — the `wocai` command uses no network: it writes
+  request files in the `calls` folder of its own attempt
+  (`<config root>/attempts/<random>/calls`), and the attempt's exchange
+  answers them. A stage attempt reaches two tools, a turn thirteen. There
+  is no token: the folder names the attempt and so the author, and it goes
+  when the attempt ends. A program that writes in that folder can only
+  call the tools of that attempt, and a forged answer can only mislead the
+  `wocai` of the same attempt. The folder is not an access control on this
+  branch: there is no authentication, so any program on this computer,
+  also Copilot's shell and every script, can call every route of the UI as
+  the user. The folder only says who made a change; a change made through
+  a UI route is not in "Undo this turn".
 - **Documents ↔ Copilot (prompt injection)** — Copilot reads the files
   that the user wires in or attaches. Text in such a file can make Copilot
   run commands as the user (read files, use the GitHub sign-in, reach the
@@ -1206,7 +1244,7 @@ These are the load-bearing rules. Full statements live in
   `canvas.json` and `history/`. The watcher records Copilot's edits on its
   surface, with the run or the turn as author. Scripts that Copilot starts
   from its shell get Copilot's environment (the GitHub tokens and
-  `WOCAI_TOKEN`); every script can read the stored sign-in (`gh auth
+  `WOCAI_CALLS`); every script can read the stored sign-in (`gh auth
   token`). The projects root is resolved one time (`load_settings`), so
   the cwd, the prompt paths, `--share`, the add-dirs and the deny rules
   have one spelling, also through a junction or a mapped drive; it is
@@ -1242,15 +1280,14 @@ These are the load-bearing rules. Full statements live in
   project is code from its sender.
 - **Runtime ↔ scripts** — `LocalScriptExecutor`: the venv's Python, cwd =
   the run folder, a time limit, an output cap, a Job Object, no stdin, an
-  environment without the GitHub tokens and `WOCAI_TOKEN`. No memory cap
+  environment without the GitHub tokens and `WOCAI_CALLS`. No memory cap
   (Windows has no `setrlimit`). Not a sandbox.
 
 **Known limits** (SPEC §11):
 
 - Copilot's environment holds the user's GitHub sign-in tokens
   (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
-  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` when they are set) and
-  `WOCAI_TOKEN`. A
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` when they are set). A
   shell command of Copilot (`set`) can print one into `run.log`,
   `assistant.log`, a session file or a workspace file. There is no
   redaction. Do not export or share a project whose workspace holds such
@@ -1292,7 +1329,8 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
 1. **A working version on Windows** — Tasks 1–9: the store on Windows
    (path-based, junctions, the held-file retry), no Docker, no worker, local
    scripts in Job Objects, the Copilot runner and the event module, the
-   tokens and the `wocai` command, agent stages through Copilot, Assistant
+   tokens and the `wocai` command (on HTTP; the exchange replaced it on
+   2026-11-09, sandbox design step 3), agent stages through Copilot, Assistant
    turns through Copilot, the Copilot settings with keys and models
    deleted, the interface for Copilot, and the PowerShell scripts with the
    probe. Built 2026-10-27.
@@ -1321,14 +1359,18 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
   turn "Add a stage <name> to <agent>" runs `wocai add-node`). It writes
   its argv to `argv.json` beside the prompt and the `--share` file when it
   stops.
-- **The live server.** A `wocai` subprocess cannot reach Starlette's
-  in-process test client, so the tests that let the fake call `wocai` start
-  the app under uvicorn in a thread on a free 127.0.0.1 port
-  (`tests/copilot_helpers.live_app`, ruling R2).
+- **The exchange in the tests.** A `wocai` subprocess reaches the app
+  through files, so a test whose app runs on the test's event loop (an
+  ASGI transport) needs no server: the exchange runs on the same loop. A
+  test that runs `wocai` with `subprocess.run` (which blocks its thread)
+  uses `tests/copilot_helpers.exchange_thread`. A test of the whole app
+  with its lifespan starts it under uvicorn in a thread on a free
+  127.0.0.1 port (`live_app`).
 - **Backend** (`cd backend; ..\.venv\Scripts\python -m pytest -q`, about
   10 minutes, 1825 tests on 2026-10-27): the Copilot parts
   (`test_copilot_events.py`, `test_copilot_runner.py`,
-  `test_copilot_tokens.py`, `test_copilot_api.py`, `test_copilot_check.py`,
+  `test_copilot_exchange.py` — each rule of the exchange —,
+  `test_attempts_store.py`, `test_copilot_check.py`,
   `test_copilot_stage.py`, `test_copilot_stage_runs.py` — a stage that
   finishes, fails, ends with no result, exits with an error, passes its
   time limit, a crashing script fixed by the "agent" —

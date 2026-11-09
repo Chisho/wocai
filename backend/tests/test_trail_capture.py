@@ -10,10 +10,9 @@ from pathlib import Path
 import pytest
 from watchfiles import Change
 
-from tests.copilot_helpers import call_server, final, queue_runs, say, use_fake_copilot, write
+from tests.copilot_helpers import final, queue_runs, say, use_fake_copilot, write
 from tests.junctions import make_junction
 from tests.local_runs import assistant_service
-from wocai.copilot.tokens import TokenRegistry
 from wocai.store.author import Author
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -266,9 +265,7 @@ async def world(tmp_path: Path, monkeypatch):
     await store.apply(CreateProject(name="demo"), USER)
     config = ConfigStore(config_root=tmp_path / "config")
     script = use_fake_copilot(monkeypatch, tmp_path)
-    tokens = TokenRegistry()
-    with call_server(tokens, asyncio.get_running_loop()) as url:
-        yield store, assistant_service(store=store, config=config, tokens=tokens, base_url=url), script
+    yield store, assistant_service(store=store, config=config), script
 
 
 async def run_turn(service) -> str:

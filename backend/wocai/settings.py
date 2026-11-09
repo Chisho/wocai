@@ -54,12 +54,7 @@ class Settings:
     JSON array of strings). None: the runner finds `copilot` itself."""
     port: int
     """The port of 127.0.0.1 that the app listens on, `WOCAI_PORT`; default
-    8700. The `wocai` command of a stage calls the app there."""
-
-    @property
-    def base_url(self) -> str:
-        """The address of the app for the `wocai` command, without `/api`."""
-        return f"http://127.0.0.1:{self.port}"
+    8700."""
 
 
 # "[::1]" never matches in Starlette's TrustedHostMiddleware (it splits the

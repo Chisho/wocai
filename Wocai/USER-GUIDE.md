@@ -595,8 +595,7 @@ to make Wocai read Copilot correctly.
   documents that you trust.
 - **Your GitHub sign-in tokens are in the environment of Copilot.** This
   is true for `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
-  `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` when they are set,
-  and also for `WOCAI_TOKEN`, the call token of the stage or the turn. A
+  `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` when they are set. A
   shell command of Copilot (for example `set`) can write a token into
   `run.log`, `assistant.log`, a session file or a workspace file. Wocai
   does not remove tokens from these files. Do not export or share a
@@ -610,10 +609,11 @@ to make Wocai read Copilot correctly.
   command of Copilot can write any file, also `canvas.json` and the
   `history` folder.
 - **Wocai has no sign-in.** Any program on this computer can call each
-  route of Wocai as you, with no token: also the shell of Copilot and each
-  script. The call token of a stage or a turn only says who made a change.
-  A change that a program makes through such a call without the token is
-  not part of **Undo this turn**.
+  route of Wocai as you: also the shell of Copilot and each script. The
+  `wocai` command uses no route: it writes its calls as files in a folder
+  of the stage or the turn (`attempts` in the config folder), and that
+  folder only says who made a change. A change that a program makes
+  through a route of Wocai is not part of **Undo this turn**.
 - **Do not let Copilot change the Python of Wocai.** The scripts and
   Copilot's shell use `<repo>\.venv`, which is also the Python that Wocai
   runs in. Wocai tells Copilot not to install packages, and pip has no

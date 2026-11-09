@@ -18,7 +18,6 @@ from wocai.copilot.stage import (
     run_copilot_stage,
     stage_prompt,
 )
-from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.report import (
     log_line,
     report_header,
@@ -46,6 +45,7 @@ from wocai.runtime.stage_run import (
     plan_view,
 )
 from wocai.runtime.wiring import Wiring, resolve_wiring
+from wocai.store.attempts import AttemptStore
 from wocai.store.commands import (
     AgentSettings,
     AppendFile,
@@ -201,18 +201,14 @@ class RunManager:
         store: ProjectStore,
         config: ConfigStore,
         runner: CopilotRunner,
-        tokens: TokenRegistry,
-        base_url: str,
+        attempts: AttemptStore,
         executor: LocalScriptExecutor,
         emit=None,
     ) -> None:
         self._store = store
         self._config = config
         self._runner = runner
-        self._tokens = tokens
-        self.base_url = base_url
-        """The address of the app (no `/api`) that the `wocai` command of a
-        stage calls: `Settings.base_url`."""
+        self._attempts = attempts
         self._executor = executor
         self._emit = emit
         self._tasks: dict[str, asyncio.Task] = {}
@@ -1222,8 +1218,7 @@ class RunManager:
         assert stage.time_limit_s is not None  # set by `_drive` at the attempt's start
         return await run_copilot_stage(
             runner=self._runner,
-            tokens=self._tokens,
-            base_url=self.base_url,
+            attempts=self._attempts,
             store=self._store,
             project=state.project,
             agent=state.agent,

@@ -10,10 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import call_server, finish_stage, write_script
+from tests.copilot_helpers import finish_stage, write_script
 from tests.copilot_helpers import write as write_action
 from tests.local_runs import run_manager
-from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.runs import RunManager
 from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.store.canvas import Position
@@ -58,13 +57,11 @@ async def world(tmp_path: Path, monkeypatch):
     await store.apply(CreateStage(project=PROJECT, agent="a", name="work"), USER)
     stage = [{"wait_for": "release"}, write_action("{run_dir}/out.md", "x"), *finish_stage("{run_dir}/out.md")]
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, stage)))
-    tokens = TokenRegistry()
     gate = Gate(store)
-    with call_server(tokens) as url:
-        runs = run_manager(store=store, config=config, tokens=tokens, base_url=url)
-        yield store, config, runs, gate
-        gate.set()
-        await settle(runs)
+    runs = run_manager(store=store, config=config)
+    yield store, config, runs, gate
+    gate.set()
+    await settle(runs)
 
 
 async def settle(runs: RunManager) -> None:

@@ -1,6 +1,6 @@
 """The run manager (SPEC §5; copilot-local design §8.2), with the fake
-Copilot as each stage attempt and a real `wocai` command against a call
-server. No test calls the real Copilot."""
+Copilot as each stage attempt and a real `wocai` command through the
+exchange of each attempt. No test calls the real Copilot."""
 
 import asyncio
 import json
@@ -12,7 +12,6 @@ import pytest
 
 from tests.copilot_helpers import (
     VENV_SCRIPTS,
-    call_server,
     fail_stage,
     finish_stage,
     queue_runs,
@@ -23,9 +22,9 @@ from tests.copilot_helpers import (
 from tests.local_runs import run_manager
 from wocai.copilot.runner import CopilotRunner
 from wocai.copilot.stage import StageOutcome
-from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime import runs as runs_module
 from wocai.runtime.runs import RUN_FILES_CAP, RunManager
+from wocai.store.attempts import AttemptStore
 from wocai.store.canvas import Position, output_id
 from wocai.store.commands import (
     Author,
@@ -59,12 +58,11 @@ def hanging(note: str = "working") -> list[dict]:
 
 
 class World:
-    def __init__(self, store, config, tmp_path, tokens, url, script) -> None:
+    def __init__(self, store, config, tmp_path, script) -> None:
         self.store: ProjectStore = store
         self.config: ConfigStore = config
         self.tmp_path: Path = tmp_path
-        self.tokens: TokenRegistry = tokens
-        self.url: str = url
+        self.attempts = AttemptStore(tmp_path / "config")
         self.script: Path = script
 
     def queue(self, *runs: list[dict]) -> None:
@@ -76,7 +74,7 @@ class World:
                 events.append((project, state.run_id, state.status))
 
         return run_manager(
-            store=self.store, config=self.config, tokens=self.tokens, base_url=self.url,
+            store=self.store, config=self.config, attempts=self.attempts,
             emit=emit or record, runner=runner,
         )
 
@@ -132,9 +130,7 @@ async def world(tmp_path: Path, monkeypatch):
     script = tmp_path / "fake-copilot-runs.json"
     script.write_text('{"runs": []}', encoding="utf-8")
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(script))
-    tokens = TokenRegistry()
-    with call_server(tokens) as url:
-        yield World(store, config, tmp_path, tokens, url, script)
+    return World(store, config, tmp_path, script)
 
 
 async def settle(run: RunManager) -> None:
@@ -250,7 +246,7 @@ async def test_copilot_that_is_not_installed_fails_the_run_as_a_copilot_error(wo
     assert final.status == "failed"
     assert final.stages[0].ended_by == "copilot_error"
     assert "was not found" in final.reason
-    assert world.tokens.live_count() == 0
+    assert world.attempts.folders() == []
 
 
 async def test_resume_of_an_interrupted_run_writes_the_missing_section_and_a_log_line(world):
@@ -442,7 +438,7 @@ async def test_cancelling_a_run_records_it_as_cancelled(world):
     assert final.status == "cancelled"
     assert final.stages[0].ended_by == "cancelled"
     assert runner.active_run_for("demo", "extractor") is None
-    assert world.tokens.live_count() == 0
+    assert world.attempts.folders() == []
     assert "(CANCELLED)" in world.text(state.run_id, "run-report.md")
 
 
@@ -737,7 +733,7 @@ async def test_stopping_the_backend_cancels_a_live_run_and_leaves_it_interrupted
     assert on_disk.stages[0].status == "running"
     assert "(CANCELLED)" not in world.text(state.run_id, "run-report.md")
     assert world.read(state.run_id).status == "interrupted"
-    assert world.tokens.live_count() == 0
+    assert world.attempts.folders() == []
 
 
 async def test_stopping_waits_a_bounded_time_for_a_run_that_does_not_end(world, monkeypatch):

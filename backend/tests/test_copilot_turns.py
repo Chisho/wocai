@@ -4,7 +4,7 @@
 Real: the app (`create_app`) under uvicorn (`live_app`), its routes and its
 error mapping, the store, the file watcher, the run manager, the Assistant
 service and toolset, the Copilot runner and its Job Object, the `wocai`
-command, real subprocesses and real files. Not real: Copilot (the fake
+command and the exchange of each turn, real subprocesses and real files. Not real: Copilot (the fake
 Copilot). The projects root has a space and non-ASCII letters in its name
 (Review Focus 3).
 """
@@ -13,15 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 import time
 from pathlib import Path
 
 import httpx
 import pytest
 
-from tests.copilot_helpers import final, finish_stage, live_app, queue_runs, shell, use_fake_copilot, write
+from tests.copilot_helpers import WOCAI_EXE, final, finish_stage, live_app, queue_runs, shell, use_fake_copilot, write
 from tests.test_copilot_runner import alive
 from wocai.main import create_app
+from wocai.store.attempts import AttemptStore
 from wocai.store.config import AppSettings, ConfigStore, Defaults
 
 SOUL = "# Extractor\n\nYou read PDF files and list the requirements in them.\n"
@@ -221,7 +224,7 @@ async def test_turn_copilot_not_installed(tmp_path: Path, monkeypatch):
             turn = await wait_turn(http, turn_id)
     assert turn["status"] == "failed"
     assert turn["reason"].startswith("Copilot CLI was not found (no-such-copilot-here).")
-    assert app.state.tokens.live_count() == 0
+    assert AttemptStore(tmp_path / "config").folders() == []
 
 
 async def test_turn_time_limit(tmp_path: Path, monkeypatch):
@@ -344,20 +347,27 @@ async def test_the_assistant_model_of_the_settings_is_passed(tmp_path: Path, mon
     assert argv[argv.index("--model") + 1] == "claude-sonnet-4.5"
 
 
-async def test_the_token_of_a_turn_dies_with_it(world):
+async def test_the_exchange_of_a_turn_ends_with_it(world):
+    """After the turn, its calls folder is gone: a late `wocai` with the
+    turn's environment is exit 3, and the environment has no address and
+    no token of the app."""
     http, script, root = world
     keep = (
-        "import json, os; json.dump({k: os.environ[k] for k in ('WOCAI_URL', 'WOCAI_TOKEN'"
-        ", 'WOCAI_PROJECT')}, open('wocai-env.json', 'w'))"
+        "import json, os; json.dump({k: v for k, v in os.environ.items() if k.startswith('WOCAI_')}"
+        ", open('wocai-env.json', 'w'))"
     )
     queue_runs(script, [[shell("python", "-c", keep), final("ok")]])
     turn_id = await start_turn(http, "Hello.")
     assert (await wait_turn(http, turn_id))["status"] == "finished"
     kept = json.loads((root / "wocai-env.json").read_text(encoding="utf-8"))
     assert kept["WOCAI_PROJECT"] == "demo"
-    late = await http.get("/api/copilot/tools", headers={"X-Wocai-Token": kept["WOCAI_TOKEN"]})
-    assert late.status_code == 401
-    assert late.json()["error"]["code"] == "token_expired"
+    assert "WOCAI_URL" not in kept and "WOCAI_TOKEN" not in kept
+    assert not Path(kept["WOCAI_CALLS"]).exists()
+    late = subprocess.run(
+        [str(WOCAI_EXE), "tools"], env={**os.environ, **kept}, capture_output=True, encoding="utf-8", timeout=60
+    )
+    assert late.returncode == 3, late.stderr
+    assert "has ended" in late.stderr
 
 
 async def test_the_turns_tools_are_the_structure_and_run_commands(world):

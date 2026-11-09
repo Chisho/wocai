@@ -38,14 +38,11 @@ def test_defaults_are_under_the_repo_but_the_projects_root(clean_env):
     assert settings.venv_scripts == REPO / ".venv" / "Scripts"
     assert settings.copilot_command is None
     assert settings.port == 8700
-    assert settings.base_url == "http://127.0.0.1:8700"
 
 
-def test_the_port_has_its_variable_and_gives_the_base_url(clean_env):
+def test_the_port_has_its_variable(clean_env):
     clean_env.setenv("WOCAI_PORT", "8711")
-    settings = load_settings()
-    assert settings.port == 8711
-    assert settings.base_url == "http://127.0.0.1:8711"
+    assert load_settings().port == 8711
 
 
 @pytest.mark.parametrize("value", ["eighty", "0", "65536", "-1", "87.5"])

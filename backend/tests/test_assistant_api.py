@@ -1,6 +1,6 @@
 """The Assistant's routes (SPEC §6): a turn through the HTTP API, done by
-the fake Copilot (copilot-local design §8.3). The `wocai` command calls a
-call server whose calls run on the app's event loop."""
+the fake Copilot (copilot-local design §8.3). The `wocai` command reaches
+the app through the exchange of the turn, on the app's event loop."""
 
 import asyncio
 from pathlib import Path
@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.copilot_helpers import final, queue_runs, shell, use_fake_copilot, wocai_calls
+from tests.copilot_helpers import final, queue_runs, shell, use_fake_copilot
 from wocai.main import create_app
 from wocai.store.author import Author
 from wocai.store.commands import RecordAssistantTurn
@@ -27,12 +27,11 @@ async def client(tmp_path: Path, monkeypatch):
     app = create_app()
     gate = tmp_path / "gate"
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    with wocai_calls(app):
-        async with http:
-            await http.post("/api/projects", json={"name": "demo"})
-            yield http, app, script, gate
-            gate.write_text("go", encoding="utf-8")
-            await settle(app)
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        yield http, app, script, gate
+        gate.write_text("go", encoding="utf-8")
+        await settle(app)
 
 
 async def settle(app) -> None:

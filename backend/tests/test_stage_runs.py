@@ -617,8 +617,7 @@ async def test_resume_after_a_stop_during_the_copy_copies_again_and_writes_no_in
         store=app.state.store,
         config=app.state.config,
         runner=world.runs._runner,
-        tokens=app.state.tokens,
-        base_url=world.runs.base_url,
+        attempts=world.runs._attempts,
         executor=world.runs._executor,
     )
     copilot_starts(world.tmp_path, work("20-classify"))

@@ -7,8 +7,8 @@ records those edits with the turn's author. Every mutation here is a
 `ProjectStore.apply(command, author)` with the SAME commands the HTTP routes
 apply, so an Assistant edit and a drag on the canvas are the same thing to
 the store, to the history log (Phase 4) and to every subscriber. The author
-is the turn: `Author(kind="assistant", id=<turn-id>)`, which the turn's call
-token names.
+is the turn: `Author(kind="assistant", id=<turn-id>)`, which the grant of the
+turn's exchange names (`wocai.copilot.exchange`).
 
 Choices made on purpose:
 - no scope object: the Assistant is unscoped inside the project (SPEC §6),

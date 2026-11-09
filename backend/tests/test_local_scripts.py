@@ -275,7 +275,7 @@ async def test_kill_tree_ends_the_job_and_never_hangs(project):
 async def test_the_tokens_of_the_app_do_not_reach_a_script(executor, project, monkeypatch):
     names = (
         "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
-        "WOCAI_TOKEN",
+        "WOCAI_CALLS",
     )
     for name in names:
         monkeypatch.setenv(name, "secret-value")

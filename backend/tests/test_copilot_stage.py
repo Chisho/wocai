@@ -17,7 +17,6 @@ import pytest
 from tests.copilot_helpers import (
     VENV_SCRIPTS,
     WOCAI_EXE,
-    call_server,
     fail_stage,
     fake_command,
     finish_stage,
@@ -36,7 +35,7 @@ from wocai.copilot.stage import (
     run_copilot_stage,
     stage_prompt,
 )
-from wocai.copilot.tokens import TokenRegistry
+from wocai.store.attempts import AttemptStore
 from wocai.store.canvas import Position
 from wocai.store.commands import (
     Author,
@@ -57,11 +56,10 @@ INPUT = "files/raport ştiinţific.pdf"
 
 
 class World:
-    def __init__(self, tmp_path: Path, store: ProjectStore, tokens: TokenRegistry, url: str) -> None:
+    def __init__(self, tmp_path: Path, store: ProjectStore) -> None:
         self.tmp_path = tmp_path
         self.store = store
-        self.tokens = tokens
-        self.url = url
+        self.attempts = AttemptStore(tmp_path / "config")
         self.root = store.project_root("demo")
         self.run_folder = self.root / RUN_REL
         self.workspace = self.root / "agents/x/workspace"
@@ -87,9 +85,7 @@ async def world(tmp_path: Path):
     await store.apply(
         CreateRunFolder(project="demo", agent="x", run_id=RUN_ID), Author(kind="agent_run", id=RUN_ID)
     )
-    tokens = TokenRegistry()
-    with call_server(tokens) as url:
-        yield World(tmp_path, store, tokens, url)
+    return World(tmp_path, store)
 
 
 async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do the stage.\n",
@@ -102,8 +98,7 @@ async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do
 
     outcome = await run_copilot_stage(
         runner=CopilotRunner(command=command or fake_command(), venv_scripts=VENV_SCRIPTS),
-        tokens=world.tokens,
-        base_url=world.url,
+        attempts=world.attempts,
         store=world.store,
         project="demo",
         agent="x",
@@ -219,7 +214,7 @@ async def test_copilot_not_installed_is_a_copilot_error(world, monkeypatch):
     assert outcome.status == "failed"
     assert outcome.ended_by == "copilot_error"
     assert "was not found" in outcome.reason
-    assert world.tokens.live_count() == 0
+    assert world.attempts.folders() == []
 
 
 async def test_time_limit(world, monkeypatch):
@@ -229,22 +224,24 @@ async def test_time_limit(world, monkeypatch):
     assert outcome.reason == "The stage passed its time limit of 2 s."
 
 
-async def test_token_dead_after(world, monkeypatch):
+async def test_the_exchange_ends_with_the_attempt(world, monkeypatch):
     """Review Focus 2. A background shell of Copilot cannot outlive the stage:
     the runner ends the whole process tree (its Job Object), so the fake
     keeps the environment of its `wocai` calls in a file, and the test makes
-    the late call with it after the stage ended. The token is dead: exit 3,
-    and nothing is recorded."""
+    the late call with it after the stage ended. The calls folder is gone:
+    exit 3, and nothing is recorded. The environment has no address and no
+    token of the app."""
     keep = (
-        "import json, os; json.dump({k: os.environ[k] for k in ('WOCAI_URL', 'WOCAI_TOKEN', "
-        "'WOCAI_PROJECT')}, open('wocai-env.json', 'w'))"
+        "import json, os; json.dump({k: v for k, v in os.environ.items() if k.startswith('WOCAI_')}"
+        ", open('wocai-env.json', 'w'))"
     )
     outcome, _ = await run(
         world, monkeypatch, [write("{run_dir}/out.md", "x"), shell("python", "-c", keep)]
     )
     assert outcome.ended_by == "no_result"
     kept = json.loads((world.workspace / "wocai-env.json").read_text(encoding="utf-8"))
-    assert kept["WOCAI_URL"] == world.url
+    assert "WOCAI_URL" not in kept and "WOCAI_TOKEN" not in kept
+    assert Path(kept["WOCAI_CALLS"]).parent.parent == world.attempts.root
     assert kept["WOCAI_PROJECT"] == "demo"
     late = subprocess.run(
         [str(WOCAI_EXE), "finish-stage", "--outputs", f"{RUN_REL}/out.md", "--report", "Late."],
@@ -254,8 +251,8 @@ async def test_token_dead_after(world, monkeypatch):
         timeout=60,
     )
     assert late.returncode == 3, late.stderr
-    assert "ended" in late.stderr
-    assert world.tokens.live_count() == 0
+    assert "has ended" in late.stderr
+    assert world.attempts.folders() == []
 
 
 async def test_prompt_file_saved(world, monkeypatch):
@@ -346,7 +343,7 @@ async def test_each_reach_folder_is_read_only_but_not_the_own_folders(world, mon
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(world.tmp_path, [])))
     await run_copilot_stage(
         runner=CopilotRunner(command=fake_command(), venv_scripts=VENV_SCRIPTS),
-        tokens=world.tokens, base_url=world.url, store=world.store, project="demo", agent="x",
+        attempts=world.attempts, store=world.store, project="demo", agent="x",
         run_id=RUN_ID, stage="10-x", attempt=1,
         reach=[INPUT, upstream, f"{RUN_REL}/10-x/prompt.md", "agents/x/workspace/notes.md"],
         prompt="Do the stage.\n", model=None, time_limit_s=60, author=world.author,
@@ -390,10 +387,8 @@ async def test_one_spelling_of_the_root_through_a_junction(tmp_path, monkeypatch
     await store.apply(
         CreateRunFolder(project="demo", agent="x", run_id=RUN_ID), Author(kind="agent_run", id=RUN_ID)
     )
-    tokens = TokenRegistry()
-    with call_server(tokens) as url:
-        world = World(tmp_path, store, tokens, url)
-        _, events = await run(world, monkeypatch, [shell("python", "-c", "import os; print(os.getcwd())")])
+    world = World(tmp_path, store)
+    _, events = await run(world, monkeypatch, [shell("python", "-c", "import os; print(os.getcwd())")])
     prefix = str(target.resolve() / "demo")
     cwd = next(event for event in events if event.kind == "output").text.strip()
     argv = json.loads((world.run_folder / "10-x" / "argv.json").read_text(encoding="utf-8"))
@@ -421,17 +416,19 @@ async def call(tools: StageToolset, name: str, **arguments):
     return await tools.dispatch(ToolCall(name=name, arguments=arguments))
 
 
-async def test_a_stage_token_cannot_delete_a_stage(world, monkeypatch):
-    """SPEC §6a: delete-stage is a tool of the turn token. The command does
-    not know it with a stage token, a direct call is refused, and the stage
-    folder stays."""
+async def test_a_stage_attempt_cannot_delete_a_stage(world, monkeypatch):
+    """SPEC §6a: delete-stage is a tool of a turn. The command does not know
+    it in a stage attempt, a request written straight into the calls folder
+    is refused, and the stage folder stays."""
     direct = (
-        "import json, os, urllib.request; "
-        "request = urllib.request.Request(os.environ['WOCAI_URL'] + '/api/copilot/call', "
-        "data=json.dumps({'name': 'delete_stage', 'arguments': {'agent': 'x', 'folder': '10-x'}}).encode(), "
-        "headers={'X-Wocai-Token': os.environ['WOCAI_TOKEN'], 'Content-Type': 'application/json'}); "
-        "opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); "
-        "print(opener.open(request).read().decode())"
+        "import json, os, secrets, time; "
+        "calls = os.environ['WOCAI_CALLS']; name = secrets.token_hex(16); "
+        "temporary = os.path.join(calls, name + '.request.tmp'); "
+        "json.dump({'name': 'delete_stage', 'arguments': {'agent': 'x', 'folder': '10-x'}}, open(temporary, 'w')); "
+        "os.rename(temporary, os.path.join(calls, name + '.request.json')); "
+        "answer = os.path.join(calls, name + '.response.json'); "
+        "[time.sleep(0.05) for _ in range(600) if not os.path.exists(answer)]; "
+        "print(open(answer, encoding='utf-8').read())"
     )
     outcome, events = await run(
         world, monkeypatch,

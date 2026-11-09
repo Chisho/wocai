@@ -1,21 +1,28 @@
 """The `wocai` command: how Copilot changes a Wocai project (copilot-local
-design §7).
+design §7, sandbox design §5.1).
 
-Each call sends one HTTP request to the running app, with the token that the
-app made for the stage attempt or the Assistant turn. The tools come from the
-app, so a new tool needs no change here: `wocai <tool-name>` has one option
-for each parameter in the JSON schema of the tool.
+The command reaches the app through files, not the network. Wocai makes one
+folder for each stage attempt and each Assistant turn, and gives its
+`calls` folder in `WOCAI_CALLS`. The app writes `calls\\tools.json` (the
+tools of the attempt) before Copilot starts. A call writes
+`calls\\<id>.request.json` (a temporary name, then a rename), where `<id>`
+is 128 random bits in hex, and waits for `calls\\<id>.response.json`. The
+folder names the attempt, so the author of each call; there is no token.
+The tools come from the app, so a new tool needs no change here:
+`wocai <tool-name>` has one option for each parameter in the JSON schema of
+the tool.
 
-This module uses the Python standard library only, and it never uses the
-proxy of the environment: the app is on this computer.
+This module uses the Python standard library only. The names of the files
+are also in `wocai/store/attempts.py`, and the shape of a request and an
+answer in `wocai/copilot/exchange.py`: keep them equal (this module must not
+import them).
 
-`WOCAI_URL` is the base address of the app, without `/api` (for example
-`http://127.0.0.1:8700`). A file that the command reads can have a byte order
-mark (PowerShell 5.1 writes one with `-Encoding UTF8`): the command ignores it.
+A file that the command reads can have a byte order mark (PowerShell 5.1
+writes one with `-Encoding UTF8`): the command ignores it.
 
 Exit codes: 0 the tool did its work; 1 the tool said no; 2 a usage error;
-3 the app cannot be reached, or it refused the call (for example a token that
-has ended).
+3 the app cannot be reached, or it refused the call (for example a call of
+a stage or turn that has ended).
 """
 
 from __future__ import annotations
@@ -23,17 +30,29 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
-import urllib.error
-import urllib.request
+import time
+from pathlib import Path
 from typing import Any, Callable
 
-URL_VARIABLE = "WOCAI_URL"
-TOKEN_VARIABLE = "WOCAI_TOKEN"
-TOKEN_HEADER = "X-Wocai-Token"  # Keep equal to TOKEN_HEADER in wocai/api/copilot.py: this module must not import FastAPI.
-LIST_TIMEOUT_S = 30
+CALLS_VARIABLE = "WOCAI_CALLS"  # Keep equal to CALLS_VARIABLE in wocai/copilot/runner.py.
+TOOLS_FILE = "tools.json"  # Keep equal to TOOLS_FILE in wocai/store/attempts.py.
+REQUEST_SUFFIX = ".request.json"  # Keep equal to REQUEST_SUFFIX in wocai/store/attempts.py.
+RESPONSE_SUFFIX = ".response.json"  # Keep equal to RESPONSE_SUFFIX in wocai/store/attempts.py.
+CALL_ID_BYTES = 16
+"""128 random bits, so the id is 32 hex characters. Keep equal to CALL_ID in
+wocai/store/attempts.py."""
+TEMP_SUFFIX = ".request.tmp"
+"""The name of a request while it is written: the app takes only a
+`.request.json` name."""
+POLL_S = 0.05
 # A call has no time limit here: the stage or the turn that runs this command
 # has one, and it ends the command.
+ENDED = (
+    "The stage or turn that started this command has ended (its calls folder is gone). "
+    "Run wocai only in a session that Wocai started."
+)
 
 SCALAR_TYPES = ("string", "integer", "number", "boolean")
 
@@ -42,9 +61,9 @@ usage: wocai tools
        wocai help <tool>
        wocai <tool> [--option value ...] [--args-file file.json]
 
-Change a Wocai project. Wocai starts this command with WOCAI_URL (the base
-address of the app, without /api, for example http://127.0.0.1:8700) and
-WOCAI_TOKEN in the environment.
+Change a Wocai project. Wocai starts this command with WOCAI_CALLS in the
+environment: the folder through which the command and the app exchange
+calls, one folder for each stage attempt and each Assistant turn.
 
   wocai tools            list the tools you may use
   wocai help <tool>      show the description and the options of one tool
@@ -105,7 +124,7 @@ def _run(arguments: list[str]) -> int:
     missing = [name for name in spec["parameters"].get("required", []) if name not in merged]
     if missing:
         parser.error("these options are required: " + ", ".join(_option(name) for name in missing))
-    answer = _app("POST", "/api/copilot/call", {"name": spec["name"], "arguments": merged}, None)
+    answer = _call({"name": spec["name"], "arguments": merged})
     print(answer["content"])
     return 0 if answer["ok"] else 1
 
@@ -123,10 +142,6 @@ def _first_line(text: str) -> str:
     return lines[0] if lines else ""
 
 
-def _fetch_specs() -> list[dict]:
-    return _app("GET", "/api/copilot/tools", None, LIST_TIMEOUT_S)
-
-
 def _find_spec(command: str) -> dict:
     specs = _fetch_specs()
     wanted = _command_name(command)
@@ -137,45 +152,69 @@ def _find_spec(command: str) -> dict:
     raise Failure(2, f"There is no command named {command}. The commands are: {names}.")
 
 
-# The app
-
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# The exchange with the app
 
 
-def _app(method: str, path: str, body: dict | None, timeout: float | None) -> Any:
-    url = os.environ.get(URL_VARIABLE, "")
-    token = os.environ.get(TOKEN_VARIABLE, "")
-    for name, value in ((URL_VARIABLE, url), (TOKEN_VARIABLE, token)):
-        if not value:
-            raise Failure(
-                3,
-                f"{name} is not set. Run wocai only in a session that Wocai started.",
-            )
-    request = urllib.request.Request(
-        url.rstrip("/") + path,
-        data=None if body is None else json.dumps(body).encode("utf-8"),
-        method=method,
-        headers={TOKEN_HEADER: token, "Content-Type": "application/json"},
-    )
+def _calls_folder() -> Path:
+    value = os.environ.get(CALLS_VARIABLE, "")
+    if not value:
+        raise Failure(3, f"{CALLS_VARIABLE} is not set. Run wocai only in a session that Wocai started.")
+    folder = Path(value)
+    if not folder.is_dir():
+        raise Failure(3, ENDED)
+    return folder
+
+
+def _fetch_specs() -> list[dict]:
+    folder = _calls_folder()
     try:
-        with _OPENER.open(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        raise Failure(3, _refusal(error)) from None
-    except (urllib.error.URLError, OSError) as error:
-        reason = getattr(error, "reason", error)
-        raise Failure(3, f"Wocai cannot be reached at {url}: {reason}") from None
-    except ValueError:
-        raise Failure(3, f"The answer of {url} is not JSON. Is this the Wocai app?") from None
+        with open(folder / TOOLS_FILE, encoding="utf-8") as handle:
+            specs = json.load(handle)
+    except FileNotFoundError:
+        missing = f"The tools of this session are missing ({TOOLS_FILE})."
+        raise Failure(3, ENDED if not folder.is_dir() else missing) from None
+    except (OSError, ValueError) as error:
+        raise Failure(3, f"The tools of this session cannot be read: {error}") from None
+    if not isinstance(specs, list):
+        raise Failure(3, f"The tools of this session are not a list ({TOOLS_FILE}).")
+    return specs
 
 
-def _refusal(error: urllib.error.HTTPError) -> str:
-    """The message of the app for a refused request."""
+def _call(body: dict) -> dict:
+    """Write one request and wait for its answer."""
+    folder = _calls_folder()
+    call_id = secrets.token_hex(CALL_ID_BYTES)
+    temporary = folder / (call_id + TEMP_SUFFIX)
+    response = folder / (call_id + RESPONSE_SUFFIX)
     try:
-        body = json.loads(error.read().decode("utf-8"))
-        return body["error"]["message"]
+        with open(temporary, "x", encoding="utf-8") as handle:
+            json.dump(body, handle)
+        os.rename(temporary, folder / (call_id + REQUEST_SUFFIX))
+    except OSError as error:
+        raise Failure(3, ENDED if not folder.is_dir() else f"The request cannot be written: {error}") from None
+    while True:
+        try:
+            with open(response, "rb") as handle:
+                data = handle.read()
+            break
+        except FileNotFoundError:
+            if not folder.is_dir():
+                raise Failure(3, ENDED) from None
+        except PermissionError:
+            pass  # another program (a virus scanner) holds the new file for a moment
+        time.sleep(POLL_S)
+    try:
+        os.remove(response)
+    except OSError:
+        pass  # the folder goes at the end of the attempt
+    try:
+        answer = json.loads(data.decode("utf-8"))
+        outcome, content = answer["outcome"], answer["content"]
     except (ValueError, KeyError, TypeError):
-        return f"The app refused the request (HTTP {error.code})."
+        raise Failure(3, "The answer of Wocai cannot be read.") from None
+    if outcome == "refused":
+        raise Failure(3, str(content))
+    return {"ok": outcome == "done", "content": content}
 
 
 # The options of one tool

@@ -8,10 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import call_server, fail_stage, finish_stage, queue_runs, write
+from tests.copilot_helpers import fail_stage, finish_stage, queue_runs, write
 from tests.local_runs import run_manager, toolset_changes
 from wocai.assistant.tools import AssistantToolset
-from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.runs import RunManager
 from wocai.store.canvas import Position
 from wocai.store.commands import (
@@ -53,17 +52,15 @@ async def world(tmp_path: Path, monkeypatch):
     script = tmp_path / "fake-copilot-runs.json"
     script.write_text('{"runs": []}', encoding="utf-8")
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(script))
-    tokens = TokenRegistry()
 
     def make(*stages: list[dict]) -> tuple[RunManager, AssistantToolset]:
         """A run manager and the toolset; each stage attempt of a run is the
         next list of `stages`, done by the fake Copilot."""
         queue_runs(script, list(stages))
-        runs = run_manager(store=store, config=config, tokens=tokens, base_url=url)
+        runs = run_manager(store=store, config=config)
         return runs, AssistantToolset(store=store, runs=runs, project="demo", author=TURN)
 
-    with call_server(tokens) as url:
-        yield store, make
+    yield store, make
 
 
 async def call(toolset, tool, **arguments):

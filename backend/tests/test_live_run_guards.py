@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.copilot_helpers import finish_stage, say, use_fake_copilot, wocai_calls, write
+from tests.copilot_helpers import finish_stage, say, use_fake_copilot, write
 from tests.junctions import make_junction, short_name
 from wocai.main import create_app
 from wocai.store.author import Author
@@ -74,19 +74,18 @@ async def live(tmp_path: Path, monkeypatch):
     )
     app = create_app()
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    with wocai_calls(app):
-        async with http:
-            await http.post("/api/projects", json={"name": "demo"})
-            await http.post(
-                "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
-            )
-            await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
-            started = await http.post("/api/projects/demo/agents/extractor/runs")
-            held = Held(app, started.json()["run_id"])
-            await held.started()
-            yield http, app, held
-            held.release()
-            await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
+        )
+        await http.post("/api/projects/demo/agents/extractor/stages", json={"name": "extract"})
+        started = await http.post("/api/projects/demo/agents/extractor/runs")
+        held = Held(app, started.json()["run_id"])
+        await held.started()
+        yield http, app, held
+        held.release()
+        await asyncio.gather(*list(app.state.runs._tasks.values()), return_exceptions=True)
 
 
 @pytest.mark.parametrize(

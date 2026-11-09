@@ -14,7 +14,7 @@ The `copilot-local` branch is a **demo on one Windows computer with one trusted 
 
 - **GitHub Copilot CLI** (`copilot -p`) for each stage attempt and each Assistant turn, with `--allow-all-tools`: Copilot can run any shell command and read and write any file as the user. Its only limits are its own: `--add-dir` and the `--deny-tool write(<path>)` rules that Wocai gives. Whether Copilot keeps to them is known only after the probe (`probe-copilot.ps1`).
 - **Scripts**, with the Python of `<repo>\.venv`, cwd the run folder, a time limit and an output cap, in a Windows Job Object. No memory cap. No network limit.
-- **The `wocai` command**, Copilot's only way to change the structure of a project, with a call token (32 random bytes, in memory only, dead when its attempt or turn ends) that names the author and the toolset.
+- **The `wocai` command**, Copilot's only way to change the structure of a project. It uses no network and no token: it writes request files into the `calls` folder of its stage attempt or turn (`<config root>/attempts/<random>/calls`, `WOCAI_CALLS`), and the attempt's exchange (`copilot/exchange.py`, `store/attempts.py`) answers them. The folder names the author and the toolset; it goes when the attempt ends.
 
 The known limits of this branch, per SPEC.md §11 (do not report them as new findings; do report anything that widens them):
 
@@ -52,12 +52,12 @@ The adversaries that matter:
 
 - Every Copilot process, check and script is in a Job Object and ends with `kill_tree`, also a grandchild whose parent ended
 - Script time limit and output cap enforced on the tree; cwd the run folder; arguments at most 32,000 characters; NUL refused
-- The script environment has no GitHub token and no `WOCAI_TOKEN`
+- The script environment has no GitHub token and no `WOCAI_CALLS`
 
-### Tokens and secrets
+### The exchange and secrets
 
-- A call token reaches only its toolset (a stage token: two tools; a turn token: thirteen), dies when its attempt or turn ends (also on cancel, time limit and a failed start), is never written to a file by Wocai, and is compared in a way that does not leak it
-- `token_missing` and `token_expired` fail closed; a request with no token to another route is the UI user, as before
+- An attempt folder reaches only its toolset (a stage attempt: two tools; a turn: thirteen), and its exchange stops and the folder goes when the attempt or turn ends (also on cancel, time limit and a failed start)
+- The exchange keeps the seven rules of sandbox design §5.1: move first into `taken`, one task per request with a cap, regular files only (no link, no reparse point, one hard link), a read of at most 32 MiB plus one byte with a typed model, an error answer that never repeats the input, one-try answers, and the answer of an ended attempt for a late request
 - No token in an API response, `run.log`, `run-report.md`, an error or a traceback that Wocai writes
 
 ### Agent-specific

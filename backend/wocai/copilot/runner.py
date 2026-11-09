@@ -4,8 +4,9 @@ and end the whole process tree on a cancel, on the time limit and after a
 normal exit.
 
 Two uses share it: an agent stage and an Assistant turn. Both start
-Copilot through `run_with_grant` (the call token and the `WOCAI_*`
-environment) and read how it ended from `copilot_end`. The prompt never
+Copilot through `run_with_grant` (the attempt folder, the exchange of the
+`wocai` command and the `WOCAI_*` environment) and read how it ended from
+`copilot_end`. The prompt never
 goes on a command line: the caller writes it to a file, and `-p` carries
 one short fixed text that tells Copilot to read that file. So the 8,191
 character limit of cmd.exe and its quoting do not matter.
@@ -32,8 +33,9 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent, limit_text, parse_line
-from wocai.copilot.tokens import Grant, TokenRegistry
+from wocai.copilot.exchange import Exchange, Grant
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained, venv_env
+from wocai.store.attempts import AttemptStore
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
 """The only prompt text on the command line."""
@@ -314,35 +316,48 @@ class CopilotRunner:
         )
 
 
+CALLS_VARIABLE = "WOCAI_CALLS"  # Keep equal to CALLS_VARIABLE in wocai/cli.py.
+
+
 async def run_with_grant(
     runner: CopilotRunner,
-    tokens: TokenRegistry,
+    attempts: AttemptStore,
     grant: Grant,
     *,
-    base_url: str,
     cwd: Path,
     args: list[str],
     time_limit_s: float,
     on_event: Callable[[CopilotEvent], Awaitable[None]],
 ) -> tuple[CopilotRun | None, str | None]:
-    """Run Copilot with a call token for `grant`: a stage attempt or a turn.
+    """Run Copilot for `grant`: a stage attempt or a turn.
 
-    The environment gives the `wocai` command its context: `WOCAI_URL` (the
-    bare base address), `WOCAI_TOKEN` and `WOCAI_PROJECT`. Gives (the run,
-    None), or (None, the reason) when Copilot cannot start. The token dies
-    in every case, also on a cancel, which this raises after Copilot's
+    Makes the attempt folder (`AttemptStore.make`) and starts its exchange
+    (`Exchange`) before Copilot starts. The environment gives the `wocai`
+    command its context: `WOCAI_CALLS` (the absolute path of the folder of
+    the exchange) and `WOCAI_PROJECT`. Gives (the run, None), or (None, the
+    reason) when Copilot cannot start. The exchange stops and the folder
+    goes in every case, also on a cancel, which this raises after Copilot's
     process tree ended."""
-    token = tokens.issue(grant)
     try:
+        folder = attempts.make()
+    except OSError as exc:
+        return None, f"Wocai could not make the folder of the attempt: {exc}"
+    exchange = Exchange(attempts, folder, grant)
+    try:
+        try:
+            exchange.start()
+        except OSError as exc:
+            return None, f"Wocai could not write the tools of the attempt: {exc}"
         ran = await runner.run(
             cwd=cwd,
             args=args,
-            env={"WOCAI_URL": base_url, "WOCAI_TOKEN": token, "WOCAI_PROJECT": grant.project},
+            env={CALLS_VARIABLE: str(folder.calls), "WOCAI_PROJECT": grant.project},
             time_limit_s=time_limit_s,
             on_event=on_event,
         )
     except CopilotUnavailable as exc:
         return None, str(exc)
     finally:
-        tokens.revoke(token)
+        exchange.stop()
+        await attempts.remove(folder)
     return ran, None

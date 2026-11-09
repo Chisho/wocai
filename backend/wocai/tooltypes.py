@@ -3,8 +3,8 @@ asked of it (`ToolCall`) and what it gives back (`ToolResult`)
 (copilot-local design §7).
 
 Both toolsets (the stage's and the Assistant's) use them, and so does the
-`wocai` command's route. They are in one module so that the route needs
-neither toolset.
+exchange of the `wocai` command (`wocai.copilot.exchange`). They are in one
+module so that the exchange needs neither toolset.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ class ToolSpec(BaseModel):
 class ToolCall(BaseModel):
     name: str
     arguments: dict
-    """The arguments as a JSON object: the route of the `wocai` command
-    parsed and checked the body already, so a toolset gets a dict."""
+    """The arguments as a JSON object: the exchange of the `wocai` command
+    parsed and checked the request already, so a toolset gets a dict."""
 
 
 class ToolResult(BaseModel):

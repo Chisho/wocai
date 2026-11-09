@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.copilot_helpers import fake_command, finish_stage, say, wocai_calls, write, write_script
+from tests.copilot_helpers import fake_command, finish_stage, say, write, write_script
 from wocai.main import create_app
 from wocai.store.runstate import RunState
 
@@ -30,18 +30,17 @@ async def running_app(tmp_path: Path, monkeypatch):
     use_copilot(monkeypatch, tmp_path, EACH_STAGE)
     app = create_app()
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    with wocai_calls(app):
-        async with http:
-            await http.post("/api/projects", json={"name": "demo"})
-            await http.post(
-                "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
-            )
-            for name in ("extract", "report"):
-                await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
-            await http.patch(
-                "/api/projects/demo/agents/extractor/settings", json={"model": "gpt-test"}
-            )
-            yield http, app
+    async with http:
+        await http.post("/api/projects", json={"name": "demo"})
+        await http.post(
+            "/api/projects/demo/agents", json={"name": "extractor", "position": {"x": 0, "y": 0}}
+        )
+        for name in ("extract", "report"):
+            await http.post("/api/projects/demo/agents/extractor/stages", json={"name": name})
+        await http.patch(
+            "/api/projects/demo/agents/extractor/settings", json={"model": "gpt-test"}
+        )
+        yield http, app
 
 
 async def settle(app) -> None:

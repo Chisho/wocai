@@ -6,9 +6,9 @@ the hub — and the file watcher when asked for. The stand-in: Copilot, the
 fake Copilot (copilot-local design §12), which plays both the agent stages
 and the Assistant turns. A test gives the actions of each next start of the
 fake (a stage attempt or a turn) with `copilot_starts`. The `wocai` command
-calls a call server on a real socket, and each call runs on the test's event
-loop, the loop of the app. No test that uses this world spends a Copilot
-request.
+reaches the app through the exchange of its attempt, and each call runs on
+the test's event loop, the loop of the app. No test that uses this world
+spends a Copilot request.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import AsyncIterator
 
 import httpx
 
-from tests.copilot_helpers import queue_runs, use_fake_copilot, wocai_calls
+from tests.copilot_helpers import queue_runs, use_fake_copilot
 from wocai.main import create_app
 
 WOCAI_PRELUDE = """\
@@ -78,15 +78,14 @@ async def make_world(
     task = asyncio.create_task(app.state.watcher.run(stop)) if watch else None
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
     try:
-        with wocai_calls(app):
-            async with http:
-                await http.post("/api/projects", json={"name": project_name})
-                await http.post(
-                    f"/api/projects/{project_name}/files",
-                    data={"x": "0", "y": "200"},
-                    files={"uploads": ("source.pdf", b"%PDF-1.4 not really", "application/pdf")},
-                )
-                yield http, app, tmp_path
+        async with http:
+            await http.post("/api/projects", json={"name": project_name})
+            await http.post(
+                f"/api/projects/{project_name}/files",
+                data={"x": "0", "y": "200"},
+                files={"uploads": ("source.pdf", b"%PDF-1.4 not really", "application/pdf")},
+            )
+            yield http, app, tmp_path
     finally:
         if task is not None:
             stop.set()

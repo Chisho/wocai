@@ -1,0 +1,280 @@
+"""The folder of each stage attempt and each Assistant turn, and the file side
+of the exchange of the `wocai` command (sandbox design §4.1, §5.1).
+
+Before a stage attempt or a turn starts Copilot, `AttemptStore.make` makes
+`<config root>\\attempts\\<random>\\`:
+
+    held        open by the app while the attempt lives: Windows then
+                refuses to rename the folder, so the sweep of a second app
+                skips it
+    calls\\      the exchange: the `wocai` command writes its requests here,
+                and the app writes `tools.json` and the answers
+    taken\\      the app's own: each request is moved here before it is read
+
+The folder goes at the end of the attempt (`remove`). At the start of the
+app, `sweep` removes the folders that a crash left.
+
+The exchange (`wocai.copilot.exchange` holds its rules): `wocai` writes
+`calls\\<id>.request.json` (a temporary name, then a rename), where `<id>`
+is 128 random bits in hex, and waits for `calls\\<id>.response.json`. The
+app moves the request into `taken\\` (`take`) and reads it only there
+(`read_request`). It writes the answer in `taken\\` and renames it into
+`calls\\` (`answer`). The names are also in `wocai/cli.py`, which must not
+import the store: keep the two equal.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import secrets
+import stat as st
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from wocai.store import confined
+
+log = logging.getLogger(__name__)
+
+ATTEMPTS_DIR = "attempts"
+CALLS_DIR = "calls"
+TAKEN_DIR = "taken"
+HOLD_FILE = "held"
+TOOLS_FILE = "tools.json"  # Keep equal to TOOLS_FILE in wocai/cli.py: the command must not import the store.
+REQUEST_SUFFIX = ".request.json"  # Keep equal to REQUEST_SUFFIX in wocai/cli.py.
+RESPONSE_SUFFIX = ".response.json"  # Keep equal to RESPONSE_SUFFIX in wocai/cli.py.
+CALL_ID = re.compile(r"[0-9a-f]{32}")
+"""The name of one call: 128 random bits in hex (`secrets.token_hex(16)` in
+wocai/cli.py). Keep equal to CALL_ID_HEX_CHARS in wocai/cli.py."""
+REQUEST_MAX_BYTES = 32 * 1024 * 1024
+"""The largest request that the app reads (32 MiB). A larger one gets an
+error answer and is never parsed."""
+
+_FOLDER_NAME = re.compile(r"[0-9a-f]{16}")
+_SWEPT = re.compile(r"[0-9a-f]{16}\.[0-9a-f]{8}\.gone")
+"""A folder that a sweep took and could not remove: the next sweep removes
+it. No attempt uses such a name."""
+_MAKE_TRIES = 3
+_REMOVE_TRIES = 5
+_REMOVE_DELAY_S = 0.2
+_PENDING_EXAMINE = 4096
+"""The entries of `calls\\` that one check looks at, at most: a folder of a
+million names costs a fixed number of steps."""
+
+
+class RequestRefused(Exception):
+    """A request that the app does not read: not a plain file, or too large.
+    The message is the text of the error answer."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+@dataclass
+class AttemptFolder:
+    """The folder of one attempt, and the open `held` file that keeps
+    another app's sweep away from it."""
+
+    path: Path
+    hold: BinaryIO
+
+    @property
+    def calls(self) -> Path:
+        return self.path / CALLS_DIR
+
+    @property
+    def taken(self) -> Path:
+        return self.path / TAKEN_DIR
+
+
+def _plain_entry(info: os.stat_result) -> bool:
+    """A regular file: no link, no reparse point of any kind, no folder."""
+    return st.S_ISREG(info.st_mode) and not info.st_file_attributes & st.FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _plain_file(info: os.stat_result) -> bool:
+    """A regular file with one name (`_plain_entry`, and no hard link to a
+    file elsewhere). Only `os.lstat` gives the count of names: the stat of
+    a folder listing on Windows has 0 there."""
+    return _plain_entry(info) and info.st_nlink == 1
+
+
+def _call_id(value: str) -> str:
+    if CALL_ID.fullmatch(value) is None:
+        raise ValueError(f"{value!r} is not the name of a call")
+    return value
+
+
+class AttemptStore:
+    """The attempt folders in `<config root>\\attempts`. Not project state:
+    nothing here goes through `ProjectStore.apply` or the history."""
+
+    def __init__(self, config_root: Path) -> None:
+        # Absolute: `WOCAI_CALLS` names the calls folder to a `wocai` that
+        # runs in Copilot's working folder.
+        self.root = (config_root / ATTEMPTS_DIR).absolute()
+
+    # -- the folder of an attempt ----------------------------------------
+
+    def make(self) -> AttemptFolder:
+        """A new attempt folder with `calls\\` and `taken\\`. The `held` file is
+        made right after the folder: a sweep of another app that takes the
+        folder in that moment makes the open fail, and a new name is tried.
+        Raises OSError when no folder can be made."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        if not confined.folder_exists(self.root):
+            raise NotADirectoryError(f"{self.root} is not a real folder (a link or a junction is refused)")
+        for _ in range(_MAKE_TRIES):
+            path = self.root / secrets.token_hex(8)
+            try:
+                path.mkdir()
+            except FileExistsError:
+                continue
+            try:
+                hold = open(path / HOLD_FILE, "xb")
+            except FileNotFoundError:
+                continue
+            try:
+                (path / CALLS_DIR).mkdir()
+                (path / TAKEN_DIR).mkdir()
+            except BaseException:
+                hold.close()
+                raise
+            return AttemptFolder(path=path, hold=hold)
+        raise FileExistsError(f"No new attempt folder could be made in {self.root}.")
+
+    async def remove(self, folder: AttemptFolder) -> None:
+        """Remove the folder of an ended attempt. A file that another program
+        holds makes Windows refuse the removal for a short time, so it is
+        tried again. A folder that stays is a log line, never a failure:
+        the next start of the app removes it (`sweep`)."""
+        folder.hold.close()
+        for attempt in range(1, _REMOVE_TRIES + 1):
+            try:
+                confined.rmtree(self.root, folder.path.name)
+                return
+            except FileNotFoundError:
+                return
+            except OSError as exc:
+                if attempt == _REMOVE_TRIES:
+                    log.warning("the attempt folder %s stays: %s", folder.path, exc)
+                    return
+                await asyncio.sleep(_REMOVE_DELAY_S * attempt)
+
+    def folders(self) -> list[str]:
+        """The names in the attempts folder (each one an attempt that lives, or
+        the leftover of one that did not end cleanly)."""
+        try:
+            return [name for name, _ in confined.listdir(self.root, ".")]
+        except FileNotFoundError:
+            return []
+
+    def sweep(self) -> int:
+        """Remove the attempt folders that a crash left (at the start of the
+        app). A folder is first renamed to a name that no attempt uses: an
+        attempt of another app that runs holds its `held` file open, so
+        Windows refuses the rename, and the folder is skipped. Gives the
+        count removed."""
+        try:
+            found = confined.listdir(self.root, ".")
+        except FileNotFoundError:
+            return 0
+        removed = 0
+        for name, kind in found:
+            if kind != "dir":
+                continue
+            if _FOLDER_NAME.fullmatch(name):
+                gone = f"{name}.{secrets.token_hex(4)}.gone"
+                try:
+                    os.rename(self.root / name, self.root / gone)
+                except FileNotFoundError:
+                    continue
+                except PermissionError:
+                    log.info("attempt folder %s is in use by another Wocai: skipped", name)
+                    continue
+            elif _SWEPT.fullmatch(name):
+                gone = name
+            else:
+                continue
+            try:
+                confined.rmtree(self.root, gone)
+            except OSError as exc:
+                log.warning("the old attempt folder %s stays: %s", self.root / gone, exc)
+                continue
+            removed += 1
+        return removed
+
+    # -- the exchange ------------------------------------------------------
+
+    def write_tools(self, folder: AttemptFolder, text: str) -> None:
+        """`calls\\tools.json`: the tools of the attempt, written one time."""
+        confined.write_text(folder.path, f"{CALLS_DIR}/{TOOLS_FILE}", text)
+
+    def pending(self, folder: AttemptFolder, *, limit: int) -> list[str]:
+        """The ids of at most `limit` requests in `calls\\`. Only a regular file
+        whose name is `<id>.request.json` counts; a link, a reparse point, a
+        folder or another name is never taken. An empty list when the
+        folder is gone."""
+        try:
+            found, _ = confined.scan_capped(
+                folder.path,
+                CALLS_DIR,
+                limit=limit,
+                examine=_PENDING_EXAMINE,
+                keep=lambda name, kind: kind == "file" and _request_id(name) is not None,
+            )
+        except FileNotFoundError:
+            return []
+        return [name.removesuffix(REQUEST_SUFFIX) for name, _, info in found if _plain_entry(info)]
+
+    def take(self, folder: AttemptFolder, call_id: str) -> bool:
+        """Move a request from `calls\\` into `taken\\`, with one try. False when
+        the move failed (the file is held, gone, or its name was taken
+        before): then the request must not run."""
+        name = _call_id(call_id) + REQUEST_SUFFIX
+        try:
+            os.rename(folder.calls / name, folder.taken / name)
+        except OSError:
+            return False
+        return True
+
+    def read_request(self, folder: AttemptFolder, call_id: str) -> bytes:
+        """The bytes of a taken request. Raises RequestRefused for a request
+        that is not a plain file or that is larger than REQUEST_MAX_BYTES,
+        and FileNotFoundError when the attempt folder is gone."""
+        path = folder.taken / (_call_id(call_id) + REQUEST_SUFFIX)
+        if not _plain_file(os.lstat(path)):
+            raise RequestRefused("The request is not a plain file. Wocai reads only the files that wocai writes.")
+        with open(path, "rb") as handle:
+            data = handle.read(REQUEST_MAX_BYTES + 1)
+        if len(data) > REQUEST_MAX_BYTES:
+            raise RequestRefused(
+                f"The request is larger than {REQUEST_MAX_BYTES // (1024 * 1024)} MiB. "
+                "Give less text in one call."
+            )
+        return data
+
+    def answer(self, folder: AttemptFolder, call_id: str, text: str) -> None:
+        """Write the answer of a call in `taken\\`, then rename it into
+        `calls\\`, with one try each. A folder that is gone (the attempt
+        ended) is accepted: nobody waits for the answer. Another OSError
+        raises."""
+        name = _call_id(call_id) + RESPONSE_SUFFIX
+        staged = folder.taken / name
+        try:
+            staged.write_text(text, encoding="utf-8", newline="\n")
+            os.replace(staged, folder.calls / name)
+        except FileNotFoundError:
+            return
+
+
+def _request_id(name: str) -> str | None:
+    """The id of a request file name, or None for another name."""
+    if not name.endswith(REQUEST_SUFFIX):
+        return None
+    call_id = name.removesuffix(REQUEST_SUFFIX)
+    return call_id if CALL_ID.fullmatch(call_id) else None

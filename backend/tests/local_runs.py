@@ -1,11 +1,11 @@
 """The run manager, its script executor and the Assistant service for the
 tests, wired as `main.py` wires them: scripts run as local subprocesses of
 the venv's Python, and each stage attempt and each Assistant turn is one
-start of the fake Copilot (copilot-local design §8.2, §8.3).
-
-A test whose stages or turns must reach the app with `wocai` gives the
-tokens of a `call_server` and its URL; with the default URL no `wocai` call
-reaches an app, and a stage ends `no_result`."""
+start of the fake Copilot (copilot-local design §8.2, §8.3). The `wocai`
+command of a stage or a turn reaches the toolset through the exchange of
+the attempt (sandbox design §5.1), on the test's own event loop: no server
+is needed. The attempt folders are in the config root of the settings
+unless a test gives its own `AttemptStore`."""
 
 from __future__ import annotations
 
@@ -13,18 +13,14 @@ from tests.copilot_helpers import VENV_SCRIPTS, fake_command
 from wocai.assistant.service import AssistantService
 from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.runner import CopilotRunner
-from wocai.copilot.tokens import TokenRegistry
 from wocai.runtime.runs import RunManager
 from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.settings import load_settings
+from wocai.store.attempts import AttemptStore
 from wocai.store.config import ConfigStore
 from wocai.store.store import ProjectStore
 from wocai.store.transcript import Change
 from wocai.store.watcher import ProjectWatcher
-
-NO_APP_URL = "http://127.0.0.1:9"
-"""A base URL where no app listens (port 9 is the discard port)."""
-
 
 def local_executor() -> LocalScriptExecutor:
     """The executor of the app, with the venv that the settings name."""
@@ -37,6 +33,11 @@ def toolset_changes(toolset: AssistantToolset) -> list[Change]:
     return [change for _, change in toolset.marked_changes()]
 
 
+def attempt_store() -> AttemptStore:
+    """The attempt folders in the config root of the settings."""
+    return AttemptStore(load_settings().config_root)
+
+
 def fake_runner() -> CopilotRunner:
     return CopilotRunner(command=fake_command(), venv_scripts=VENV_SCRIPTS)
 
@@ -45,8 +46,7 @@ def run_manager(
     *,
     store: ProjectStore,
     config: ConfigStore,
-    tokens: TokenRegistry | None = None,
-    base_url: str = NO_APP_URL,
+    attempts: AttemptStore | None = None,
     executor: LocalScriptExecutor | None = None,
     emit=None,
     runner: CopilotRunner | None = None,
@@ -56,8 +56,7 @@ def run_manager(
         store=store,
         config=config,
         runner=runner or fake_runner(),
-        tokens=tokens or TokenRegistry(),
-        base_url=base_url,
+        attempts=attempts or attempt_store(),
         executor=executor or local_executor(),
         emit=emit,
     )
@@ -67,23 +66,22 @@ def assistant_service(
     *,
     store: ProjectStore,
     config: ConfigStore,
-    tokens: TokenRegistry,
-    base_url: str = NO_APP_URL,
+    attempts: AttemptStore | None = None,
     runs: RunManager | None = None,
     emit=None,
     on_status=None,
 ) -> AssistantService:
     """The Assistant service with the fake Copilot, and a file watcher that
     does not run: a turn reconciles the project at its end through it, as
-    in the app. `runs` defaults to a run manager on the same tokens and URL."""
-    runs = runs or run_manager(store=store, config=config, tokens=tokens, base_url=base_url)
+    in the app. `runs` defaults to a run manager on the same attempt store."""
+    attempts = attempts or attempt_store()
+    runs = runs or run_manager(store=store, config=config, attempts=attempts)
     service = AssistantService(
         store=store,
         config=config,
         runs=runs,
         runner=fake_runner(),
-        tokens=tokens,
-        base_url=base_url,
+        attempts=attempts,
         reconcile=lambda project: watcher.reconcile_project(project),
         emit=emit,
         on_status=on_status,

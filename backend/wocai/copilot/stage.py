@@ -2,15 +2,16 @@
 §8.2).
 
 The run manager gives each stage attempt to `run_copilot_stage`. It saves
-the prompt (`stage_prompt`) in the stage's folder of the run folder, makes a
-call token for the attempt's `StageToolset`, starts `copilot -p` through
-the Copilot runner, and turns how Copilot ended into a `StageOutcome`.
+the prompt (`stage_prompt`) in the stage's folder of the run folder, gives
+the attempt's `StageToolset` to the exchange of the `wocai` command, starts
+`copilot -p` through the Copilot runner, and turns how Copilot ended into a
+`StageOutcome`.
 
 A stage ends only through the toolset: Copilot runs `wocai finish-stage` or
-`wocai fail-stage`, and the `wocai` command calls the toolset with the
-token. The token dies when the attempt ends, so a late call records
-nothing. Copilot that ends with neither command fails the stage
-(`no_result`); it is never "finished".
+`wocai fail-stage`, and the exchange of the attempt calls the toolset. The
+exchange stops when the attempt ends, so a late call records nothing.
+Copilot that ends with neither command fails the stage (`no_result`); it is
+never "finished".
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from pydantic import BaseModel
 
 from wocai.copilot.events import CopilotEvent
 from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_end, run_with_grant
-from wocai.copilot.tokens import Grant, TokenRegistry
+from wocai.copilot.exchange import Grant
+from wocai.store.attempts import AttemptStore
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
 from wocai.store.paths import CANVAS_FILE, PathError, resolve_in_project
@@ -556,8 +558,7 @@ def _deny_writes(
 async def run_copilot_stage(
     *,
     runner: CopilotRunner,
-    tokens: TokenRegistry,
-    base_url: str,
+    attempts: AttemptStore,
     store: ProjectStore,
     project: str,
     agent: str,
@@ -578,8 +579,8 @@ async def run_copilot_stage(
     Copilot's session as `<stage>/copilot-session.md`; a later attempt adds
     `-<attempt>` to each name, so the files of each attempt stay. Writes go
     through the store, with `author` (the run). A cancel raises
-    CancelledError after Copilot's process tree ended; the token dies in
-    every case.
+    CancelledError after Copilot's process tree ended; the exchange of the
+    attempt stops in every case.
     """
     root = store.project_root(project)
     run_rel = run_dir(agent, run_id)
@@ -612,9 +613,8 @@ async def run_copilot_stage(
     )
     ran, unavailable = await run_with_grant(
         runner,
-        tokens,
+        attempts,
         Grant(project=project, author=author, kind="stage", toolset=toolset),
-        base_url=base_url,
         cwd=root / workspace,
         args=args,
         time_limit_s=time_limit_s,

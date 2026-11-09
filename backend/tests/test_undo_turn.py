@@ -8,9 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import call_server, final, queue_runs, shell, use_fake_copilot, write
+from tests.copilot_helpers import final, queue_runs, shell, use_fake_copilot, write
 from tests.local_runs import assistant_service
-from wocai.copilot.tokens import TokenRegistry
 from wocai.store.author import Author
 from wocai.store.commands import CreateProject, WriteFile
 from wocai.store.config import ConfigStore
@@ -37,10 +36,8 @@ async def world(tmp_path: Path, monkeypatch):
     config = ConfigStore(config_root=tmp_path / "config")
     await store.apply(CreateProject(name="demo"), USER)
     script = use_fake_copilot(monkeypatch, tmp_path)
-    tokens = TokenRegistry()
-    with call_server(tokens, asyncio.get_running_loop()) as url:
-        service = assistant_service(store=store, config=config, tokens=tokens, base_url=url)
-        yield store, service, script
+    service = assistant_service(store=store, config=config)
+    yield store, service, script
 
 
 async def settle(service):

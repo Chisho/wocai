@@ -6,17 +6,18 @@ the turn exists, and a supervisor task makes the record say something true
 however the inner task ends.
 
 A turn is one `copilot -p` process in the project folder. The service saves
-the prompt (`turn_prompt`) as `assistant/turns/<turn id>.md`, makes a call
-token for the turn's `AssistantToolset`, and starts Copilot through the
-Copilot runner. Copilot changes the structure and starts runs with the
-`wocai` command (the token makes the turn the author of each call), and
+the prompt (`turn_prompt`) as `assistant/turns/<turn id>.md`, gives the
+turn's `AssistantToolset` to the exchange of the `wocai` command, and starts
+Copilot through the Copilot runner. Copilot changes the structure and starts
+runs with the `wocai` command (the folder of the turn's exchange makes the
+turn the author of each call), and
 edits text files with its own file tools (the file watcher makes the turn
 the author of each such edit, `live_turn_for`). The project is reconciled
 before the turn is live, so an older edit that the watcher has not recorded
 yet stays the watcher's, before each `wocai` call of the turn, so the
 history is in the order that Copilot worked, and again before the turn
 ends, so every edit of the turn is in its history entries; "Undo this turn"
-reverts them all. The token dies when the turn ends.
+reverts them all. The exchange stops when the turn ends.
 """
 
 from __future__ import annotations
@@ -32,9 +33,10 @@ from wocai.assistant.prompt import INSTRUCTIONS, turn_prompt
 from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.events import CopilotEvent, event_log
 from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_args, copilot_end, run_with_grant
-from wocai.copilot.tokens import Grant, TokenRegistry
+from wocai.copilot.exchange import Grant
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 from wocai.runtime.runs import RunManager
+from wocai.store.attempts import AttemptStore
 from wocai.store.author import Author
 from wocai.store.commands import AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt
 from wocai.store.commands.files import turn_prompt_path
@@ -68,8 +70,8 @@ is sent whole on each Copilot event, and the panel shows the current step
 
 CALLS_SETTLE_S = 10.0
 """How long the end of a turn waits for the `wocai` calls of the turn that
-are still in flight (ruling R34, F12). The token dies when Copilot ends, so
-no new call comes; a call that started before is waited for, so what it
+are still in flight (ruling R34, F12). The exchange stops when Copilot
+ends, so no new call comes; a call that started before is waited for, so what it
 records is in the turn's history and changes. A call that takes longer (a
 wait_for_run) is not waited for to its end."""
 
@@ -192,14 +194,13 @@ class AssistantService:
         config: ConfigStore,
         runs: RunManager,
         runner: CopilotRunner,
-        tokens: TokenRegistry,
-        base_url: str,
+        attempts: AttemptStore,
         reconcile: Callable[[str], Awaitable[None]],
         emit=None,
         on_status=None,
     ) -> None:
-        """`base_url` is the address that the `wocai` command of a turn
-        calls (public: a test server changes it). `reconcile(project)`
+        """`attempts` makes the folder of each turn, with the exchange of its
+        `wocai` command. `reconcile(project)`
         brings the project's disk edits into history with the watcher's
         authors (`ProjectWatcher.reconcile_project`). `emit(project, view)`
         gets every event of a turn. `on_status(project)` is called when
@@ -209,8 +210,7 @@ class AssistantService:
         self._config = config
         self._runs = runs
         self._runner = runner
-        self._tokens = tokens
-        self.base_url = base_url
+        self._attempts = attempts
         self._reconcile = reconcile
         self._emit = emit
         self._on_status = on_status
@@ -528,7 +528,7 @@ class AssistantService:
     ) -> tuple[str, str | None]:
         """Run Copilot for the turn and give (status, reason). Sets the
         reply on the view. A cancel raises CancelledError after Copilot's
-        process tree ended; the token dies in every case."""
+        process tree ended; the exchange of the turn stops in every case."""
         project = view.project
         root = self._store.project_root(project)
         await self._store.apply(WriteTurnPrompt(project=project, turn_id=view.turn_id, text=prompt), author)
@@ -563,9 +563,8 @@ class AssistantService:
         grant = Grant(project=project, author=author, kind="turn", toolset=calls)
         ran, unavailable = await run_with_grant(
             self._runner,
-            self._tokens,
+            self._attempts,
             grant,
-            base_url=self.base_url,
             cwd=root,
             args=args,
             time_limit_s=time_limit_s,

@@ -24,12 +24,12 @@ from wocai.api.static import mount_frontend
 from wocai.assistant.service import AssistantService
 from wocai.copilot.check import CopilotChecker
 from wocai.copilot.runner import CopilotRunner
-from wocai.copilot.tokens import TokenRegistry
 from wocai.hub import EventHub, user_topic
 from wocai.runtime.runs import RunManager
 from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.settings import load_settings
 from wocai.store import transfer_format
+from wocai.store.attempts import AttemptStore
 from wocai.store.commands import files as file_commands
 from wocai.store.config import ConfigStore
 from wocai.store.paths import PathError
@@ -105,9 +105,6 @@ _STATUS_FOR_CODE = {
     # Pass 8 (CR-019).
     "copy_too_large": 413,
     "copy_source": 400,
-    # copilot-local 4 (design §7): the call tokens of the `wocai` command.
-    "token_expired": 401,
-    "token_missing": 401,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto
@@ -156,7 +153,7 @@ def create_app() -> FastAPI:
     )
     exports = ExportTickets(store.exports)
     executor = LocalScriptExecutor(venv_scripts=settings.venv_scripts)
-    tokens = TokenRegistry()
+    attempts = AttemptStore(settings.config_root)
 
     async def on_change(project_id: str, info: dict) -> None:
         # The try wraps the conditional, not the other way round: a deleted
@@ -200,7 +197,8 @@ def create_app() -> FastAPI:
         )
         await notify_project_status(app, project_id)
 
-    # One Copilot runner and one token registry for the stages and the turns.
+    # One Copilot runner and one store of attempt folders for the stages and
+    # the turns.
     # The path to Copilot of Settings is read at each start (ruling R5).
     runner = CopilotRunner(
         command=settings.copilot_command,
@@ -212,8 +210,7 @@ def create_app() -> FastAPI:
         store=store,
         config=config,
         runner=runner,
-        tokens=tokens,
-        base_url=settings.base_url,
+        attempts=attempts,
         executor=executor,
         emit=on_run_change,
     )
@@ -237,8 +234,7 @@ def create_app() -> FastAPI:
         config=config,
         runs=runs,
         runner=runner,
-        tokens=tokens,
-        base_url=settings.base_url,
+        attempts=attempts,
         # The watcher is made next; a turn ends long after this is called.
         reconcile=lambda project: watcher.reconcile_project(project),
         emit=on_turn_change,
@@ -274,6 +270,9 @@ def create_app() -> FastAPI:
         # The staging folders that a crashed import left (L1). Before the
         # startup scan, which never reads them as projects either.
         store.sweep_staging()
+        # The attempt folders that a crash left (sandbox design §4.1). A
+        # folder of another app that runs is skipped.
+        attempts.sweep()
         # Edits made while the backend was down get their entries first, so
         # the watcher's live events start from a mirror that matches disk.
         await watcher.reconcile_all()
@@ -313,7 +312,6 @@ def create_app() -> FastAPI:
     app.state.watcher = watcher
     app.state.assistant = assistant
     app.state.exports = exports
-    app.state.tokens = tokens
     app.include_router(router, prefix="/api")
     app.include_router(ws.router)
     mount_frontend(app, settings.static_root)

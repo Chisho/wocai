@@ -4,7 +4,6 @@ from pydantic import BaseModel
 from wocai.api import (
     assistant,
     config,
-    copilot,
     files,
     graph,
     history,
@@ -28,7 +27,6 @@ router.include_router(assistant.router)
 router.include_router(history.router)
 router.include_router(runtime.router)
 router.include_router(transfer.router)
-router.include_router(copilot.router)
 
 
 class HealthView(BaseModel):

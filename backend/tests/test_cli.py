@@ -1,5 +1,6 @@
-"""The `wocai` command, run as a real subprocess against a real server
-(copilot-local design §7)."""
+"""The `wocai` command, run as a real subprocess against a real exchange
+(copilot-local design §7, sandbox design §5.1). The exchange runs on an
+event loop of its own thread: `subprocess.run` blocks the test's thread."""
 
 import codecs
 import json
@@ -9,26 +10,21 @@ from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import WOCAI_EXE, EchoToolset, live_app
-from wocai.copilot.tokens import Grant
-from wocai.main import create_app
-from wocai.store.author import Author
+from tests.copilot_helpers import WOCAI_EXE, EchoToolset, ThreadExchange, exchange_thread, turn_grant
+from wocai import cli
+from wocai.copilot import runner
+from wocai.store import attempts as attempt_files
+from wocai.store.attempts import AttemptStore
 
 
 class World:
-    def __init__(self, url: str, token: str, tokens, toolset: EchoToolset) -> None:
-        self.url = url
-        self.token = token
-        self.tokens = tokens
+    def __init__(self, live: ThreadExchange, toolset: EchoToolset) -> None:
+        self.live = live
+        self.calls = live.folder.calls
         self.toolset = toolset
 
-    def run(self, *args: str, env: dict | None = None, token: str | None = None):
-        environment = {
-            **os.environ,
-            "WOCAI_URL": self.url,
-            "WOCAI_TOKEN": self.token if token is None else token,
-            **(env or {}),
-        }
+    def run(self, *args: str, env: dict | None = None):
+        environment = {**os.environ, "WOCAI_CALLS": str(self.calls), **(env or {})}
         return subprocess.run(
             [str(WOCAI_EXE), *args],
             env=environment,
@@ -39,18 +35,10 @@ class World:
 
 
 @pytest.fixture
-def world(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(tmp_path / "projects"))
-    monkeypatch.setenv("WOCAI_CONFIG_ROOT", str(tmp_path / "config"))
-    (tmp_path / "projects").mkdir()
-    app = create_app()
+def world(tmp_path: Path):
     toolset = EchoToolset()
-    grant = Grant(
-        project="demo", author=Author(kind="assistant", id="t1"), kind="turn", toolset=toolset
-    )
-    token = app.state.tokens.issue(grant)
-    with live_app(app) as url:
-        yield World(url, token, app.state.tokens, toolset)
+    with exchange_thread(AttemptStore(tmp_path / "config"), turn_grant(toolset)) as live:
+        yield World(live, toolset)
 
 
 def test_tools_lists_the_tools(world):
@@ -98,30 +86,47 @@ def test_a_tool_that_says_no_gives_exit_1(world):
     assert done.stdout.strip() == "No."
 
 
-def test_a_dead_token_gives_exit_3_and_the_message_of_the_app(world):
-    world.tokens.revoke(world.token)
-    done = world.run("echo", "--text", "late")
-    assert done.returncode == 3
-    assert "belongs to a stage or turn that has ended" in done.stderr
+def test_an_ended_attempt_gives_exit_3_and_records_nothing(world):
+    world.live.end()
+    for args in (("echo", "--text", "late"), ("tools",)):
+        done = world.run(*args)
+        assert done.returncode == 3
+        assert "has ended" in done.stderr
     assert world.toolset.calls == []
 
 
-def test_an_app_that_is_not_there_gives_exit_3(world):
-    done = world.run("tools", env={"WOCAI_URL": "http://127.0.0.1:9"})
+def test_a_calls_folder_that_is_not_there_gives_exit_3(world, tmp_path):
+    done = world.run("tools", env={"WOCAI_CALLS": str(tmp_path / "no-such-folder")})
     assert done.returncode == 3
-    assert "127.0.0.1:9" in done.stderr
+    assert "has ended" in done.stderr
 
 
 def test_a_missing_environment_gives_exit_3(world):
-    done = world.run("tools", env={"WOCAI_URL": ""})
+    done = world.run("tools", env={"WOCAI_CALLS": ""})
     assert done.returncode == 3
-    assert "WOCAI_URL" in done.stderr
+    assert "WOCAI_CALLS" in done.stderr
 
 
-def test_the_proxy_of_the_environment_is_never_used(world):
-    done = world.run("echo", "--text", "hi", env={"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"})
+def test_a_call_leaves_no_request_and_no_answer_in_the_calls_folder(world):
+    """The round trip: the request is moved into taken, and the command
+    removes the answer that it read."""
+    done = world.run("echo", "--text", "hi")
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "hi"
+    assert sorted(path.name for path in world.calls.iterdir()) == ["tools.json"]
+    taken = [path.name for path in world.live.folder.taken.iterdir()]
+    assert len(taken) == 1 and taken[0].endswith(".request.json")
+
+
+def test_the_names_of_the_exchange_are_equal_in_the_command_and_the_app():
+    """cli.py must not import the store or the runner: the names are written
+    two times, and this test keeps them equal."""
+    assert cli.TOOLS_FILE == attempt_files.TOOLS_FILE
+    assert cli.REQUEST_SUFFIX == attempt_files.REQUEST_SUFFIX
+    assert cli.RESPONSE_SUFFIX == attempt_files.RESPONSE_SUFFIX
+    assert cli.CALLS_VARIABLE == runner.CALLS_VARIABLE
+    assert attempt_files.CALL_ID.fullmatch("0" * (2 * cli.CALL_ID_BYTES))
+    assert not attempt_files.CALL_ID.fullmatch("0" * (2 * cli.CALL_ID_BYTES + 1))
+    assert not cli.TEMP_SUFFIX.endswith(attempt_files.REQUEST_SUFFIX)
 
 
 def test_options_are_typed_from_the_schema(world):
@@ -201,7 +206,7 @@ def test_an_option_on_the_command_line_wins_over_args_file(world, tmp_path):
 
 
 def test_wocai_help_needs_no_app(world):
-    done = world.run("--help", env={"WOCAI_URL": "", "WOCAI_TOKEN": ""})
+    done = world.run("--help", env={"WOCAI_CALLS": ""})
     assert done.returncode == 0
     assert "wocai tools" in done.stdout
 
@@ -225,12 +230,6 @@ def test_args_file_with_a_byte_order_mark_is_read(world, tmp_path):
     assert done.stdout.strip() == "bom ş"
 
 
-def test_a_trailing_slash_in_the_address_is_fine(world):
-    done = world.run("echo", "--text", "hi", env={"WOCAI_URL": world.url + "/"})
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "hi"
-
-
 def test_a_command_may_be_written_with_underscores(world):
     done = world.run("say_twice", "--text", "ab")
     assert done.returncode == 0, done.stderr
@@ -240,9 +239,9 @@ def test_a_command_may_be_written_with_underscores(world):
     assert "Give the text two times." in helped.stdout
 
 
-def test_the_help_names_the_address_and_says_json_comes_from_a_file(world):
-    done = world.run("--help", env={"WOCAI_URL": "", "WOCAI_TOKEN": ""})
-    assert "without /api" in done.stdout
+def test_the_help_names_the_calls_folder_and_says_json_comes_from_a_file(world):
+    done = world.run("--help", env={"WOCAI_CALLS": ""})
+    assert "WOCAI_CALLS" in done.stdout
     assert "--position @pos.json" in done.stdout
     helped = world.run("help", "shape")
     assert "--position @pos.json" in helped.stdout
