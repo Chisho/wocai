@@ -2250,6 +2250,21 @@ not enough free space for the export file. Free space on the disk of the
 export folder (.tmp/exports in the Wocai folder, or WOCAI_EXPORTS_ROOT),
 then export." `tests/test_export_snapshot.py` pins the new text.
 
+### BUG-055 — `wocai finish-stage` could make the app use the network — *fixed 2026-11-09*
+
+Found by `security-expert` in the review of the sandbox design (2026-11-07).
+`_output_path` (`backend/wocai/copilot/stage.py`) called `Path(text).resolve()`
+on an absolute path from the agent. `resolve()` opens the path, so a UNC path
+made the app, which is not sandboxed, do a DNS lookup and an SMB attempt, and a
+device path opened a pipe. Fixed: a UNC or device path (`\\host\...`, `//host/...`,
+`\\?\...`, `\\.\...`) is refused, and an absolute path is compared as text to the
+project root (as the app spells it, and as it resolves) before any disk call.
+A mapped drive outside the project gets no disk call either. Tests:
+`test_an_output_off_this_computer_is_refused_with_no_disk_call` (six forms) and
+`test_an_absolute_output_through_the_spelling_of_the_root_is_kept`. A spelling
+of the root by its 8.3 short name is now refused; the run's folder in the
+prompt is the long name.
+
 ### BUG-053 — Another spelling of a project or stage name passes a check — *fixed 2026-11-07*
 
 NTFS finds a folder in any case and by its 8.3 name, but the guards and the

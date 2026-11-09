@@ -513,6 +513,47 @@ async def test_an_absolute_path_outside_the_project_is_refused(world, tmp_path):
     assert "is not in this run's folder" in result.content
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"\\host.example\share\out.md",
+        "//host.example/share/out.md",
+        r"\\?\C:\out.md",
+        r"\\.\pipe\some-pipe",
+        r"\\?\UNC\host.example\share\out.md",
+        r"Z:\elsewhere\out.md",
+    ],
+)
+async def test_an_output_off_this_computer_is_refused_with_no_disk_call(world, monkeypatch, text):
+    """BUG-055: the text comes from the agent. A UNC or device path must not
+    reach `Path.resolve`, which opens it: the app is not sandboxed, so that
+    would be a DNS lookup and an SMB attempt, or a pipe opened."""
+    touched: list[str] = []
+    real_resolve = Path.resolve
+
+    def resolve(self, strict=False):
+        spelled = str(self)
+        if spelled.startswith(("\\\\", "//")) or spelled.upper().startswith("Z:"):
+            touched.append(spelled)
+        return real_resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    result = await call(toolset(world), "finish_stage", outputs=[text], report="Done.")
+    assert result.is_error
+    assert "is not in this run's folder" in result.content
+    assert touched == []
+
+
+async def test_an_absolute_output_through_the_spelling_of_the_root_is_kept(world):
+    """The project root as the app spells it, before it resolves, is in the
+    project too."""
+    (world.run_folder / "out.md").write_text("x", encoding="utf-8")
+    root = world.store.project_root("demo")
+    spelled = str(root) + "\\" + RUN_REL.replace("/", "\\") + "\\out.md"
+    result = await call(toolset(world), "finish_stage", outputs=[spelled], report="Done.")
+    assert not result.is_error, result.content
+
+
 async def test_fail_stage_needs_both_texts(world):
     tools = toolset(world)
     result = await call(tools, "fail_stage", tried="something")

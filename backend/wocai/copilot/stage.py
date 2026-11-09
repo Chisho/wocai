@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Awaitable, Callable
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from pydantic import BaseModel
@@ -234,11 +234,21 @@ class StageToolset:
             f"{text} is not in this run's folder. The outputs of a stage are in "
             f"{self._run_folder()}. Put the file there, then run wocai finish-stage again.",
         )
-        if Path(text).is_absolute():
-            try:
-                relpath = Path(text).resolve().relative_to(root.resolve()).as_posix()
-            except (OSError, ValueError):
-                raise outside from None
+        spelled = PureWindowsPath(text)
+        if spelled.drive.startswith(("\\\\", "//")):
+            # A UNC or device path. The app is not sandboxed, and a disk call
+            # on it leaves the computer or opens a pipe (BUG-055).
+            raise outside
+        if spelled.is_absolute():
+            # Compared as text, so no disk call follows a path outside the
+            # project; the checks below resolve the path in the project.
+            relpath = None
+            for base in (PureWindowsPath(root), PureWindowsPath(root.resolve())):
+                if spelled.is_relative_to(base):
+                    relpath = spelled.relative_to(base).as_posix()
+                    break
+            if relpath is None:
+                raise outside
         else:
             relpath = text.replace("\\", "/")
         relpath = plain_path(relpath)

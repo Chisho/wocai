@@ -216,37 +216,27 @@ in three runs. Open:
 #### TASK-092 — Run Copilot in its sandbox — **High**
 
 The user's request of 2026-11-06: IT will check the app, so isolate as much as
-possible. Build this on `copilot-local`, after BUG-052 and BUG-053 (the user's
-decision of 2026-11-06: no new branch). No design is written yet.
+possible. Build this on `copilot-local` (the user's decision: no new branch).
+
+The design is [`plans/copilot-sandbox-design.md`](plans/copilot-sandbox-design.md),
+draft 2 of 2026-11-07, **approved on 2026-11-09** with option A and the build
+before the probe at work. The build follows its §14. It
+holds the measured facts F1 to F32, the findings of `architect` and
+`security-expert`, the two options for how `wocai` reaches the app, and the
+order of the work. Ten live requests were used on this computer (Copilot CLI
+1.0.107, 25H2). None of this is proved on the work computer (1.0.88, 24H2).
 
 Decisions of the user:
 
-- Sandbox mode comes from a key in `app.json` (`defaults`), proposed name
-  `sandbox`, type boolean. **A missing key means sandbox on.** The key is
-  temporary, for tests of both modes: delete it and the mode without a sandbox
-  later.
+- Sandbox mode comes from a key in `app.json`, `defaults.sandbox`, boolean.
+  **A missing key means sandbox on.** The key is temporary, for tests of both
+  modes.
 - In sandbox mode, no script runs through Wocai's executor: the Assistant's
   `run_script` tool and the UI's run of one script both go. The Assistant runs
   a script in its own sandboxed shell.
 - MXC around the script executor (`wxc-exec.exe`) is parked.
-
-Open before the design:
-
-- The work computer: Windows 11 Enterprise 24H2, build 26100.9711, Copilot CLI
-  1.0.88. GitHub's docs name 25H2 and 26H1; the MXC docs also list 24H2 up to
-  build 26100.9550, so this build can be supported. `copilot help sandbox` shows
-  its manual, and `/sandbox policy` says that sandboxing is off and that no
-  policy is in force. Live result there: with `--sandbox --allow-all
-  --no-ask-user`, the sandbox blocked a shell write to the parent folder of the
-  working folder. Without `--allow-all-paths`, Copilot's own permission check
-  refuses such a write first, and nobody can approve it with `--no-ask-user`.
-- A live test on this computer (it uses requests, so only when the user says):
-  loopback from the sandbox to `127.0.0.1`, `--add-dir` in the sandbox,
-  `--allow-all-tools` with the sandbox, no bypass with `-p` and `--no-ask-user`,
-  `wocai.exe` and Python of `<repo>\.venv` in the sandbox, and what `--sandbox`
-  does on a Windows version that cannot run it.
-- How `wocai` reaches the app with no local network: a request file (preferred
-  now), the SDK's custom tools, or `127.0.0.1` with "Allow local network".
+- If the sandbox cannot start, the attempt stops. The UI shows the mode, and
+  `run-report.md` records it (the user's approval of 2026-11-07).
 
 #### TASK-093 — Connect to the company's MCP tools — **Low** (waits for the company)
 
@@ -264,6 +254,18 @@ sign-in, and which tools can change data.
   ready before a stage or a turn starts.
 - Selecting servers per agent changes `agent.json` and the SPEC, so the user
   approves that first.
+
+#### TASK-094 — Remove mode off and the script runs — **Low** (after TASK-092)
+
+From the review of the sandbox design (2026-11-07). The key `defaults.sandbox`
+is temporary. When it goes, delete `copilot/open_mode.py`, `Open`, the `match`
+in `copilot_args` and the `isinstance` in `run_with_grant`. Then the whole
+script-run feature is dead code, and the rule "no dead code" applies:
+`start_script`, `_drive_script`, `LocalScriptExecutor.run`, `ScriptRecord`,
+`kind="script"`, `script_section`, `script_header`, the `/script-runs` route,
+`RunScriptDialog`, `ScriptDetail`, the script rails, and about 80 test
+references in 12 files. `start_contained` and `kill_tree` stay: the Copilot
+runner uses them. The user decides when.
 
 ### Main line: Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
 
@@ -512,7 +514,7 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 93 total (14 open, 79 done)*
+*Tally: 94 total (15 open, 79 done)*
 
 ---
 
@@ -571,7 +573,7 @@ paths), or whether the guard folds the agent name. Also open, smaller:
 - `list_projects` lists the projects root two times for each project (about 1 s
   at 500 projects, 120 ms at 100). Pass the root that `project_ids` has.
 
-*Tally: 54 total (4 open, 50 done)*
+*Tally: 55 total (4 open, 51 done)*
 
 ---
 
