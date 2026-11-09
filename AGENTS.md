@@ -169,6 +169,7 @@ No automated test spends a Copilot request. The tests use the fake Copilot
 | `.docs/conventions.md` | The house style that the Assistant teaches and the scaffolds follow |
 | `.docs/plans/copilot-local-design.md` | The design of this branch, with §17 "Changes after approval" |
 | `.docs/plans/copilot-local.md` | The plan of this branch (Tasks 1–11) |
+| `.docs/plans/copilot-sandbox-design.md` | The design of TASK-092, Copilot's sandbox (approved 2026-11-09, being built) |
 | `.docs/design-system/` | The visual reference: tokens, the brand book, one guideline per component |
 | `.claude/rules/rules.md` | The source of the rules below |
 | `.claude/agents/*.md` | The specialist roles; read them as checklists for a kind of work |

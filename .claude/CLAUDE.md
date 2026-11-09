@@ -234,5 +234,6 @@ Available in `.claude/agents/`:
 - `.docs/design-system/` — the visual reference: the brand book (`brand.md`), the tokens (`tokens.json`, `tokens.css`), the reference stylesheet (`components.css`) and one guideline per component (`components/`)
 - `.docs/plans/copilot-local-design.md` — the approved design of this branch, with §17 "Changes after approval" (the guards stay, script arguments 32,000 characters, R12, R18, R19, R23, R29)
 - `.docs/plans/copilot-local.md` — the implementation plan of this branch (Tasks 1–11), amended after the build
+- `.docs/plans/copilot-sandbox-design.md` — the design of TASK-092, Copilot's sandbox: the measured facts, the lists, the exchange, the stops (approved 2026-11-09, being built)
 - `.docs/plans/` (the other files) — the plans and exit records of the main line, Phases 1–9 and the passes after Phase 9 (`phase-1-skeleton.md` … `phase-9-exit-test.md`, `pass-5-…`, `pass-7-…`, `pass-8-…`). History only: their Docker commands do not apply on this branch
 - `archive/` — the Req_Extractor pipeline Wocai generalizes (local, not in git): `archive/extractor/pipeline.md` (run contract), `archive/extractor/stages/*/rules.md` (stage rule style to imitate), `archive/CLAUDE.md`. Reference material only; do not extend it
