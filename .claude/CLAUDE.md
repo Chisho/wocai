@@ -30,7 +30,9 @@ work. Design: `.docs/plans/copilot-local-design.md` (approved 2026-10-27, with
   scan and redaction.
 - **A stage attempt** is one `copilot -p` process in the agent's workspace. It
   reads a prompt file (`<run>/<stage>/prompt.md`), works with Copilot's own
-  tools (`--allow-all-tools`, `--add-dir`, `--deny-tool write(...)`), and ends
+  tools (`--allow-all-tools`) in Copilot's sandbox (`--sandbox`, a policy
+  file of the attempt with its read and read-write lists; mode off, for
+  tests only, gives `--add-dir` and `--deny-tool write(...)`), and ends
   with `wocai finish-stage` or `wocai fail-stage`. Copilot's session record is
   `<run>/<stage>/copilot-session.md` (`-<n>` for attempt 2 and later). Seven
   `ended_by` values; a time limit per stage (SPEC §5).
@@ -86,7 +88,7 @@ policy and the environment of sandbox mode, `open_mode.py` mode off (temporary),
 `check.py` the Copilot check, `stage.py` a stage through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
 `wocai/runtime/` (`runs.py` the run manager, `scripts.py` the script executor
 and the Job Objects, `stage_run.py`, `report.py`, `wiring.py`),
-`wocai/assistant/` (the thirteen tools, the prompt, the turn service, the
+`wocai/assistant/` (the twelve tools, thirteen in mode off, the prompt, the turn service, the
 changelog, placement), `wocai/tooltypes.py`, `wocai/api/` (every JSON route
 typed, `api/guard.py`;
 `api/schema.py` writes `backend/openapi.json`) and the WebSocket hub; React +

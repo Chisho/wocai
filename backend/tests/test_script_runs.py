@@ -12,7 +12,7 @@ import pytest
 
 from tests.copilot_helpers import finish_stage, write_script
 from tests.copilot_helpers import write as write_action
-from tests.local_runs import run_manager
+from tests.local_runs import fake_runner, run_manager
 from wocai.runtime.runs import RunManager
 from wocai.runtime.scripts import LocalScriptExecutor
 from wocai.store.canvas import Position
@@ -58,7 +58,8 @@ async def world(tmp_path: Path, monkeypatch):
     stage = [{"wait_for": "release"}, write_action("{run_dir}/out.md", "x"), *finish_stage("{run_dir}/out.md")]
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(tmp_path, stage)))
     gate = Gate(store)
-    runs = run_manager(store=store, config=config)
+    # Script runs exist in mode off only (SPEC §5).
+    runs = run_manager(store=store, config=config, runner=fake_runner(sandbox=False))
     yield store, config, runs, gate
     gate.set()
     await settle(runs)
@@ -358,7 +359,7 @@ async def test_a_script_run_whose_python_does_not_start_fails_as_infrastructure(
     store, config, _, _ = world
     await write(store, HELLO, "print('hi')\n")
     runs = run_manager(
-        store=store, config=config,
+        store=store, config=config, runner=fake_runner(sandbox=False),
         executor=LocalScriptExecutor(venv_scripts=tmp_path / "no-venv" / "Scripts"),
     )
     state = await run_script(runs, HELLO)
@@ -504,3 +505,16 @@ async def test_a_script_run_counts_the_names_it_made_that_the_app_cannot_use(wor
     assert state.script.made_hidden == 1
     report = store.read_file(PROJECT, f"agents/a/runs/{state.run_id}/run-report.md").text
     assert "- Made: ok.txt (1 name hidden: the app cannot use it; rename it in VS Code)" in report
+
+
+async def test_sandbox_mode_refuses_a_script_run_before_any_record(world):
+    """SPEC §5: in sandbox mode, Wocai's script executor does not run; a
+    script runs in the sandboxed shell of Copilot."""
+    store, config, _, _ = world
+    await write(store, HELLO, "print('hi')\n")
+    runs = run_manager(store=store, config=config, runner=fake_runner(sandbox=True))
+    with pytest.raises(PathError) as refused:
+        await runs.start_script(PROJECT, "a", HELLO, [], USER)
+    assert refused.value.code == "sandbox_mode"
+    assert store.list_runs(PROJECT, "a") == []
+    assert runs.busy(PROJECT) is None

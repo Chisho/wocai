@@ -7,8 +7,10 @@ undo and redo on every step.
 
 **This branch** runs Wocai on native Windows. GitHub Copilot CLI is its only
 AI: each agent stage and each Assistant turn is one `copilot -p` process.
-There is no Docker, no script worker and no API key. The branch is for a
-demo; it is not a sandbox.
+There is no Docker, no script worker and no API key. Each stage and each
+turn runs in the sandbox of Copilot CLI, with lists of the paths that it
+can read and write; that sandbox has limits (`Wocai/SPEC.md` §11,
+"Sandbox"). The branch is for a demo.
 
 **Tested with Copilot CLI version:** brought up at work with 1.0.88; the probe has not run
 

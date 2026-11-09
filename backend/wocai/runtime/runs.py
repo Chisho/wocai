@@ -208,6 +208,9 @@ class RunManager:
         self._store = store
         self._config = config
         self._runner = runner
+        self.sandbox = runner.sandbox
+        """The mode of the runner (SPEC §5): in sandbox mode no script run
+        starts (`start_script`), and the Assistant has no run_script."""
         self._attempts = attempts
         self._executor = executor
         self._emit = emit
@@ -480,6 +483,12 @@ class RunManager:
         its own (copilot-local design §8.2). `path` is a `.py` file under
         `agents/<agent>/`; the script's cwd is the new run folder. Returns
         when the run folder and run.json exist; the script runs on."""
+        if self._runner.sandbox:
+            raise PathError(
+                "sandbox_mode",
+                "In sandbox mode, Wocai does not run a script. A script runs in the sandboxed shell "
+                "of Copilot: in a stage, or in an Assistant turn.",
+            )
         refuse_oversized_arguments(args)
         refuse_nul_arguments(args)
         script = self._script_file(project, agent, path)
@@ -1206,6 +1215,7 @@ class RunManager:
             ),
             previous=previous,
             attempt=stage.attempts,
+            sandbox=self._runner.sandbox,
         )
 
         async def observe(event: CopilotEvent) -> None:

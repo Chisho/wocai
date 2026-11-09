@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
 from wocai.assistant.changelog import summarize
-from wocai.assistant.prompt import INSTRUCTIONS, turn_prompt
+from wocai.assistant.prompt import INSTRUCTIONS, OPEN_INSTRUCTIONS, turn_prompt
 from wocai.assistant.tools import AssistantToolset
 from wocai.copilot.events import CopilotEvent, event_log
 from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_end, run_with_grant
@@ -397,7 +397,7 @@ class AssistantService:
         await self._persist(view, author)
         toolset = AssistantToolset(store=self._store, runs=self._runs, project=project, author=author)
         prompt = turn_prompt(
-            instructions=INSTRUCTIONS,
+            instructions=INSTRUCTIONS if self._runner.sandbox else OPEN_INSTRUCTIONS,
             snapshot=toolset.snapshot(),
             prior=prior,
             user_text=text,
@@ -573,13 +573,18 @@ class AssistantService:
         ]
         if missing:
             await self._store.apply(CreateRunsFolders(project=project, agents=missing), author)
-        readonly = [CANVAS_FILE, ASSISTANT_DIR]
-        for agent in agents:
-            if f"agents/{agent}/agent.json" in names[agent]:
-                readonly.append(f"agents/{agent}/agent.json")
-            readonly.append(f"agents/{agent}/runs")
+        readonly = [ASSISTANT_DIR, *(f"agents/{agent}/runs" for agent in agents)]
+        # `file_exists` does not look at case, as NTFS: an `Agent.json` on
+        # disk is the agent's settings too.
+        files = [
+            CANVAS_FILE,
+            *(f"agents/{agent}/agent.json" for agent in agents if self._store.file_exists(project, f"agents/{agent}/agent.json")),
+        ]
         return Sandboxed(
-            project=self._store.project_root(project), readwrite=TURN_READWRITE, readonly=tuple(readonly)
+            project=self._store.project_root(project),
+            readwrite=TURN_READWRITE,
+            readonly=tuple(readonly),
+            files=tuple(files),
         )
 
     def _direct_changes(self, project: str, turn_id: str) -> list[tuple[int, Change]]:

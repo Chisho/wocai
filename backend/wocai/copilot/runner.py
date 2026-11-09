@@ -29,7 +29,7 @@ import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, assert_never
 
 from pydantic import BaseModel
 
@@ -143,6 +143,8 @@ def copilot_args(*, prompt_file: Path, model: str | None, mode: Mode, share_file
                 args += ["--add-dir", str(folder)]
             for path in deny_writes:
                 args += ["--deny-tool", f"write({path})"]
+        case _:
+            assert_never(mode)
     args += ["--share", str(share_file)]
     if model:
         args += ["--model", model]

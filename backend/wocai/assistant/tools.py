@@ -355,7 +355,9 @@ ASSISTANT_TOOL_SPECS: list[ToolSpec] = [
     ),
 ]
 
-_NAMES = ", ".join(sorted(spec.name for spec in ASSISTANT_TOOL_SPECS))
+SANDBOX_TOOL_SPECS = [spec for spec in ASSISTANT_TOOL_SPECS if spec.name != "run_script"]
+"""The twelve tools of a turn in sandbox mode (SPEC §6): a script runs in
+the sandboxed shell of the turn, so run_script is not a tool."""
 
 class _BadArguments(PathError):
     """A tool called with the wrong shape, carried as a PathError so dispatch
@@ -383,12 +385,15 @@ class AssistantToolset:
         return list(self._marked)
 
     def specs(self) -> list[ToolSpec]:
-        return ASSISTANT_TOOL_SPECS
+        """The tools of the turn: twelve in sandbox mode, thirteen in mode off."""
+        return SANDBOX_TOOL_SPECS if self._runs.sandbox else ASSISTANT_TOOL_SPECS
 
     async def dispatch(self, call: ToolCall) -> ToolResult:
+        specs = self.specs()
         handler = getattr(self, f"_tool_{call.name}", None)
-        if handler is None:
-            return _error(f"There is no tool called {call.name!r}. The tools are: {_NAMES}.")
+        if handler is None or call.name not in {spec.name for spec in specs}:
+            names = ", ".join(sorted(spec.name for spec in specs))
+            return _error(f"There is no tool called {call.name!r}. The tools are: {names}.")
         try:
             return await handler(call.arguments)
         except PathError as exc:

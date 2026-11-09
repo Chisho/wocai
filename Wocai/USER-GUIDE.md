@@ -582,30 +582,48 @@ to make Wocai read Copilot correctly.
 
 ## Known limits
 
-- **Copilot can do what you can do.** Wocai starts Copilot with
-  `--allow-all-tools`. Copilot can run any command and read and write files
-  as your Windows user. Its only limits are the allowed folders and the
-  deny rules that Wocai gives it. Wocai is not a sandbox. Use it for demo
-  work.
+- **Copilot runs in its sandbox, and the sandbox has limits.** Wocai
+  starts Copilot with `--allow-all-tools` and `--sandbox`. Each stage and
+  each Assistant turn gets a list of the paths that it can read and a list
+  of the paths that it can write. Windows enforces these lists for
+  Copilot's shell and for each program that the shell starts, and they
+  have no network. Copilot's own file tools keep to the lists, but Windows
+  does not enforce that. Copilot itself is not sandboxed: it talks to
+  GitHub for the model. Names and sizes of files on the disks stay
+  visible. SPEC §11, "Sandbox", lists all the limits.
+- **Mode off has no sandbox.** `"sandbox": false` in `defaults` of
+  `config-copilot\app.json` turns the sandbox off, after a restart. It is
+  for tests only. In mode off, Copilot can do what you can do: run any
+  command and read and write files as your Windows user. Its only limits
+  are the allowed folders and the deny rules that Wocai gives it.
 - **Text in a document can control Copilot (prompt injection).** Copilot
   reads the files that you wire into an agent or attach to a message. Text
-  in such a file can tell Copilot to run commands as you: read your files,
-  use your GitHub sign-in, or send data over the network. A reply of the
+  in such a file can tell Copilot to run commands. In sandbox mode the
+  commands stay inside the lists of the stage or the turn. In mode off they
+  run as you: they can read your files, use your GitHub sign-in, or send
+  data over the network. A reply of the
   Assistant also goes into the prompts of the later turns. Use only
   documents that you trust.
-- **Your GitHub sign-in tokens are in the environment of Copilot.** This
-  is true for `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
+- **In sandbox mode, Copilot gets no GitHub token in its environment.** It
+  signs in from its own store (the sign-in of `copilot login`). A sign-in
+  only through `GH_TOKEN` or `COPILOT_GITHUB_TOKEN` does not work in
+  sandbox mode.
+- **In mode off, your GitHub sign-in tokens are in the environment of
+  Copilot.** This is true for `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`,
   `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` when they are set. A
   shell command of Copilot (for example `set`) can write a token into
   `run.log`, `assistant.log`, a session file or a workspace file. Wocai
   does not remove tokens from these files. Do not export or share a
   project whose files hold such output.
-- **Scripts and tokens.** A script that Wocai starts (a script run, or
-  Run script of the Assistant) does not get these variables. A script that
+- **Scripts.** In sandbox mode, Wocai starts no script: a script runs in
+  the sandboxed shell of Copilot, and the Run script command is refused. In
+  mode off, a script that Wocai starts (a script run, or Run script of the
+  Assistant) does not get the token variables. A script that
   Copilot starts from its shell gets them all. Every script runs as you,
   so every script can also read the stored GitHub sign-in (for example
   with `gh auth token`).
-- **The deny rules apply only to the file tool of Copilot.** A shell
+- **In mode off, the deny rules apply only to the file tool of
+  Copilot.** A shell
   command of Copilot can write any file, also `canvas.json` and the
   `history` folder.
 - **Wocai has no sign-in.** Any program on this computer can call each
@@ -631,8 +649,9 @@ to make Wocai read Copilot correctly.
   Copilot outside these places is not recorded, and Undo does not remove
   it. Examples: a new file in the project folder itself, or a file under
   `assistant/`, `history/` or a run folder.
-- **Whether Copilot keeps to the deny rules is not known yet.** The probe
-  finds this out.
+- **The sandbox was measured on one computer only.** The check on a work
+  computer is open. Whether Copilot keeps to the deny rules of mode off is
+  not known yet either. The probes find this out.
 - **A file that another program holds open.** An antivirus program or the
   search indexer can hold a file. Wocai tries a write 10 times in about
   0.5 seconds. If the file is still held, the write gives an error. Try

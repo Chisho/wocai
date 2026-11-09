@@ -63,6 +63,18 @@ def test_the_tool_names_are_the_thirteen_of_the_spec():
     )
 
 
+async def test_in_sandbox_mode_the_toolset_has_twelve_tools_and_no_run_script(world):
+    """SPEC §6: a script runs in the sandboxed shell of the turn. A call of
+    run_script is a tool that does not exist, and starts no run."""
+    store, _, runs, toolset = world
+    assert runs.sandbox is True
+    names = [spec.name for spec in toolset.specs()]
+    assert len(names) == 12 and "run_script" not in names
+    result = await call(toolset, "run_script", path="agents/a/workspace/x.py")
+    assert result.is_error
+    assert "There is no tool called 'run_script'" in result.content and "run_script," not in result.content
+
+
 async def test_add_agent_places_it_and_records_the_change(world):
     store, _, _, toolset = world
     out = payload(await call(toolset, "add_node", type="agent", name="extractor"))

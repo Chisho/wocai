@@ -145,12 +145,11 @@ From the reviews of Tasks 1–10 (each one checked against the code on
   `'GH_TOKEN' = 'abc'`, `Format-List` Name/Value rows, an old 40-character
   hex token in a sentence; `gh*_` and `github_pat_` values are always
   caught); sections 16 and 19.5 use different words for the same count;
-  it imports the private names `CopilotRunner._env` and
-  `scripts._active_processes` (a public helper would be better).
+  it imports the private name `scripts._active_processes` (a public helper would be better).
 - `npm ci` reports 5 audit findings (1 moderate, 2 high, 2 critical) in the
   frontend dependency tree.
 - From the re-review of the final fix (2026-10-28):
-  - `_reach_folders` (`backend/wocai/copilot/stage.py`) leaves out a reach
+  - `reach_folders` (`backend/wocai/copilot/open_mode.py`, mode off) leaves out a reach
     folder that is inside an own folder, but not one that holds an own
     folder. A hand-edited `canvas.json` with an Input at `notes.md` gives
     `write(<project root>)`; at `agents/<a>/x.md` it gives
@@ -252,6 +251,25 @@ Progress (design §14):
   the `--share` move, `RuntimeView`), step 8 (the UI), step 9
   (`probe-sandbox.ps1`, one live check here, then at work).
   `--available-tools` waits for the live check.
+- Done before step 7 (security review of steps 4 and 5, H1): in sandbox mode
+  `start_script` refuses with `sandbox_mode`, the turn has twelve tools, and
+  both prompts have the lines of sandbox mode.
+- For the user to decide (the reviews of steps 4 and 5, 2026-11-09):
+  1. The outputs of finished stages outside their stage folder, and the
+     copies of a stage run, are read-write for a later stage. Make them
+     read-only (a SPEC §5 change)?
+  2. A file in an agent's workspace (hooks, `.mcp.json`, `.github`, a
+     fake `.git`) can maybe change how Copilot starts there later. Test it
+     in `probe-sandbox.ps1`, and refuse such files in stop 2 (a SPEC §5
+     change)?
+  3. `--secret-env-vars=HTTP_PROXY,HTTPS_PROXY`, so a proxy password does
+     not reach the sandboxed shell (a flag of SPEC §5)?
+  4. Make the prompt of the current attempt read-only, and add to SPEC
+     §11 that a rename of the stage folder (F28) opens the older records?
+- For step 6: run `check_lists` again at stops 4 and 6 (a junction swap
+  keeps the name). For step 7: write the temporary file of each record in
+  a folder that is on no list. For step 9: check whether the host and the
+  sandbox share a temporary file in `tmp\`.
 
 #### TASK-093 — Connect to the company's MCP tools — **Low** (waits for the company)
 

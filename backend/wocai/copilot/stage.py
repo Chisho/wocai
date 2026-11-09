@@ -27,11 +27,11 @@ from wocai.copilot.events import CopilotEvent
 from wocai.copilot.runner import CopilotRun, CopilotRunner, copilot_end, run_with_grant
 from wocai.copilot.exchange import Grant
 from wocai.copilot.open_mode import stage_open
-from wocai.copilot.sandbox import Sandboxed
+from wocai.copilot.sandbox import STOP_PREFIX, Sandboxed, SandboxRefused
 from wocai.store.attempts import AttemptStore
 from wocai.store.author import Author
 from wocai.store.commands import WriteFile
-from wocai.store.paths import PathError, resolve_in_project
+from wocai.store.paths import PathError, is_store_owned, resolve_in_project
 from wocai.store.runstate import RUNTIME_OWNED, EndedBy, plain_path, run_dir
 from wocai.store.store import ProjectStore, hidden_note
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
@@ -299,6 +299,14 @@ WORKING_AGREEMENT = """\
   that is on disk.\
 """
 
+SANDBOX_AGREEMENT = """\
+- Put temporary files in $env:TEMP. A script has no internet, no local
+  network, no git and no node: a script that needs one of them fails, and
+  that is a result to report. Ignore the PowerShell line
+  "InitializeDefaultDrives ... failed" at the start of each shell command.\
+"""
+"""The lines that sandbox mode adds to the working agreement (SPEC §5)."""
+
 HOW_TO_FINISH = """\
 End the stage with one of the two commands below. Run the command in your
 shell. A command that succeeds prints a short confirmation and exits with
@@ -413,8 +421,10 @@ def stage_prompt(
     manifest: Manifest,
     previous: PreviousAttempt | None,
     attempt: int,
+    sandbox: bool,
 ) -> str:
-    """The prompt file of one stage attempt, as Markdown.
+    """The prompt file of one stage attempt, as Markdown. `sandbox` adds the
+    lines of sandbox mode to the working agreement (`SANDBOX_AGREEMENT`).
 
     It has no file content other than `soul` and `rules`, which are the
     instructions, not data. All else is a path that Copilot reads when it
@@ -443,7 +453,7 @@ def stage_prompt(
         "## What you deliver (your output template)",
         _deliverables(manifest.deliverables, run_folder),
         "## How to work",
-        WORKING_AGREEMENT,
+        f"{WORKING_AGREEMENT}\n{SANDBOX_AGREEMENT}" if sandbox else WORKING_AGREEMENT,
         *(["## The attempt before this one", _resume(previous)] if previous is not None else []),
         "## How to finish",
         HOW_TO_FINISH.format(
@@ -530,24 +540,47 @@ def _stage_lists(
 ) -> Sandboxed:
     """The lists of one attempt in sandbox mode (SPEC §5): the workspace and
     the run folder are read-write. Read-only, also inside the run folder:
-    the stage's scripts folder, each input and upstream output file (not
-    its folder), the run's records that the runtime writes, the folder of
-    each `finished` stage and the records of the older attempts of this
-    stage (those that exist). `run_with_grant` adds the fixed roots and the
-    attempt's own folders, and checks every path."""
+    the stage's scripts folder and the folder of each `finished` stage; and,
+    as files (`Sandboxed.files`: regular files with one name), each input
+    and upstream output (not its folder), the run's records that the
+    runtime writes and the records of the older attempts of this stage
+    (those that exist). `run_with_grant` adds the fixed roots and the
+    attempt's own folders, and checks every path. Raises SandboxRefused for
+    an input that names a file of the store (`canvas.json`, `history`,
+    `assistant`) or an `agent.json`: the stage has no access to them."""
+    root = store.project_root(project)
+    for path in dict.fromkeys(reach):
+        _refuse_owned_input(root, path)
     older = [
         f"{run_rel}/{stage}/{name}{attempt_suffix(number)}.md"
         for number in range(1, attempt)
         for name in ATTEMPT_RECORDS
     ]
-    readonly = [
-        *([scripts] if scripts else []),
+    files = [
         *dict.fromkeys(reach),
         *(f"{run_rel}/{name}" for name in sorted(RUNTIME_OWNED)),
-        *(f"{run_rel}/{folder}" for folder in finished if folder != stage),
         *(path for path in older if store.file_exists(project, path)),
     ]
-    return Sandboxed(project=store.project_root(project), readwrite=(workspace, run_rel), readonly=tuple(readonly))
+    readonly = [
+        *([scripts] if scripts else []),
+        *(f"{run_rel}/{folder}" for folder in finished if folder != stage),
+    ]
+    return Sandboxed(project=root, readwrite=(workspace, run_rel), readonly=tuple(readonly), files=tuple(files))
+
+
+def _refuse_owned_input(root: Path, path: str) -> None:
+    """Raise SandboxRefused when `path`, as it resolves, is a file of the
+    store or an agent's `agent.json`. As it resolves: an 8.3 short name or
+    a case variant is the same file."""
+    try:
+        resolved = resolve_in_project(root, path).relative_to(root.resolve()).as_posix()
+    except PathError as exc:
+        raise SandboxRefused(f"{STOP_PREFIX}the input {path} is refused: {exc.message}") from exc
+    parts = PurePosixPath(resolved).parts
+    if is_store_owned(resolved) or (
+        len(parts) == 3 and parts[0].casefold() == "agents" and parts[2].casefold() == "agent.json"
+    ):
+        raise SandboxRefused(f"{STOP_PREFIX}the input {path} is a file that Wocai owns, not an input.")
 
 
 async def run_copilot_stage(
@@ -601,14 +634,17 @@ async def run_copilot_stage(
     scripts_rel = f"agents/{agent}/workflow/{stage}/scripts"
     scripts = scripts_rel if _folder_exists(store, project, scripts_rel) else None
     toolset = StageToolset(store=store, project=project, agent=agent, run_id=run_id)
-    mode = (
-        _stage_lists(
-            store, project, workspace=workspace, run_rel=run_rel, stage=stage, attempt=attempt,
-            scripts=scripts, reach=reach, finished=finished,
+    try:
+        mode = (
+            _stage_lists(
+                store, project, workspace=workspace, run_rel=run_rel, stage=stage, attempt=attempt,
+                scripts=scripts, reach=reach, finished=finished,
+            )
+            if runner.sandbox
+            else stage_open(root, agent, run_rel, [workspace, run_rel, *([scripts] if scripts else [])], scripts, reach)
         )
-        if runner.sandbox
-        else stage_open(root, agent, run_rel, [workspace, run_rel, *([scripts] if scripts else [])], scripts, reach)
-    )
+    except SandboxRefused as exc:
+        return _failed("copilot_error", str(exc), None)
     ran, unavailable = await run_with_grant(
         runner,
         attempts,

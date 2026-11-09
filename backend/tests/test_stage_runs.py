@@ -362,7 +362,7 @@ async def test_no_source_refuses_and_leaves_no_run_folder(world):
 # -- design 5 ----------------------------------------------------------
 
 
-async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted(world):
+async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_refused_in_sandbox_mode(world):
     await full_run(world)
     copilot_starts(world.tmp_path, held("10-extract"), work("20-classify"), work("30-report"))
     live = await world.runs.start(P, A, USER)
@@ -385,10 +385,11 @@ async def test_live_runs_refuse_both_ways_and_a_script_run_beside_it_is_accepted
         await world.runs.start_stage(P, A, "30-report", USER)
     assert refused.value.code == "run_in_progress"
 
+    # Sandbox mode: no script run starts, also not beside a stage run (SPEC §5).
     await world.store.apply(WriteFile(project=P, path=HELLO, text="print('hi')\n"), USER)
-    script = await world.runs.start_script(P, A, HELLO, [], USER)
-    done = await world.runs.wait(P, A, script.run_id, timeout_s=60)
-    assert done.status == "finished" and done.kind == "script"
+    with pytest.raises(PathError) as refused:
+        await world.runs.start_script(P, A, HELLO, [], USER)
+    assert refused.value.code == "sandbox_mode"
     assert world.runs.active_run_for(P, A) == t.run_id
     await until(lambda: (world.project / run_dir(A, t.run_id) / "20-classify/prompt.md").exists(), 30)
     release(world, t.run_id, "20-classify")

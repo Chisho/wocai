@@ -280,6 +280,7 @@ async def test_prompt_file_saved(world, monkeypatch):
         manifest=Manifest(inputs=(str(world.root / INPUT),)),
         previous=None,
         attempt=1,
+        sandbox=True,
     )
     await run(world, monkeypatch, [say("hi")], prompt=prompt)
     saved = world.store.read_file("demo", f"{RUN_REL}/10-x/prompt.md").text
@@ -729,6 +730,7 @@ def test_the_prompt_has_the_manifest_the_deliverables_and_how_to_finish():
         ),
         previous=None,
         attempt=1,
+        sandbox=True,
     )
     assert "stage 2 of 3" in prompt
     assert "D:\\Ana Maria\\files\\raport ştiinţific.pdf" in prompt
@@ -751,6 +753,7 @@ def test_each_attempt_has_its_own_report_draft():
         prompt = stage_prompt(
             soul="", rules="", agent="x", stage_folder="10-x", position=(1, 1), run_folder="R",
             manifest=Manifest(), previous=None, attempt=attempt,
+            sandbox=True,
         )
         return next(line for line in prompt.splitlines() if "wocai finish-stage --outputs" in line)
 
@@ -765,6 +768,7 @@ def test_a_resumed_stage_is_told_how_the_last_attempt_ended():
         manifest=Manifest(),
         previous=PreviousAttempt(attempt=1, ended_by="no_result", reason="It stopped early."),
         attempt=2,
+        sandbox=True,
     )
     assert "This is attempt 2 at this stage." in prompt
     assert "It stopped early." in prompt
@@ -777,6 +781,7 @@ def test_a_stage_run_says_so_and_names_the_source():
         manifest=Manifest(stage_run=True, prior_source="20261001-000000"),
         previous=None,
         attempt=1,
+        sandbox=True,
     )
     assert "This is a stage run" in prompt
     assert "copied from run 20261001-000000" in prompt
@@ -866,3 +871,45 @@ async def test_a_tools_file_that_cannot_be_written_is_a_fault_of_wocai(world, mo
         await run(world, monkeypatch, [say("never")])
     assert attempt_folders(world.attempts) == []
     assert not (world.run_folder / "10-x" / "argv.json").exists()
+
+
+@pytest.mark.parametrize("sandbox", [True, False])
+def test_the_working_agreement_has_the_lines_of_sandbox_mode_only_in_sandbox_mode(sandbox):
+    """SPEC §5: in sandbox mode the agent is told about $env:TEMP, the
+    missing network, git and node, and the PowerShell line to ignore."""
+    prompt = stage_prompt(
+        soul="s", rules="r", agent="x", stage_folder="10-x", position=(1, 1), run_folder="R",
+        manifest=Manifest(), previous=None, attempt=1, sandbox=sandbox,
+    )
+    for line in ("$env:TEMP", "no internet, no local", "InitializeDefaultDrives"):
+        assert (line in prompt) is sandbox, line
+
+
+@pytest.mark.parametrize(
+    "reach, words",
+    [
+        (("canvas.json",), "a file that Wocai owns"),
+        (("CANVAS.JSON",), "a file that Wocai owns"),
+        (("agents/x/agent.json",), "a file that Wocai owns"),
+        (("history",), "a file that Wocai owns"),
+        (("files",), "is not a file"),
+    ],
+)
+async def test_an_input_that_is_not_a_plain_project_file_stops_the_attempt(world, monkeypatch, reach, words):
+    """SPEC §5: inputs are files, never their folders, and the stage has no
+    access to canvas.json, history or agent.json (security review M1)."""
+    outcome, events = await run(world, monkeypatch, [say("never")], reach=reach)
+    assert outcome.status == "failed" and outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (the lists): ")
+    assert words in outcome.reason
+    assert events == []
+    assert not (world.run_folder / "10-x" / "argv.json").exists()
+
+
+async def test_an_input_with_a_second_name_stops_the_attempt(world, monkeypatch):
+    """A hard link could give the sandbox a file outside the project
+    (security review L3)."""
+    os.link(world.root / INPUT, world.tmp_path / "second name.pdf")
+    outcome, _ = await run(world, monkeypatch, [say("never")])
+    assert outcome.ended_by == "copilot_error"
+    assert "more than one name" in outcome.reason

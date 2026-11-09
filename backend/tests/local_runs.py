@@ -38,8 +38,10 @@ def attempt_store() -> AttemptStore:
     return AttemptStore(load_settings().config_root)
 
 
-def fake_runner() -> CopilotRunner:
-    return CopilotRunner(command=fake_command(), venv_scripts=VENV_SCRIPTS)
+def fake_runner(*, sandbox: bool = True) -> CopilotRunner:
+    """The fake Copilot, in sandbox mode unless a test of script runs sets
+    mode off (SPEC §5: in sandbox mode no script run starts)."""
+    return CopilotRunner(command=fake_command(), venv_scripts=VENV_SCRIPTS, sandbox=sandbox)
 
 
 def run_manager(

@@ -25,23 +25,26 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import wocai
 from wocai.runtime.scripts import venv_env
 from wocai.store import confined
-from wocai.store.paths import PathError
+from wocai.store.paths import PathError, normalize_relpath
 
 
 @dataclass(frozen=True)
 class Sandboxed:
     """The project part of the lists of one attempt or turn: paths relative
     to `project`, in the store's spelling (`agents/a/workspace`). Each one
-    must exist when Copilot starts: a read-write path as a real folder, a
-    read-only path as a real file or folder (`check_lists`)."""
+    must exist when Copilot starts (`check_lists`): a `readwrite` path as a
+    real folder, a `readonly` path as a real file or folder, and a `files`
+    path (read-only too) as a regular file with one name."""
 
     project: Path
     readwrite: tuple[str, ...]
     readonly: tuple[str, ...]
+    files: tuple[str, ...] = ()
 
 
 class SandboxRefused(Exception):
@@ -93,23 +96,48 @@ def fixed_roots(venv_scripts: Path) -> tuple[Path, ...]:
     )
 
 
-def _project_path(lists: Sandboxed, relpath: str, *, folder: bool) -> Path:
+STOP_PREFIX = "Sandbox stop (the lists): "
+"""The start of the reason of stop 2, so the reason names the stop."""
+
+Kind = Literal["dir", "file", "any"]
+
+
+def _refused(text: str) -> SandboxRefused:
+    return SandboxRefused(STOP_PREFIX + text)
+
+
+def _project_path(lists: Sandboxed, relpath: str, kind: Kind) -> Path:
     """The absolute path of one project entry, after its check: a real
-    folder (`folder`), else a real file or folder, with no link or
-    junction at any part of the path."""
+    folder ("dir"), a regular file with one name ("file"), or either
+    ("any"), with no link or junction at any part of the path. The path
+    is built from the checked spelling (`normalize_relpath`)."""
     try:
-        found = confined.kind(lists.project, relpath)
+        parts = normalize_relpath(relpath).parts
+        found = confined.lstat(lists.project, relpath)
     except PathError as exc:
-        raise SandboxRefused(f"The path {relpath} of the sandbox lists is refused: {exc.message}") from exc
+        raise _refused(f"the path {relpath} is refused: {exc.message}") from exc
     if found is None:
-        raise SandboxRefused(f"The path {relpath} of the sandbox lists does not exist.")
-    if found == "link":
-        raise SandboxRefused(f"The path {relpath} of the sandbox lists is a link or a junction.")
-    if found == "other":
-        raise SandboxRefused(f"The path {relpath} of the sandbox lists is not a file or a folder.")
-    if folder and found != "dir":
-        raise SandboxRefused(f"The read-write path {relpath} of the sandbox lists is not a folder.")
-    return lists.project.joinpath(*relpath.split("/"))
+        raise _refused(f"the path {relpath} does not exist.")
+    what = confined.kind_of(found)
+    if what == "link":
+        raise _refused(f"the path {relpath} is a link or a junction.")
+    if what == "other":
+        raise _refused(f"the path {relpath} is not a file or a folder.")
+    if kind == "dir" and what != "dir":
+        raise _refused(f"the read-write path {relpath} is not a folder.")
+    if kind == "file":
+        if what != "file":
+            raise _refused(f"the path {relpath} is not a file.")
+        if found.st_nlink != 1:
+            # A hard link could give the sandbox a file outside the project.
+            raise _refused(f"the file {relpath} has more than one name (a hard link).")
+    return lists.project.joinpath(*parts)
+
+
+def _too_wide(root: Path, project: Path) -> bool:
+    """A fixed root that would open too much: a drive root, the user's home
+    folder, or a folder that holds the project."""
+    return root.parent == root or root == Path.home().resolve() or project.resolve().is_relative_to(root)
 
 
 def check_lists(
@@ -119,15 +147,24 @@ def check_lists(
     names it. Gives (read-write, read-only).
 
     A project path must be in the project with no link or junction on its
-    way (`confined`), and exist. A fixed root must be a real folder. The
-    attempt's own folders (`calls\\`, `tmp\\`) are read-write: the attempt
-    store makes them in the attempt folder (`AttemptStore`). Raises
-    SandboxRefused for the first path that fails: fail closed."""
+    way (`confined`), and exist; `files` must be regular files with one
+    name. A fixed root must be a real folder, and not a drive root, the
+    user's home folder or a folder that holds the project. The attempt's
+    own folders (`calls\\`, `tmp\\`) are read-write: the attempt store makes
+    them in the attempt folder (`AttemptStore`). Raises SandboxRefused for
+    the first path that fails: fail closed. The reason starts with
+    `STOP_PREFIX`."""
     for root in fixed:
         if not confined.folder_exists(root):
-            raise SandboxRefused(f"The folder {root} of the sandbox lists is not a real folder.")
-    readwrite = [*(_project_path(lists, rel, folder=True) for rel in lists.readwrite), *attempt]
-    readonly = [*fixed, *(_project_path(lists, rel, folder=False) for rel in lists.readonly)]
+            raise _refused(f"the folder {root} is not a real folder.")
+        if _too_wide(root, lists.project):
+            raise _refused(f"the folder {root} would open too much: a drive, the home folder or the project.")
+    readwrite = [*(_project_path(lists, rel, "dir") for rel in lists.readwrite), *attempt]
+    readonly = [
+        *fixed,
+        *(_project_path(lists, rel, "any") for rel in lists.readonly),
+        *(_project_path(lists, rel, "file") for rel in lists.files),
+    ]
     return readwrite, readonly
 
 

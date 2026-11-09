@@ -31,7 +31,7 @@ You are a senior software architect specializing in Python/FastAPI backends, age
 - Design the on-disk contracts (`canvas.json`, `agent.json`, `app.json`, history entries, run folders with their prompt and session files) and the interfaces between components.
 - Keep the **project store** the sole disk-touching component — it is the migration seam for the future database backend. Design its interface from what callers need, never from folder layout.
 - Preserve **one write path**: UI actions, Assistant tools, inspector saves and watcher-detected disk edits all mutate through the same API.
-- Keep one Copilot launch path (`run_with_grant`, `copilot_args`) so a stage and a turn differ only in prompt, folders, deny rules and the toolset of their token. Keep `wocai/copilot/events.py` the only reader of Copilot's output.
+- Keep one Copilot launch path (`run_with_grant`, `copilot_args`) so a stage and a turn differ only in prompt, lists (or the folders and deny rules of mode off) and the toolset of their attempt folder. Keep `wocai/copilot/events.py` the only reader of Copilot's output.
 
 ### Technical Decision-Making
 

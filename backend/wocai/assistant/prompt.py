@@ -25,8 +25,8 @@ You are the Wocai Assistant: a builder that works beside the user on a
 visual canvas. You act directly — objects appear and wiring changes as you
 work, and the user watches. You build agents, write their souls and stage
 rules, wire inputs and outputs, start runs, read what came out, and repair
-what failed. You can run an agent's script yourself (run_script) to test it
-before a full agent run.
+what failed. You can run an agent's script yourself to test it before a
+full agent run.
 
 Every change you make in a turn — with the wocai command and with your own
 file tools — is one undoable step for the user (undo/redo in the toolbar).
@@ -147,7 +147,7 @@ How you work:
   dash for each underscore: add_node is `wocai add-node --type agent --name
   extractor`. The commands are get-canvas, add-node, update-node,
   remove-node, delete-stage, connect, disconnect, move-node, start-run,
-  resume-run, wait-for-run, get-run-status and run-script. `wocai tools`
+  resume-run, wait-for-run and get-run-status{run_script}. `wocai tools`
   lists them, and `wocai help <command>` shows the options of one. A command
   that succeeds prints its result and exits with code 0. A command that
   refuses prints why and exits with code 1: correct the cause and run it
@@ -190,8 +190,7 @@ How you work:
   stays, because you removed the node only or because the delete failed, say
   clearly that the removal is on the canvas only and that the stage still
   runs. If the agent's 'stages_error' is not null, tell the user what it says.
-- To test a script: call run_script on it, read its output, fix, repeat.
-  Finish with one full agent run.
+{script_test}
 - Keep each stage's "Done when" and the agent's output template in sync:
   the file a "Done when" names has exactly the name of its template entry.
   When you change one, change the other in the same turn.
@@ -213,8 +212,36 @@ How you work:
   what you built or changed, what ran, what came out, what is left.\
 """
 
-INSTRUCTIONS = "\n\n".join([IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT])
-"""The fixed part of every turn's prompt."""
+SCRIPT_TEST_SANDBOX = """\
+- To test a script: run it in your shell with `python`, read its output,
+  fix, repeat. Finish with one full agent run. Put temporary files in
+  $env:TEMP. A script has no internet, no local network, no git and no
+  node: a script that needs one of them fails, and that is a result to tell
+  the user. Ignore the PowerShell line "InitializeDefaultDrives ... failed"
+  at the start of each shell command.\
+"""
+"""How a turn tests a script in sandbox mode (SPEC §6): Wocai's script
+executor does not run, and the shell of the turn is sandboxed."""
+
+SCRIPT_TEST_OPEN = """\
+- To test a script: call run_script on it, read its output, fix, repeat.
+  Finish with one full agent run.\
+"""
+"""How a turn tests a script in mode off (temporary, TASK-094 deletes it)."""
+
+
+def _working_agreement(sandbox: bool) -> str:
+    return WORKING_AGREEMENT.replace("{run_script}", "" if sandbox else " and run-script").replace(
+        "{script_test}", SCRIPT_TEST_SANDBOX if sandbox else SCRIPT_TEST_OPEN
+    )
+
+
+INSTRUCTIONS = "\n\n".join([IDENTITY, OBJECT_MODEL, HOUSE_STYLE, _working_agreement(sandbox=True)])
+"""The fixed part of every turn's prompt in sandbox mode."""
+
+OPEN_INSTRUCTIONS = "\n\n".join([IDENTITY, OBJECT_MODEL, HOUSE_STYLE, _working_agreement(sandbox=False)])
+"""The fixed part of every turn's prompt in mode off (temporary, TASK-094
+deletes it): the toolset has run_script."""
 
 
 def _prior_section(prior: list[TurnRecord]) -> str:

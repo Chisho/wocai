@@ -186,7 +186,7 @@ def login_keys(home: Path) -> dict:
     Copilot is not signed in, and it says so."""
     path = home / LOGIN_FILE
     try:
-        data = json.loads(_COMMENT_LINE.sub("", path.read_text(encoding="utf-8")))
+        data = json.loads(_COMMENT_LINE.sub("", path.read_text(encoding="utf-8-sig")))
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -195,7 +195,30 @@ def login_keys(home: Path) -> dict:
     if not isinstance(data, dict):
         log.warning("the sign-in keys of Copilot CLI in %s cannot be read: not a JSON object", path)
         return {}
-    return {key: data[key] for key in LOGIN_KEYS if key in data}
+    kept = {}
+    for key in LOGIN_KEYS:
+        if key not in data:
+            continue
+        if _login_shape(data[key], many=key == "loggedInUsers"):
+            kept[key] = data[key]
+        else:
+            log.warning("the sign-in key %s of Copilot CLI in %s has a shape that Wocai does not know", key, path)
+    return kept
+
+
+def _login_shape(value: object, *, many: bool) -> bool:
+    """A user of Copilot's sign-in (an object of short texts), or a list of
+    them (`many`). Any other value is not copied: only what the sign-in
+    needs comes across."""
+
+    def user(item: object) -> bool:
+        return isinstance(item, dict) and all(
+            isinstance(name, str) and isinstance(text, str) and len(text) <= 256 for name, text in item.items()
+        )
+
+    if many:
+        return isinstance(value, list) and len(value) <= 32 and all(user(item) for item in value)
+    return user(value)
 
 
 def _check_calls(folder: AttemptFolder) -> None:

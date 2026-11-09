@@ -107,6 +107,7 @@ _STATUS_FOR_CODE = {
     "copy_source": 400,
     # TASK-092 (the sandbox).
     "sandbox_setting": 400,
+    "sandbox_mode": 409,
 }
 
 # Filesystem failures a client can actually understand and act on, mapped onto

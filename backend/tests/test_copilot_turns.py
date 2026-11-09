@@ -348,10 +348,10 @@ async def test_the_policy_of_a_turn(world):
     assert readwrite[:2] == [str(folder / "files"), str(folder / "agents")]
     assert [Path(path).name for path in readwrite[2:]] == ["calls", "tmp"]
     assert filesystem["readonlyPaths"][3:] == [
-        str(folder / "canvas.json"),
         str(folder / "assistant"),
-        str(folder / "agents/extractor/agent.json"),
         str(folder / "agents/extractor/runs"),
+        str(folder / "canvas.json"),
+        str(folder / "agents/extractor/agent.json"),
     ]
     assert filesystem["deniedPaths"] == []
     every = [*readwrite, *filesystem["readonlyPaths"]]
@@ -389,6 +389,20 @@ async def test_a_turn_with_a_runs_folder_that_is_a_junction_fails_before_copilot
     turn = await wait_turn(http, turn_id)
     assert turn["status"] == "failed"
     assert "agents/linked/runs" in turn["reason"]
+    assert not (root / "assistant/turns/argv.json").exists()
+
+
+async def test_a_turn_with_no_files_folder_fails_before_copilot(world):
+    """Stop 2: each path of the lists must exist."""
+    import shutil
+
+    http, script, root = world
+    shutil.rmtree(root / "files")
+    queue_runs(script, [[final("never")]])
+    turn_id = await start_turn(http, "Hello.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert turn["reason"].startswith("Sandbox stop (the lists): ") and "files" in turn["reason"]
     assert not (root / "assistant/turns/argv.json").exists()
 
 
@@ -480,10 +494,10 @@ async def test_the_turns_tools_are_the_structure_and_run_commands(world):
     turn_id = await start_turn(http, "Hello.")
     assert (await wait_turn(http, turn_id))["status"] == "finished"
     names = sorted(line.split()[0] for line in (root / "tools.txt").read_text().splitlines() if line.strip())
+    # Sandbox mode: twelve tools, no run-script (SPEC §6).
     assert names == [
         "add-node", "connect", "delete-stage", "disconnect", "get-canvas", "get-run-status",
-        "move-node", "remove-node", "resume-run", "run-script", "start-run", "update-node",
-        "wait-for-run",
+        "move-node", "remove-node", "resume-run", "start-run", "update-node", "wait-for-run",
     ]
 
 

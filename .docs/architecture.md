@@ -132,8 +132,9 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   locate (an npm .cmd shim is run as node index.js), run_with_grant (the attempt
 │   │   │   │                  #   folder, the exchange, the lists and the policy, the environment; the end
 │   │   │   │                  #   removes the folder), copilot_end, CopilotUnavailable, CopilotMissing
-│   │   │   ├── sandbox.py     # sandbox mode: Sandboxed (project, readwrite, readonly), check_lists (stop 2),
-│   │   │   │                  #   fixed_roots, policy_settings, sandbox_env (PASSED_VARIABLES), SandboxRefused
+│   │   │   ├── sandbox.py     # sandbox mode: Sandboxed (project, readwrite, readonly, files), check_lists (stop 2,
+│   │   │   │                  #   STOP_PREFIX), fixed_roots, policy_settings, sandbox_env (PASSED_VARIABLES),
+│   │   │   │                  #   SandboxRefused
 │   │   │   ├── open_mode.py   # mode off (temporary, TASK-094 deletes it): Open (add_dirs, deny_writes),
 │   │   │   │                  #   stage_open (reach_folders, stage_add_dirs, stage_deny_writes), turn_open
 │   │   │   │                  #   (turn_deny_writes), open_env
@@ -198,8 +199,10 @@ never modified, and git-ignored on this branch).
 │   │   │   ├── tools.py       # AssistantToolset: the 13 tools the `wocai` command offers in a turn (canvas: get_canvas,
 │   │   │   │                  #   add_node, update_node, remove_node, delete_stage, connect, disconnect, move_node;
 │   │   │   │                  #   runs: start_run,
-│   │   │   │                  #   resume_run, wait_for_run, get_run_status, run_script); marked_changes, snapshot
-│   │   │   ├── prompt.py      # INSTRUCTIONS (IDENTITY, OBJECT_MODEL, HOUSE_STYLE, WORKING_AGREEMENT), turn_prompt
+│   │   │   │                  #   resume_run, wait_for_run, get_run_status, run_script of mode off);
+│   │   │   │                  #   SANDBOX_TOOL_SPECS (twelve); marked_changes, snapshot
+│   │   │   ├── prompt.py      # INSTRUCTIONS (sandbox mode) and OPEN_INSTRUCTIONS (mode off): IDENTITY, OBJECT_MODEL,
+│   │   │   │                  #   HOUSE_STYLE, WORKING_AGREEMENT with SCRIPT_TEST_SANDBOX or _OPEN; turn_prompt
 │   │   │   │                  #   (the time limit, the project snapshot, the last PRIOR_TURNS = 10 turns, the
 │   │   │   │                  #   message, the attachments)
 │   │   │   ├── service.py     # AssistantService: one turn = one Copilot process; the prompt file, the grant with
@@ -551,11 +554,14 @@ stage; the route's project, agent and run id are the run's identity, and a
    `StageToolset` and picks the mode of the runner (`runner.sandbox`). In
    sandbox mode, `_stage_lists` gives a `Sandboxed`: read-write the
    workspace and the run folder; read-only `workflow/<stage>/scripts` when
-   `list_dir` finds it, each input and upstream output file, the run's
-   `run-report.md`, `run.json` and `run.log`, the folder of each finished
-   stage (`finished`, from `run.json`; not this stage) and the records of
-   the older attempts of this stage that exist (`ATTEMPT_RECORDS`:
-   `prompt`, `copilot-session`, `report`, with `attempt_suffix`). In mode
+   `list_dir` finds it and the folder of each finished stage (`finished`,
+   from `run.json`; not this stage); read-only as `files` (regular files
+   with one name) each input and upstream output, the run's
+   `run-report.md`, `run.json` and `run.log`, and the records of the older
+   attempts of this stage that exist (`ATTEMPT_RECORDS`: `prompt`,
+   `copilot-session`, `report`, with `attempt_suffix`).
+   `_refuse_owned_input` stops the attempt (`copilot_error`) when an
+   input, as it resolves, is a store-owned name or an `agent.json`. In mode
    off, `stage_open` (`copilot/open_mode.py`) computes the reach folders
    (`reach_folders`: the parent folder of each input and upstream output
    that is not the workspace, the run folder or the scripts folder, nor in
@@ -660,9 +666,11 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   (`AttemptStore.make`), starts its `Exchange` (which writes
   `calls/tools.json`). In sandbox mode it then checks the lists
   (`check_lists`, stop 2: each project path exists, as a real folder for
-  read-write and a real file or folder for read-only, with no link or
-  junction on its way through `confined.kind`; each fixed root is a real
-  folder), adds the fixed roots (`fixed_roots`: the venv, the package
+  read-write, a real file or folder for read-only and a regular file with
+  `st_nlink` 1 for `files`, with no link or junction on its way through
+  `confined.lstat` and `kind_of`; each fixed root is a real folder and not
+  a drive root, the home folder or a folder that holds the project; the
+  reason starts with `STOP_PREFIX`), adds the fixed roots (`fixed_roots`: the venv, the package
   `wocai`, the base Python) at the head of the read-only list and the
   attempt's `calls/` and `tmp/` at the end of the read-write list, writes
   the policy (`AttemptStore.write_policy`: `home/settings.json` from
@@ -906,9 +914,9 @@ the project), reconciles the project, mints the turn id, writes the
 `turn_prompt`, sets the live view, notifies, and spawns the supervisor.
 `_drive` writes the prompt (`WriteTurnPrompt`, `assistant/turns/<id>.md`),
 picks the mode of the runner — in sandbox mode `_turn_lists` (read-write
-`TURN_READWRITE` = `files`, `agents`; read-only `canvas.json`,
-`assistant`, each `agents/<a>/agent.json` that exists and each
-`agents/<a>/runs`; a missing `runs` is made first with
+`TURN_READWRITE` = `files`, `agents`; read-only `assistant` and each
+`agents/<a>/runs`, and as `files` `canvas.json` and each
+`agents/<a>/agent.json` that `file_exists` finds (in any case); a missing `runs` is made first with
 `CreateRunsFolders`, a record that is never undoable), in mode off
 `turn_open` (the one add-dir = the project folder; `turn_deny_writes`:
 `canvas.json`, `history`, `assistant/transcript.jsonl`,
@@ -938,10 +946,15 @@ and gives "wrote <path>" / "deleted <path>" changes; `_finish` merges them
 with `toolset.marked_changes()` in history order (by `seq`) into the
 changelog (`changelog.summarize`).
 
-**The toolset.** `AssistantToolset` (`assistant/tools.py`): thirteen tools
-(canvas and runs) on the same store commands the routes use, authored
-`Author(kind="assistant", id=<turn id>)`. `run_script` starts a script run
-through the run manager and waits for the script's limit plus 30 s. No
+**The toolset.** `AssistantToolset` (`assistant/tools.py`): twelve tools
+in sandbox mode (`SANDBOX_TOOL_SPECS`), thirteen in mode off
+(`ASSISTANT_TOOL_SPECS`, with `run_script`), from `RunManager.sandbox`;
+`dispatch` refuses a tool that `specs()` does not give. The tools work on
+the same store commands the routes use, authored
+`Author(kind="assistant", id=<turn id>)`. `run_script` (mode off) starts a
+script run through the run manager and waits for the script's limit plus
+30 s; in sandbox mode `RunManager.start_script` refuses with
+`sandbox_mode`. No
 tool reads or writes a file: Copilot does that with its own tools.
 
 **A stage with no node.** A run finds its stages from the workflow folders
@@ -1041,9 +1054,14 @@ undo restores just that. A file above the cap that went still makes the entry
 not reversible. A tool's error names the held file (`_failed_path`). For a
 partial entry it also says that part of the folder went and if undo restores it.
 
-**The prompt** (`assistant/prompt.py`): `INSTRUCTIONS` (identity, object
-model, house style — the twelve rules of `.docs/conventions.md`, kept in
-sync by hand — and the working agreement) and `turn_prompt` (the turn's
+**The prompt** (`assistant/prompt.py`): `INSTRUCTIONS` in sandbox mode and
+`OPEN_INSTRUCTIONS` in mode off (identity, object model, house style — the
+twelve rules of `.docs/conventions.md`, kept in sync by hand — and the
+working agreement; they differ only in how a script is tested:
+`SCRIPT_TEST_SANDBOX` runs it in the shell, with `$env:TEMP`, no network,
+no `git` and no `node`; `SCRIPT_TEST_OPEN` uses `run_script`). The stage
+prompt adds `SANDBOX_AGREEMENT` to its working agreement in sandbox mode
+(`stage_prompt(sandbox=...)`). `turn_prompt` (the turn's
 time limit and what to do with it, the snapshot of `get_canvas` as JSON,
 the last `PRIOR_TURNS` = 10 turns as text, the user's message, the
 attachments). Pure: no I/O.
@@ -1209,6 +1227,7 @@ has `model` and `time_limit_minutes` with the same bounds.
 | `arguments_too_large` | 400 | script arguments over the caps (the route answers 422 first) |
 | `invalid_config` | 409 | `app.json` or a user's `settings.json` that is not valid; a save of the settings over an `app.json` that is not valid |
 | `sandbox_setting` | 400 | a `PUT /api/config/app` that carries `defaults.sandbox` (only a hand edit of `app.json` sets the mode) |
+| `sandbox_mode` | 409 | a script run in sandbox mode (`RunManager.start_script`; the route, and `run_script` of mode off only) |
 | `layout_too_large` | 413 | a layout over 65,536 bytes |
 | `import_target`, `import_source` | 400 | a Files-panel import into or from a place that is not allowed |
 | `import_too_large`, `import_too_many` | 413 | the import caps |
@@ -1307,7 +1326,8 @@ These are the load-bearing rules. Full statements live in
 - **Copilot ↔ the app** — the `wocai` command uses no network: it writes
   request files in the `calls` folder of its own attempt
   (`<config root>/attempts/<random>/calls`), and the attempt's exchange
-  answers them. A stage attempt reaches two tools, a turn thirteen. There
+  answers them. A stage attempt reaches two tools, a turn twelve (thirteen
+in mode off). There
   is no token: the folder names the attempt and so the author, and it goes
   when the attempt ends. A program that writes in that folder can only
   call the tools of that attempt, and a forged answer can only mislead the

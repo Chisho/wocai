@@ -5,7 +5,7 @@ the attached files."""
 import json
 import re
 
-from wocai.assistant.prompt import INSTRUCTIONS, PRIOR_TURNS, turn_prompt
+from wocai.assistant.prompt import INSTRUCTIONS, OPEN_INSTRUCTIONS, PRIOR_TURNS, turn_prompt
 from wocai.store.author import Author
 from wocai.store.transcript import TurnRecord
 
@@ -117,9 +117,10 @@ def test_copilot_is_told_how_to_change_files_and_the_structure():
     assert "Change the structure of the project and start runs only with the wocai command" in text
     for command in (
         "get-canvas", "add-node", "update-node", "remove-node", "delete-stage", "connect", "disconnect",
-        "move-node", "start-run", "resume-run", "wait-for-run", "get-run-status", "run-script",
+        "move-node", "start-run", "resume-run", "wait-for-run", "get-run-status",
     ):
         assert command in text, command
+    assert "run-script" not in text and "run-script" in _flat(OPEN_INSTRUCTIONS)
     assert '`--outputs "@<file>"`' in text
     assert "Windows PowerShell 5.1 removes the double quotes inside an argument" in text
     assert "Stages are numbered with gaps: 10-, 20-, 30-." in text
@@ -204,14 +205,24 @@ def test_done_when_and_the_output_template_are_kept_in_sync_and_the_time_limit_l
 
 def test_the_assistant_runs_scripts_itself_with_the_one_venv():
     """The run-fix loop, and the one venv in the object model (copilot-local
-    design §8.2): no environment to sync."""
+    design §8.2): no environment to sync. Sandbox mode (SPEC §6): the script
+    runs in the shell of the turn, and run_script is not named."""
     text = _flat(INSTRUCTIONS)
-    assert "run_script" in text and "sync_environment" not in text
+    assert "run_script" not in text and "sync_environment" not in text
     assert "environment/" not in text
-    assert "You can run an agent's script yourself (run_script) to test it before a full agent run" in text
+    assert "You can run an agent's script yourself to test it before a full agent run" in text
     assert "Scripts run with the Python of Wocai's one venv." in text
-    assert "To test a script: call run_script on it, read its output, fix, repeat." in text
+    assert "To test a script: run it in your shell with `python`, read its output, fix, repeat." in text
     assert "Finish with one full agent run." in text
+    assert "Put temporary files in $env:TEMP." in text
+    assert "no internet, no local network, no git and no node" in text
+    assert "InitializeDefaultDrives" in text
+
+
+def test_in_mode_off_the_assistant_tests_a_script_with_run_script():
+    text = _flat(OPEN_INSTRUCTIONS)
+    assert "To test a script: call run_script on it, read its output, fix, repeat." in text
+    assert "InitializeDefaultDrives" not in text
 
 
 def test_the_assistant_is_told_not_to_change_the_packages_of_the_venv():

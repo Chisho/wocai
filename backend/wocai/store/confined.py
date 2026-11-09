@@ -130,6 +130,11 @@ def lstat(root: Path, relpath: str) -> os.stat_result | None:
     return _lstat_or_none(path)
 
 
+def kind_of(info: os.stat_result) -> Kind:
+    """The kind of a stat that `lstat` gave."""
+    return _kind(info)
+
+
 def kind(root: Path, relpath: str) -> Kind | None:
     found = lstat(root, relpath)
     return None if found is None else _kind(found)

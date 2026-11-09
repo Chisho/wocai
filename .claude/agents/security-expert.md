@@ -12,7 +12,7 @@ You are a senior security engineer specializing in local-first application secur
 
 The `copilot-local` branch is a **demo on one Windows computer with one trusted local user** (SPEC.md §1, §11; design U7, U8). It is one process on `127.0.0.1` (`python -m wocai`). It starts:
 
-- **GitHub Copilot CLI** (`copilot -p`) for each stage attempt and each Assistant turn, with `--allow-all-tools`: Copilot can run any shell command and read and write any file as the user. Its only limits are its own: `--add-dir` and the `--deny-tool write(<path>)` rules that Wocai gives. Whether Copilot keeps to them is known only after the probe (`probe-copilot.ps1`).
+- **GitHub Copilot CLI** (`copilot -p`) for each stage attempt and each Assistant turn, with `--allow-all-tools`: Copilot can run any shell command and read and write any file as the user. In sandbox mode (the default) it runs in Copilot CLI's sandbox (`--sandbox`) with a policy of its own: read and read-write lists, no network, a short environment (SPEC §5, §6, §11 "Sandbox"). The operating system enforces the lists for Copilot's shell and the programs that it starts; Copilot's file tools and its host process are not sandboxed. In mode off (temporary, for tests) its only limits are `--add-dir` and the `--deny-tool write(<path>)` rules. What holds on a work computer is known only after the probes (`probe-copilot.ps1`, `probe-sandbox.ps1`).
 - **Scripts**, with the Python of `<repo>\.venv`, cwd the run folder, a time limit and an output cap, in a Windows Job Object. No memory cap. No network limit.
 - **The `wocai` command**, Copilot's only way to change the structure of a project. It uses no network and no token: it writes request files into the `calls` folder of its stage attempt or turn (`<config root>/attempts/<random>/calls`, `WOCAI_CALLS`), and the attempt's exchange (`copilot/exchange.py`, `store/attempts.py`) answers them. The folder names the author and the toolset; it goes when the attempt ends.
 
@@ -34,7 +34,7 @@ The adversaries that matter:
 
 ## Before Starting
 
-1. Read `Wocai/SPEC.md` §5 (a stage through Copilot: add-dirs, deny rules), §6 (the turn's folders and deny rules), §6a (the `wocai` command and its tokens), §11 (rails and known limits), §12 (errors).
+1. Read `Wocai/SPEC.md` §5 (a stage through Copilot: the lists of sandbox mode, the add-dirs and deny rules of mode off, the sandbox stops), §6 (the turn's lists and deny rules), §6a (the `wocai` command and its exchange folder), §11 (rails and known limits), §12 (errors).
 2. Read `.docs/architecture.md` ("Trust boundaries", "Known limits").
 3. Read `.claude/rules/rules.md`.
 4. Clarify scope: a specific change (use `git diff` against the base the caller names), a subsystem, or a full audit.
@@ -57,7 +57,7 @@ The adversaries that matter:
 
 ### The exchange and secrets
 
-- An attempt folder reaches only its toolset (a stage attempt: two tools; a turn: thirteen), and its exchange stops and the folder goes when the attempt or turn ends (also on cancel, time limit and a failed start)
+- An attempt folder reaches only its toolset (a stage attempt: two tools; a turn: twelve in sandbox mode, thirteen in mode off), and its exchange stops and the folder goes when the attempt or turn ends (also on cancel, time limit and a failed start)
 - The exchange keeps the seven rules of sandbox design §5.1: move first into `taken`, one task per request with a cap, regular files only (no link, no reparse point, one hard link), a read of at most 32 MiB plus one byte with a typed model, an error answer that never repeats the input, one-try answers, and the answer of an ended attempt for a late request
 - No token in an API response, `run.log`, `run-report.md`, an error or a traceback that Wocai writes
 

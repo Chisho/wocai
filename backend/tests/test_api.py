@@ -385,7 +385,9 @@ async def test_every_route_is_reachable_through_http(client):
             "/api/projects/walk/agents/extractor/script-runs",
             json={"path": "agents/extractor/workspace/w.py"},
         )
-        assert script_run.status_code == 200, script_run.text
+        # The app runs in sandbox mode: the route answers, and refuses.
+        assert script_run.status_code == 409, script_run.text
+        assert script_run.json()["error"]["code"] == "sandbox_mode"
         await asyncio.gather(*list(app.state.runs._tasks.values()))
 
         assert (

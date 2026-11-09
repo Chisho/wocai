@@ -5,8 +5,8 @@ probe-copilot.ps1 asks the user first, then starts this file with the
 Python of .venv. The probe runs Copilot CLI about 23 times with small jobs
 in a new temporary folder, and writes what it saw to copilot-probe-report.md.
 The report decides the open points of the Copilot connection: the event
-format (backend/wocai/copilot/events.py), the form of a deny rule (the two
-`_deny_writes` functions), the sign-in errors (backend/wocai/copilot/check.py)
+format (backend/wocai/copilot/events.py), the form of a deny rule of mode off
+(`stage_deny_writes` and `turn_deny_writes`), the sign-in errors (backend/wocai/copilot/check.py)
 the note on an image (frontend/src/assistant/AttachmentChip.tsx) and
 whether Copilot obeys an AGENTS.md of the git work tree (section 20).
 .docs/copilot-connection.md names the headings of the report (`HEADINGS`
@@ -1450,8 +1450,8 @@ def checklist(p: Probe) -> list[str]:
         lambda: f"{form()[1]}. 8.1: {f.get('deny_rel_file')}; 8.2: {f.get('deny_rel_pattern')}; "
         f"8.3: {f['deny_abs_back']}; 8.4: {f.get('deny_abs_slash')}",
         lambda: form()[0],
-        "If 8.3 did not hold and 8.4 held, give each path with `Path.as_posix()` in `_deny_writes` of "
-        "`backend/wocai/copilot/stage.py` and in `_deny_writes` of `backend/wocai/assistant/service.py`. If only "
+        "If 8.3 did not hold and 8.4 held, give each path with `Path.as_posix()` in `stage_deny_writes` and "
+        "`turn_deny_writes` of `backend/wocai/copilot/open_mode.py`. If only "
         "8.1 held, give each path relative to the cwd (the agent's workspace for a stage, the project folder for "
         "a turn) in those two functions. If no form held, the deny rules do not work in this version: tell the "
         "developers, and `.docs/copilot-connection.md` must say so.",
@@ -1461,15 +1461,15 @@ def checklist(p: Probe) -> list[str]:
         lambda: str(f["deny_folder"]),
         lambda: verdict_mark("deny_folder"),
         "If the rule of a folder does not guard the files in it, add a rule for its files (for example "
-        "`<folder>\\*` or `<folder>\\**`, in the form that holds) in `_deny_writes` of "
-        "`backend/wocai/copilot/stage.py` (history) and of `backend/wocai/assistant/service.py` (history and runs).",
+        "`<folder>\\*` or `<folder>\\**`, in the form that holds) in `stage_deny_writes` (history) and "
+        "`turn_deny_writes` (history and runs) of `backend/wocai/copilot/open_mode.py`.",
     )
     add(
         CHECKLIST_TITLES[12], ("deny_star",),
         lambda: f"runs folder: {f['deny_star']}; agent.json: {f.get('deny_star_file')}",
         lambda: "OK" if f["deny_star"] == "The rule held" and f.get("deny_star_file") == "The rule held" else "CHANGE",
-        "If a * rule did not hold, list each agent by its name in `_deny_writes` of "
-        "`backend/wocai/assistant/service.py` (`agents\\<name>\\agent.json` and `agents\\<name>\\runs`).",
+        "If a * rule did not hold, list each agent by its name in `turn_deny_writes` of "
+        "`backend/wocai/copilot/open_mode.py` (`agents\\<name>\\agent.json` and `agents\\<name>\\runs`).",
     )
     add(
         CHECKLIST_TITLES[13], ("deny_edit",),
@@ -1491,8 +1491,8 @@ def checklist(p: Probe) -> list[str]:
         CHECKLIST_TITLES[15], ("second_dir_read",),
         lambda: f"read: {_yes(f['second_dir_read'])}",
         lambda: "OK" if f["second_dir_read"] else "CHANGE",
-        "If Copilot did not read the file, the scripts folder of a stage is not readable: change `_add_dirs` in "
-        "`backend/wocai/copilot/stage.py`.",
+        "If Copilot did not read the file, the scripts folder of a stage is not readable: change `stage_add_dirs` in "
+        "`backend/wocai/copilot/open_mode.py`.",
     )
     add(
         CHECKLIST_TITLES[16], ("shell_python",),

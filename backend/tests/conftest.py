@@ -32,7 +32,8 @@ reads `~/.copilot` of the user.
 The tests run in sandbox mode (sandbox design §9). Its environment is a
 short list (`PASSED_VARIABLES` of wocai/copilot/sandbox.py); the suite adds
 the two variables of the fake Copilot to it, so the fake still reads its
-script or its policy. Only the tests of script runs set mode off.
+script or its policy. A test sets mode off only to test script runs
+(which exist in mode off only) or the flags and folders of mode off.
 """
 
 import atexit

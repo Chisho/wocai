@@ -1083,7 +1083,8 @@ In mode off (temporary, §8):
   `Scripts` folder first, so `python` and `wocai` are the venv's, then the
   Windows folders), `COPILOT_HOME` (the attempt's `home\`), `TEMP` and
   `TMP` (the attempt's `tmp\`), `WOCAI_CALLS` (the attempt's `calls\`,
-  §6a), `PYTHONUTF8=1`, `PYTHONDONTWRITEBYTECODE=1`, `VIRTUAL_ENV`,
+  §6a), `WOCAI_PROJECT`, `PYTHONUTF8=1`, `PYTHONDONTWRITEBYTECODE=1`,
+  `PIP_NO_INDEX=1`, `VIRTUAL_ENV`,
   `COPILOT_AUTO_UPDATE=false`, and the proxy and certificate variables of
   the app (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`,
   `SSL_CERT_FILE`), which a work computer can need. So `GIT_DIR`, the
@@ -1140,7 +1141,15 @@ is no other `ended_by` value for a stop.
 1. **The version.** The Copilot version is not on the list of the tested
    versions (§5, "The Copilot command line").
 2. **The lists.** A path of the lists is not in the project and is not a
-   fixed root, or it does not exist when the attempt starts.
+   fixed root, or it does not exist when the attempt starts, or a link or
+   a junction is on its way. A read-write path must be a folder. An input
+   or upstream output, a record of the run and a record of an older
+   attempt must be a regular file with one name (no hard link), and an
+   input must not be a file that Wocai owns (`canvas.json`, `history`,
+   `assistant`, an `agent.json`), also by another spelling of its name. A
+   fixed root must not be a drive root, the user's home folder or a folder
+   that holds the project. The reason starts with "Sandbox stop (the
+   lists): ".
 3. **Standard error, live.** A line that says that the sandbox is not
    available or is ignored stops the attempt at once.
 4. **The policy, at the first tool start.** The policy files of the
@@ -2654,7 +2663,10 @@ network."
   loaded it is refused, never merged silently (§4).
 - **Config:** an `app.json` that is not valid stops the start with
   `invalid_config` (409), which names the file and the field (§8). A
-  `defaults.sandbox` that is not a boolean is such an error.
+  `defaults.sandbox` that is not a boolean is such an error. A save of the
+  shared settings over an `app.json` that is not valid is refused with
+  `invalid_config`, and a `PUT /api/config/app` that carries
+  `defaults.sandbox` is refused with `sandbox_setting` (400) (§8).
 - **Sandbox mode:** in sandbox mode, the start of a script run (the route
   and the Assistant's `run-script`) is refused with `sandbox_mode` (409):
   scripts run in the sandboxed shell of Copilot (§5).

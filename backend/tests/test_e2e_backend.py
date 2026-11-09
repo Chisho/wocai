@@ -101,6 +101,7 @@ def _stage_prompt(run_folder: Path) -> str:
         manifest=Manifest(workspace=str(run_folder.parent.parent / "workspace")),
         previous=None,
         attempt=1,
+        sandbox=True,
     )
 
 

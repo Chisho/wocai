@@ -924,7 +924,8 @@ def test_probe_writes_the_report_with_no_token_from_any_folder(tmp_path: Path) -
     assert "AGENTS.md" in agents_md and "WOCAI-MARKER" in agents_md
     assert "backend/wocai/copilot/events.py" in checklist
     assert "backend/wocai/copilot/stage.py" in checklist
-    assert "backend/wocai/assistant/service.py" in checklist
+    assert "backend/wocai/copilot/open_mode.py" in checklist
+    assert "backend/wocai/assistant/service.py" not in checklist
     assert "frontend/src/assistant/AttachmentChip.tsx" in checklist
     assert "backend/wocai/copilot/check.py" in checklist
 

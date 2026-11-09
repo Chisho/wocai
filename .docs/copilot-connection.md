@@ -304,13 +304,14 @@ records such an edit on its surface, and "Undo this turn" removes it.
 
 **19.16 A read from a second --add-dir folder (section 9).** If Copilot
 did not read the file, the scripts folder of a stage is not readable.
-Change `_add_dirs` in `backend/wocai/copilot/stage.py`. The tests:
+Change `stage_add_dirs` in `backend/wocai/copilot/open_mode.py`. The tests:
 `backend/tests/test_copilot_stage.py`.
 
 **19.17 The shell of Copilot (section 10).** `python` must be the Python of
 `.venv`, and `wocai` must be found. If not, the `PATH` of Copilot's shell
-is not the one that Wocai gives: change `_env` in
-`backend/wocai/copilot/runner.py`. Write the name of the shell tool and the
+is not the one that Wocai gives: change `open_env` in
+`backend/wocai/copilot/open_mode.py` (mode off) or `sandbox_env` in
+`backend/wocai/copilot/sandbox.py` (sandbox mode). Write the name of the shell tool and the
 shell (PowerShell or cmd) in "Results at work". If the shell is not
 PowerShell, read the parts of the prompts that name PowerShell
 (`WORKING_AGREEMENT` and `HOW_TO_FINISH` in `backend/wocai/copilot/stage.py`,
