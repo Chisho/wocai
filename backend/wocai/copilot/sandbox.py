@@ -30,6 +30,7 @@ from typing import Literal
 import wocai
 from wocai.runtime.scripts import venv_env
 from wocai.store import confined
+from wocai.store.attempts import copilot_home
 from wocai.store.paths import PathError, normalize_relpath
 
 
@@ -134,10 +135,12 @@ def _project_path(lists: Sandboxed, relpath: str, kind: Kind) -> Path:
     return lists.project.joinpath(*parts)
 
 
-def _too_wide(root: Path, project: Path) -> bool:
-    """A fixed root that would open too much: a drive root, the user's home
-    folder, or a folder that holds the project."""
-    return root.parent == root or root == Path.home().resolve() or project.resolve().is_relative_to(root)
+def _too_wide(root: Path, project: Path, attempt: tuple[Path, ...]) -> bool:
+    """A fixed root that would open too much: a drive root, or a folder
+    that holds the user's home folder, the home of the app's Copilot, the
+    project or the attempt folders (the config root)."""
+    held = (Path.home(), copilot_home(), project, *attempt)
+    return root.parent == root or any(path.resolve().is_relative_to(root) for path in held)
 
 
 def check_lists(
@@ -148,8 +151,9 @@ def check_lists(
 
     A project path must be in the project with no link or junction on its
     way (`confined`), and exist; `files` must be regular files with one
-    name. A fixed root must be a real folder, and not a drive root, the
-    user's home folder or a folder that holds the project. The attempt's
+    name. A fixed root must be a real folder, and not a drive root or a
+    folder that holds the user's home folder, the home of the app's
+    Copilot, the project or the attempt folders. The attempt's
     own folders (`calls\\`, `tmp\\`) are read-write: the attempt store makes
     them in the attempt folder (`AttemptStore`). Raises SandboxRefused for
     the first path that fails: fail closed. The reason starts with
@@ -157,8 +161,11 @@ def check_lists(
     for root in fixed:
         if not confined.folder_exists(root):
             raise _refused(f"the folder {root} is not a real folder.")
-        if _too_wide(root, lists.project):
-            raise _refused(f"the folder {root} would open too much: a drive, the home folder or the project.")
+        if _too_wide(root, lists.project, attempt):
+            raise _refused(
+                f"the folder {root} would open too much: a drive, or a folder that holds the home folder, "
+                "the project or the attempt folders."
+            )
     readwrite = [*(_project_path(lists, rel, "dir") for rel in lists.readwrite), *attempt]
     readonly = [
         *fixed,

@@ -52,17 +52,22 @@ def test_a_fixed_root_that_is_not_a_folder_is_refused(project, tmp_path):
     assert str(refused.value).startswith(STOP_PREFIX)
 
 
-@pytest.mark.parametrize("wide", ["drive", "home", "holds the project"])
+@pytest.mark.parametrize("wide", ["drive", "home", "holds the home", "holds the project", "holds the attempts"])
 def test_a_fixed_root_that_opens_too_much_is_refused(project, tmp_path, wide):
-    """Security review L2: a drive root, the home folder or a folder that
-    holds the project is never a fixed root."""
+    """Security review L2 and its re-review: a drive root, or a folder that
+    holds the home folder, the project or the attempt folders, is never a
+    fixed root."""
+    attempts = tmp_path / "config" / "attempts" / "0123456789abcdef"
+    (attempts / "calls").mkdir(parents=True)
     root = {
         "drive": Path(project.resolve().anchor),
         "home": Path.home().resolve(),
-        "holds the project": tmp_path.resolve(),
+        "holds the home": Path.home().resolve().parent,
+        "holds the project": (tmp_path / "projects").resolve(),
+        "holds the attempts": (tmp_path / "config").resolve(),
     }[wide]
     with pytest.raises(SandboxRefused, match="would open too much"):
-        check_lists(lists(project), (root,), ())
+        check_lists(lists(project), (root,), (attempts / "calls",))
 
 
 def test_the_sign_in_keys_and_nothing_else(tmp_path):

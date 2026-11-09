@@ -574,11 +574,17 @@ class AssistantService:
         if missing:
             await self._store.apply(CreateRunsFolders(project=project, agents=missing), author)
         readonly = [ASSISTANT_DIR, *(f"agents/{agent}/runs" for agent in agents)]
-        # `file_exists` does not look at case, as NTFS: an `Agent.json` on
-        # disk is the agent's settings too.
+        # Each entry named `agent.json` in any case (NTFS does not look at
+        # case: an `Agent.json` is the agent's settings too), of any kind: a
+        # link or a folder of that name then fails its check (stop 2).
         files = [
             CANVAS_FILE,
-            *(f"agents/{agent}/agent.json" for agent in agents if self._store.file_exists(project, f"agents/{agent}/agent.json")),
+            *(
+                entry.removesuffix("/")
+                for agent in agents
+                for entry in sorted(names[agent])
+                if entry.removesuffix("/").casefold() == f"agents/{agent}/agent.json".casefold()
+            ),
         ]
         return Sandboxed(
             project=self._store.project_root(project),

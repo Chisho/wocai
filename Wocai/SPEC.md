@@ -1147,8 +1147,8 @@ is no other `ended_by` value for a stop.
    attempt must be a regular file with one name (no hard link), and an
    input must not be a file that Wocai owns (`canvas.json`, `history`,
    `assistant`, an `agent.json`), also by another spelling of its name. A
-   fixed root must not be a drive root, the user's home folder or a folder
-   that holds the project. The reason starts with "Sandbox stop (the
+   fixed root must not be a drive root, or a folder that holds the user's
+   home folder, the project or the attempt folders. The reason starts with "Sandbox stop (the
    lists): ".
 3. **Standard error, live.** A line that says that the sandbox is not
    available or is ignored stops the attempt at once.

@@ -669,7 +669,8 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   read-write, a real file or folder for read-only and a regular file with
   `st_nlink` 1 for `files`, with no link or junction on its way through
   `confined.lstat` and `kind_of`; each fixed root is a real folder and not
-  a drive root, the home folder or a folder that holds the project; the
+  a drive root or a folder that holds the home folder, `copilot_home()`,
+  the project or the attempt folders (`_too_wide`); the
   reason starts with `STOP_PREFIX`), adds the fixed roots (`fixed_roots`: the venv, the package
   `wocai`, the base Python) at the head of the read-only list and the
   attempt's `calls/` and `tmp/` at the end of the read-write list, writes

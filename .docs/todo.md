@@ -266,6 +266,14 @@ Progress (design §14):
      not reach the sandboxed shell (a flag of SPEC §5)?
   4. Make the prompt of the current attempt read-only, and add to SPEC
      §11 that a rename of the stage folder (F28) opens the older records?
+- From the re-review of the fix round (2026-11-09), for step 9 and the
+  user: a hard link inside a listed folder is not checked (only the files
+  of the lists are): scan for it in stop 2, or write it in SPEC §11 and
+  test it in `probe-sandbox.ps1`; the shape check of the sign-in keys
+  allows any key name (keep only `host`, `login` and `kind` after the
+  probe shows what the sign-in needs); the policy names a path as the
+  caller spells it: test a case variant through `apply_patch` with the 8.3
+  item of the probe.
 - For step 6: run `check_lists` again at stops 4 and 6 (a junction swap
   keeps the name). For step 7: write the temporary file of each record in
   a folder that is on no list. For step 9: check whether the host and the

@@ -392,6 +392,25 @@ async def test_a_turn_with_a_runs_folder_that_is_a_junction_fails_before_copilot
     assert not (root / "assistant/turns/argv.json").exists()
 
 
+async def test_a_turn_with_a_junction_named_agent_json_fails_before_copilot(world):
+    """Stop 2 (re-review Low-1): an entry named agent.json, in any case and
+    of any kind, is on the read-only list, so a junction fails its check."""
+    from tests.junctions import make_junction
+
+    http, script, root = world
+    outside = root.parent.parent / "outside settings"
+    outside.mkdir()
+    (root / "agents/linked/runs").mkdir(parents=True)
+    make_junction(root / "agents/linked/Agent.json", outside)
+    queue_runs(script, [[final("never")]])
+    turn_id = await start_turn(http, "Hello.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert turn["reason"].startswith("Sandbox stop (the lists): ")
+    assert "agents/linked/Agent.json" in turn["reason"]
+    assert not (root / "assistant/turns/argv.json").exists()
+
+
 async def test_a_turn_with_no_files_folder_fails_before_copilot(world):
     """Stop 2: each path of the lists must exist."""
     import shutil
