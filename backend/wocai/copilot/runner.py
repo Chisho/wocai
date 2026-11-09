@@ -22,6 +22,7 @@ The runner uses the Job Object functions of `wocai.runtime.scripts`
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import re
 import shutil
@@ -35,7 +36,7 @@ from pydantic import BaseModel
 from wocai.copilot.events import CopilotEvent, limit_text, parse_line
 from wocai.copilot.exchange import Exchange, Grant, in_pool
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained, venv_env
-from wocai.store.attempts import AttemptStore
+from wocai.store.attempts import AttemptFolder, AttemptStore
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
 """The only prompt text on the command line."""
@@ -316,6 +317,32 @@ class CopilotRunner:
         )
 
 
+async def _make_folder(attempts: AttemptStore) -> AttemptFolder:
+    """`attempts.make()` in a worker thread. A cancel does not stop the make:
+    the folder that it makes is removed when it is there, so no folder and
+    no open `held` file stays until the next start of the app."""
+    making = asyncio.ensure_future(in_pool(attempts.make))
+    try:
+        return await asyncio.shield(making)
+    except asyncio.CancelledError:
+        making.add_done_callback(functools.partial(_remove_made, attempts))
+        raise
+
+
+_REMOVALS: set[asyncio.Future] = set()
+"""The removals of `_remove_made` that run: the event loop keeps only a weak
+reference to a task."""
+
+
+def _remove_made(attempts: AttemptStore, making: asyncio.Future) -> None:
+    if making.cancelled() or making.exception() is not None:
+        return
+    removal = asyncio.ensure_future(in_pool(attempts.remove, making.result()))
+    _REMOVALS.add(removal)
+    removal.add_done_callback(_REMOVALS.discard)
+    removal.add_done_callback(ignore_result)
+
+
 CALLS_VARIABLE = "WOCAI_CALLS"  # Keep equal to CALLS_VARIABLE in wocai/cli.py.
 
 
@@ -340,7 +367,7 @@ async def run_with_grant(
     its OSError goes up. The exchange stops and the folder goes in every
     case, also on a cancel, which this raises after Copilot's process tree
     ended. Every file call is in a worker thread (`in_pool`)."""
-    folder = await in_pool(attempts.make)
+    folder = await _make_folder(attempts)
     exchange = Exchange(attempts, folder, grant)
     try:
         await exchange.start()

@@ -221,7 +221,9 @@ The rules, all required:
    in memory only" stops being a rule, because no token exists.
 2. **Move first.** The task renames a request into `taken\` and reads it only
    from there. If the rename fails, it does not dispatch. So a request runs one
-   time, and a held file cannot run again.
+   time, and a held file cannot run again. A request that stays held for about
+   5 s is given up with an error answer, so `wocai` does not wait until the
+   time limit. (Added in fix round 2 of step 3.)
 3. **One task for each request.** The check never waits for `dispatch`, so a
    `wait_for_run` of 600 s does not stop other calls. In-flight calls are
    capped for each attempt.

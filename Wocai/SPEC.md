@@ -1803,7 +1803,10 @@ It has these rules, all required:
    author.
 2. **Move first.** The task renames a request into `taken\` and reads it
    only from there. If the rename fails, the task does not run the call.
-   So a request runs one time, and a held file cannot run again.
+   So a request runs one time, and a held file cannot run again. A request
+   that another program holds for about 5 s is given up, with the error
+   answer "Another program held this request, so Wocai did not run it. Run
+   the command again."
 3. **One task for each request.** The check never waits for a call to end,
    so a `wait-for-run` of 600 s does not stop other calls. The number of
    calls in flight for each attempt or turn has a cap.

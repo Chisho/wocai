@@ -10,11 +10,12 @@ import logging
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from tests.copilot_helpers import WOCAI_EXE, EchoToolset, turn_grant
+from tests.copilot_helpers import WOCAI_EXE, EchoToolset, attempt_folders, turn_grant
 from tests.junctions import held_exclusively, make_junction
 from wocai.copilot import exchange as exchange_module
 from wocai.copilot.exchange import ENDED_MESSAGE, Exchange, in_pool
@@ -440,6 +441,122 @@ async def test_a_large_request_is_parsed_off_the_event_loop(live):
     gaps = await _loop_gaps(1.0)
     assert max(gaps) < 0.3
     assert (await waiting)["content"] == "x"
+
+
+@pytest.fixture
+async def other(tmp_path: Path):
+    """A second attempt with its own exchange, on the same pool."""
+    attempts = AttemptStore(tmp_path / "config")
+    folder = await in_pool(attempts.make)
+    toolset = GateToolset()
+    exchange = Exchange(attempts, folder, turn_grant(toolset), interval_s=0.02)
+    await exchange.start()
+    yield Live(attempts, folder, exchange, toolset)
+    await exchange.stop()
+    await in_pool(attempts.remove, folder)
+
+
+async def _round_trip_s(live: Live, call_id: str) -> float:
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    live.put(call_id, {"name": "echo", "arguments": {"text": "B"}})
+    assert (await live.answer(call_id))["content"] == "B"
+    return loop.time() - started
+
+
+async def test_one_attempt_cannot_hold_every_thread_of_the_pool(live, other):
+    """Round 2, item 1: nine oplocks on answer names in attempt A hold at
+    most two threads of the pool; attempt B still gets its answer at once."""
+    holders = []
+    try:
+        for index in range(9):
+            holder = await asyncio.create_subprocess_exec(
+                sys.executable, str(HOLDER), str(live.folder.calls), f"{index:032x}", "60",
+                stdout=asyncio.subprocess.PIPE,
+            )
+            holders.append(holder)
+            assert (await asyncio.wait_for(holder.stdout.readline(), 30)).strip() == b"ready"
+        await _until(lambda: len(list(live.folder.taken.glob("*.request.json"))) == 9)
+        await asyncio.sleep(0.3)
+        assert await _round_trip_s(other, ID_A) < 1.0
+    finally:
+        for holder in holders:
+            if holder.returncode is None:
+                holder.kill()
+            await holder.wait()
+
+
+async def test_a_flood_of_large_requests_does_not_hold_another_attempt(live, other):
+    """Round 2, item 1, the form with no oplock: large requests of a hostile
+    shape in attempt A, and a small call of attempt B is answered at once."""
+    count = (16 * 1024 * 1024) // 3
+    body = b'{"name": "echo", "arguments": {"text": "x", "a": [' + b"[]," * (count - 1) + b"[]]}}"
+    for index in range(8):
+        live.put(f"{index:032x}", body)
+    await _until(lambda: len(list(live.folder.taken.glob("*.request.json"))) >= 2)
+    assert await _round_trip_s(other, ID_A) < 1.0
+    for index in range(8):
+        assert (await live.answer(f"{index:032x}", timeout_s=120))["content"] == "x"
+
+
+async def test_a_request_that_stays_held_is_given_up_with_an_answer(live, monkeypatch):
+    """Round 2, item 3: `wocai` does not wait until the time limit."""
+    monkeypatch.setattr(exchange_module, "MAX_TAKE_TRIES", 2)
+    live.put(ID_A, {"name": "echo", "arguments": {"text": "held"}})
+    with held_exclusively(live.folder.calls / f"{ID_A}.request.json"):
+        answer = await live.answer(ID_A)
+    assert answer == {"outcome": "refused", "content": exchange_module.HELD_MESSAGE}
+    await asyncio.sleep(0.2)
+    assert live.toolset.calls == []
+    assert (live.folder.calls / f"{ID_A}.request.json").is_file()
+
+
+async def test_only_ids_that_stay_in_calls_are_skipped(live):
+    """Round 2, item 4: a taken id is not kept; a replay of it is refused
+    once and then skipped."""
+    live.put(ID_A, {"name": "echo", "arguments": {"text": "first"}})
+    await live.answer(ID_A)
+    assert live.exchange._skip == set()
+    live.answer_path(ID_A).unlink()
+    live.put(ID_A, {"name": "echo", "arguments": {"text": "again"}})
+    await _until(lambda: ID_A in live.exchange._skip)
+    assert [call.arguments for call in live.toolset.calls] == [{"text": "first"}]
+
+
+async def test_a_cancel_during_the_make_removes_the_new_folder(tmp_path, monkeypatch):
+    """Round 2, item 5: no folder and no open `held` file stay."""
+    from wocai.copilot.runner import CopilotRunner, run_with_grant
+
+    attempts = AttemptStore(tmp_path / "config")
+    real_make = attempts.make
+    started = threading.Event()
+
+    def slow_make():
+        started.set()
+        time.sleep(0.5)
+        return real_make()
+
+    monkeypatch.setattr(attempts, "make", slow_make)
+
+    async def no_event(event) -> None:
+        return None
+
+    attempt = asyncio.create_task(
+        run_with_grant(
+            CopilotRunner(command=("wocai-no-such-copilot",), venv_scripts=Path(sys.executable).parent),
+            attempts,
+            turn_grant(GateToolset()),
+            cwd=tmp_path,
+            args=[],
+            time_limit_s=60,
+            on_event=no_event,
+        )
+    )
+    await _until(started.is_set)
+    attempt.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await attempt
+    await _until(lambda: attempts.root.exists() and attempt_folders(attempts) == [], timeout_s=10)
 
 
 async def _answer_written(live: Live, call_id: str, timeout_s: float = 30) -> dict:

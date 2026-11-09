@@ -19,18 +19,22 @@ The rules, all required:
    author of each call.
 2. Move first. A request is renamed into `taken\\` and read only there. If
    the rename fails, the request does not run, so it runs one time. An id
-   that was taken or refused is never looked at again; an id that stays
-   held is given up after MAX_TAKE_TRIES checks.
+   whose move can never be made is never looked at again. An id that stays
+   held is given up after MAX_TAKE_TRIES checks, with the error answer
+   HELD_MESSAGE.
 3. One task for each request. The check never waits for `dispatch`, so a
    long call (`wait_for_run`) does not stop the others. At most
-   MAX_IN_FLIGHT calls of one attempt run at one time.
+   MAX_IN_FLIGHT calls of one attempt run at one time, and at most
+   SLOTS_PER_ATTEMPT of them use a thread of the pool at one time (the
+   read and the answer), so one attempt cannot take every thread of the
+   pool from the others.
 4. Plain files only (`AttemptStore.pending`, `read_request`), and at most
    MAX_TAKEN_PER_CHECK requests taken in one check.
 5. A request is read to 32 MiB plus one byte and checked with a typed
-   model, in a worker thread, with at most two reads and parses at one
-   time for the whole app (`_PARSES`). A request that does not parse, a
-   wrong shape and each exception of `dispatch` get an error answer:
-   `wocai` never waits with no answer.
+   model, in a worker thread. A request larger than PARSE_SLOT_BYTES is
+   parsed only in one of the two parse slots of the whole app (`_PARSES`).
+   A request that does not parse, a wrong shape and each exception of
+   `dispatch` get an error answer: `wocai` never waits with no answer.
 6. An answer is written in `taken\\`, then renamed into `calls\\`, in a
    worker thread, with 3 tries 100 ms apart. A folder that is gone is
    accepted.
@@ -68,14 +72,20 @@ MAX_TAKEN_PER_CHECK = 16
 MAX_TAKE_TRIES = 50
 """The checks (about 5 s) in which a request that another program holds is
 tried again; then its id is given up."""
+SLOTS_PER_ATTEMPT = 2
+"""The reads and answers of one attempt that use a thread of the pool at
+one time."""
+PARSE_SLOT_BYTES = 1024 * 1024
+"""A request larger than this waits for a parse slot (`_PARSES`)."""
 ENDED_MESSAGE = "This wocai call belongs to a stage or turn that has ended."
+HELD_MESSAGE = "Another program held this request, so Wocai did not run it. Run the command again."
 
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="wocai-exchange")
 """The threads of the file calls of every exchange. Its own pool, not the
 default one: the import staging of the store uses that one."""
 _PARSES = threading.BoundedSemaphore(2)
-"""The reads and parses of requests that run at one time, for all attempts:
-a request of 32 MiB can take about a second and some hundred MiB."""
+"""The parses of large requests that run at one time, for all attempts: a
+request of 32 MiB can take about a second and some hundred MiB."""
 
 T = TypeVar("T")
 
@@ -142,18 +152,21 @@ def _problem(exc: ValidationError) -> str:
 
 def _read_call(attempts: AttemptStore, folder: AttemptFolder, call_id: str) -> CallRequest | CallAnswer | None:
     """In a worker thread: the checked request, or its error answer, or None
-    when the attempt folder is gone before the read."""
-    with _PARSES:
-        try:
-            data = attempts.read_request(folder, call_id)
-        except FileNotFoundError:
-            return None
-        except RequestRefused as exc:
-            return _refused(exc.message)
-        try:
+    when the attempt folder is gone before the read. The read comes first:
+    an open that waits holds this thread, never a parse slot."""
+    try:
+        data = attempts.read_request(folder, call_id)
+    except FileNotFoundError:
+        return None
+    except RequestRefused as exc:
+        return _refused(exc.message)
+    try:
+        if len(data) <= PARSE_SLOT_BYTES:
             return CallRequest.model_validate_json(data)
-        except ValidationError as exc:
-            return _refused(f"The request is not a valid wocai call ({_problem(exc)}).")
+        with _PARSES:
+            return CallRequest.model_validate_json(data)
+    except ValidationError as exc:
+        return _refused(f"The request is not a valid wocai call ({_problem(exc)}).")
 
 
 class Exchange:
@@ -173,9 +186,14 @@ class Exchange:
         self._interval_s = interval_s
         self._check: asyncio.Task | None = None
         self._calls: set[asyncio.Task] = set()
-        self._seen: set[str] = set()
-        """The ids that were taken or refused: never looked at again."""
+        self._skip: set[str] = set()
+        """The ids that stay in `calls` and are never looked at again: a move
+        that can never be made, or a request that stayed held. A taken id
+        is not here: its request is no longer in `calls`. Only the event
+        loop changes this set; `pending` reads it in a worker thread while
+        the check waits for it, so it needs no copy."""
         self._held: dict[str, int] = {}
+        self._slots = asyncio.Semaphore(SLOTS_PER_ATTEMPT)
         self._ended = False
         self._failing = False
 
@@ -198,15 +216,15 @@ class Exchange:
             await asyncio.wait([self._check])
             self._check = None
         try:
-            await in_pool(self._answer_late, frozenset(self._seen))
+            await in_pool(self._answer_late)
         except Exception:  # noqa: BLE001 — the end of the attempt goes on
             log.exception("the late requests of %s could not be answered", self._folder.path)
 
-    def _answer_late(self, seen: frozenset[str]) -> None:
+    def _answer_late(self) -> None:
         """In a worker thread: the answer of an ended attempt for each request
         that waits."""
         answer = _refused(ENDED_MESSAGE).model_dump_json()
-        for call_id in self._attempts.pending(self._folder, MAX_TAKEN_PER_CHECK, seen):
+        for call_id in self._attempts.pending(self._folder, MAX_TAKEN_PER_CHECK, self._skip):
             if self._attempts.take(self._folder, call_id) == "taken":
                 self._attempts.answer(self._folder, call_id, answer)
 
@@ -232,23 +250,32 @@ class Exchange:
         room = MAX_IN_FLIGHT - len(self._calls)
         if room <= 0:
             return
-        found = await in_pool(
-            self._attempts.pending, self._folder, min(room, MAX_TAKEN_PER_CHECK), frozenset(self._seen)
-        )
+        found = await in_pool(self._attempts.pending, self._folder, min(room, MAX_TAKEN_PER_CHECK), self._skip)
         for call_id in found:
             # Rule 2: no dispatch without a good move.
             taken = await in_pool(self._attempts.take, self._folder, call_id)
-            if taken == "held":
-                self._held[call_id] = tries = self._held.get(call_id, 0) + 1
-                if tries < MAX_TAKE_TRIES:
-                    continue
-                log.warning("wocai call %s of %s stays held: given up", call_id, self._grant.author.id)
-            self._held.pop(call_id, None)
-            self._seen.add(call_id)
             if taken == "taken":
-                task = asyncio.create_task(self._serve(call_id))
-                self._calls.add(task)
-                task.add_done_callback(self._calls.discard)
+                self._held.pop(call_id, None)
+                self._start(self._serve(call_id))
+            elif taken == "refused":
+                self._held.pop(call_id, None)
+                self._skip.add(call_id)
+            else:
+                self._held[call_id] = tries = self._held.get(call_id, 0) + 1
+                if tries >= MAX_TAKE_TRIES:
+                    # Rule 5: `wocai` gets an answer; the answer needs no
+                    # request file.
+                    log.warning("wocai call %s of %s stays held: given up", call_id, self._grant.author.id)
+                    del self._held[call_id]
+                    self._skip.add(call_id)
+                    self._start(self._write(call_id, _refused(HELD_MESSAGE)))
+
+    def _start(self, work) -> None:
+        """Run `work` as a call of this attempt (it counts toward
+        MAX_IN_FLIGHT)."""
+        task = asyncio.create_task(work)
+        self._calls.add(task)
+        task.add_done_callback(self._calls.discard)
 
     async def _serve(self, call_id: str) -> None:
         try:
@@ -262,7 +289,8 @@ class Exchange:
     async def _answer(self, call_id: str) -> CallAnswer | None:
         """The answer of one taken request, or None when the attempt folder
         is gone before the request was read: nobody waits for an answer."""
-        request = await in_pool(_read_call, self._attempts, self._folder, call_id)
+        async with self._slots:
+            request = await in_pool(_read_call, self._attempts, self._folder, call_id)
         if not isinstance(request, CallRequest):
             return request
         # Rule 7, with no await between this check and the start of
@@ -277,7 +305,8 @@ class Exchange:
 
     async def _write(self, call_id: str, answer: CallAnswer) -> None:
         try:
-            await in_pool(self._attempts.answer, self._folder, call_id, answer.model_dump_json())
+            async with self._slots:
+                await in_pool(self._attempts.answer, self._folder, call_id, answer.model_dump_json())
         except CallsFolderRefused as exc:
             log.error("the answer of wocai call %s is not written: %s", call_id, exc)
         except OSError:

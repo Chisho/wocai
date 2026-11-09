@@ -673,7 +673,9 @@ attempt names the attempt, so the author of each call.
 - **The attempt folder** (`store/attempts.py`, `AttemptStore`):
   `<config root>/attempts/<16 hex>/` with `held` (open while the attempt
   lives: Windows then refuses a rename of the folder), `calls/` and
-  `taken/`. `make` before Copilot starts; `remove` at the end (`rmtree`,
+  `taken/`. `make` before Copilot starts (a cancel during the make does
+  not stop it: the new folder is removed when it is there); `remove` at
+  the end (`rmtree`,
   five tries; a folder that stays is a log line, never a failure). A
   folder that cannot be made, or a `tools.json` that cannot be written, is
   a fault of Wocai: the OSError goes up, and the run records
@@ -715,16 +717,22 @@ attempt names the attempt, so the author of each call.
   waits, and `kill_tree` at the time limit ends the code and its oplock.
   The seven rules: (1) no token, the task holds the `Grant`; (2) a request
   is moved into `taken/` first and read only there, and a failed move
-  means no dispatch, so a request runs one time; an id that was taken or
-  refused is never looked at again, and an id that stays held is given up
-  after `MAX_TAKE_TRIES` (50) checks; (3) one task per request, the check
-  never waits for `dispatch`, at most `MAX_IN_FLIGHT` (16) calls of one
-  attempt at one time; (4) regular files only (a name that `fullmatch`es,
+  means no dispatch, so a request runs one time; an id whose move can
+  never be made is never looked at again (`_skip`, which holds only such
+  ids), and an id that stays held is given up after `MAX_TAKE_TRIES` (50)
+  checks, with the error answer "Another program held this request, so
+  Wocai did not run it. Run the command again."; (3) one task per
+  request, the check never waits for `dispatch`, at most `MAX_IN_FLIGHT`
+  (16) calls of one attempt at one time, and at most `SLOTS_PER_ATTEMPT`
+  (2) reads and answers of one attempt in the pool at one time (an
+  `asyncio.Semaphore` of the exchange), so one attempt cannot hold every
+  thread of the pool; (4) regular files only (a name that `fullmatch`es,
   no link, no reparse point, one hard link), at most `MAX_TAKEN_PER_CHECK`
   (16) per check, and a name that is skipped does not count; (5) a read to
   32 MiB plus one byte and a typed model (`CallRequest`, `extra="forbid"`),
-  in a worker thread, at most two reads and parses at one time for the
-  whole app (`_PARSES`), and an error answer for bad JSON, a wrong shape
+  in a worker thread; the read comes first, and only the parse of a
+  request over 1 MiB waits for one of the two parse slots of the whole app
+  (`_PARSES`); and an error answer for bad JSON, a wrong shape
   (the message and the place, never the input, and not the name of an
   unknown key), a `PathError` and every other exception of `dispatch`;
   (6) an answer is written in `taken/` and renamed into `calls/`, with 3
