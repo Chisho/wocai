@@ -1237,6 +1237,7 @@ class RunManager:
             attempt=stage.attempts,
             reach=[*wiring.inputs, *wiring.upstream],
             finished=[done.folder for done in state.stages if done.status == "finished"],
+            produced=list(produced),
             prompt=prompt,
             model=model,
             time_limit_s=stage.time_limit_s,

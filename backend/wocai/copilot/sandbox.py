@@ -40,12 +40,25 @@ class Sandboxed:
     to `project`, in the store's spelling (`agents/a/workspace`). Each one
     must exist when Copilot starts (`check_lists`): a `readwrite` path as a
     real folder, a `readonly` path as a real file or folder, and a `files`
-    path (read-only too) as a regular file with one name."""
+    path (read-only too) as a regular file with one name. A `clean` folder
+    (the working folder of Copilot and its folders up to the project
+    folder) must hold no name of `COPILOT_OWN_NAMES`."""
 
     project: Path
     readwrite: tuple[str, ...]
     readonly: tuple[str, ...]
     files: tuple[str, ...] = ()
+    clean: tuple[str, ...] = ()
+
+
+COPILOT_OWN_NAMES = frozenset({".git", ".github", ".copilot", ".claude", ".vscode", ".mcp.json", "agents.md"})
+"""Names (case-folded) that Copilot CLI can read in its working folder or
+its git root as its own settings: instructions, hooks, custom agents, MCP
+servers. Code in the sandbox can write the workspace, so a file of this
+kind could change how Copilot starts there the next time. A folder of
+`Sandboxed.clean` with such a name stops the attempt (stop 2; the user's
+decision of 2026-11-10). `probe-sandbox.ps1` tests which of them Copilot
+reads."""
 
 
 class SandboxRefused(Exception):
@@ -151,7 +164,7 @@ def check_lists(
 
     A project path must be in the project with no link or junction on its
     way (`confined`), and exist; `files` must be regular files with one
-    name. A fixed root must be a real folder, and not a drive root or a
+    name; a `clean` folder must hold no name of `COPILOT_OWN_NAMES`. A fixed root must be a real folder, and not a drive root or a
     folder that holds the user's home folder, the home of the app's
     Copilot, the project or the attempt folders. The attempt's
     own folders (`calls\\`, `tmp\\`) are read-write: the attempt store makes
@@ -166,6 +179,8 @@ def check_lists(
                 f"the folder {root} would open too much: a drive, or a folder that holds the home folder, "
                 "the project or the attempt folders."
             )
+    for folder in lists.clean:
+        _refuse_copilot_names(lists, folder)
     readwrite = [*(_project_path(lists, rel, "dir") for rel in lists.readwrite), *attempt]
     readonly = [
         *fixed,
@@ -173,6 +188,22 @@ def check_lists(
         *(_project_path(lists, rel, "file") for rel in lists.files),
     ]
     return readwrite, readonly
+
+
+def _refuse_copilot_names(lists: Sandboxed, folder: str) -> None:
+    """Raise SandboxRefused when `folder` holds an entry whose name is in
+    `COPILOT_OWN_NAMES`, of any kind and in any case."""
+    try:
+        entries = confined.listdir(lists.project, folder)
+    except (OSError, PathError) as exc:
+        raise _refused(f"the folder {folder} cannot be read: {exc}") from exc
+    for name, _ in entries:
+        if name.casefold() in COPILOT_OWN_NAMES:
+            shown = f"{folder}/{name}" if folder != "." else name
+            raise _refused(
+                f"{shown} is in the working folder of Copilot or above it, in the project. Copilot can read "
+                "it as its own settings. Move it out of the project, then try again."
+            )
 
 
 def policy_settings(readwrite: list[Path], readonly: list[Path]) -> dict:

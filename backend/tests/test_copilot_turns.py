@@ -411,6 +411,18 @@ async def test_a_turn_with_a_junction_named_agent_json_fails_before_copilot(worl
     assert not (root / "assistant/turns/argv.json").exists()
 
 
+async def test_a_settings_file_of_copilot_in_the_project_folder_stops_the_turn(world):
+    """Stop 2: the working folder of a turn is the project folder."""
+    http, script, root = world
+    (root / ".github").mkdir()
+    queue_runs(script, [[final("never")]])
+    turn_id = await start_turn(http, "Hello.")
+    turn = await wait_turn(http, turn_id)
+    assert turn["status"] == "failed"
+    assert ".github" in turn["reason"] and "its own settings" in turn["reason"]
+    assert not (root / "assistant/turns/argv.json").exists()
+
+
 async def test_a_turn_with_no_files_folder_fails_before_copilot(world):
     """Stop 2: each path of the lists must exist."""
     import shutil

@@ -102,7 +102,7 @@ async def world(tmp_path: Path):
 
 
 async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do the stage.\n",
-              attempt=1, command=None, model=None, sandbox=True, reach=(INPUT,), finished=()):
+              attempt=1, command=None, model=None, sandbox=True, reach=(INPUT,), finished=(), produced=()):
     monkeypatch.setenv("FAKE_COPILOT_SCRIPT", str(write_script(world.tmp_path, actions)))
     events: list[CopilotEvent] = []
 
@@ -120,6 +120,7 @@ async def run(world: World, monkeypatch, actions, *, time_limit_s=60, prompt="Do
         attempt=attempt,
         reach=list(reach),
         finished=list(finished),
+        produced=list(produced),
         prompt=prompt,
         model=model,
         time_limit_s=time_limit_s,
@@ -338,6 +339,7 @@ async def test_the_policy_of_a_stage_attempt(world, monkeypatch):
         str(world.root / "agents/x/workflow/10-x/scripts"),
         str(world.root / INPUT),
         *(str(world.run_folder / name) for name in ("run-report.md", "run.json", "run.log")),
+        str(world.run_folder / "10-x" / "prompt.md"),
     ]
     settings = sandbox_record(world)["settings"]
     assert settings["autoUpdate"] is False
@@ -405,8 +407,9 @@ async def test_a_later_attempt_reads_the_records_of_the_older_ones(world, monkey
     readwrite, readonly = policy_lists(world)
     assert str(world.run_folder) in readwrite
     stage = world.run_folder / "10-x"
-    assert readonly[-3:] == [str(stage / "prompt.md"), str(stage / "copilot-session.md"), str(stage / "report.md")]
-    assert str(stage / "prompt-2.md") not in readonly
+    assert readonly[-4:] == [
+        str(stage / "prompt-2.md"), str(stage / "prompt.md"), str(stage / "copilot-session.md"), str(stage / "report.md"),
+    ]
 
 
 async def test_a_finished_stage_folder_is_read_only(world, monkeypatch):
@@ -548,7 +551,7 @@ async def test_one_spelling_of_the_root_through_a_junction(tmp_path, monkeypatch
     assert f"Read the file {prefix}\\" in pointer
     readwrite, readonly = policy_lists(world)
     in_project = [*readwrite[:2], *readonly[len(FIXED):]]
-    assert len(in_project) == 6
+    assert len(in_project) == 7  # workspace, run folder, scripts, three records, the prompt
     assert all(path.startswith(f"{prefix}\\") for path in in_project)
 
 
@@ -913,3 +916,46 @@ async def test_an_input_with_a_second_name_stops_the_attempt(world, monkeypatch)
     outcome, _ = await run(world, monkeypatch, [say("never")])
     assert outcome.ended_by == "copilot_error"
     assert "more than one name" in outcome.reason
+
+
+async def test_the_outputs_of_earlier_stages_are_read_only(world, monkeypatch):
+    """SPEC §5 (the user's decision of 2026-11-10): an output of an earlier
+    stage, also one outside its stage folder, and a copy of a stage run are
+    read-only for a later stage."""
+    (world.run_folder / "out.csv").write_text("a\n", encoding="utf-8")
+    await run(world, monkeypatch, [], produced=(f"{RUN_REL}/out.csv",))
+    readwrite, readonly = policy_lists(world)
+    assert str(world.run_folder) in readwrite
+    assert str(world.run_folder / "out.csv") in readonly
+
+
+async def test_a_missing_output_of_an_earlier_stage_stops_the_attempt(world, monkeypatch):
+    outcome, _ = await run(world, monkeypatch, [say("never")], produced=(f"{RUN_REL}/gone.csv",))
+    assert outcome.ended_by == "copilot_error"
+    assert "gone.csv" in outcome.reason and "does not exist" in outcome.reason
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "agents/x/workspace/.github",
+        "agents/x/workspace/.MCP.json",
+        "agents/x/workspace/.git",
+        "agents/x/AGENTS.md",
+        "agents/.vscode",
+        ".claude",
+    ],
+)
+async def test_a_settings_file_of_copilot_in_the_working_folder_stops_the_attempt(world, monkeypatch, place):
+    """Stop 2 (the user's decision of 2026-11-10): Copilot can read such a
+    file in its working folder or above it as its own settings."""
+    target = world.root / place
+    if "." in target.name[1:]:
+        target.write_text("{}", encoding="utf-8")
+    else:
+        target.mkdir()
+    outcome, events = await run(world, monkeypatch, [say("never")])
+    assert outcome.ended_by == "copilot_error"
+    assert outcome.reason.startswith("Sandbox stop (the lists): ")
+    assert target.name in outcome.reason and "its own settings" in outcome.reason
+    assert events == []

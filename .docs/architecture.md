@@ -556,10 +556,13 @@ stage; the route's project, agent and run id are the run's identity, and a
    workspace and the run folder; read-only `workflow/<stage>/scripts` when
    `list_dir` finds it and the folder of each finished stage (`finished`,
    from `run.json`; not this stage); read-only as `files` (regular files
-   with one name) each input and upstream output, the run's
-   `run-report.md`, `run.json` and `run.log`, and the records of the older
-   attempts of this stage that exist (`ATTEMPT_RECORDS`: `prompt`,
-   `copilot-session`, `report`, with `attempt_suffix`).
+   with one name) each input and upstream output, each output of an
+   earlier stage and each copy of a stage run (`produced`, from `_drive`),
+   the run's `run-report.md`, `run.json` and `run.log`, the prompt of this
+   attempt, and the records of the older attempts of this stage that exist
+   (`ATTEMPT_RECORDS`: `prompt`, `copilot-session`, `report`, with
+   `attempt_suffix`); `clean` = the workspace, `agents/<a>`, `agents` and
+   the project folder, which must hold no name of `COPILOT_OWN_NAMES`.
    `_refuse_owned_input` stops the attempt (`copilot_error`) when an
    input, as it resolves, is a store-owned name or an `agent.json`. In mode
    off, `stage_open` (`copilot/open_mode.py`) computes the reach folders
@@ -670,7 +673,9 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   `st_nlink` 1 for `files`, with no link or junction on its way through
   `confined.lstat` and `kind_of`; each fixed root is a real folder and not
   a drive root or a folder that holds the home folder, `copilot_home()`,
-  the project or the attempt folders (`_too_wide`); the
+  the project or the attempt folders (`_too_wide`); each `clean` folder
+  holds no name of `COPILOT_OWN_NAMES` (`.git`, `.github`, `.copilot`,
+  `.claude`, `.vscode`, `.mcp.json`, `AGENTS.md`, case-folded); the
   reason starts with `STOP_PREFIX`), adds the fixed roots (`fixed_roots`: the venv, the package
   `wocai`, the base Python) at the head of the read-only list and the
   attempt's `calls/` and `tmp/` at the end of the read-write list, writes
@@ -916,8 +921,9 @@ the project), reconciles the project, mints the turn id, writes the
 `_drive` writes the prompt (`WriteTurnPrompt`, `assistant/turns/<id>.md`),
 picks the mode of the runner — in sandbox mode `_turn_lists` (read-write
 `TURN_READWRITE` = `files`, `agents`; read-only `assistant` and each
-`agents/<a>/runs`, and as `files` `canvas.json` and each
-`agents/<a>/agent.json` that `file_exists` finds (in any case); a missing `runs` is made first with
+`agents/<a>/runs`, and as `files` `canvas.json` and each entry named
+`agent.json` in any case and of any kind (a link fails its check);
+`clean` = the project folder; a missing `runs` is made first with
 `CreateRunsFolders`, a record that is never undoable), in mode off
 `turn_open` (the one add-dir = the project folder; `turn_deny_writes`:
 `canvas.json`, `history`, `assistant/transcript.jsonl`,

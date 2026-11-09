@@ -537,14 +537,18 @@ def _stage_lists(
     scripts: str | None,
     reach: list[str],
     finished: list[str],
+    produced: list[str],
 ) -> Sandboxed:
     """The lists of one attempt in sandbox mode (SPEC §5): the workspace and
     the run folder are read-write. Read-only, also inside the run folder:
     the stage's scripts folder and the folder of each `finished` stage; and,
     as files (`Sandboxed.files`: regular files with one name), each input
-    and upstream output (not its folder), the run's records that the
-    runtime writes and the records of the older attempts of this stage
-    (those that exist). `run_with_grant` adds the fixed roots and the
+    and upstream output (not its folder), each output of an earlier stage
+    and each copy of a stage run (`produced`), the run's records that the
+    runtime writes, the prompt of this attempt and the records of the older
+    attempts of this stage (those that exist). The workspace, its agent
+    folder, `agents` and the project folder must hold no file that Copilot
+    reads as its own settings (`Sandboxed.clean`). `run_with_grant` adds the fixed roots and the
     attempt's own folders, and checks every path. Raises SandboxRefused for
     an input that names a file of the store (`canvas.json`, `history`,
     `assistant`) or an `agent.json`: the stage has no access to them."""
@@ -557,15 +561,23 @@ def _stage_lists(
         for name in ATTEMPT_RECORDS
     ]
     files = [
-        *dict.fromkeys(reach),
+        *dict.fromkeys([*reach, *produced]),
         *(f"{run_rel}/{name}" for name in sorted(RUNTIME_OWNED)),
+        f"{run_rel}/{stage}/prompt{attempt_suffix(attempt)}.md",
         *(path for path in older if store.file_exists(project, path)),
     ]
     readonly = [
         *([scripts] if scripts else []),
         *(f"{run_rel}/{folder}" for folder in finished if folder != stage),
     ]
-    return Sandboxed(project=root, readwrite=(workspace, run_rel), readonly=tuple(readonly), files=tuple(files))
+    agent_folder = workspace.removesuffix("/workspace")
+    return Sandboxed(
+        project=root,
+        readwrite=(workspace, run_rel),
+        readonly=tuple(readonly),
+        files=tuple(files),
+        clean=(workspace, agent_folder, "agents", "."),
+    )
 
 
 def _refuse_owned_input(root: Path, path: str) -> None:
@@ -595,6 +607,7 @@ async def run_copilot_stage(
     attempt: int,
     reach: list[str],
     finished: list[str],
+    produced: list[str],
     prompt: str,
     model: str | None,
     time_limit_s: int,
@@ -604,7 +617,8 @@ async def run_copilot_stage(
     """Run one attempt of `stage`, and say how it ended.
 
     `reach` is the project-relative inputs and upstream outputs of the run,
-    and `finished` the folders of the run's finished stages. Copilot runs
+    `finished` the folders of the run's finished stages, and `produced` the
+    outputs of the earlier stages (and the copies of a stage run). Copilot runs
     in the mode of the runner (`CopilotRunner.sandbox`): with the lists of
     `_stage_lists`, or in mode off with the folders of `stage_open`.
     The prompt is saved as `<stage>/prompt.md` in the run folder, and
@@ -638,7 +652,7 @@ async def run_copilot_stage(
         mode = (
             _stage_lists(
                 store, project, workspace=workspace, run_rel=run_rel, stage=stage, attempt=attempt,
-                scripts=scripts, reach=reach, finished=finished,
+                scripts=scripts, reach=reach, finished=finished, produced=produced,
             )
             if runner.sandbox
             else stage_open(root, agent, run_rel, [workspace, run_rel, *([scripts] if scripts else [])], scripts, reach)

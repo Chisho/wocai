@@ -172,7 +172,7 @@ The working folder is the workspace.
 | List | Paths |
 |---|---|
 | `readwritePaths` | The workspace; the run folder; `calls\`; `tmp\` |
-| `readonlyPaths` | `<repo>\.venv`; `<repo>\backend\wocai`; the base Python (`sys.base_prefix`); the stage's `workflow/<stage>/scripts`, when it exists; **each input file and each upstream output file** (not their folders); the run's `run.json`, `run-report.md` and `run.log`; the folder of each finished stage; the files of older attempts of this stage |
+| `readonlyPaths` | `<repo>\.venv`; `<repo>\backend\wocai`; the base Python (`sys.base_prefix`); the stage's `workflow/<stage>/scripts`, when it exists; **each input file and each upstream output file** (not their folders); each output of an earlier stage and each copy of a stage run (the user's decision of 2026-11-10); the run's `run.json`, `run-report.md` and `run.log`; the folder of each finished stage; the prompt of this attempt and the files of older attempts of this stage |
 | On no list: no access | `canvas.json`, `history`, the agent's `agent.json`, other agents, other projects, everything else |
 
 ### 4.4 An Assistant turn

@@ -254,18 +254,17 @@ Progress (design §14):
 - Done before step 7 (security review of steps 4 and 5, H1): in sandbox mode
   `start_script` refuses with `sandbox_mode`, the turn has twelve tools, and
   both prompts have the lines of sandbox mode.
-- For the user to decide (the reviews of steps 4 and 5, 2026-11-09):
-  1. The outputs of finished stages outside their stage folder, and the
-     copies of a stage run, are read-write for a later stage. Make them
-     read-only (a SPEC §5 change)?
-  2. A file in an agent's workspace (hooks, `.mcp.json`, `.github`, a
-     fake `.git`) can maybe change how Copilot starts there later. Test it
-     in `probe-sandbox.ps1`, and refuse such files in stop 2 (a SPEC §5
-     change)?
-  3. `--secret-env-vars=HTTP_PROXY,HTTPS_PROXY`, so a proxy password does
-     not reach the sandboxed shell (a flag of SPEC §5)?
-  4. Make the prompt of the current attempt read-only, and add to SPEC
-     §11 that a rename of the stage folder (F28) opens the older records?
+- The user's decisions of 2026-11-10 (from the reviews of steps 4 and 5),
+  done: the two refusals of SPEC §8 are approved; the outputs of earlier
+  stages and the copies of a stage run are read-only; stop 2 refuses a
+  file that Copilot reads as its own settings (`.git`, `.github`,
+  `.copilot`, `.claude`, `.vscode`, `.mcp.json`, `AGENTS.md`) in the
+  working folder or above it in the project; the prompt of the current
+  attempt is read-only, and SPEC §11 names the rename of a stage folder
+  (F28). Open for step 9: test in `probe-sandbox.ps1` which of these
+  files Copilot reads in a workspace (also with a fake `.git`), and
+  whether `--secret-env-vars=HTTP_PROXY,HTTPS_PROXY` works as one flag
+  (the user gave no preference; it waits for the probe).
 - From the re-review of the fix round (2026-11-09), for step 9 and the
   user: a hard link inside a listed folder is not checked (only the files
   of the lists are): scan for it in stop 2, or write it in SPEC §11 and

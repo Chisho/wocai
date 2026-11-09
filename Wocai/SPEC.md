@@ -869,7 +869,7 @@ Each attempt of a stage is one `copilot -p` process (copilot-local design
    | List | Paths |
    |---|---|
    | read and write | the workspace; the run folder; the attempt's `calls\` and `tmp\` |
-   | read only | `<repo>\.venv`; `<repo>\backend\wocai`; the base Python of the venv; the stage's `workflow/<stage>/scripts` folder, when it exists; each wired input file and each upstream output file (the files, not their folders); the run's `run.json`, `run-report.md` and `run.log`; the folder of each finished stage of the run; the files of the older attempts of this stage |
+   | read only | `<repo>\.venv`; `<repo>\backend\wocai`; the base Python of the venv; the stage's `workflow/<stage>/scripts` folder, when it exists; each wired input file and each upstream output file (the files, not their folders); each output of an earlier stage of the run and each file that a stage run copied (the user's decision of 2026-11-10); the run's `run.json`, `run-report.md` and `run.log`; the folder of each finished stage of the run; the prompt file of this attempt and the files of the older attempts of this stage |
    | no access | every other path: `canvas.json`, `history`, the agent's `agent.json`, the other agents, the other projects, everything else |
 
    A read-only path inside a read-write folder stays read-only. The
@@ -1149,7 +1149,13 @@ is no other `ended_by` value for a stop.
    `assistant`, an `agent.json`), also by another spelling of its name. A
    fixed root must not be a drive root, or a folder that holds the user's
    home folder, the project or the attempt folders. The reason starts with "Sandbox stop (the
-   lists): ".
+   lists): ". The working folder of Copilot (the workspace of a stage, the
+   project folder of a turn) and, for a stage, the folders above it up to
+   the project folder must hold no file or folder that Copilot can read as
+   its own settings: `.git`, `.github`, `.copilot`, `.claude`, `.vscode`,
+   `.mcp.json` or `AGENTS.md`, in any case (the user's decision of
+   2026-11-10). Code in the sandbox can write the workspace, so such a file
+   could change how Copilot starts there later.
 3. **Standard error, live.** A line that says that the sandbox is not
    available or is ignored stops the attempt at once.
 4. **The policy, at the first tool start.** The policy files of the
@@ -2578,7 +2584,9 @@ the line `Sandbox: on` of the run report (§5).
   the disk.
 - **Inside the project:** the limits of a turn (§6): an agent that a turn
   makes is on no list until the turn ends, and a rename of `agents\<a>`
-  opens that agent's `agent.json` and `runs` to the shell. The link checks
+  opens that agent's `agent.json` and `runs` to the shell. In the same way,
+  a stage can rename its stage folder, which is in its read-write run
+  folder: that opens the prompt and the records of its older attempts. The link checks
   of the store have a known race (U8, above). This race matters more if
   sandboxed code can make a link: `mklink /J` failed in the sandbox, and
   other ways to make a junction are not tested.

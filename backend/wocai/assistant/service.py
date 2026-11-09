@@ -586,11 +586,13 @@ class AssistantService:
                 if entry.removesuffix("/").casefold() == f"agents/{agent}/agent.json".casefold()
             ),
         ]
+        # The working folder of a turn is the project folder.
         return Sandboxed(
             project=self._store.project_root(project),
             readwrite=TURN_READWRITE,
             readonly=tuple(readonly),
             files=tuple(files),
+            clean=(".",),
         )
 
     def _direct_changes(self, project: str, turn_id: str) -> list[tuple[int, Change]]:
