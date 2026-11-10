@@ -12,7 +12,9 @@ describe('OpenInVsCode', () => {
   })
 
   beforeEach(() => {
-    useAppStore.setState({ runtime: { projects_root: 'D:\\Users\\Ana Maria\\Wocai\\projects' } })
+    useAppStore.setState({
+      runtime: { projects_root: 'D:\\Users\\Ana Maria\\Wocai\\projects', sandbox: true, copilot_version: null },
+    })
   })
 
   it('links a file on this computer', () => {

@@ -54,6 +54,7 @@ from wocai.store.commands import (
     Revert,
     RevertGuard,
     WriteRunState,
+    WriteCopilotRecord,
     WriteTurnPrompt,
     read_agent_settings,
     require_agent,
@@ -140,7 +141,9 @@ EXPORT_SPACE_MARGIN_BYTES = 64 * 1024 * 1024
 # Commands whose writes are the trail itself. Logging them would be a log of
 # the log (CR-004 delta 1), and capturing them a copy of the whole file for
 # each line, which no entry cites (BUG-049).
-TRAIL_COMMANDS = frozenset({WriteRunState, AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt})
+TRAIL_COMMANDS = frozenset(
+    {WriteRunState, AppendAssistantLog, RecordAssistantTurn, WriteTurnPrompt, WriteCopilotRecord}
+)
 # Records of a run: logged so the panel shows "run started", never captured,
 # never undoable (SPEC §7.1; DeleteRun per CR-002 delta G).
 NEVER_UNDOABLE = frozenset({CreateRunFolder, CreateRunsFolders, CopyRunFiles, DeleteRun})

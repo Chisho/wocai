@@ -1784,13 +1784,20 @@ export interface components {
         };
         /**
          * RuntimeView
-         * @description What the frontend needs for "Open in VS Code" (SPEC §4,
-         *     copilot-local design §6): the absolute path of the projects root on
-         *     this machine, for the `vscode://file/` links.
+         * @description What the frontend needs about this machine and this app: the
+         *     absolute path of the projects root, for the `vscode://file/` links of
+         *     "Open in VS Code" (SPEC §4, copilot-local design §6); the mode of
+         *     Copilot (`sandbox`: true is sandbox mode, read one time when the app
+         *     started); and the version of Copilot CLI that the last sandboxed start
+         *     checked (`copilot_version`, None before the first one) (SPEC §8).
          */
         RuntimeView: {
+            /** Copilot Version */
+            copilot_version: string | null;
             /** Projects Root */
             projects_root: string;
+            /** Sandbox */
+            sandbox: boolean;
         };
         /** SavedCopy */
         SavedCopy: {
@@ -1927,6 +1934,8 @@ export interface components {
              * @default 0
              */
             attempts: number;
+            /** Copilot Version */
+            copilot_version?: string | null;
             /** Ended By */
             ended_by?: ("finish_stage" | "fail_stage" | "no_result" | "copilot_error" | "time_limit" | "internal_error" | "cancelled") | null;
             /** Finished At */
@@ -1937,6 +1946,8 @@ export interface components {
             outputs?: string[];
             /** Reason */
             reason?: string | null;
+            /** Sandbox */
+            sandbox?: ("on" | "off" | "not measured") | null;
             /** Session File */
             session_file?: string | null;
             /** Started At */

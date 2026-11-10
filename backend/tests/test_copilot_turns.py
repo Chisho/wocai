@@ -327,8 +327,17 @@ async def test_turn_args(world):
         assert flag in argv
     assert "--add-dir" not in argv and "--deny-tool" not in argv
     assert "--model" not in argv
-    assert argv[argv.index("--share") + 1] == str(root / "assistant/turns" / f"{turn_id}-session.md")
-    assert (root / "assistant/turns" / f"{turn_id}-session.md").is_file()
+    # Sandbox mode: Copilot writes the session in the attempt folder, and
+    # the store copies it with the policy into assistant/turns (SPEC §6).
+    share = Path(argv[argv.index("--share") + 1])
+    assert share.name == "session.md" and share.parent.parent.name == "attempts"
+    assert (root / "assistant/turns" / f"{turn_id}-session.md").read_text(encoding="utf-8").startswith(
+        "# Fake Copilot session"
+    )
+    assert json.loads((root / "assistant/turns" / f"{turn_id}-sandbox-fake0001.json").read_text(encoding="utf-8"))[
+        "filesystem"
+    ]["deniedPaths"] == []
+    assert not any(entry["command"] == "WriteCopilotRecord" for entry in await history(http))
 
 
 async def test_the_policy_of_a_turn(world):

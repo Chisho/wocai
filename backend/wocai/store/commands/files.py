@@ -424,6 +424,18 @@ class WriteTurnPrompt(Command):
     text: str
 
 
+class WriteCopilotRecord(Command):
+    """A record that Copilot wrote outside the project in sandbox mode (the
+    session file, the policy files, the denials), copied when the attempt
+    or the turn has ended: `<run>/<stage>/copilot-session[-n].md`,
+    `<run>/<stage>/sandbox-*`, `assistant/turns/<turn id>-session.md` or
+    `assistant/turns/<turn id>-sandbox-*`."""
+
+    project: str
+    path: str
+    text: str
+
+
 _STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}$", re.ASCII)
 _STAMP_FORMAT = "%Y-%m-%d-%H%M"
 
@@ -718,6 +730,26 @@ def _write_turn_prompt(tx: Tx, cmd: "WriteTurnPrompt") -> CommandResult:
     return CommandResult(changed_paths=[relpath], canvas_changed=False)
 
 
+_COPILOT_RECORD = re.compile(
+    r"^(?:agents/[^/]+/runs/[^/]+/[^/]+/(?:copilot-session(?:-\d+)?\.md|sandbox-[^/]+)"
+    r"|assistant/turns/[^/]+-(?:session\.md|sandbox-[^/]+))$"
+)
+
+
+def _write_copilot_record(tx: Tx, cmd: "WriteCopilotRecord") -> CommandResult:
+    """One record of a sandboxed attempt or turn (SPEC §5, "The trail"; §6):
+    only at the names of the records, also in the store-owned
+    `assistant/turns/`. A trail: no history entry, never undoable."""
+    relpath = normalize_relpath(cmd.path).as_posix()
+    if _COPILOT_RECORD.fullmatch(relpath) is None:
+        raise PathError("invalid_name", f"{relpath} is not the name of a record of Copilot")
+    for segment in PurePosixPath(relpath).parts:
+        validate_segment(segment)
+    resolve_in_project(tx.root, relpath)
+    tx.write_text(relpath, cmd.text)
+    return CommandResult(changed_paths=[relpath], canvas_changed=False)
+
+
 def _record_assistant_turn(tx: Tx, cmd: "RecordAssistantTurn") -> CommandResult:
     """One turn's line: a JSONL line for the app, always — a `running` line
     at the turn's start and its terminal line when it lands, the same
@@ -753,3 +785,4 @@ FILE_HANDLERS[AppendFile] = _append_file
 FILE_HANDLERS[AppendAssistantLog] = _append_assistant_log
 FILE_HANDLERS[RecordAssistantTurn] = _record_assistant_turn
 FILE_HANDLERS[WriteTurnPrompt] = _write_turn_prompt
+FILE_HANDLERS[WriteCopilotRecord] = _write_copilot_record

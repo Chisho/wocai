@@ -22,6 +22,8 @@ def section(**overrides) -> str:
         duration_s=95,
         time_limit_s=1200,
         session_file="10-extract/copilot-session.md",
+        sandbox="on",
+        copilot_version="1.0.107",
     )
     fields.update(overrides)
     return stage_section(**fields)
@@ -98,7 +100,7 @@ def test_no_limit_recorded_adds_no_limit():
 
 def test_the_copilot_session_file_is_named_after_the_footer():
     text = section()
-    assert text.endswith("\nCopilot session: 10-extract/copilot-session.md\n")
+    assert "\nCopilot session: 10-extract/copilot-session.md\nSandbox: " in text
     assert "Copilot session" not in section(session_file=None)
 
 
@@ -324,3 +326,15 @@ def test_one_marker_line_when_both_caps_cut():
     assert lines[0].endswith("characters before this are not shown)")
     assert sum("…" in line for line in lines) == 1
     assert lines[-1] == "    stdout | [wocai: output truncated — 90000 bytes produced, first 65536 kept]"
+
+
+
+def test_the_last_line_says_what_the_attempt_observed_of_the_sandbox():
+    """SPEC §5: `Sandbox: <on or off>; Copilot CLI <version>`, after the
+    session line; a value the attempt did not get is "not measured"."""
+    assert section().endswith(
+        "Copilot session: 10-extract/copilot-session.md\nSandbox: on; Copilot CLI 1.0.107\n"
+    )
+    plain = section(session_file=None, sandbox=None, copilot_version=None)
+    assert plain.endswith(")\n\nSandbox: not measured; Copilot CLI not measured\n") and "Copilot session" not in plain
+    assert section(sandbox="off", copilot_version=None).endswith("Sandbox: off; Copilot CLI not measured\n")

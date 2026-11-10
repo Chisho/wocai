@@ -37,9 +37,15 @@ from wocai.copilot.open_mode import turn_open
 from wocai.copilot.sandbox import Sandboxed
 from wocai.tooltypes import ToolCall, ToolResult, ToolSpec
 from wocai.runtime.runs import RunManager
-from wocai.store.attempts import AttemptStore
+from wocai.store.attempts import SESSION_FILE, AttemptStore
 from wocai.store.author import Author
-from wocai.store.commands import AppendAssistantLog, CreateRunsFolders, RecordAssistantTurn, WriteTurnPrompt
+from wocai.store.commands import (
+    AppendAssistantLog,
+    CreateRunsFolders,
+    RecordAssistantTurn,
+    WriteCopilotRecord,
+    WriteTurnPrompt,
+)
 from wocai.store.commands.files import turn_prompt_path
 from wocai.store.config import ConfigStore, Defaults
 from wocai.store.paths import CANVAS_FILE, PathError, normalize_relpath
@@ -546,6 +552,18 @@ class AssistantService:
             time_limit_s=time_limit_s,
             on_event=observe,
         )
+        if ran is not None:
+            # Sandbox mode: the records of the turn's attempt folder (SPEC §6).
+            for name, data in ran.records:
+                path = (
+                    _session_path(view.turn_id)
+                    if name == SESSION_FILE
+                    else turn_prompt_path(view.turn_id).removesuffix(".md") + f"-sandbox-{name}"
+                )
+                await self._store.apply(
+                    WriteCopilotRecord(project=project, path=path, text=data.decode("utf-8", errors="replace")),
+                    author,
+                )
         status, reason, reply = _outcome(ran, unavailable, time_limit_s)
         view.reply_text = reply
         return status, reason

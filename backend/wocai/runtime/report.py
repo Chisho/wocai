@@ -111,6 +111,8 @@ def stage_section(
     duration_s: int | None,
     time_limit_s: int | None,
     session_file: str | None,
+    sandbox: str | None,
+    copilot_version: str | None,
 ) -> str:
     """One `## Stage <nn> — <date>` section, in Req_Extractor's house style.
 
@@ -121,7 +123,8 @@ def stage_section(
     The closing line gives the outputs, how the attempt ended, and its time
     with the time limit (copilot-local design §8.2). A value the attempt did
     not get is said to be missing, never shown as a zero. Then the Copilot
-    session file of the attempt, when there is one: the full trail.
+    session file of the attempt, when there is one: the full trail. Then
+    `Sandbox: <on, off or not measured>; Copilot CLI <version>` (SPEC §5).
     """
     number = stage_folder.split("-", 1)[0]
     retry = f" — attempt {attempt}" if attempt > 1 else ""
@@ -130,11 +133,14 @@ def stage_section(
     time = "not measured" if duration_s is None else _duration(duration_s)
     limit = "" if time_limit_s is None else f" (limit {limit_text(time_limit_s)})"
     session = f"\nCopilot session: {session_file}\n" if session_file else ""
+    sandbox_line = f"Sandbox: {sandbox or 'not measured'}; Copilot CLI {copilot_version or 'not measured'}\n"
     return (
         f"## Stage {number} — {when}{_SUFFIX.get(status, '')}{retry}\n\n"
         f"{report.strip()}\n\n"
         f"outputs: {listed}; ended: {ended}; time: {time}{limit}\n"
         + session
+        + ("\n" if not session else "")
+        + sandbox_line
     )
 
 

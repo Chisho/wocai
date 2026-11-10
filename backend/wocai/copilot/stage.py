@@ -30,7 +30,8 @@ from wocai.copilot.open_mode import stage_open
 from wocai.copilot.sandbox import STOP_PREFIX, Sandboxed, SandboxRefused
 from wocai.store.attempts import AttemptStore
 from wocai.store.author import Author
-from wocai.store.commands import WriteFile
+from wocai.store.attempts import SESSION_FILE
+from wocai.store.commands import WriteCopilotRecord, WriteFile
 from wocai.store.paths import PathError, is_store_owned, resolve_in_project
 from wocai.store.runstate import RUNTIME_OWNED, EndedBy, plain_path, run_dir
 from wocai.store.store import ProjectStore, hidden_note
@@ -466,6 +467,9 @@ def stage_prompt(
 # -- one attempt ------------------------------------------------------------
 
 
+SandboxState = Literal["on", "off", "not measured"]
+
+
 class StageOutcome(BaseModel):
     """How one stage attempt ended."""
 
@@ -477,6 +481,32 @@ class StageOutcome(BaseModel):
     session_file: str | None = None
     """The Copilot session of the attempt, relative to the run folder; None
     when Copilot wrote none."""
+    sandbox: SandboxState = "not measured"
+    """What the attempt observed of the sandbox (`sandbox_state`), for the
+    line `Sandbox: …` of its report section."""
+    copilot_version: str | None = None
+    """The version of Copilot CLI that stop 1 checked; None in mode off and
+    when Copilot did not start."""
+
+
+
+def sandbox_state(sandbox: bool, ran: CopilotRun | None) -> SandboxState:
+    """"off" in mode off; "on" when the stops read a policy of the session
+    and it was Wocai's; else "not measured" (SPEC §5: `on` comes from what
+    the stops observed, not from the config)."""
+    if not sandbox:
+        return "off"
+    return "on" if ran is not None and ran.sandbox_seen else "not measured"
+
+
+def record_name(name: str, suffix: str) -> str:
+    """The name of a sandbox record in the stage folder: `sandbox-<name>`,
+    with the attempt's suffix before the extension (`sandbox-<stem>-2.json`
+    for attempt 2), as the session file has it."""
+    stem, dot, extension = name.rpartition(".")
+    if not dot:
+        return f"sandbox-{name}{suffix}"
+    return f"sandbox-{stem}{suffix}.{extension}"
 
 
 def _failed(ended_by: EndedBy, reason: str, session_file: str | None) -> StageOutcome:
@@ -563,6 +593,13 @@ def _stage_lists(
         for number in range(1, attempt)
         for name in ATTEMPT_RECORDS
     ]
+    if attempt > 1 and _folder_exists(store, project, f"{run_rel}/{stage}"):
+        # The sandbox records of the older attempts (`record_name`).
+        older += [
+            path.removesuffix("/")
+            for path in store.list_dir(project, f"{run_rel}/{stage}").paths
+            if PurePosixPath(path.removesuffix("/")).name.startswith("sandbox-")
+        ]
     files = [
         *dict.fromkeys([*reach, *produced]),
         *(f"{run_rel}/{name}" for name in sorted(RUNTIME_OWNED)),
@@ -674,5 +711,19 @@ async def run_copilot_stage(
         time_limit_s=time_limit_s,
         on_event=on_event,
     )
+    if ran is not None:
+        # Sandbox mode: the records of the attempt folder, as records of
+        # the run (SPEC §5, "The trail").
+        for name, data in ran.records:
+            path = f"{run_rel}/{session_rel}" if name == SESSION_FILE else f"{run_rel}/{stage}/{record_name(name, suffix)}"
+            await store.apply(
+                WriteCopilotRecord(project=project, path=path, text=data.decode("utf-8", errors="replace")), author
+            )
     session = session_rel if store.file_exists(project, f"{run_rel}/{session_rel}") else None
-    return _outcome(toolset.result, ran, unavailable, time_limit_s, session)
+    outcome = _outcome(toolset.result, ran, unavailable, time_limit_s, session)
+    return outcome.model_copy(
+        update={
+            "sandbox": sandbox_state(runner.sandbox, ran),
+            "copilot_version": None if ran is None else ran.copilot_version,
+        }
+    )

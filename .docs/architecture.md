@@ -578,13 +578,21 @@ stage; the route's project, agent and run id are the run's identity, and a
    prompt is `<run>/<stage>/report.md` (`report-<n>.md`).
 4. Each `CopilotEvent` goes to `observe`, which appends
    `log_line(now, *event_log(stage.folder, event))` to `run.log`.
-5. `_outcome`: the toolset's `result` first (`finish_stage`/`fail_stage`);
+5. `_outcome`: a `sandbox_stop` first; then the toolset's `result` (`finish_stage`/`fail_stage`);
    else `copilot_end` (`copilot_error` for no start or a non-zero exit,
    `time_limit` for the limit); else `no_result`, which quotes the final or
    the last message (at most `LAST_MESSAGE_CAP` = 300). The session file is
    recorded when it exists. An exception in the attempt is `internal_error`
    and fails the run loudly. A cancel raises after Copilot's tree ended;
    the supervisor writes `cancelled`.
+
+**The report line of the sandbox.** `StageOutcome.sandbox`
+(`sandbox_state`: "off" in mode off, "on" when `CopilotRun.sandbox_seen`,
+else "not measured") and `StageOutcome.copilot_version` go into
+`StageState.sandbox` and `StageState.copilot_version` (`run.json`; reset at
+each attempt's start), and `stage_section` ends each section with
+`Sandbox: <on, off or not measured>; Copilot CLI <version or not measured>`
+(SPEC §5).
 
 **The stage toolset.** `finish_stage(outputs?, report)`: a missing
 `outputs` is `[]` (ruling R18); each output, absolute or project-relative,
@@ -699,7 +707,21 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
   "Sandbox stop (the version): …"), and after the run stop 6
   (`watch.finish`: all policy files again; with `ended_by_itself`, also a
   shell start with no complete and a dropped line) puts its reason into
-  `CopilotRun.sandbox_stop`. Then in every case (`finally`) it stops the
+  `CopilotRun.sandbox_stop`. In sandbox mode `--share` names
+  `<attempt folder>/session.md` (`SESSION_FILE`; the host writes it, F32),
+  and before the folder goes `run_with_grant` puts into the run
+  `sandbox_seen` (`watch.seen`: a policy of the session was read and was
+  Wocai's), `copilot_version` (from stop 1; also `runner.observed_version`
+  for `GET /api/runtime`) and `records` (`AttemptStore.records`:
+  `session.md`, the policy files and the files of `sandbox-denials`, at
+  most 16 MiB each). The caller copies the records with
+  `WriteCopilotRecord` (a trail command: no history entry; only the
+  names `<run>/<stage>/copilot-session[-n].md`, `<run>/<stage>/sandbox-*`,
+  `assistant/turns/<turn>-session.md` and `assistant/turns/<turn>-sandbox-*`):
+  a stage as `copilot-session<suffix>.md` and `sandbox-<stem><suffix>.<ext>`
+  (`record_name`), a turn as `<turn>-session.md` and `<turn>-sandbox-<name>`.
+  The `sandbox-*` records of older attempts are read-only for a later
+  attempt (`_stage_lists`). Then in every case (`finally`) it stops the
   exchange and removes the folder, and gives `(CopilotRun, None)` or
   `(None, reason)` when Copilot could not start, its version is not a
   checked one, or a path of the lists failed its check

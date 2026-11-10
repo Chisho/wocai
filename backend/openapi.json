@@ -2083,15 +2083,32 @@
         "type": "object"
       },
       "RuntimeView": {
-        "description": "What the frontend needs for \"Open in VS Code\" (SPEC \u00a74,\ncopilot-local design \u00a76): the absolute path of the projects root on\nthis machine, for the `vscode://file/` links.",
+        "description": "What the frontend needs about this machine and this app: the\nabsolute path of the projects root, for the `vscode://file/` links of\n\"Open in VS Code\" (SPEC \u00a74, copilot-local design \u00a76); the mode of\nCopilot (`sandbox`: true is sandbox mode, read one time when the app\nstarted); and the version of Copilot CLI that the last sandboxed start\nchecked (`copilot_version`, None before the first one) (SPEC \u00a78).",
         "properties": {
+          "copilot_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copilot Version"
+          },
           "projects_root": {
             "title": "Projects Root",
             "type": "string"
+          },
+          "sandbox": {
+            "title": "Sandbox",
+            "type": "boolean"
           }
         },
         "required": [
-          "projects_root"
+          "projects_root",
+          "sandbox",
+          "copilot_version"
         ],
         "title": "RuntimeView",
         "type": "object"
@@ -2439,6 +2456,17 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "copilot_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copilot Version"
+          },
           "ended_by": {
             "anyOf": [
               {
@@ -2491,6 +2519,22 @@
               }
             ],
             "title": "Reason"
+          },
+          "sandbox": {
+            "anyOf": [
+              {
+                "enum": [
+                  "on",
+                  "off",
+                  "not measured"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox"
           },
           "session_file": {
             "anyOf": [

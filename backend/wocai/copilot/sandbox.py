@@ -387,6 +387,12 @@ class SandboxWatch:
             return self._stop(await self._check_policies(require=True, strict=False))
         return None
 
+    @property
+    def seen(self) -> bool:
+        """At least one policy file of the session was read and was
+        Wocai's."""
+        return bool(self._checked)
+
     def dropped_line(self) -> None:
         """A line of standard output was too long and was dropped: its event
         is not known (stop 5 counts it at the end)."""

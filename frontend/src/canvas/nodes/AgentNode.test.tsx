@@ -68,6 +68,8 @@ const stageState = (folder: string, status: StageState['status'], outputs: strin
   finished_at: null,
   time_limit_s: null,
   session_file: null,
+  sandbox: null,
+  copilot_version: null,
   outputs,
   reason: null,
   ended_by: status === 'finished' ? 'finish_stage' : null,

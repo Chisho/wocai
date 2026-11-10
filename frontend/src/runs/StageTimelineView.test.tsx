@@ -13,6 +13,8 @@ const stage = (over: Partial<StageState>): StageState => ({
   finished_at: '2026-10-27T10:01:05Z',
   time_limit_s: 1_200,
   session_file: null,
+  sandbox: null,
+  copilot_version: null,
   outputs: [],
   reason: null,
   ended_by: 'finish_stage',

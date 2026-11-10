@@ -408,8 +408,9 @@ async def test_a_later_attempt_reads_the_records_of_the_older_ones(world, monkey
     readwrite, readonly = policy_lists(world)
     assert str(world.run_folder) in readwrite
     stage = world.run_folder / "10-x"
-    assert readonly[-4:] == [
+    assert readonly[-5:] == [
         str(stage / "prompt-2.md"), str(stage / "prompt.md"), str(stage / "copilot-session.md"), str(stage / "report.md"),
+        str(stage / "sandbox-fake0001.json"),
     ]
 
 
@@ -1088,3 +1089,31 @@ async def test_a_copilot_error_during_a_shell_command_keeps_its_own_reason(world
     outcome, _ = await run(world, monkeypatch, [start, {"stderr": "fatal: the model went away"}, {"exit": 4}])
     assert outcome.ended_by == "copilot_error"
     assert outcome.reason == "fatal: the model went away"
+
+
+
+async def test_the_records_of_a_sandboxed_attempt_are_copied_into_the_stage_folder(world, monkeypatch):
+    """SPEC §5, "The trail": the session file and the policy files go from
+    the attempt folder into the stage folder, with the attempt's suffix,
+    and the outcome says what the attempt observed of the sandbox."""
+    first, _ = await run(world, monkeypatch, [*finish_stage(report="One.")])
+    second, _ = await run(world, monkeypatch, [*finish_stage(report="Two.")], attempt=2)
+    stage = world.run_folder / "10-x"
+    assert (stage / "copilot-session.md").read_text(encoding="utf-8").startswith("# Fake Copilot session")
+    assert (stage / "copilot-session-2.md").is_file()
+    assert json.loads((stage / "sandbox-fake0001.json").read_text(encoding="utf-8"))["filesystem"]["deniedPaths"] == []
+    assert (stage / "sandbox-fake0001-2.json").is_file()
+    assert first.session_file == "10-x/copilot-session.md" and second.session_file == "10-x/copilot-session-2.md"
+    assert (first.sandbox, first.copilot_version) == ("on", "1.2.3")
+    assert attempt_folders(world.attempts) == []
+
+
+async def test_the_end_check_alone_shows_the_sandbox_on(world, monkeypatch):
+    outcome, _ = await run(world, monkeypatch, [say("nothing to do")])
+    assert outcome.sandbox == "on"  # the end check read the policy file of the session
+
+
+async def test_mode_off_says_off_and_copies_nothing(world, monkeypatch):
+    outcome, _ = await run(world, monkeypatch, [*finish_stage(report="Done.")], sandbox=False)
+    assert (outcome.sandbox, outcome.copilot_version) == ("off", None)
+    assert not any(path.name.startswith("sandbox-") for path in (world.run_folder / "10-x").iterdir())

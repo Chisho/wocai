@@ -682,6 +682,8 @@ class RunManager:
                     duration_s=None,
                     time_limit_s=stage.time_limit_s,
                     session_file=stage.session_file,
+                    sandbox=stage.sandbox,
+                    copilot_version=stage.copilot_version,
                 ),
                 author,
             )
@@ -1096,6 +1098,8 @@ class RunManager:
             stage.ended_by = None
             stage.reason = None
             stage.session_file = None
+            stage.sandbox = None
+            stage.copilot_version = None
             stage.time_limit_s = minutes * 60
             await self._persist(state, author)
             await self._append(
@@ -1135,6 +1139,8 @@ class RunManager:
             stage.finished_at = _now()
             stage.ended_by = outcome.ended_by
             stage.session_file = outcome.session_file
+            stage.sandbox = outcome.sandbox
+            stage.copilot_version = outcome.copilot_version
             reason = outcome.reason
             await self._append(
                 state.project, state.agent, state.run_id, RUN_LOG_FILE,
@@ -1376,6 +1382,8 @@ class RunManager:
                 duration_s=_seconds(stage.started_at, stage.finished_at),
                 time_limit_s=stage.time_limit_s,
                 session_file=stage.session_file,
+                sandbox=stage.sandbox,
+                copilot_version=stage.copilot_version,
             ),
             author,
         )

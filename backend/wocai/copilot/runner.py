@@ -48,7 +48,7 @@ from wocai.copilot.sandbox import (
     stop_text,
 )
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
-from wocai.store.attempts import AttemptFolder, AttemptStore
+from wocai.store.attempts import SESSION_FILE, AttemptFolder, AttemptStore
 
 PROMPT_POINTER = "Read the file {path} and do the job it describes. Follow it exactly."
 """The only prompt text on the command line."""
@@ -89,6 +89,16 @@ class CopilotRun(BaseModel):
     sandbox_stop: str | None = None
     """The reason of the sandbox stop that ended the run (SPEC §5, stops 3
     to 6), or None. It comes first in the end of a stage and of a turn."""
+    sandbox_seen: bool = False
+    """Sandbox mode: the stops read at least one policy file of the session
+    and it was Wocai's. "Sandbox: on" in the report comes from this, not
+    from the config (SPEC §5)."""
+    copilot_version: str | None = None
+    """Sandbox mode: the version that stop 1 checked."""
+    records: list[tuple[str, bytes]] = []
+    """Sandbox mode: the records of the attempt folder (`AttemptStore.records`:
+    `session.md`, the policy files, the denials), read before the folder
+    goes. The caller copies them into the project through the store."""
 
 
 def _error_line(ran: CopilotRun) -> str:
@@ -311,6 +321,9 @@ class CopilotRunner:
         self.venv_scripts = venv_scripts
         self._settings_path = settings_path
         self.sandbox = sandbox
+        self.observed_version: str | None = None
+        """The version of Copilot CLI that the last stop 1 saw (`GET
+        /api/runtime`); None before the first sandboxed start."""
 
     def configured_command(self) -> tuple[str, ...] | None:
         """The command that starts Copilot now (ruling R5): the environment's
@@ -450,16 +463,18 @@ def _remove_made(attempts: AttemptStore, making: asyncio.Future) -> None:
 CALLS_VARIABLE = "WOCAI_CALLS"  # Keep equal to CALLS_VARIABLE in wocai/cli.py.
 
 
-async def _check_version(runner: CopilotRunner) -> None:
+async def _check_version(runner: CopilotRunner) -> str:
     """Stop 1 (SPEC §5): `copilot --version` must give a version of
-    `TESTED_VERSIONS`. Raises CopilotUnavailable when Copilot does not
-    answer, and SandboxRefused for a version that is not a tested one."""
+    `TESTED_VERSIONS`; gives it. Raises CopilotUnavailable when Copilot
+    does not answer, and SandboxRefused for a version that is not a tested
+    one. The version is kept as `runner.observed_version`."""
     # check.py imports this module: an import at the top would be a cycle.
     from wocai.copilot.check import check_copilot
 
     checked = await check_copilot(runner.configured_command())
     if not checked.found:
         raise CopilotUnavailable(checked.message)
+    runner.observed_version = checked.version
     # Read at each start: a checked version is added there (after
     # probe-sandbox.ps1 passed on a computer), and the tests add the fake's.
     tested_versions = sandbox_policy.TESTED_VERSIONS
@@ -473,6 +488,7 @@ async def _check_version(runner: CopilotRunner) -> None:
                 "checked version.",
             )
         )
+    return checked.version
 
 
 async def run_with_grant(
@@ -518,8 +534,11 @@ async def run_with_grant(
         await exchange.start()
         extra = {CALLS_VARIABLE: str(folder.calls), "WOCAI_PROJECT": grant.project}
         watch: SandboxWatch | None = None
+        version: str | None = None
         if isinstance(mode, Sandboxed):
-            await _check_version(runner)
+            version = await _check_version(runner)
+            # The host writes the session file outside the lists (F32).
+            share_file = folder.path / SESSION_FILE
             readwrite, readonly = await in_pool(
                 check_lists, mode, fixed_roots(runner.venv_scripts), (folder.calls, folder.tmp)
             )
@@ -549,8 +568,14 @@ async def run_with_grant(
                 )
             except Exception as exc:  # noqa: BLE001 — fail closed
                 reason = watch.fault(exc)
-            if reason is not None and ran.sandbox_stop is None:
-                ran = ran.model_copy(update={"sandbox_stop": reason})
+            ran = ran.model_copy(
+                update={
+                    "sandbox_stop": ran.sandbox_stop or reason,
+                    "sandbox_seen": watch.seen,
+                    "copilot_version": version,
+                    "records": await in_pool(attempts.records, folder),
+                }
+            )
     except (CopilotUnavailable, SandboxRefused) as exc:
         return None, str(exc)
     finally:

@@ -10,7 +10,7 @@ vi.mock('../api/client', () => ({
 import { api } from '../api/client'
 import { useAppStore } from './appStore'
 
-const RUNTIME = { projects_root: 'D:\\Wocai\\projects' }
+const RUNTIME = { projects_root: 'D:\\Wocai\\projects', sandbox: true, copilot_version: null }
 
 describe('appStore', () => {
   beforeEach(() => {

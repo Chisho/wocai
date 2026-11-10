@@ -91,7 +91,8 @@ describe('RunsPanel', () => {
         stages: [
           {
             folder: '10-extract', status: 'finished', attempts: 1, ended_by: 'finish_stage', time_limit_s: 1_200,
-            session_file: null, reason: null, started_at: null, finished_at: null, outputs: [],
+            session_file: null, sandbox: null, copilot_version: null, reason: null, started_at: null,
+            finished_at: null, outputs: [],
           },
         ],
       },

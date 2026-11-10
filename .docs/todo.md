@@ -264,9 +264,12 @@ Progress (design §14):
   (`backend/tests/test_copilot_exchange.py`, a 1-second bound while two
   16 MiB requests are parsed) fails about 1 time in 8 when the computer is
   busy, on the code before step 6 too.
-- Open: step 7
-  (scripts in sandbox mode, the report lines, the copy of the records and
-  the `--share` move, `RuntimeView`), step 8 (the UI), step 9
+- Done: step 7 (scripts in sandbox mode were done in the fix round of
+  steps 4 and 5; the report line `Sandbox: …; Copilot CLI …`, the
+  `--share` move into the attempt folder, the copy of the session, policy
+  and denial records with `WriteCopilotRecord`, and `RuntimeView.sandbox`
+  and `RuntimeView.copilot_version`).
+- Open: step 8 (the UI), step 9
   (`probe-sandbox.ps1`, one live check here, then at work).
   `--available-tools` waits for the live check.
 - Done before step 7 (security review of steps 4 and 5, H1): in sandbox mode

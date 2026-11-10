@@ -65,6 +65,7 @@ from wocai.store.commands.files import (
     RenameProject,
     SaveCopy,
     WriteFile,
+    WriteCopilotRecord,
     WriteTurnPrompt,
     require_project,
 )
@@ -121,6 +122,7 @@ __all__ = [
     "RenameProject",
     "SaveCopy",
     "WriteFile",
+    "WriteCopilotRecord",
     "WriteTurnPrompt",
     "CopyRunFiles",
     "CreateRunFolder",

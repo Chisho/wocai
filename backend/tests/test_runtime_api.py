@@ -29,7 +29,7 @@ async def _runtime() -> dict:
 async def test_the_projects_root_is_the_absolute_windows_path(roots, monkeypatch):
     monkeypatch.setenv("WOCAI_PROJECTS_ROOT", str(roots / "projects"))
     body = await _runtime()
-    assert body == {"projects_root": str((roots / "projects").resolve())}
+    assert body == {"projects_root": str((roots / "projects").resolve()), "sandbox": True, "copilot_version": None}
     assert Path(body["projects_root"]).drive
 
 

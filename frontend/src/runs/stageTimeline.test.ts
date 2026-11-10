@@ -11,6 +11,8 @@ const stage = (over: Partial<StageState>): StageState => ({
   finished_at: null,
   time_limit_s: null,
   session_file: null,
+  sandbox: null,
+  copilot_version: null,
   outputs: [],
   reason: null,
   ended_by: null,

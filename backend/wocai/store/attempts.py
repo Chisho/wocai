@@ -70,6 +70,11 @@ LOGIN_KEYS = ("loggedInUsers", "lastLoggedInUser")
 """The keys of Copilot's `config.json` that the home of an attempt gets
 (F3): the sign-in works with them, and no token is among them. Copilot
 keeps the token in the credential store of Windows."""
+SESSION_FILE = "session.md"
+"""The `--share` file of a sandboxed attempt: Copilot's host writes it in
+the attempt folder, which is on no list (F32)."""
+RECORD_MAX_BYTES = 16 * 1024 * 1024
+"""The largest record that the store copies into the project."""
 POLICY_MAX_BYTES = 1024 * 1024
 POLICY_MAX_FILES = 64
 """The policy files that one check reads, at most (`policy_files`)."""
@@ -174,6 +179,23 @@ def _request_id(name: str) -> str | None:
         return None
     call_id = name.removesuffix(REQUEST_SUFFIX)
     return call_id if CALL_ID.fullmatch(call_id) else None
+
+
+def _read_record(path: Path) -> bytes | None:
+    """The bytes of a regular file of one name, at most `RECORD_MAX_BYTES`;
+    None for no file, a link, a folder or a larger file (a log line)."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not _plain_file(info):
+        log.warning("the record %s is not a plain file: not copied", path)
+        return None
+    if info.st_size > RECORD_MAX_BYTES:
+        log.warning("the record %s is larger than %d bytes: not copied", path, RECORD_MAX_BYTES)
+        return None
+    with open(path, "rb") as handle:
+        return handle.read(RECORD_MAX_BYTES)
 
 
 def copilot_home() -> Path:
@@ -374,6 +396,36 @@ class AttemptStore:
                 found.append((name, data))
                 if len(found) >= POLICY_MAX_FILES:
                     return found
+        return found
+
+    def records(self, folder: AttemptFolder) -> list[tuple[str, bytes]]:
+        """The records of a sandboxed attempt, before the folder goes (SPEC
+        §5, "The trail"): `session.md` (the `--share` file), each policy
+        file of the session (`<name>.json`) and each file of Copilot's
+        `sandbox-denials` folder (`<name>`), as (name, bytes). A link, a
+        folder or a file over `RECORD_MAX_BYTES` is left out (a log line).
+        Blocks: call it in a worker thread."""
+        found: list[tuple[str, bytes]] = []
+        session = folder.path / SESSION_FILE
+        data = _read_record(session)
+        if data is not None:
+            found.append((SESSION_FILE, data))
+        found += [(name.rsplit("/", 1)[-1], data) for name, data in self.policy_files(folder) if data]
+        try:
+            ids = sorted(os.scandir(folder.home / "session-state"), key=lambda entry: entry.name)
+        except FileNotFoundError:
+            return found
+        for state in ids:
+            if not state.is_dir(follow_symlinks=False):
+                continue
+            try:
+                denials = sorted(os.scandir(Path(state.path) / "sandbox-denials"), key=lambda entry: entry.name)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            for entry in denials:
+                data = _read_record(Path(entry.path))
+                if data is not None:
+                    found.append((entry.name, data))
         return found
 
     # -- the exchange: each function blocks; call it in a worker thread ----

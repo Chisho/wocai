@@ -68,6 +68,13 @@ class StageState(BaseModel):
     """The Copilot session of the latest attempt (`--share`), relative to the
     run folder, for example `10-extract/copilot-session.md`. None when
     Copilot wrote none."""
+    sandbox: Literal["on", "off", "not measured"] | None = None
+    """What the latest attempt observed of the sandbox (SPEC §5): "on" when
+    the stops read a policy of the session and it was Wocai's, "off" in
+    mode off. None before the attempt ended."""
+    copilot_version: str | None = None
+    """The version of Copilot CLI that stop 1 checked for the latest
+    attempt."""
     outputs: list[str] = Field(default_factory=list)
     reason: str | None = None
     ended_by: EndedBy | None = None
