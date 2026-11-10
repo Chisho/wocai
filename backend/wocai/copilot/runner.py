@@ -77,7 +77,8 @@ class CopilotRun(BaseModel):
     the caller keeps its own record of the stop."""
 
     exit_code: int | None
-    """None when the time limit stopped Copilot: there was no exit of its own."""
+    """None when the time limit or a sandbox stop ended Copilot: the exit
+    code is then the one of the kill, not Copilot's own."""
     final: str | None
     """The text of the last non-empty `final` event, or None."""
     last_message: str | None
@@ -259,7 +260,10 @@ async def _read_events(
             elif event.kind == "final" and event.text:
                 reading.final = event.text
             if reading.watch is not None and reading.watch.stopped is None:
-                reading.stopped(await reading.watch.event(event))
+                try:
+                    reading.stopped(await reading.watch.event(event))
+                except Exception as exc:  # noqa: BLE001 — fail closed, read on
+                    reading.stopped(reading.watch.fault(exc))
         if reading.callback_error is None:
             try:
                 await on_event(event)
@@ -281,7 +285,10 @@ async def _read_stderr(stream: asyncio.StreamReader, capture: Capture, reading: 
             return
         capture.feed(raw)
         if reading.watch is not None and reading.watch.stopped is None:
-            reading.stopped(reading.watch.stderr_line(raw.decode("utf-8", errors="replace")))
+            try:
+                reading.stopped(reading.watch.stderr_line(raw.decode("utf-8", errors="replace")))
+            except Exception as exc:  # noqa: BLE001 — fail closed, read on
+                reading.stopped(reading.watch.fault(exc))
 
 
 class CopilotRunner:
@@ -453,7 +460,8 @@ async def _check_version(runner: CopilotRunner) -> None:
     checked = await check_copilot(runner.configured_command())
     if not checked.found:
         raise CopilotUnavailable(checked.message)
-    # Read at each start: probe-sandbox.ps1 and the tests add a version.
+    # Read at each start: a checked version is added there (after
+    # probe-sandbox.ps1 passed on a computer), and the tests add the fake's.
     tested_versions = sandbox_policy.TESTED_VERSIONS
     if checked.version not in tested_versions:
         tested = ", ".join(sorted(tested_versions))
@@ -535,7 +543,12 @@ async def run_with_grant(
         )
         if watch is not None:
             # Stop 6: before the end of the attempt is decided.
-            reason = await watch.finish(ended_by_itself=not ran.timed_out and ran.sandbox_stop is None)
+            try:
+                reason = await watch.finish(
+                    ended_by_itself=not ran.timed_out and ran.sandbox_stop is None and ran.exit_code == 0
+                )
+            except Exception as exc:  # noqa: BLE001 — fail closed
+                reason = watch.fault(exc)
             if reason is not None and ran.sandbox_stop is None:
                 ran = ran.model_copy(update={"sandbox_stop": reason})
     except (CopilotUnavailable, SandboxRefused) as exc:

@@ -121,10 +121,12 @@ async def test_a_turn_builds_something_and_is_recorded(world):
     statuses = [e.status for e in events]
     assert statuses[0] == "running" and statuses[-1] == "finished"
     kinds = [s.kind for s in events[-1].steps]
-    assert kinds == ["tool_call", "tool_result", "reply"]
+    # Sandbox mode: the shell gives a start and a complete (F20).
+    assert kinds == ["tool_call", "tool_call", "tool_result", "reply"]
     assert events[-1].steps[0].tool == "shell"
-    assert events[-1].steps[1].tool == "shell" and "agents/extractor" in events[-1].steps[1].text
-    assert events[-1].steps[2].text == "Added the extractor agent and wrote its soul."
+    assert events[-1].steps[1].tool == "powershell"
+    assert events[-1].steps[2].tool == "shell" and "agents/extractor" in events[-1].steps[2].text
+    assert events[-1].steps[3].text == "Added the extractor agent and wrote its soul."
     assert attempt_folders(attempts) == []
 
 

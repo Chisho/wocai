@@ -710,15 +710,23 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
 - **The watch** (`SandboxWatch`, `copilot/sandbox.py`): stop 3
   (`stderr_line`: a line with "sandbox" and a word of not available,
   ignored or failed to start); stop 4 (at each tool start and each shell
-  complete, the policy files that are new, from
-  `AttemptStore.policy_files`: `home/session-state/*/policies/*.json`,
-  at most 64 files of 1 MiB; `compare` gives a stop for a path that Wocai
-  did not list, a listed path that is missing, a denied path or a file
-  that is not JSON; Copilot's own paths are allowed: any path in the
-  attempt's home, and a read-only `builtin` folder in a folder named for
-  Copilot; a shell complete with no policy file is a stop); stop 5 (a
-  shell complete without `sandbox_applied`); stop 6 (`finish`). Each
-  reason is `stop_text(<stop>, <text>)`: "Sandbox stop (<stop>): …".
+  complete, the policy files that are new or changed (by name and
+  content), from `AttemptStore.policy_files`:
+  `home/session-state/*/policies/*.json`, at most 64 files of 1 MiB, read
+  in the watch's own threads (`_WATCH_POOL`, never the exchange's pool);
+  `compare` gives a stop for a path that Wocai did not list, a listed path
+  that is missing or a denied path; Copilot's own paths are allowed in
+  their measured form only (F4): `home/session-state/<id>/files`
+  read-write, `home/session-state/<id>/events.jsonl`, `home/logs` and
+  `%LOCALAPPDATA%/copilot/pkg/<platform>/<version>/builtin` of a version
+  of `TESTED_VERSIONS` read-only; a file that does not parse is read again
+  later, and only `finish` (strict) refuses it; a shell complete with no
+  policy file is a stop); stop 5 (a shell complete, by its marks or by the
+  `toolCallId` of a shell start, without `sandbox_applied`); stop 6
+  (`finish`; the open shells and a dropped line count only after an exit
+  with code 0). A fault of the watch is a stop ("the watch", `fault`), and
+  the readers catch it and read on. Each reason is
+  `stop_text(<stop>, <text>)`: "Sandbox stop (<stop>): …".
 - **The event module** (`events.py`): the only module that reads a raw
   Copilot line. The map (an assumption until the probe):
   `assistant.message` → `message`, `tool.execution_start` → `tool`

@@ -252,6 +252,14 @@ Progress (design §14):
   (1.0.88), each stage and each turn there stops with "Sandbox stop (the
   version)". The stop 3 words and the shell tool names are from two
   versions only; the probe checks them.
+- For step 9 (from the code review of step 6): record Copilot's standard
+  error, so the words of stop 3 follow what it says; check when Copilot
+  writes the policy files against the first tool start; check whether
+  `network.egress.default` of each policy is `deny` (then stop 4 can
+  compare it); check whether a policy path has a `\\?\` prefix; check
+  that `copilot --version` with the app's environment gives the version
+  that runs with the attempt's environment; check the shell tool names and
+  the place of the `builtin` folder for an npm install of Copilot.
 - Unstable test: `test_a_flood_of_large_requests_does_not_hold_another_attempt`
   (`backend/tests/test_copilot_exchange.py`, a 1-second bound while two
   16 MiB requests are parsed) fails about 1 time in 8 when the computer is

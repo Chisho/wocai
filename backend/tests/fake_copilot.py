@@ -67,7 +67,8 @@ for the sandbox stops of Wocai (SPEC §5): it writes a policy file in
 `COPILOT_HOME/session-state/<id>/policies/` with the lists of
 `settings.json` and the paths that Copilot adds by itself (sandbox design
 F1, F4), and each shell action gives a `tool.execution_complete` with a
-`toolCallId` and `sandboxApplied: "true"` (F20). The fake does not enforce
+`toolCallId` and `sandboxApplied: "true"`, after a
+`tool.execution_start` with the same `toolCallId` (F20). The fake does not enforce
 the policy: it proves Wocai's half only.
 """
 
@@ -294,12 +295,24 @@ def main() -> None:
         elif "shell" in action:
             command = list(action["shell"])
             command[0] = shutil.which(command[0]) or command[0]
+            call_id = f"call_fake_{time.monotonic_ns()}"
+            if sandboxed:
+                # As Copilot 1.0.107 does (F20): a start, and then a complete
+                # with the same toolCallId that says the sandbox applied.
+                _emit({
+                    "type": "tool.execution_start",
+                    "data": {
+                        "toolCallId": call_id, "toolName": "powershell",
+                        "arguments": {"command": " ".join(action["shell"])},
+                        "shellToolInfo": {"possiblePaths": [], "hasWriteFileRedirection": False},
+                    },
+                })
             done = subprocess.run(
                 command, capture_output=True, text=True, encoding="utf-8", env=os.environ.copy()
             )
             data: dict = {"toolName": "shell", "result": {"content": done.stdout + done.stderr}}
             if sandboxed:
-                data["toolCallId"] = f"call_fake_{time.monotonic_ns()}"
+                data["toolCallId"] = call_id
                 data["toolTelemetry"] = {"properties": {"sandboxApplied": "true"}}
             _emit({"type": "tool.execution_complete", "data": data})
         elif "sleep" in action:

@@ -558,8 +558,9 @@ async def test_one_spelling_of_the_root_through_a_junction(tmp_path, monkeypatch
 
 async def test_the_events_reach_the_caller(world, monkeypatch):
     _, events = await run(world, monkeypatch, [say("Reading the input."), shell("python", "-c", "print('hi')")])
-    assert [event.kind for event in events] == ["message", "output"]
-    assert events[1].text.strip() == "hi"
+    # Sandbox mode: the shell gives a start and a complete (F20).
+    assert [event.kind for event in events] == ["message", "tool", "output"]
+    assert events[2].text.strip() == "hi"
 
 
 # -- the toolset, called directly ------------------------------------------
@@ -1064,3 +1065,26 @@ async def test_a_time_limit_with_a_shell_command_in_flight_is_a_time_limit(world
 async def test_mode_off_has_no_stops(world, monkeypatch):
     outcome, _ = await run(world, monkeypatch, [UNSANDBOXED_SHELL, *finish_stage(report="Done.")], sandbox=False)
     assert outcome.status == "finished", outcome.reason
+
+
+
+async def test_a_sandbox_stop_ends_every_process_of_copilot(world, monkeypatch):
+    """The stop path ends the whole process tree at once: a child of
+    Copilot is gone after the stop."""
+    from tests.test_copilot_runner import alive
+
+    outcome, _ = await run(
+        world, monkeypatch, [{"child_sleep": 60}, UNSANDBOXED_SHELL, {"sleep": 60}], time_limit_s=120,
+    )
+    assert outcome.reason.startswith("Sandbox stop (the shell): ")
+    pid = int((world.workspace / "child.pid").read_text(encoding="utf-8"))
+    assert not alive(pid)
+
+
+async def test_a_copilot_error_during_a_shell_command_keeps_its_own_reason(world, monkeypatch):
+    """Code review of step 6, S5: the end check counts an open shell only
+    after an exit with code 0, so Copilot's own error line stays."""
+    start = {"emit": {"type": "tool.execution_start", "data": {"toolCallId": "call_open", "toolName": "powershell"}}}
+    outcome, _ = await run(world, monkeypatch, [start, {"stderr": "fatal: the model went away"}, {"exit": 4}])
+    assert outcome.ended_by == "copilot_error"
+    assert outcome.reason == "fatal: the model went away"

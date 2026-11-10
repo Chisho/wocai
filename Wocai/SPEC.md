@@ -1161,10 +1161,17 @@ is no other `ended_by` value for a stop.
 4. **The policy.** At each tool start and each shell complete, the app
    reads the policy files of the session (`policies\*.json`) that are new.
    Each list must be equal to Wocai's lists plus the paths that Copilot
-   adds by itself (a path in the attempt's `home\`, and its own `builtin`
-   folder, read-only). An extra path, a missing path, a denied path or a
-   file that is not JSON stops the attempt. A shell complete when no
-   policy file exists stops the attempt too.
+   adds by itself, in their measured form only (design F4): read-write
+   `home\session-state\<id>\files`; read-only
+   `home\session-state\<id>\events.jsonl`, `home\logs` and the
+   `builtin` folder of a checked version
+   (`%LOCALAPPDATA%\copilot\pkg\<platform>\<version>\builtin`). Never the
+   home itself, its `settings.json` or `config.json`, or a `policies`
+   folder. An extra path, a missing path or a denied path stops the
+   attempt. A file that is not JSON is read again at the next check (Copilot
+   can be writing it), and stop 6 refuses it. A shell complete when no
+   policy file exists stops the attempt too. A fault of the check itself
+   is a stop ("the watch").
 5. **The shell.** The event module matches each tool start to its tool
    complete by `toolCallId`, and it knows the names of the shell tools. A
    shell complete without `sandboxApplied: "true"` stops the attempt. A

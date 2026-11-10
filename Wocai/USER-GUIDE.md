@@ -652,8 +652,9 @@ to make Wocai read Copilot correctly.
 - **The sandbox was measured on one computer only.** The check on a work
   computer is open. In sandbox mode, Wocai starts only a Copilot CLI
   version whose sandbox was checked (now 1.0.107). Another version stops
-  each stage and each turn with "Sandbox stop (the version)". The probe of
-  the sandbox adds the version of a work computer after it passed there. Whether Copilot keeps to the deny rules of mode off is
+  each stage and each turn with "Sandbox stop (the version)". A version is
+  added to the list (`TESTED_VERSIONS` in `backend\wocai\copilot\sandbox.py`)
+  after the probe of the sandbox (not built yet) passed with it. Whether Copilot keeps to the deny rules of mode off is
   not known yet either. The probes find this out.
 - **A file that another program holds open.** An antivirus program or the
   search indexer can hold a file. Wocai tries a write 10 times in about
