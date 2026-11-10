@@ -9,6 +9,7 @@ import { MarkdownView } from '../markdown/MarkdownView'
 import { LoadFailed } from '../shell/LoadFailed'
 import { MARKDOWN_TOGGLE_KEY, matchesKey } from '../shell/shortcuts'
 import { useLoad } from '../shell/useLoad'
+import { selectScriptRuns, useAppStore } from '../store/appStore'
 import { fileChangeSeq, useCanvasStore } from '../store/canvasStore'
 import { useShellStore } from '../store/shellStore'
 import { useToastStore } from '../store/toastStore'
@@ -333,6 +334,7 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
   const markdown = isMarkdownPath(path) && !isImagePath(path)
   const view = useWindowStore((s) => (markdown ? (s.markdownView[path] ?? 'rendered') : null))
   const openRunScript = useShellStore((s) => s.openRunScript)
+  const scriptRuns = useAppStore(selectScriptRuns)
   const focused = useWindowStore((s) => topWindowPath(s) === path)
   const dirtyRef = useRef(false)
   const draftRef = useRef('')
@@ -464,7 +466,8 @@ export function FileWindow({ projectId, path }: { projectId: string; path: strin
 
   const maximized = win.restoreTo !== null
   const { folder, name } = splitPath(path)
-  const scriptAgentOf = scriptAgent(path)
+  // In sandbox mode no script run exists (SPEC §4): no Run button.
+  const scriptAgentOf = scriptRuns ? scriptAgent(path) : null
 
   return (
     <div

@@ -166,7 +166,8 @@ never modified, and git-ignored on this branch).
 │   │   │   ├── graph.py       # node move/repoint/delete, edge create/delete, POST /nodes (PlaceFile)
 │   │   │   ├── me.py          # the user's own settings: GET/PATCH /me/settings (appearance), PUT/DELETE
 │   │   │   │                  #   /me/pins/{project}, GET/PUT/DELETE /me/layouts/{project}
-│   │   │   ├── runtime.py     # GET /runtime: the absolute projects root, for the vscode://file/ links
+│   │   │   ├── runtime.py     # GET /runtime (RuntimeView): the absolute projects root (the vscode://file/ links), sandbox,
+│   │   │   │                  #   copilot_version (the version that the last sandboxed start checked)
 │   │   │   ├── transfer.py    # export and import of a project: POST /projects/{id}/export, GET and DELETE
 │   │   │   │                  #   /exports/{token} (ExportTickets), POST /project-imports
 │   │   │   ├── runs.py        # start / list / get / resume / cancel / delete a run; POST …/script-runs
@@ -302,29 +303,34 @@ never modified, and git-ignored on this branch).
         ├── api/                          # generated.ts (+ its staleness test), wire.ts, types.ts, runTypes.ts, assistantTypes.ts,
         │                                 #   historyTypes.ts, userTypes.ts, client.ts (checkCopilot, …), errorMessage.ts, ws.ts
         ├── setup/CopilotCheck.tsx        # the first-run check page: install steps, Check again, Create your first project
-        ├── settings/                     # SettingsSheet (Appearance, Copilot, Scripts, History), AppearanceSection,
+        ├── settings/                     # SettingsSheet (Appearance, Copilot, Scripts in mode off only, History), AppearanceSection,
         │                                 #   CopilotSection (the Copilot fields, Check Copilot), SharedSections, sharedSettings,
         │                                 #   rails, SettingsLoadNote, settingsWaitText
-        ├── store/                        # canvasStore, runStore, appStore, userStore, projectsStore, assistantStore,
+        ├── store/                        # canvasStore, runStore, appStore (settings, runtime, selectScriptRuns: mode off only),
+        │                                 #   userStore, projectsStore, assistantStore,
         │                                 #   historyStore, windowStore, toastStore, shellStore
         ├── shell/                        # Layout, dockLayout, layout (no Environment panel), useLayoutPersistence, PanelTabs,
-        │                                 #   ViewMenu, shortcuts, loadState, useLoad, LoadFailed, ConnectionState, Toasts
+        │                                 #   ViewMenu, shortcuts, loadState, useLoad, LoadFailed, ConnectionState, Toasts,
+        │                                 #   SandboxState ("Sandbox on" / "Sandbox off" in the toolbar, from GET /runtime)
         ├── ui/                           # menu.ts, dialog.ts
         ├── projects/                     # ProjectPicker, ProjectSwitcher, status, ExportProject, ImportProject, zipDirectory,
         │                                 #   transferText
-        ├── windows/                      # WindowLayer, FileWindow, FileEditor, DiffView, ConflictBar, MinimizedFilesTray,
+        ├── windows/                      # WindowLayer, FileWindow (Run on a script: mode off only), FileEditor, DiffView,
+        │                                 #   ConflictBar, MinimizedFilesTray,
         │                                 #   copyStamp, editorTheme, focusWindow, paths, placement, useOpenWindow
         ├── files/                        # FileManager, FileTree, FileTiles, FileMenu, FileImport, fileScopes (files, agents),
         │                                 #   canvasLinks, filesStore, useFolderListing, useScopeIndex, transfer, format, hiddenNames
         ├── console/                      # Console, parseRunLog (message, tool, output, raw, the [stage] ended lines), useRunLogTail
         ├── markdown/                     # Markdown, MarkdownView, links, meta, anchors, useOpenLink
-        ├── runs/                         # RunsPanel, runActions, runStatus, RunScriptDialog, splitArgs, scriptRun, ScriptDetail,
+        ├── runs/                         # RunsPanel, runActions, runStatus, RunScriptDialog (mode off only), splitArgs, scriptRun,
+        │                                 #   ScriptDetail,
         │                                 #   StageTimelineView (ended label, time, the Copilot session link), stageTimeline, RunLinks
         ├── assistant/                    # AssistantPanel, TurnItem, ToolCard, AttachmentChip, Greeting, Composer, mention,
         │                                 #   WorkingIndicator, working, TurnFooter (time, Copy, Undo this turn), scroll, format
         ├── history/                      # HistoryControls, HistoryPanel, ConflictDialog, format
         ├── canvas/                       # Canvas, Palette, PaletteCapsule, paletteItems, UndrawableEdges, edgeRules, edgeAnchors,
-        │                                 #   positions, stages, outputs, fitOnOpen, stale, nodes/ (AgentNode, ObjectNode, MissingBadge)
+        │                                 #   positions, stages, outputs, fitOnOpen, stale, nodes/ (AgentNode, ObjectNode — Run on a
+        │                                 #   script in mode off only — MissingBadge)
         └── inspector/                    # Inspector, AgentSettings (Copilot model, time limit), agentSettingsForm, StageRun,
                                           #   OutputInfo, OutputsEditor, outputsForm, displayPath
 ```

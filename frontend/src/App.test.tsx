@@ -6,6 +6,7 @@ import { App } from './App'
 import { api } from './api/client'
 import type { AppSettings } from './api/runTypes'
 import type { UserSettings } from './api/userTypes'
+import { useAppStore } from './store/appStore'
 import { useHistoryStore } from './store/historyStore'
 import { useShellStore } from './store/shellStore'
 import { useUserStore } from './store/userStore'
@@ -91,6 +92,7 @@ function mockAppLoad() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  useAppStore.setState({ runtime: null })
   picker.autoOpen = true
   for (const name of ['data-theme', 'data-accent', 'data-text-size']) document.documentElement.removeAttribute(name)
 })
@@ -192,6 +194,16 @@ describe('App', () => {
     expect(screen.queryByRole('tab', { name: 'Palette' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Canvas' })).toBeNull()
     expect(api.getLayout).toHaveBeenCalledWith('demo')
+  })
+
+  it('the toolbar shows the sandbox mode from the runtime, before the connection state', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'getRuntime').mockResolvedValue({ projects_root: 'C:\\Wocai\\projects', sandbox: false, copilot_version: '1.0.4' })
+    render(<App />)
+    const state = await screen.findByTestId('sandbox-state')
+    expect(state.textContent).toBe('Sandbox off')
+    expect(state.closest('header.toolbar')).not.toBeNull()
+    expect(state.nextElementSibling?.classList.contains('conn')).toBe(true)
   })
 
   it('the canvas toolbar has Export project', async () => {
@@ -310,6 +322,8 @@ describe('App', () => {
 
   it('makes the shell and the windows inert under the Run dialog, with a backdrop (Phase 8C)', async () => {
     mockAppLoad()
+    // Mode off: the one mode with script runs.
+    vi.spyOn(api, 'getRuntime').mockResolvedValue({ projects_root: 'C:\\Wocai\\projects', sandbox: false, copilot_version: null })
     render(<App />)
     await screen.findByTestId('canvas')
     const shell = document.querySelector('.app-shell')!
@@ -325,6 +339,18 @@ describe('App', () => {
     expect(screen.queryByRole('dialog', { name: 'Run script' })).toBeNull()
     expect(shell.hasAttribute('inert')).toBe(false)
     expect(windows.hasAttribute('inert')).toBe(false)
+  })
+
+  it('in sandbox mode, a request for the Run dialog shows no dialog and leaves the shell usable', async () => {
+    mockAppLoad()
+    vi.spyOn(api, 'getRuntime').mockResolvedValue({ projects_root: 'C:\\Wocai\\projects', sandbox: true, copilot_version: null })
+    render(<App />)
+    await screen.findByTestId('sandbox-state')
+    act(() => useShellStore.getState().openRunScript({ agent: 'a', path: 'agents/a/workspace/tool.py' }))
+    expect(screen.queryByRole('dialog', { name: 'Run script' })).toBeNull()
+    expect(document.querySelector('.app-shell')!.hasAttribute('inert')).toBe(false)
+    expect(document.querySelector('.window-layer')!.hasAttribute('inert')).toBe(false)
+    act(() => useShellStore.getState().closeRunScript())
   })
 
   it('asks before leaving the project while a window is dirty (I-3)', async () => {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { AppSettings } from '../api/runTypes'
 import type { UserSettings } from '../api/userTypes'
+import { useAppStore } from '../store/appStore'
 import { useToastStore } from '../store/toastStore'
 import { useUserStore } from '../store/userStore'
 import { SettingsSheet, type SectionId } from './SettingsSheet'
@@ -31,14 +32,19 @@ const USER: UserSettings = {
   pins: [],
 }
 
+const runtime = (sandbox: boolean) => ({ projects_root: 'C:\\Wocai\\projects', sandbox, copilot_version: null })
+
 beforeEach(() => {
   useUserStore.setState({ settings: USER })
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(SHARED)
+  // Mode off, so that the sidebar has all four sections.
+  useAppStore.setState({ runtime: runtime(false) })
 })
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  useAppStore.setState({ runtime: null })
 })
 
 function renderSheet(initialSection?: SectionId) {
@@ -79,6 +85,30 @@ describe('SettingsSheet', () => {
   it('opens on the section it is given', () => {
     renderSheet('scripts')
     expect(screen.getByRole('heading', { level: 1, name: 'Scripts' })).toBeTruthy()
+  })
+
+  it('mode off: Scripts shows the script time limit and the output cap', async () => {
+    renderSheet()
+    open('Scripts')
+    expect(((await screen.findByLabelText(/^Script timeout/)) as HTMLInputElement).value).toBe('60')
+    expect(((await screen.findByLabelText(/^Script output cap/)) as HTMLInputElement).value).toBe('65536')
+  })
+
+  it('sandbox mode, and while the runtime loads: no Scripts section, and a request for it opens Appearance', () => {
+    for (const sandbox of [true, null]) {
+      useAppStore.setState({ runtime: sandbox === null ? null : runtime(sandbox) })
+      renderSheet('scripts')
+      const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+      expect(Array.from(nav.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+        'Appearance',
+        'Copilot',
+        'History',
+      ])
+      expect(screen.getByRole('heading', { level: 1, name: 'Appearance' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe('true')
+      expect(screen.queryByLabelText(/^Script timeout/)).toBeNull()
+      cleanup()
+    }
   })
 
   it('closes with its close button and with Escape', () => {

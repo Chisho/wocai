@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
+import { selectScriptRuns, useAppStore } from '../store/appStore'
 import { useRunStore } from '../store/runStore'
 import { useShellStore } from '../store/shellStore'
 import { splitArgs } from './splitArgs'
@@ -125,11 +126,13 @@ export function RunScriptDialog({
 }
 
 /** The one Run dialog of the app, for the script a "Run" button asked for
- *  (`shellStore.openRunScript`). */
+ *  (`shellStore.openRunScript`). Mode off only: in sandbox mode no script
+ *  run exists (SPEC §4). */
 export function RunScriptHost({ projectId }: { projectId: string }) {
   const request = useShellStore((s) => s.runScript)
   const close = useShellStore((s) => s.closeRunScript)
-  if (!request) return null
+  const scriptRuns = useAppStore(selectScriptRuns)
+  if (!request || !scriptRuns) return null
   return (
     <RunScriptDialog
       // A new request starts a new form.

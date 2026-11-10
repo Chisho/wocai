@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ReactFlowProvider, type NodeProps } from 'reactflow'
 
 import type { NodeView } from '../../api/types'
+import { useAppStore } from '../../store/appStore'
 import { useShellStore } from '../../store/shellStore'
 import { useWindowStore } from '../../store/windowStore'
 import { openArea } from '../../windows/placement'
@@ -35,11 +36,18 @@ function renderNode(view: NodeView) {
   )
 }
 
+const runtime = (sandbox: boolean) => ({ projects_root: 'C:\\Wocai\\projects', sandbox, copilot_version: null })
+
 beforeEach(() => {
   useShellStore.setState({ runScript: null })
   useWindowStore.getState().reset()
+  // Mode off: the one mode with script runs.
+  useAppStore.setState({ runtime: runtime(false) })
 })
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  useAppStore.setState({ runtime: null })
+})
 
 describe('ObjectNode', () => {
   it('a script of an agent has a Run button that opens the Run dialog', () => {
@@ -61,6 +69,17 @@ describe('ObjectNode', () => {
     renderNode(node({ type: 'input', path: 'files/tool.py' }))
     renderNode(node({ path: 'files/tool.py' }))
     renderNode(node({ status: 'missing' }))
+    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+  })
+
+  it('in sandbox mode, and while the runtime loads, a script of an agent has no Run button', () => {
+    useAppStore.setState({ runtime: runtime(true) })
+    renderNode(node({}))
+    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+    cleanup()
+
+    useAppStore.setState({ runtime: null })
+    renderNode(node({}))
     expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
   })
 })

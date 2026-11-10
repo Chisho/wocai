@@ -13,12 +13,20 @@ import type { AppSettings, RuntimeView } from '../api/runTypes'
  */
 interface AppState {
   settings: AppSettings | null
-  /** Where the projects are on this computer. Null until the first load
-   *  succeeds: until then only the "Open in VS Code" buttons are disabled. */
+  /** Where the projects are on this computer, the sandbox mode and the
+   *  observed Copilot version. Null until the first load succeeds: until
+   *  then the "Open in VS Code" buttons are disabled, the toolbar shows no
+   *  sandbox mode, and the UI acts as in sandbox mode (`selectScriptRuns`). */
   runtime: RuntimeView | null
   load: () => Promise<void>
   setSettings: (settings: AppSettings) => void
 }
+
+/** True only in mode off, the one mode with script runs (SPEC §4, §8): the
+ *  Run buttons of a script, the Run dialog and the Scripts section of
+ *  Settings show only then. While the runtime loads, this is false, so that
+ *  the UI shows no Run button that the server would refuse (`sandbox_mode`). */
+export const selectScriptRuns = (state: AppState): boolean => state.runtime?.sandbox === false
 
 export const useAppStore = create<AppState>((set) => ({
   settings: null,

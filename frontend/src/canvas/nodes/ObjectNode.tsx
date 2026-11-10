@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from 'reactflow'
 
 import type { NodeType, NodeView } from '../../api/types'
+import { selectScriptRuns, useAppStore } from '../../store/appStore'
 import { useShellStore } from '../../store/shellStore'
 import { useWindowStore } from '../../store/windowStore'
 import { scriptAgent } from '../../windows/paths'
@@ -45,9 +46,10 @@ export function ObjectNode({ data }: NodeProps<ObjectNodeData>) {
   // problem — the backing file was expected and is gone.
   const missing = node.status === 'missing'
   const openRunScript = useShellStore((s) => s.openRunScript)
-  // A script of an agent can run on its own (Phase 8C); a missing one
-  // cannot.
-  const agent = node.type === 'script' && !missing ? scriptAgent(node.path) : null
+  const scriptRuns = useAppStore(selectScriptRuns)
+  // A script of an agent can run on its own in mode off (Phase 8C); a
+  // missing one cannot. In sandbox mode no script run exists (SPEC §4).
+  const agent = scriptRuns && node.type === 'script' && !missing ? scriptAgent(node.path) : null
   // A run starts the file on disk: while a window holds unsaved text of
   // it, that text would not run.
   const dirty = useWindowStore((s) => s.windows[node.path]?.dirty ?? false)

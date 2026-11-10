@@ -13,10 +13,11 @@ import { RunScriptHost } from './runs/RunScriptDialog'
 import { SettingsSheet, type SectionId } from './settings/SettingsSheet'
 import { ConnectionState } from './shell/ConnectionState'
 import { Layout, type LayoutHandle } from './shell/Layout.tsx'
+import { SandboxState } from './shell/SandboxState'
 import { Toasts } from './shell/Toasts'
 import { ViewMenu } from './shell/ViewMenu'
 import { CopilotCheck } from './setup/CopilotCheck'
-import { useAppStore } from './store/appStore'
+import { selectScriptRuns, useAppStore } from './store/appStore'
 import { useAssistantStore } from './store/assistantStore'
 import { useCanvasStore } from './store/canvasStore'
 import { useHistoryStore } from './store/historyStore'
@@ -51,7 +52,10 @@ export function App() {
   const resetWindows = useWindowStore((s) => s.reset)
   const resetFiles = useFilesStore((s) => s.reset)
   const closeRunScript = useShellStore((s) => s.closeRunScript)
-  const scriptDialogOpen = useShellStore((s) => s.runScript !== null)
+  const scriptRequested = useShellStore((s) => s.runScript !== null)
+  // The Run dialog shows in mode off only (`RunScriptHost`).
+  const scriptRuns = useAppStore(selectScriptRuns)
+  const scriptDialogOpen = scriptRequested && scriptRuns
   const loadApp = useAppStore((s) => s.load)
   const loadUser = useUserStore((s) => s.load)
   const userLoaded = useUserStore((s) => s.loaded)
@@ -247,6 +251,7 @@ export function App() {
           <span className="toolbar-sep" aria-hidden="true" />
           <ProjectSwitcher projectId={projectId} onOpen={switchProject} onAllProjects={leaveProject} />
           <span className="toolbar-spacer" />
+          <SandboxState />
           <ConnectionState connection={connection} />
           <OpenInVsCode projectId={projectId} label="Open in VS Code" />
           <ExportProjectButton projectId={projectId} variant="toolbar" onOpenChange={setExportOpen} />

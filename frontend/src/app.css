@@ -834,6 +834,26 @@ input[type='checkbox'] {
   color: var(--status-warning);
 }
 
+/* The sandbox mode (SPEC §8): on in the secondary text color, off in the
+   warning color. The icon differs too, so the mode reads without color. */
+.sandbox-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.sandbox-state-off {
+  color: var(--status-warning);
+}
+
+.sandbox-state .lucide {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+}
+
 /* The panel cards, 4 px from each other and from the window edge. */
 .shell {
   flex: 1;

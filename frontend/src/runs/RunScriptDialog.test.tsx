@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, api } from '../api/client'
 import type { RunView } from '../api/runTypes'
+import { useAppStore } from '../store/appStore'
 import { useRunStore } from '../store/runStore'
 import { useShellStore } from '../store/shellStore'
-import { RunScriptDialog } from './RunScriptDialog'
+import { RunScriptDialog, RunScriptHost } from './RunScriptDialog'
 
 const scriptRun: RunView = {
   project: 'demo',
@@ -101,5 +102,31 @@ describe('RunScriptDialog', () => {
     const onClose = renderDialog()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('RunScriptHost', () => {
+  const runtime = (sandbox: boolean) => ({ projects_root: 'C:\\Wocai\\projects', sandbox, copilot_version: null })
+  beforeEach(() => useShellStore.setState({ runScript: { agent: 'a', path: 'agents/a/workspace/tool.py' } }))
+  afterEach(() => {
+    useShellStore.setState({ runScript: null })
+    useAppStore.setState({ runtime: null })
+  })
+
+  it('in mode off, opens the Run dialog for the script that a Run button asked for', () => {
+    useAppStore.setState({ runtime: runtime(false) })
+    render(<RunScriptHost projectId="demo" />)
+    expect(screen.getByRole('dialog', { name: 'Run script' })).toBeTruthy()
+  })
+
+  it('in sandbox mode, and while the runtime loads, shows no Run dialog', () => {
+    useAppStore.setState({ runtime: runtime(true) })
+    render(<RunScriptHost projectId="demo" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    cleanup()
+
+    useAppStore.setState({ runtime: null })
+    render(<RunScriptHost projectId="demo" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

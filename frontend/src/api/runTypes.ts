@@ -26,7 +26,6 @@ export type RunStatus = components['schemas']['RunView']['status']
 export type EndedBy = NonNullable<components['schemas']['StageState']['ended_by']>
 
 /** SPEC §11's script rails, resolved at every stage's start (BUG-006). */
-export type ScriptLimits = Wire<components['schemas']['ScriptLimits']>
 
 export type StageState = Wire<components['schemas']['StageState']>
 export type RunView = Wire<components['schemas']['RunView']>

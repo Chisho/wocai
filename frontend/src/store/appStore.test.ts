@@ -8,7 +8,7 @@ vi.mock('../api/client', () => ({
 }))
 
 import { api } from '../api/client'
-import { useAppStore } from './appStore'
+import { selectScriptRuns, useAppStore } from './appStore'
 
 const RUNTIME = { projects_root: 'D:\\Wocai\\projects', sandbox: true, copilot_version: null }
 
@@ -53,6 +53,13 @@ describe('appStore', () => {
     await vi.waitFor(() => expect(vi.mocked(api.getRuntime)).toHaveBeenCalledTimes(2))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(useAppStore.getState().runtime).toEqual(RUNTIME)
+  })
+
+  it('has script runs in mode off only, and not while the runtime loads', () => {
+    const scriptRuns = (runtime: typeof RUNTIME | null) => selectScriptRuns({ ...useAppStore.getState(), runtime })
+    expect(scriptRuns(null)).toBe(false)
+    expect(scriptRuns(RUNTIME)).toBe(false)
+    expect(scriptRuns({ ...RUNTIME, sandbox: false })).toBe(true)
   })
 
   it('still loads when the api has no getRuntime at all (a test double elsewhere)', async () => {

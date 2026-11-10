@@ -9,6 +9,7 @@ import { ApiError, api } from '../api/client'
 import type { HistoryEntryView } from '../api/historyTypes'
 import type { FileContent, MutationResponse, SavedCopy } from '../api/types'
 import { useFilesStore } from '../files/filesStore'
+import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
 import { useShellStore } from '../store/shellStore'
@@ -407,33 +408,54 @@ describe('FileWindow', () => {
     expect(screen.queryByText('Save')).toBeNull()
   })
 
-  it('a .py file of an agent has a Run button that opens the Run dialog; other files have none', async () => {
-    useShellStore.setState({ runScript: null })
-    vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))
-    useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
-    render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
-    await screen.findByDisplayValue('print(1)')
-    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
-    expect(useShellStore.getState().runScript).toEqual({ agent: 'a', path: 'agents/a/workspace/tool.py' })
-    cleanup()
+  describe('Run on a script (mode off only)', () => {
+    const runtime = (sandbox: boolean) => ({ projects_root: 'C:\\Wocai\\projects', sandbox, copilot_version: null })
+    beforeEach(() => useAppStore.setState({ runtime: runtime(false) }))
+    afterEach(() => useAppStore.setState({ runtime: null }))
 
-    useWindowStore.getState().open('files/tool.py', openArea())
-    render(<FileWindow projectId="demo" path="files/tool.py" />)
-    await screen.findByDisplayValue('print(1)')
-    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
-  })
+    it('a .py file of an agent has a Run button that opens the Run dialog; other files have none', async () => {
+      useShellStore.setState({ runScript: null })
+      vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))
+      useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
+      render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
+      await screen.findByDisplayValue('print(1)')
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+      expect(useShellStore.getState().runScript).toEqual({ agent: 'a', path: 'agents/a/workspace/tool.py' })
+      cleanup()
 
-  it('Run is disabled while the window holds unsaved text', async () => {
-    vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))
-    useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
-    render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
-    await screen.findByDisplayValue('print(1)')
-    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(2)' } })
-    const run = screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement
-    expect(run.disabled).toBe(true)
-    expect(run.title).toBe('Save the file first')
-    fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(1)' } })
-    expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(false)
+      useWindowStore.getState().open('files/tool.py', openArea())
+      render(<FileWindow projectId="demo" path="files/tool.py" />)
+      await screen.findByDisplayValue('print(1)')
+      expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+    })
+
+    it('Run is disabled while the window holds unsaved text', async () => {
+      vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))
+      useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
+      render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
+      await screen.findByDisplayValue('print(1)')
+      fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(2)' } })
+      const run = screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement
+      expect(run.disabled).toBe(true)
+      expect(run.title).toBe('Save the file first')
+      fireEvent.change(screen.getByTestId('editor-textarea'), { target: { value: 'print(1)' } })
+      expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    it('in sandbox mode, and while the runtime loads, a .py file of an agent has no Run button', async () => {
+      vi.spyOn(api, 'readFile').mockImplementation(async (_p, path) => fileContent({ path, text: 'print(1)' }))
+      useWindowStore.getState().open('agents/a/workspace/tool.py', openArea())
+      useAppStore.setState({ runtime: runtime(true) })
+      render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
+      await screen.findByDisplayValue('print(1)')
+      expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+      cleanup()
+
+      useAppStore.setState({ runtime: null })
+      render(<FileWindow projectId="demo" path="agents/a/workspace/tool.py" />)
+      await screen.findByDisplayValue('print(1)')
+      expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+    })
   })
 
   describe('Save a copy', () => {
