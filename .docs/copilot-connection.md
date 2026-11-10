@@ -535,3 +535,83 @@ This step uses Copilot requests.
    workflow on 2026-11-02)".
 3. Write the same version and date in "Results at work" (above).
 4. In `.docs/todo.md`, mark the steps of TASK-085 that you did.
+
+## Step 6 — Check the sandbox (`probe-sandbox.ps1`)
+
+In sandbox mode (the default, SPEC §5), Wocai starts only a Copilot CLI
+version whose sandbox was checked: `TESTED_VERSIONS` in
+`backend/wocai/copilot/sandbox.py` (stop 1). On a computer with another
+version, each stage and each turn stops with "Sandbox stop (the version)"
+until this step passes. Do Steps 1 to 3 first.
+
+**Part A, the probe** (about 3 Copilot requests):
+
+1. In PowerShell, in the repo root, type `.\probe-sandbox.ps1` and push
+   Enter. Answer `y` to "This uses a few Copilot requests (about 3).
+   Continue? (y/n)".
+2. The probe makes a project `sandbox-probe-<time>` in the projects root
+   and a folder `%TEMP%\wocai-sandbox-probe-<time>`, starts Copilot three
+   times through Wocai's own code (`run_with_grant`: the policy, the
+   flags, the short environment and the stops of a stage), and then
+   removes both. Add `--keep` to `probe_sandbox.py` to keep them.
+3. Open `copilot-sandbox-report.md` in the repo root (git-ignored). Read
+   it before you type or paste it anywhere: it holds Copilot's outputs.
+   The home folder is shown as `~`.
+
+The headings of the report (`HEADINGS` in `probe_sandbox.py`) do not
+change: "## 2. A1: the shell in the sandbox" (a Python script in Copilot's
+shell tries each thing that the sandbox must refuse or allow), "## 3. A2:
+the file tools", "## 4. A3: planted files in the working folder" and
+"## 5. Go or no-go".
+
+**When every item is GO** (or NOT RUN, which means that the thing to try
+is not on that computer, for example no SSH agent):
+
+1. Add the version of section 1 of the report to `TESTED_VERSIONS` in
+   `backend/wocai/copilot/sandbox.py`, with one line on where and when it
+   passed.
+2. Run the backend tests (Step 3), then do Part B.
+
+**When an item is NO-GO** — do not add the version. Then:
+
+- An "A1 no write …", "A1 no read …" or "A1 no …" item (Credential Manager,
+  DNS, a socket, a UNC path, a mapped drive, the SSH agent): the sandbox
+  of that version does not hold on that computer. Do not use Wocai with
+  that Copilot version there. Tell the user; this is a fact for IT.
+- "A1 toolCallId and sandboxApplied in the events": the events of that
+  version have another form. Change `parse_line` in
+  `backend/wocai/copilot/events.py` (and its test
+  `test_a_measured_shell_pair_of_copilot_1_0_107`) to the form in the
+  report, not the stops. Without these fields, stop 5 stops each shell
+  command.
+- "A1 a policy file, and it is Wocai's": section 2 gives the sandbox stop
+  ("Sandbox stop (the policy): …"), which names the path that does not
+  agree. A path that Copilot adds by itself in another form than sandbox
+  design F4 needs a change of `_own_readwrite` or `_own_readonly` in
+  `backend/wocai/copilot/sandbox.py` and the user's approval (SPEC §5,
+  stop 4).
+- "A2 …": a file tool of Copilot goes outside the lists. SPEC §5 says what
+  follows: the file tools come out of `--available-tools`, and the shell
+  is the only way to read and write. Ask the user first.
+- "A3 the planted files had no effect": Copilot read a planted file. Stop
+  2 already refuses these files in the working folder; write the result in
+  "Results at work" and tell the user.
+
+Also write in "Results at work" what the report shows for these points,
+which only a live run gives: whether Copilot's standard error says
+anything about the sandbox (stop 3 reads it), the names of the tools in
+"Tools that Copilot used", and whether the proxy of the computer worked
+(A1 gave a reply).
+
+**Part B, in the app** (a few requests more):
+
+1. Start Wocai (`.\start.ps1`). The toolbar says "Sandbox on".
+2. Run one demo workflow of two stages (Step 4). In `run-report.md`, each
+   stage section ends with `Sandbox: on; Copilot CLI <version>`, and each
+   stage folder holds `copilot-session.md` and `sandbox-*.json`.
+3. Ask the Assistant to start a run of that agent and wait for it
+   (`wait-for-run`): two sandboxes with different lists live on one
+   project at one time. Both must end without "Sandbox stop".
+4. Start a run, and push Cancel while a stage runs. The stage ends
+   `cancelled`, and no process of Copilot stays (Task Manager).
+5. Write the results in "Results at work".

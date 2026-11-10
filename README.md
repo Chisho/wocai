@@ -27,6 +27,7 @@ programs do not get `Bypass`.
 .\setup.ps1            # one time: the venv (Python 3.12 or later), the backend, the UI build
 .\start.ps1            # Wocai at http://localhost:8700; Ctrl+C stops it
 .\probe-copilot.ps1    # one time on a work computer: writes copilot-probe-report.md
+.\probe-sandbox.ps1    # for each new Copilot version: checks its sandbox, writes copilot-sandbox-report.md
 ```
 
 The normal start: open the repo folder in File Explorer and double-click

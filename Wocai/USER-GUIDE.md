@@ -549,6 +549,27 @@ branch.
 An export is not a backup. For a backup of all projects, copy the
 `projects` folder.
 
+## The sandbox probe (`probe-sandbox.ps1`)
+
+The sandbox probe checks the sandbox of Copilot CLI on your computer, with
+the policy and the stops of Wocai. In sandbox mode, Wocai starts only a
+Copilot CLI version whose sandbox was checked. Run the probe one time for
+each new version, after `setup.ps1` and the sign-in.
+
+1. Open PowerShell in `<repo>`.
+2. Type `.\probe-sandbox.ps1` and push Enter.
+3. The script asks "This uses a few Copilot requests (about 3). Continue?
+   (y/n)". Type `y` and push Enter. Any other answer stops the script, and
+   nothing is done.
+4. Wait. The probe starts Copilot three times (at most 5 minutes each). It
+   makes a test project in the projects root and a folder in `%TEMP%`, and
+   removes both at the end.
+5. Open the report, `<repo>\copilot-sandbox-report.md`. Its last section
+   gives GO or NO-GO for each item. Read the report before you type or
+   paste it anywhere.
+6. Follow `.docs/copilot-connection.md`, Step 6, or give the results to the
+   developers.
+
 ## The probe (`probe-copilot.ps1`)
 
 The probe finds out how Copilot CLI works on your computer. Run it one

@@ -82,6 +82,10 @@ never modified, and git-ignored on this branch).
 ├── probe-copilot.ps1        # asks first, then runs probe_copilot.py: about 23 Copilot runs on a work machine
 ├── probe_copilot.py         # the probe: uses Wocai's own copilot_args, runner, Job Object and parse_line;
 │                            #   writes copilot-probe-report.md (git-ignored) with numbered sections and a checklist
+├── probe-sandbox.ps1        # asks first, then runs probe_sandbox.py: 3 sandboxed Copilot runs (sandbox design §11, Part A)
+├── probe_sandbox.py         # the sandbox probe: a project in the projects root, three runs through run_with_grant
+│                            #   (A1 a script in the shell tries what the sandbox must refuse or allow, A2 the file
+│                            #   tools, A3 planted files); writes copilot-sandbox-report.md (git-ignored), GO or NO-GO
 ├── requirements-docs.txt    # the document packages of the scripts (pypdf, python-docx, openpyxl, pandas), pinned
 ├── projects/                # git-ignored; not the default projects root (that is <user home>/Wocai/projects,
 │                            #   outside the repo, so Copilot does not read this repo's AGENTS.md)

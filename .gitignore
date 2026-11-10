@@ -2,8 +2,9 @@
 config/
 config-copilot/
 /projects/
-# The output of probe-copilot.ps1 on a work machine (its paths and outputs)
+# The outputs of probe-copilot.ps1 and probe-sandbox.ps1 on a work machine (their paths and outputs)
 /copilot-probe-report.md
+/copilot-sandbox-report.md
 
 # Local reference material and old review workspaces
 archive/

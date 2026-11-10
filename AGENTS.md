@@ -142,8 +142,9 @@ No automated test spends a Copilot request. The tests use the fake Copilot
 5. After a change of an API route, regenerate the schema and the types:
    `Push-Location backend; cmd /c "..\.venv\Scripts\python -m wocai.api.schema > openapi.json"; Pop-Location`,
    then `npm --prefix frontend run gen:api`.
-6. Live checks against the real Copilot are manual: `.\probe-copilot.ps1`
-   and one demo workflow (`.docs/copilot-connection.md`, Steps 1 and 4).
+6. Live checks against the real Copilot are manual: `.\probe-copilot.ps1`,
+   `.\probe-sandbox.ps1` and one demo workflow (`.docs/copilot-connection.md`,
+   Steps 1, 4 and 6).
    Do them only when the user asks: they use Copilot requests.
 
 ## Git
@@ -212,7 +213,7 @@ Start work only after the plan is approved.
 - Backend: `Push-Location backend; ..\.venv\Scripts\python -m pytest -q; Pop-Location` (about 10 minutes). It covers the project store on Windows (path safety, junctions, the held-file retry, the history log, watcher reconciliation, `canvas.json` integrity), the Copilot runner and the event module, the sandbox policy, its lists and its stops, the exchange and the `wocai` command, and the script executor (mode off: time limit, output cap, cwd, the Job Object).
 - Runtime: drive a real stage and a real Assistant turn with the **fake Copilot** (`backend/tests/fake_copilot.py`, started through `WOCAI_COPILOT_COMMAND`) — including a deliberately crashing script that the "agent" then fixes, to prove self-recovery. A test that lets the fake call `wocai` uses the exchange folder of its attempt or turn, so it needs no app on a port. The tests run in sandbox mode; only the tests of script runs set mode off. The fake proves Wocai's half (the lists, the flags, the exchange, the stops), not the sandbox of Copilot. **No automated test spends a Copilot request.**
 - Frontend: `npm --prefix frontend test`, `npm --prefix frontend run lint`, `npm --prefix frontend run build` (it runs `tsc -b`). The browser suite: `npm --prefix frontend run e2e` (the fake Copilot in its policy mode; `npx playwright test` alone finds no backend).
-- Live checks against the real Copilot CLI are **manual and explicit** (`probe-copilot.ps1`, one demo workflow; `.docs/copilot-connection.md`) — never part of an automated run.
+- Live checks against the real Copilot CLI are **manual and explicit** (`probe-copilot.ps1`, `probe-sandbox.ps1`, one demo workflow; `.docs/copilot-connection.md`) — never part of an automated run.
 - Until a test exists for a change, say so plainly instead of claiming the change is verified.
 
 **5. Housekeeping**

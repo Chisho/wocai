@@ -269,8 +269,13 @@ Progress (design §14):
   `--share` move into the attempt folder, the copy of the session, policy
   and denial records with `WriteCopilotRecord`, and `RuntimeView.sandbox`
   and `RuntimeView.copilot_version`).
-- Open: step 8 (the UI), step 9
-  (`probe-sandbox.ps1`, one live check here, then at work).
+- Done: step 8 (the UI: "Sandbox on/off" in the toolbar, no script Run
+  and no Scripts section of Settings in sandbox mode, the import warning
+  by mode, the version read again after a run or a turn) and the build of
+  step 9: `probe-sandbox.ps1` and `probe_sandbox.py` (Part A, tested with
+  the fake), Step 6 of `.docs/copilot-connection.md` (Part A and Part B).
+- Open (step 9): the live run of `probe-sandbox.ps1` here (the user
+  approves it first), then Part A and Part B at work.
   `--available-tools` waits for the live check.
 - Done before step 7 (security review of steps 4 and 5, H1): in sandbox mode
   `start_script` refuses with `sandbox_mode`, the turn has twelve tools, and

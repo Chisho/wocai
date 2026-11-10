@@ -260,6 +260,12 @@ def _policy_extra(path: str, which: str) -> None:
 
 def main() -> None:
     argv = sys.argv[1:]
+    if argv[:1] == ["--fake-script"]:
+        # The script given in the command itself (`WOCAI_COPILOT_COMMAND`),
+        # for a test that starts Wocai's code in a process of its own: the
+        # short environment of sandbox mode does not pass FAKE_COPILOT_SCRIPT.
+        os.environ["FAKE_COPILOT_SCRIPT"] = argv[1]
+        argv = argv[2:]
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     if argv == ["--version"]:

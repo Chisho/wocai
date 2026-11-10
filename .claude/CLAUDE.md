@@ -116,6 +116,7 @@ Use:
   start.cmd                        # the normal start: double-click it in File Explorer (a separate console)
   .\start.ps1                      # or in PowerShell: UI and API at http://localhost:8700; Ctrl+C stops it (about 3 s)
   .\probe-copilot.ps1              # one time on a work computer: writes copilot-probe-report.md
+  .\probe-sandbox.ps1              # for each new Copilot version: writes copilot-sandbox-report.md (GO/NO-GO)
 
 Development:
   .\dev.ps1                        # the backend only, at 127.0.0.1:8700 (no UI, no auto-reload)
