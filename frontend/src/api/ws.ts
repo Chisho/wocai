@@ -1,5 +1,6 @@
 import { api } from './client'
 import { parseRunPath } from '../runPath'
+import { useAppStore } from '../store/appStore'
 import { useAssistantStore } from '../store/assistantStore'
 import { useCanvasStore } from '../store/canvasStore'
 import { useHistoryStore } from '../store/historyStore'
@@ -76,12 +77,15 @@ export function connectCanvasSocket(projectId: string, onOpen: () => void): () =
         useHistoryStore.getState().applyHistoryEvent(frame)
         return
       }
+      // The runtime view is read again when a run or a turn ends, and on no
+      // other frame: its `copilot_version` comes with the first sandboxed
+      // start of a stage or a turn, and the toolbar's tooltip shows it.
       if (frame.type === 'assistant.changed') {
-        useAssistantStore.getState().applyAssistantEvent(frame)
+        if (useAssistantStore.getState().applyAssistantEvent(frame)) useAppStore.getState().reloadRuntime()
         return
       }
       if (frame.type === 'run.changed') {
-        useRunStore.getState().applyRunEvent(frame)
+        if (useRunStore.getState().applyRunEvent(frame)) useAppStore.getState().reloadRuntime()
         return
       }
       if (frame.type === 'file.changed') {

@@ -6,6 +6,7 @@ import { Upload } from 'lucide-react'
 import { api, PROJECT_IMPORT_BODY_MAX } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { ProjectImportView } from '../api/types'
+import { useAppStore } from '../store/appStore'
 import { useProjectsStore } from '../store/projectsStore'
 import { useToastStore } from '../store/toastStore'
 import { onDialogKeyDown } from '../ui/dialog'
@@ -21,14 +22,16 @@ type Phase =
 /**
  * "Import project…" (SPEC §4, security M5): a button that picks a zip, and a
  * dialog that says what an import means before the upload. An imported
- * project is code from its sender: its scripts run with the reach of every
- * script, so the dialog says so and counts them. The count is a hint read
+ * project is code from its sender: the dialog says what its scripts can do
+ * in the sandbox mode of the app (the mode-off words while the runtime
+ * loads) and counts them. The count is a hint read
  * from the zip's directory; the server reads the zip again and refuses what
  * it will not import, and its words show inline. Names in the result come
  * from the sender's zip and are shown as plain text.
  */
 export function ImportProjectButton({ onImported }: { onImported: (id: string) => void }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' })
+  const sandbox = useAppStore((state) => state.runtime?.sandbox ?? null)
   const openerRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -167,7 +170,7 @@ export function ImportProjectButton({ onImported }: { onImported: (id: string) =
               {phase.kind !== 'too_large' && (
                 <>
                   <p className="wc-project-import-file">{phase.file.name}</p>
-                  <p>{importWarning(phase.scripts)}</p>
+                  <p>{importWarning(phase.scripts, sandbox)}</p>
                 </>
               )}
               {phase.kind === 'importing' && <p role="status">Importing…</p>}

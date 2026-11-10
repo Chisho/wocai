@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { connectCanvasSocket, connectUserSocket } from './ws'
+import { useAppStore } from '../store/appStore'
 import { useCanvasStore } from '../store/canvasStore'
 
 class FakeSocket {
@@ -169,4 +170,64 @@ it('the user socket reconnects after a drop and calls onOpen again, until dispos
   dispose()
   vi.advanceTimersByTime(30_000)
   expect(FakeSocket.instances).toHaveLength(2)
+})
+
+describe('the runtime view, read again when a run or a turn ends', () => {
+  const runFrame = (seq: number, status: string) => ({
+    data: JSON.stringify({
+      type: 'run.changed',
+      seq,
+      payload: {
+        run_id: 'r1', project: 'demo', agent: 'a', agent_path: 'agents/a', kind: 'agent', status,
+        created_at: '2026-11-10T10:00:00Z', finished_at: null, resumed_at: null, model: null, inputs: [],
+        upstream: [], stages: [], reason: null, script_limits: null, script: null, stage_run: null,
+      },
+      author: { kind: 'agent_run', id: 'r1' },
+    }),
+  })
+  const turnFrame = (seq: number, status: string) => ({
+    data: JSON.stringify({
+      type: 'assistant.changed',
+      seq,
+      payload: {
+        turn_id: 't1', project: 'demo', status, created_at: '2026-11-10T10:00:00Z', finished_at: null,
+        requested_by: { kind: 'user', id: 'local' }, model: null, user_text: 'x', attachments: [],
+        reply_text: null, messages: [], changes: [], changelog: '', reason: null, steps: [],
+      },
+      author: { kind: 'assistant', id: 't1' },
+    }),
+  })
+
+  const realReload = useAppStore.getState().reloadRuntime
+  let reloadRuntime: ReturnType<typeof vi.fn>
+
+  afterEach(() => useAppStore.setState({ reloadRuntime: realReload }))
+
+  beforeEach(async () => {
+    const { useRunStore } = await import('../store/runStore')
+    const { useAssistantStore } = await import('../store/assistantStore')
+    useRunStore.getState().resetRuns()
+    useAssistantStore.getState().resetTurns()
+    reloadRuntime = vi.fn()
+    useAppStore.setState({ reloadRuntime })
+    connectCanvasSocket('demo', vi.fn())
+    // No onopen here: the open's own reads (the runs, the turns, the
+    // history) are not the subject, and they would replace the stores.
+  })
+
+  it('reads it when a run ends, and not on a frame of a live run', () => {
+    const socket = FakeSocket.instances[0]
+    socket.onmessage?.(runFrame(1, 'running'))
+    expect(reloadRuntime).not.toHaveBeenCalled()
+    socket.onmessage?.(runFrame(2, 'finished'))
+    expect(reloadRuntime).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads it when a turn ends, and not on a frame of a running turn', () => {
+    const socket = FakeSocket.instances[0]
+    socket.onmessage?.(turnFrame(1, 'running'))
+    expect(reloadRuntime).not.toHaveBeenCalled()
+    socket.onmessage?.(turnFrame(2, 'failed'))
+    expect(reloadRuntime).toHaveBeenCalledTimes(1)
+  })
 })

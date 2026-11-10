@@ -46,6 +46,16 @@ describe('assistantStore', () => {
     expect(orderedTurns(useAssistantStore.getState().turns).map((t) => t.turn_id)).toEqual(['t1', 't2'])
   })
 
+  it('says when a frame ends a turn, and only then', () => {
+    seedTurns([turn({ turn_id: 't1', status: 'running' })], 1)
+    const store = useAssistantStore.getState()
+    expect(store.applyAssistantEvent(frame(turn({ turn_id: 't1', status: 'running' }), 2))).toBe(false)
+    expect(store.applyAssistantEvent(frame(turn({ turn_id: 't1', status: 'cancelled' }), 3))).toBe(true)
+    // A later frame of the turn that already ended, and a stale frame, end nothing.
+    expect(store.applyAssistantEvent(frame(turn({ turn_id: 't1', status: 'cancelled' }), 4))).toBe(false)
+    expect(store.applyAssistantEvent(frame(turn({ turn_id: 't2' }), 4))).toBe(false)
+  })
+
   it('ignores a frame whose seq is not newer', () => {
     seedTurns([turn({ turn_id: 't1', status: 'running' })], 5)
     useAssistantStore.getState().applyAssistantEvent(frame(turn({ turn_id: 't1' }), 4))

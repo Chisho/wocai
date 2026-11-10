@@ -53,7 +53,10 @@ interface AssistantStoreState {
   resyncTurns: (turns: TurnView[], hasMore: boolean) => void
   loadOlder: (turns: TurnView[], hasMore: boolean) => void
   upsertTurn: (turn: TurnView) => void
-  applyAssistantEvent: (event: WsEvent) => void
+  /** Applies an `assistant.changed` frame. True when the frame ended a
+   *  turn: it was new, and it took the turn from running (or unknown) to
+   *  another status. */
+  applyAssistantEvent: (event: WsEvent) => boolean
 }
 
 export const useAssistantStore = create<AssistantStoreState>((set, get) => ({
@@ -114,9 +117,11 @@ export const useAssistantStore = create<AssistantStoreState>((set, get) => ({
     ),
 
   applyAssistantEvent: (event) => {
-    if (event.type !== 'assistant.changed') return
-    if (event.seq <= get().seq) return
+    if (event.type !== 'assistant.changed') return false
+    if (event.seq <= get().seq) return false
     const turn = event.payload as TurnView
+    const stored = get().turns[turn.turn_id]
     set((state) => ({ seq: event.seq, turns: { ...state.turns, [turn.turn_id]: turn } }))
+    return turn.status !== 'running' && (!stored || stored.status === 'running')
   },
 }))

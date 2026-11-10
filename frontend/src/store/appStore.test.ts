@@ -55,6 +55,18 @@ describe('appStore', () => {
     expect(useAppStore.getState().runtime).toEqual(RUNTIME)
   })
 
+  it('reads the runtime again on reloadRuntime, and keeps it when that read fails', async () => {
+    await useAppStore.getState().load()
+    await vi.waitFor(() => expect(useAppStore.getState().runtime).toEqual(RUNTIME))
+    vi.mocked(api.getRuntime).mockResolvedValue({ ...RUNTIME, copilot_version: '1.0.4' })
+    useAppStore.getState().reloadRuntime()
+    await vi.waitFor(() => expect(useAppStore.getState().runtime?.copilot_version).toBe('1.0.4'))
+    vi.mocked(api.getRuntime).mockRejectedValue(new Error('down'))
+    useAppStore.getState().reloadRuntime()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(useAppStore.getState().runtime?.copilot_version).toBe('1.0.4')
+  })
+
   it('has script runs in mode off only, and not while the runtime loads', () => {
     const scriptRuns = (runtime: typeof RUNTIME | null) => selectScriptRuns({ ...useAppStore.getState(), runtime })
     expect(scriptRuns(null)).toBe(false)

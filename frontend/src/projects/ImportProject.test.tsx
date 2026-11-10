@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api, ApiError, PROJECT_IMPORT_BODY_MAX } from '../api/client'
 import type { ProjectImportView } from '../api/types'
+import { useAppStore } from '../store/appStore'
 import { useProjectsStore } from '../store/projectsStore'
 import { useToastStore } from '../store/toastStore'
 import { ImportProjectButton } from './ImportProject'
@@ -42,7 +43,7 @@ function zipOf(names: string[]): File {
 }
 
 const WARNING_START =
-  'An imported project is code from its sender. When it runs, its scripts can read and change your other projects and reach the internet.'
+  'An imported project is code from its sender: its scripts can read and change your other projects and reach the internet.'
 
 const choose = (file: File) => {
   const input = screen.getByTestId('project-import-input') as HTMLInputElement
@@ -59,6 +60,7 @@ const imported: ProjectImportView = {
 
 beforeEach(() => {
   useToastStore.getState().reset()
+  useAppStore.setState({ runtime: null })
 })
 
 afterEach(() => {
@@ -84,6 +86,24 @@ describe('ImportProjectButton', () => {
     expect(dialog.textContent).toContain(`${WARNING_START} This file holds 2 scripts. Import it only from a person you trust.`)
     expect(dialog.textContent).toContain('demo.zip')
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('gives the sandbox-mode warning when the runtime says sandbox mode', async () => {
+    useAppStore.setState({ runtime: { projects_root: 'C:\\Wocai\\projects', sandbox: true, copilot_version: null } })
+    render(<ImportProjectButton onImported={() => {}} />)
+    choose(zipOf(['wocai-export.json', 'demo/a.py']))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain(
+      'An imported project is code from its sender: its scripts stay in the sandbox, but Copilot sends what it reads to the model. This file holds 1 script.',
+    )
+  })
+
+  it('gives the mode-off warning when the runtime says mode off', async () => {
+    useAppStore.setState({ runtime: { projects_root: 'C:\\Wocai\\projects', sandbox: false, copilot_version: null } })
+    render(<ImportProjectButton onImported={() => {}} />)
+    choose(zipOf(['wocai-export.json', 'demo/a.py']))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain(`${WARNING_START} This file holds 1 script.`)
   })
 
   it('says 1 script for one script', async () => {

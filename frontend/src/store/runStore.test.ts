@@ -105,6 +105,17 @@ describe('runStore', () => {
     expect(useRunStore.getState().runs.r1.status).toBe('failed')
   })
 
+  it('says when a frame ends a run, and only then', () => {
+    useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 1)
+    expect(useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1' }), 2))).toBe(false)
+    expect(useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'failed' }), 3))).toBe(true)
+    // A later frame of the run that already ended, and a stale frame, end nothing.
+    expect(useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r1', status: 'failed' }), 4))).toBe(false)
+    expect(useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r2', status: 'finished' }), 4))).toBe(false)
+    // A run that the store never saw live ends with its first frame.
+    expect(useRunStore.getState().applyRunEvent(frame(run({ run_id: 'r3', status: 'finished' }), 5))).toBe(true)
+  })
+
   it('ignores a frame that is not a run event', () => {
     useRunStore.getState().replaceRuns([run({ run_id: 'r1' })], 1)
     useRunStore.getState().applyRunEvent({

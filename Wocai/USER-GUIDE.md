@@ -532,10 +532,12 @@ chat and no runs. Wocai opens it when the import ends. A message names the
 Copilot model of each agent ("extractor uses gpt-5."), or says that the
 agent uses the default Copilot model.
 
-**An imported project is code from its sender.** When its scripts run, they
-can read and change your other projects and reach the internet. Read the
-scripts and the `rules.md` files of the agents before you run anything.
-Import a project only from a person you trust.
+**An imported project is code from its sender.** In sandbox mode, its
+scripts stay in the sandbox of each stage and turn, but what Copilot reads
+goes to the model. In mode off, its scripts can read and change your other
+projects and reach the internet. The import dialog gives the words of the
+mode of the app. Read the scripts and the `rules.md` files of the agents
+before you run anything. Import a project only from a person you trust.
 
 Wocai refuses a file that is not a Wocai export, a file of another format
 version, and a file over the limits (5,000 files, 10,000 files and folders,

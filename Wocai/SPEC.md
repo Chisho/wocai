@@ -508,9 +508,11 @@ WebSocket.
   export."). Then the browser downloads `<project id>.zip`.
 - **Import project…** opens the file dialog for one `.zip`. Before the
   import writes, the dialog says in one sentence that an imported project
-  is code from its sender (when it runs, its scripts can read and change
-  the other projects and reach the internet) and how many scripts it
-  holds. The import makes a **new** project in one step: its id is the slug of the
+  is code from its sender, and what its scripts can do when it runs: in
+  sandbox mode they stay inside the lists of each stage and turn, but what
+  Copilot reads goes to the model; in mode off they can read and change
+  the other projects and reach the internet (§11; the user's decision of
+  2026-11-10). It also says how many scripts it holds. The import makes a **new** project in one step: its id is the slug of the
   manifest's `project`, with `-2`, `-3`… when that project exists; it has
   an empty history (no entry for the import), no Assistant chat and no
   runs. The answer names, for each agent, the Copilot model that its

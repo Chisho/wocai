@@ -13,7 +13,7 @@ The 34 px project toolbar. It sits on the window surface (`surface-0`), not in a
 ## Sandbox mode
 - "Sandbox on": a shield-check icon and the words in `text-secondary`.
 - "Sandbox off": a shield-off icon and the words in `status-warning`.
-- The tooltip says what the mode does, and names the Copilot CLI version that the app observed, when it has one. Nothing shows until `GET /api/runtime` has loaded.
+- The tooltip says what the mode does, and names the Copilot CLI version that the app observed, when it has one. Nothing shows until `GET /api/runtime` has loaded. The app reads `GET /api/runtime` again when a run or an Assistant turn ends, so a new version shows without a reload of the page.
 
 ## Undo and Redo
 The tooltip names the action: "Undo: add stage". With nothing to undo, the button is disabled and the tooltip says "Nothing to undo".

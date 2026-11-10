@@ -101,7 +101,10 @@ interface RunStoreState {
   replaceRuns: (runs: RunView[], seq?: number) => void
   resyncRuns: (runs: RunView[]) => void
   upsertRun: (run: RunView) => void
-  applyRunEvent: (event: WsEvent) => void
+  /** Applies a `run.changed` frame. True when the frame ended a run: it
+   *  was new, and it took the run from a live (or unknown) status to a
+   *  terminal one. */
+  applyRunEvent: (event: WsEvent) => boolean
   runsForAgent: (agentPath: string, filter?: RunFilter) => RunView[]
   activeRun: (agentPath: string, filter?: RunFilter) => RunView | undefined
 }
@@ -167,10 +170,12 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     }),
 
   applyRunEvent: (event) => {
-    if (event.type !== 'run.changed') return
-    if (event.seq <= get().seq) return // stale or duplicate frame
+    if (event.type !== 'run.changed') return false
+    if (event.seq <= get().seq) return false // stale or duplicate frame
     const run = event.payload as RunView
+    const stored = get().runs[run.run_id]
     set((state) => ({ seq: event.seq, runs: { ...state.runs, [run.run_id]: run } }))
+    return TERMINAL.has(run.status) && !(stored && TERMINAL.has(stored.status))
   },
 
   runsForAgent: (agentPath, filter) => runsForAgent(get().runs, agentPath, filter),

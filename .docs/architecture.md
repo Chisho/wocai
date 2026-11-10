@@ -306,7 +306,8 @@ never modified, and git-ignored on this branch).
         ├── settings/                     # SettingsSheet (Appearance, Copilot, Scripts in mode off only, History), AppearanceSection,
         │                                 #   CopilotSection (the Copilot fields, Check Copilot), SharedSections, sharedSettings,
         │                                 #   rails, SettingsLoadNote, settingsWaitText
-        ├── store/                        # canvasStore, runStore, appStore (settings, runtime, selectScriptRuns: mode off only),
+        ├── store/                        # canvasStore, runStore, appStore (settings, runtime, reloadRuntime after a run or a turn
+        │                                 #   ends, selectScriptRuns: mode off only),
         │                                 #   userStore, projectsStore, assistantStore,
         │                                 #   historyStore, windowStore, toastStore, shellStore
         ├── shell/                        # Layout, dockLayout, layout (no Environment panel), useLayoutPersistence, PanelTabs,
@@ -1330,7 +1331,14 @@ once per Copilot event and at the start and end of a turn, authored
 with no `project` follows the user's topic `user:<author id>` and carries
 `project.status` (`{project, status, changed_at}`), fed by
 `RunManager.held_run_keys` and `AssistantService.live_projects`. The server
-is authoritative; a reconnect resyncs.
+is authoritative; a reconnect resyncs. In the frontend, `api/ws.ts` gives
+each frame to its store. When `applyRunEvent` or `applyAssistantEvent`
+says that the frame ended a run or a turn (a new frame that takes it from
+live to a terminal status), `ws.ts` calls `appStore.reloadRuntime`, which
+reads `GET /api/runtime` again: `copilot_version` comes with the first
+sandboxed start, and the tooltip of `SandboxState` shows it without a
+reload of the page. No other frame reads the runtime. A failed read keeps
+the last runtime view.
 
 ---
 
@@ -1458,7 +1466,13 @@ in mode off). There
   a device, an encrypted entry, a method other than stored or deflate, a
   manifest that is not version 3, and the limits; it writes only through
   `confined` into a staging folder and moves it in one step. An imported
-  project is code from its sender.
+  project is code from its sender. The import dialog says so in one
+  sentence that follows the sandbox mode (`importWarning` in
+  `projects/transferText.ts`): in sandbox mode the scripts stay in the
+  sandbox of each stage and turn, but what Copilot reads goes to the model;
+  in mode off they can read and change the other projects and reach the
+  internet. While the runtime loads, the dialog gives the mode-off words,
+  the stronger warning.
 - **Runtime ↔ scripts** — `LocalScriptExecutor`: the venv's Python, cwd =
   the run folder, a time limit, an output cap, a Job Object, no stdin, an
   environment without the GitHub tokens and `WOCAI_CALLS`. No memory cap

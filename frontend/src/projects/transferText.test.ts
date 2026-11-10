@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ProjectExportView } from '../api/types'
-import { exportFactsLines, importedMessage, leftOutNote } from './transferText'
+import { exportFactsLines, importedMessage, importWarning, leftOutNote } from './transferText'
 
 const view = (over: Partial<ProjectExportView> = {}): ProjectExportView => ({
   token: 't',
@@ -48,6 +48,25 @@ describe('transferText', () => {
         ],
       }),
     ).toBe('Imported as "demo-2". extractor uses claude-sonnet-4.5. reviewer uses the default Copilot model.')
+  })
+
+  it('says what the scripts can do in sandbox mode', () => {
+    expect(importWarning(2, true)).toBe(
+      'An imported project is code from its sender: its scripts stay in the sandbox, but Copilot sends what it reads to the model. This file holds 2 scripts. Import it only from a person you trust.',
+    )
+  })
+
+  it('says what the scripts can do in mode off', () => {
+    expect(importWarning(1, false)).toBe(
+      'An imported project is code from its sender: its scripts can read and change your other projects and reach the internet. This file holds 1 script. Import it only from a person you trust.',
+    )
+  })
+
+  it('gives the mode-off warning, the stronger one, while the runtime loads', () => {
+    expect(importWarning(null, null)).toBe(
+      'An imported project is code from its sender: its scripts can read and change your other projects and reach the internet. Wocai could not count the scripts in this file. Import it only from a person you trust.',
+    )
+    expect(importWarning(3, null)).toBe(importWarning(3, false))
   })
 
   it('names only the project when it has no agent', () => {

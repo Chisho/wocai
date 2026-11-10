@@ -24,11 +24,17 @@ export function exportFactsLines(view: ProjectExportView): string[] {
 }
 
 /** The warning above the Import button (SPEC §4 "Import project…"): an
- *  imported project is code from its sender. `scripts` is null when the
- *  directory of the zip could not be read. */
-export function importWarning(scripts: number | null): string {
+ *  imported project is code from its sender, and what its scripts can do
+ *  depends on the sandbox mode. `sandbox` is null while the runtime loads:
+ *  then the warning is that of mode off, the stronger one. `scripts` is
+ *  null when the directory of the zip could not be read. */
+export function importWarning(scripts: number | null, sandbox: boolean | null): string {
+  const reach =
+    sandbox === true
+      ? 'its scripts stay in the sandbox, but Copilot sends what it reads to the model.'
+      : 'its scripts can read and change your other projects and reach the internet.'
   const count = scripts === null ? 'Wocai could not count the scripts in this file.' : `This file holds ${scripts} ${scripts === 1 ? 'script' : 'scripts'}.`
-  return `An imported project is code from its sender. When it runs, its scripts can read and change your other projects and reach the internet. ${count} Import it only from a person you trust.`
+  return `An imported project is code from its sender: ${reach} ${count} Import it only from a person you trust.`
 }
 
 /** The toast after an import: the name of the new project, then the
