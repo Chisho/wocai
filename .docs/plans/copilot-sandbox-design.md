@@ -71,6 +71,9 @@ check for that computer.
 | F30 | In the sandbox: `bind` and `listen` on `127.0.0.1` worked, although the policy has `ingress: deny`. Nobody tried to connect. The names of 528 named pipes can be listed. | Run i |
 | F31 | The sign-in and the model calls work with a short list of environment variables. | Run i (no proxy on this computer) |
 | F32 | `--share` works with a path in a folder that no list names, because the host process writes it. It prints "Session exported to" on standard error. | Run i |
+| F33 | `probe-sandbox.ps1` with the built Wocai (policy, flags, short environment, stops): every item GO on 1.0.107, 25H2. The shell was refused a write outside the lists, a read on no list, a read through a junction, a write by the 8.3 short name, Credential Manager, DNS, a socket, a UNC path and a mapped drive; the file tools (`view`, `create`) were refused the same paths; three policy files passed stop 4. No SSH agent ran. | Probe of 2026-11-10 |
+| F34 | Copilot reads a `.mcp.json` in its working folder. It skipped it only because the folder was "not trusted", and it named `trustedFolders` in the `config.json` of its home (Wocai copies only the two sign-in keys). The planted instruction files and a fake `.git` had no effect. | Probe of 2026-11-10 |
+| F35 | The tool names that Copilot used: `view`, `create` (file tools) and `powershell` (the shell). Standard error held only "Session exported to" and the `.mcp.json` warning: no line about the sandbox. | Probe of 2026-11-10 |
 
 ## 3. The user's decisions
 

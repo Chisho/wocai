@@ -274,8 +274,11 @@ Progress (design §14):
   by mode, the version read again after a run or a turn) and the build of
   step 9: `probe-sandbox.ps1` and `probe_sandbox.py` (Part A, tested with
   the fake), Step 6 of `.docs/copilot-connection.md` (Part A and Part B).
-- Open (step 9): the live run of `probe-sandbox.ps1` here (the user
-  approves it first), then Part A and Part B at work.
+- The live run of `probe-sandbox.ps1` on the computer of the build
+  (2026-11-10, approved by the user, 3 requests): every item GO on 1.0.107
+  (design F33 to F35). Copilot reads a `.mcp.json` in the working folder
+  when the folder is trusted, so the refusal of stop 2 stays.
+- Open (step 9): Part B here, then Part A and Part B at work.
   `--available-tools` waits for the live check.
 - Done before step 7 (security review of steps 4 and 5, H1): in sandbox mode
   `start_script` refuses with `sandbox_mode`, the turn has twelve tools, and

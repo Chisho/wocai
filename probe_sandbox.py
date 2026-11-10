@@ -461,7 +461,10 @@ class Probe:
             "",
         ]
         text = "\n".join(lines)
-        self.report.write_text(text.replace(str(Path.home()), "~"), encoding="utf-8")
+        home = str(Path.home())
+        # Also the escaped form of the paths in the results of A1.
+        text = text.replace(home.replace("\\", "\\\\"), "~").replace(home, "~")
+        self.report.write_text(text, encoding="utf-8")
 
     @staticmethod
     def _run_lines(outcome: Outcome | None) -> list[str]:
