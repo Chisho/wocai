@@ -74,7 +74,7 @@ never modified, and git-ignored on this branch).
 │   ├── SPEC.md              # the approved design spec of this branch — authoritative (amended 2026-10-27)
 │   └── USER-GUIDE.md        # the user documentation
 ├── README.md                # what this branch is, the three commands, the tested Copilot CLI version
-├── AGENTS.md                # instructions for a GitHub Copilot CLI session: commands, a copy of the rules, the docs map
+├── AGENTS.md                # instructions for a GitHub Copilot CLI session: its tasks, commands, a short form of the rules, the docs map
 ├── setup.ps1                # prepare the computer: checks Python 3.12 or later and Node.js (a portable Node
 │                            #   in .libs/ comes before PATH, on PATH only while npm runs), makes .venv, pip installs
 │                            #   backend/requirements.txt + requirements-docs.txt + the backend (editable, so

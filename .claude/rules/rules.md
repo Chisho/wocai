@@ -1,8 +1,11 @@
 # Wocai Rules (the `copilot-local` branch)
 
 This file is the source of the rules. `AGENTS.md` (the repo root) holds a
-copy for GitHub Copilot CLI sessions. When you change a rule here, make the
-same change in `AGENTS.md`.
+short form of them for GitHub Copilot CLI sessions: instructions only, with
+no history, no dates, no task numbers and no reasons, because these confuse
+that session (the user's decision of 2026-12-07). When you change a rule
+here, make the matching change in `AGENTS.md`, in that short form. Do not
+paste this file into `AGENTS.md`.
 
 ## Pre-Production — No Legacy
 

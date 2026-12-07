@@ -125,8 +125,9 @@ The script needs network access to PyPI and npm. It takes some minutes.
    `(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8700/api/runtime).Content`
    The result must hold `"sandbox":true` and `"projects_root"` with a path
    in the user's home folder. `"copilot_version"` can be `null` before the
-   first check. A result with `"container_name"` comes from the main line
-   of Wocai in Docker: that is a different program (see "Problems").
+   first check. A result with `"container_name"` comes from a different
+   version of Wocai, which runs in Docker (the branch `main`): see
+   "Problems".
 5. Ask the user to open http://localhost:8700. The toolbar of an open
    project shows "Sandbox on".
 
@@ -171,10 +172,6 @@ whose sandbox was checked. This is stop 1 of SPEC §5.
    4. After a change of `TESTED_VERSIONS`, ask the user to stop Wocai and
       to start it again. The backend has no auto-reload.
 
-The state on 2026-12-07: `TESTED_VERSIONS` holds `1.0.107` (the computer of
-the build). The work computer had Copilot CLI 1.0.88 on 2026-10-29, and no
-sandbox probe has run there (TASK-092, step 9, in `.docs/todo.md`).
-
 ## Part 7 — Prove that it works
 
 1. The tests (no Copilot request; about 10 minutes for the backend):
@@ -183,8 +180,8 @@ sandbox probe has run there (TASK-092, step 9, in `.docs/todo.md`).
    All tests must pass. One test is known as unstable under load,
    `test_a_flood_of_large_requests_does_not_hold_another_attempt`: if only
    that test fails, run it again alone. The browser suite
-   (`npm --prefix frontend run e2e`) is not part of a setup, and it has
-   known unstable cases (TASK-090).
+   (`npm --prefix frontend run e2e`) is not part of a setup, and some of
+   its tests are unstable.
 2. With the user's yes (one Copilot request): the user types a short
    message in the Assistant panel of a project, for example "Say hello".
    A reply proves the sign-in, the right to make model requests and the
@@ -195,7 +192,7 @@ sandbox probe has run there (TASK-092, step 9, in `.docs/todo.md`).
 
 ## Part 8 — What comes after the setup
 
-The connection at work is open (TASK-085 in `.docs/todo.md`). Its
+The next work is the connection to Copilot CLI on this computer. Its
 procedure is `.docs/copilot-connection.md`: the probe `probe-copilot.ps1`
 (Step 1), the changes that its report shows (Step 2), the tests (Step 3),
 one demo workflow (Step 4), the version record (Step 5) and the sandbox
@@ -217,9 +214,9 @@ project"):
   `<user home>\Wocai\projects\<project>` to the same place on the other
   computer, start Wocai. The history, the chat and the runs move too.
 
-An earlier version of this branch kept the projects in `<repo>\projects`.
-Wocai does not move them: stop Wocai, move the project folders to
-`<user home>\Wocai\projects`, and start Wocai again.
+If the folder `<repo>\projects` holds project folders, Wocai does not read
+them. Tell the user. With the user's yes: stop Wocai, move the project
+folders to `<user home>\Wocai\projects`, and start Wocai again.
 
 Read the files of a project before it goes to another computer: Wocai
 does not examine them for secrets (`Wocai/USER-GUIDE.md`, "Known limits").
@@ -231,7 +228,7 @@ does not examine them for secrets (`Wocai/USER-GUIDE.md`, "Known limits").
 | PowerShell refuses a script | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\<script>.ps1` |
 | `Run setup.ps1 first.` | The Python environment or the built interface is not there. Do Part 3 |
 | `error while attempting to bind on address ('127.0.0.1', 8700)` and `Wocai stopped with exit code 3.` | Port 8700 is in use. See below |
-| The page at port 8700 has no "Sandbox on" in the toolbar and no Copilot page in Settings, or `/api/runtime` holds `"container_name"` | The main line of Wocai runs in Docker on that port. See below |
+| The page at port 8700 has no "Sandbox on" in the toolbar and no Copilot page in Settings, or `/api/runtime` holds `"container_name"` | A different version of Wocai (the branch `main`) runs in Docker on that port. See below |
 | The start ends with `invalid_config` | Correct the field that the message names in `config-copilot\app.json`, or delete the file (the settings go back to the defaults). Tell the user first |
 | The interface is old after a pull | Do Part 3 again, start Wocai again, and reload the page |
 | A stage or a turn ends with `Sandbox stop (the version)` | Part 6 |
@@ -246,7 +243,7 @@ Get-NetTCPConnection -LocalPort 8700 -State Listen | ForEach-Object { Get-Proces
 ```
 
 Do not stop a program of the user without the user's yes. If the program
-is `com.docker.backend`, containers of the main line (`wocai` and
+is `com.docker.backend`, containers of that different version (`wocai` and
 `wocai-worker`) have the port: the user can stop them with
 `docker stop wocai wocai-worker`. The other way is a different port for
 this branch. In PowerShell, in the repo root:

@@ -74,9 +74,11 @@ an image named in the prompt stay unknown until then. The main line's history
 [Wocai/SPEC.md](../Wocai/SPEC.md), stays the authoritative source.
 
 **The work at the office continues with GitHub Copilot CLI, not Claude Code.**
-`AGENTS.md` (the repo root) is that session's entry point: it holds the run and
-test commands, a copy of `.claude/rules/rules.md` and the map of the docs. Keep
-it in sync with this file and with the rules.
+`AGENTS.md` (the repo root) is that session's entry point: it holds its tasks,
+the run and test commands, a short form of the rules and the map of the docs.
+It holds instructions only: no history, no dates, no task numbers and no status
+of the build, because these confuse that session (the user's decision of
+2026-12-07). Keep it true when a command or a rule changes, and keep it short.
 
 **Stack:** Python 3.12 or later + FastAPI backend in one process —
 `wocai/store/` (the project store on Windows: path-based confinement that
@@ -219,7 +221,8 @@ export and import, the probe, the known limits — is `Wocai/USER-GUIDE.md`.
 ## Rules (auto-loaded)
 
 Essential rules live in `.claude/rules/rules.md` — edit there to add/remove,
-and copy the change into the rules section of `AGENTS.md`.
+and make the matching change in the short rules of `AGENTS.md` (one
+instruction, with no history and no reason).
 
 ## Agents
 
@@ -236,7 +239,7 @@ Available in `.claude/agents/`:
 
 - [Wocai/SPEC.md](../Wocai/SPEC.md) — **the design spec of this branch.** Authoritative for anything about intended behavior (§6a is the `wocai` command)
 - [Wocai/USER-GUIDE.md](../Wocai/USER-GUIDE.md) — the user documentation: prerequisites, setup, start, the projects, backup, export and import, the probe, the known limits
-- [AGENTS.md](../AGENTS.md) — the instructions for a GitHub Copilot CLI session: run and test commands, a copy of the rules, the map of the docs
+- [AGENTS.md](../AGENTS.md) — the instructions for a GitHub Copilot CLI session: its tasks, the run and test commands, a short form of the rules, the map of the docs (instructions only, no history)
 - [README.md](../README.md) — what this branch is, the three commands, the tested Copilot CLI version
 - [.docs/setup.md](../.docs/setup.md) — the setup procedure for an AI agent: a first setup and an update on a computer, the checks of each part, the Copilot version and the sandbox (`TESTED_VERSIONS`), the problems (a port in use, the main line in Docker on port 8700)
 - [.docs/copilot-connection.md](../.docs/copilot-connection.md) — from the probe report (`copilot-probe-report.md`) to working code: the file and function to change for each checklist item 19.1–19.26, the tests, the demo workflow
