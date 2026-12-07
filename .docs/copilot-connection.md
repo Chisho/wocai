@@ -550,11 +550,11 @@ This step uses Copilot requests.
 ## Step 5 — Record the Copilot version
 
 1. Open `README.md` in the repo root.
-2. Change the line "**Tested with Copilot CLI version:** brought up at work
-   with 1.0.88; the probe has not run" to the version of section 2 of the
-   report and the date, for
-   example "**Tested with Copilot CLI version:** 1.0.3 (probe and demo
-   workflow on 2026-11-02)".
+2. In the line that starts with "**Tested with Copilot CLI version:**",
+   replace the part "brought up at work with 1.0.88, and no probe has run
+   there" with the version of section 2 of the report and the date, for
+   example "at work 1.0.88 (probe and demo workflow on 2026-12-10)". Keep
+   the part about the computer of the build.
 3. Write the same version and date in "Results at work" (above).
 4. In `.docs/todo.md`, mark the steps of TASK-085 that you did.
 

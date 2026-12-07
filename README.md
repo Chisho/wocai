@@ -12,7 +12,7 @@ turn runs in the sandbox of Copilot CLI, with lists of the paths that it
 can read and write; that sandbox has limits (`Wocai/SPEC.md` §11,
 "Sandbox"). The branch is for a demo.
 
-**Tested with Copilot CLI version:** brought up at work with 1.0.88; the probe has not run
+**Tested with Copilot CLI version:** 1.0.107 (the sandbox probe on the computer of the build, 2026-11-10); brought up at work with 1.0.88, and no probe has run there
 
 ## Three commands
 
@@ -60,6 +60,8 @@ requests. Only an Assistant message proves them, and it uses a request.
 
 - [`Wocai/USER-GUIDE.md`](Wocai/USER-GUIDE.md) — install, start, the
   projects, backup, export and import, the probe, the known limits.
+- [`.docs/setup.md`](.docs/setup.md) — the setup procedure for an AI agent:
+  a first setup and an update on a computer, with the checks of each part.
 - [`AGENTS.md`](AGENTS.md) — for a GitHub Copilot CLI session that continues
   the work: how to run the app and the tests, the rules, the map of the docs.
 - [`.docs/copilot-connection.md`](.docs/copilot-connection.md) — how to make

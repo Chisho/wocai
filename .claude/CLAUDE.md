@@ -238,6 +238,7 @@ Available in `.claude/agents/`:
 - [Wocai/USER-GUIDE.md](../Wocai/USER-GUIDE.md) — the user documentation: prerequisites, setup, start, the projects, backup, export and import, the probe, the known limits
 - [AGENTS.md](../AGENTS.md) — the instructions for a GitHub Copilot CLI session: run and test commands, a copy of the rules, the map of the docs
 - [README.md](../README.md) — what this branch is, the three commands, the tested Copilot CLI version
+- [.docs/setup.md](../.docs/setup.md) — the setup procedure for an AI agent: a first setup and an update on a computer, the checks of each part, the Copilot version and the sandbox (`TESTED_VERSIONS`), the problems (a port in use, the main line in Docker on port 8700)
 - [.docs/copilot-connection.md](../.docs/copilot-connection.md) — from the probe report (`copilot-probe-report.md`) to working code: the file and function to change for each checklist item 19.1–19.26, the tests, the demo workflow
 - `.docs/architecture.md` — component map, on-disk contracts, invariants, trust boundaries and known limits, testing strategy
 - `.docs/todo.md` — open tasks, bugs, change requests, docs work
@@ -246,6 +247,6 @@ Available in `.claude/agents/`:
 - `.docs/design-system/` — the visual reference: the brand book (`brand.md`), the tokens (`tokens.json`, `tokens.css`), the reference stylesheet (`components.css`) and one guideline per component (`components/`)
 - `.docs/plans/copilot-local-design.md` — the approved design of this branch, with §17 "Changes after approval" (the guards stay, script arguments 32,000 characters, R12, R18, R19, R23, R29)
 - `.docs/plans/copilot-local.md` — the implementation plan of this branch (Tasks 1–11), amended after the build
-- `.docs/plans/copilot-sandbox-design.md` — the design of TASK-092, Copilot's sandbox: the measured facts, the lists, the exchange, the stops (approved 2026-11-09, being built)
+- `.docs/plans/copilot-sandbox-design.md` — the design of TASK-092, Copilot's sandbox: the measured facts, the lists, the exchange, the stops (approved 2026-11-09; built, the probe at work is open)
 - `.docs/plans/` (the other files) — the plans and exit records of the main line, Phases 1–9 and the passes after Phase 9 (`phase-1-skeleton.md` … `phase-9-exit-test.md`, `pass-5-…`, `pass-7-…`, `pass-8-…`). History only: their Docker commands do not apply on this branch
 - `archive/` — the Req_Extractor pipeline Wocai generalizes (local, not in git): `archive/extractor/pipeline.md` (run contract), `archive/extractor/stages/*/rules.md` (stage rule style to imitate), `archive/CLAUDE.md`. Reference material only; do not extend it

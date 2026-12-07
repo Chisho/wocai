@@ -41,6 +41,16 @@ the e2e path) are built. Part 3, **the connection at work**, is open: the
 probe on a work computer, the changes that its report shows, one demo
 workflow. It is TASK-085 in `.docs/todo.md`.
 
+TASK-092 (Copilot's sandbox) is built: each stage and each turn runs in
+the sandbox of Copilot CLI. In sandbox mode, Wocai starts only a Copilot
+CLI version that is in `TESTED_VERSIONS`
+(`backend/wocai/copilot/sandbox.py`). With another version, each stage and
+each turn ends with "Sandbox stop (the version)" until `probe-sandbox.ps1`
+passes on that computer (`.docs/setup.md`, Part 6).
+
+**To set up Wocai on a computer, or to update a computer after a
+`git pull`, follow `.docs/setup.md`.**
+
 **To change how Wocai reads Copilot's output, follow
 `.docs/copilot-connection.md`.**
 
@@ -62,7 +72,9 @@ matters from them.
 
 ## How to run the app
 
-Run the commands in PowerShell.
+Run the commands in PowerShell. For a first setup on a computer, or after a
+`git pull`, do the parts of `.docs/setup.md` in their order: it has the
+checks, the results that show a good step, and the problems.
 
 Every command in this file starts in the repo root (the folder with
 `setup.ps1`) and ends there. A step that must run in `backend` or
@@ -159,16 +171,17 @@ No automated test spends a Copilot request. The tests use the fake Copilot
 - Add files by their paths (`git add <path> ...`). Never use `git add -A`,
   `git add .` or `git commit -a`.
 - Keep LF line endings. Never commit `config/`, `config-copilot/`,
-  `projects/`, `.libs/`, `copilot-probe-report.md` or the probe's temporary
-  folder.
+  `projects/`, `.libs/`, `copilot-probe-report.md`,
+  `copilot-sandbox-report.md` or a probe's temporary folder.
 
 ## The map of the docs
 
 | File | What it holds |
 |---|---|
 | `README.md` | What this branch is, the three commands, the tested Copilot version |
-| `Wocai/SPEC.md` | The design spec of this branch (authoritative). §5 a stage through Copilot, §6 the Assistant, §6a the `wocai` command and its tokens, §8 the Copilot settings, §9 the event format, §10 the Windows start, §11 safety and the known limits, §13 the tests |
+| `Wocai/SPEC.md` | The design spec of this branch (authoritative). §5 a stage through Copilot, §6 the Assistant, §6a the `wocai` command and its exchange, §8 the Copilot settings and the sign-in, §9 the event format, §10 the Windows start, §11 safety and the known limits, §13 the tests |
 | `Wocai/USER-GUIDE.md` | The user guide: install, start, the projects, backup, export and import, the probe, the known limits |
+| `.docs/setup.md` | The setup procedure for an AI agent: a first setup and an update on a computer, the checks, the Copilot version and the sandbox, the problems |
 | `.docs/copilot-connection.md` | From the probe report to working code: the file and the function to change for each result |
 | `.docs/architecture.md` | The component map, the on-disk contracts, the invariants, the trust boundaries and known limits, the testing strategy |
 | `.docs/todo.md` | The open tasks and bugs (TASK-085 is the connection at work) |
@@ -176,7 +189,7 @@ No automated test spends a Copilot request. The tests use the fake Copilot
 | `.docs/conventions.md` | The house style that the Assistant teaches and the scaffolds follow |
 | `.docs/plans/copilot-local-design.md` | The design of this branch, with §17 "Changes after approval" |
 | `.docs/plans/copilot-local.md` | The plan of this branch (Tasks 1–11) |
-| `.docs/plans/copilot-sandbox-design.md` | The design of TASK-092, Copilot's sandbox (approved 2026-11-09, being built) |
+| `.docs/plans/copilot-sandbox-design.md` | The design of TASK-092, Copilot's sandbox (approved 2026-11-09; built, the probe at work is open) |
 | `.docs/design-system/` | The visual reference: tokens, the brand book, one guideline per component |
 | `.claude/rules/rules.md` | The source of the rules below |
 | `.claude/agents/*.md` | The specialist roles; read them as checklists for a kind of work |
