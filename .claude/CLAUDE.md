@@ -50,8 +50,10 @@ work. Design: `.docs/plans/copilot-local-design.md` (approved 2026-10-27, with
   folder, each in a Windows Job Object (`backend/wocai/runtime/scripts.py`).
 - **Settings → Copilot**: the path to Copilot CLI, the model for agents and for
   the Assistant (free text), the stage and turn time limits, "Check Copilot"
-  (`copilot --version` only). `<repo>/config-copilot/app.json` is read
-  strictly (`invalid_config` stops the start).
+  (`copilot --version` only, and the stored account), "Sign in to Copilot"
+  (Copilot's own `copilot login --device-code`; the panel shows its URL and
+  code, SPEC §8). `<repo>/config-copilot/app.json` is read strictly
+  (`invalid_config` stops the start).
 - **Kept:** the canvas with the compound agent node, the project store and its
   history log, undo/redo, the file watcher (native NTFS events), runs,
   reports, resume, stage runs, script runs, Save a copy, export and import
@@ -85,7 +87,7 @@ file side of the exchange, export and import), `wocai/copilot/`
 (`runner.py` the Copilot runner and `copilot_args`, `events.py` the event map,
 `exchange.py` the exchange of the `wocai` command, `sandbox.py` the lists, the
 policy and the environment of sandbox mode, `open_mode.py` mode off (temporary),
-`check.py` the Copilot check, `stage.py` a stage through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
+`check.py` the Copilot check, `login.py` the sign-in to Copilot (the only code that reads `copilot login`), `stage.py` a stage through Copilot), `wocai/cli.py` (the `wocai` command, standard library only),
 `wocai/runtime/` (`runs.py` the run manager, `scripts.py` the script executor
 and the Job Objects, `stage_run.py`, `report.py`, `wiring.py`),
 `wocai/assistant/` (the twelve tools, thirteen in mode off, the prompt, the turn service, the
@@ -146,7 +148,9 @@ terminal of VS Code if you need the separate console. Ctrl+C stops the app. If
 Windows asks to end the batch job, answer `Y`. It has CRLF line endings (the
 `*.cmd` rule in `.gitattributes`); every other script has LF.
 
-**A managed account on GitHub.com:** `copilot login --device-code`, open the URL
+**The sign-in:** "Sign in to Copilot" in Settings → Copilot or on the check page
+starts `copilot login --device-code` and shows its URL and code (SPEC §8). In a
+terminal, **a managed account on GitHub.com:** `copilot login --device-code`, open the URL
 and enter the code in the browser only, type the full username with its
 `_SHORTCODE` part, select "Sign in with your identity provider", finish the
 company SSO and MFA, and approve Copilot CLI access if company policy allows it.
@@ -176,9 +180,10 @@ window, in the repo root:
 `$env:PATH = "$PWD\.libs\node-v<version>-win-x64;$env:PATH"`.
 
 **First run:** the app checks Copilot CLI (`POST /api/copilot/check`). When it
-finds Copilot, the project picker opens at once; when not, the Copilot check
-page shows the install commands and "Check again". Settings → Copilot runs the
-same check.
+finds Copilot and a stored account, the project picker opens at once; when
+not, the Copilot check page shows the install commands and "Check again",
+then "Sign in to Copilot" (`POST /api/copilot/login`), then "Create your first
+project". Settings → Copilot runs the same check and has the same sign-in.
 
 **The server** is `python -m wocai` (`wocai/__main__.py` `make_server`: the
 Proactor event loop, `127.0.0.1`, `timeout_graceful_shutdown=3`). Never run it

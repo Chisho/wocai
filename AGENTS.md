@@ -103,11 +103,17 @@ repo root.
    `config-copilot\app.json` (the message names the field). Never copy
    `config\app.json` (the main line's) into `config-copilot\`.
 5. Copilot CLI must be installed (`winget install GitHub.Copilot` or
-   `npm install -g @github/copilot`) and signed in (`copilot`, then
-   `/login`) for a real run. The tests do not need it. Copilot CLI keeps its
-   sign-in. Wocai needs no token copy and no `gh`.
+   `npm install -g @github/copilot`) and signed in for a real run. The
+   tests do not need it. Copilot CLI keeps its sign-in. Wocai needs no
+   token copy and no `gh`.
 
-   For a managed account on GitHub.com: type `copilot login --device-code`,
+   The sign-in: push **Sign in to Copilot** in Wocai (the Copilot check
+   page at the first start, or Settings → Copilot). Wocai starts
+   `copilot login --device-code` and shows the URL and the code (SPEC §8).
+   The other way is a terminal: `copilot`, then `/login`.
+
+   For a managed account on GitHub.com (the button, or `copilot login
+   --device-code` in a terminal):
    open the URL and enter the code in the browser only, type the full
    username with its `_SHORTCODE` part, select **Sign in with your identity
    provider**, finish the company SSO and MFA, and approve Copilot CLI access
@@ -251,8 +257,8 @@ These derive from `Wocai/SPEC.md`. They are invariants, not preferences — if a
 ### One AI provider: GitHub Copilot CLI
 
 - Each agent stage attempt and each Assistant turn is one `copilot -p` process, started by the Copilot runner (`wocai/copilot/runner.py`). Wocai has no LLM loop, no model adapter, no API key, no budget, no masking and no compaction. Do not add them back.
-- Every Copilot flag is in `copilot_args` (`wocai/copilot/runner.py`). Do not build a Copilot argv anywhere else.
-- `wocai/copilot/events.py` (`parse_line`) is the only code that reads a raw Copilot line. To change how Wocai reads Copilot's output, follow `.docs/copilot-connection.md`.
+- Every flag of a `copilot -p` run is in `copilot_args` (`wocai/copilot/runner.py`). Two other starts of Copilot have their own fixed arguments: the Copilot check (`--version`, `wocai/copilot/check.py`) and the sign-in (`login --device-code`, `wocai/copilot/login.py`). Do not build a Copilot argv anywhere else.
+- `wocai/copilot/events.py` (`parse_line`) is the only code that reads a raw Copilot line. To change how Wocai reads Copilot's output, follow `.docs/copilot-connection.md`. `wocai/copilot/login.py` is the only code that reads the output of `copilot login` (SPEC §8): Wocai shows the URL and the code, never writes the code to a log or a file, and never holds a password or a token.
 - Copilot changes the structure of a project only through the `wocai` command (`wocai/cli.py`). The command writes a request file into the `calls\` folder of its stage attempt or turn, and the app answers it (the exchange, SPEC §6a). There is no call token and no HTTP route for the command. The folder names the author of each call. A stage attempt gives `finish-stage` and `fail-stage`; a turn gives the twelve tools of the Assistant (thirteen in mode off, with `run-script`).
 - Sandbox mode (`defaults.sandbox` in `app.json`; a missing key means on) runs each stage attempt and each turn with `--sandbox` and a policy of its own, in an attempt folder `<config root>\attempts\<random>\` (SPEC §5). If the sandbox cannot start, or a stop finds a fault, the attempt or the turn ends with `copilot_error`. Copilot never runs without the sandbox on purpose. Mode off (`--no-sandbox`) is temporary, for tests only: TASK-094 removes it, with the script runs.
 
@@ -276,7 +282,7 @@ Every mutation — UI drag-and-drop, inspector save, a `wocai` call of Copilot (
 It is the migration seam for the future database backend. Its interface is defined by what the rest of the app asks of it, not by folder layout. Any `open()`, `pathlib` write, or `os` filesystem call outside the project store is a bug. The sanctioned exceptions on this branch:
 
 - `wocai.api.static` serves the built frontend from `frontend/dist` (a read of the app's own files, not of project or config state), and `wocai.settings` checks that the folder exists.
-- The script executor (`wocai/runtime/scripts.py`), the Copilot runner (`wocai/copilot/runner.py`) and the Copilot check (`wocai/copilot/check.py`) start processes. They write no file themselves; what a script or Copilot writes comes back through the file watcher. The runner reads an npm `.cmd` shim of Copilot to find the program that it runs.
+- The script executor (`wocai/runtime/scripts.py`), the Copilot runner (`wocai/copilot/runner.py`), the Copilot check (`wocai/copilot/check.py`) and the sign-in (`wocai/copilot/login.py`) start processes. They write no file themselves; what a script or Copilot writes comes back through the file watcher. The runner reads an npm `.cmd` shim of Copilot to find the program that it runs.
 - The `wocai` command (`wocai/cli.py`) is a separate process. It reads the files that its `@file` and `--args-file` values name. It writes its request files in the `calls\` folder of its attempt or turn (`WOCAI_CALLS`), and it reads and removes its answer files there. It does not import the store: the file names of the exchange are in `cli.py` and in the store, with a note to keep them equal.
 
 ### Path confinement is non-negotiable

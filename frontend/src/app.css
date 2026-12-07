@@ -2775,6 +2775,81 @@ button.wc-project-open:hover:not(:disabled) { color: var(--accent-text); }
   overflow-wrap: anywhere;
 }
 
+/* The sign-in to Copilot (SPEC §8, FirstRunSetup.md): in Settings → Copilot
+   and in step 2 of the Copilot check page. */
+.copilot-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.copilot-signin p {
+  margin: 0;
+}
+
+.copilot-signin-account {
+  font-weight: 600;
+}
+
+.copilot-signin-account.done {
+  color: var(--status-success);
+}
+
+.copilot-signin-code-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* The code is typed by hand in the browser: large, monospace, spaced. */
+.copilot-signin-code {
+  padding: var(--space-3) var(--space-5);
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-node);
+  font-family: var(--font-mono);
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.copilot-signin-link {
+  font-weight: 600;
+}
+
+.copilot-signin-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.copilot-signin-url {
+  font-family: var(--font-mono);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.copilot-signin-hint,
+.copilot-signin-wait {
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+}
+
+.copilot-signin-problem {
+  color: var(--status-danger);
+  overflow-wrap: anywhere;
+}
+
+.copilot-signin-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 /* The six accent swatches (AppearanceSettings.md). */
 .swatches {
   display: flex;
@@ -3922,7 +3997,6 @@ button.wc-capsule-name:hover {
 }
 
 .setup-skip {
-  display: block;
   margin-top: var(--space-6);
 }
 

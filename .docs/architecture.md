@@ -51,8 +51,12 @@ request.
 **Open, and said plainly:** the event format of `copilot -p
 --output-format json`, its exit codes, the effect of the deny rules and
 whether Copilot reads an image named in the prompt are not known until the
-probe runs on a work machine. A login check that spends no request is not
-built. See "Known limits" under "Trust boundaries".
+probe runs on a work machine. The sign-in button (TASK-095, SPEC §8) reads
+the measured first line of `copilot login --device-code`; what Copilot
+prints at the end and its exit code at success are not measured (the
+design takes 0 as success). The check reads the stored account, but it does
+not prove that the token works. See "Known limits" under "Trust
+boundaries".
 
 ---
 
@@ -154,13 +158,16 @@ never modified, and git-ignored on this branch).
 │   │   │   │                  #   (finish_stage, fail_stage), attempt_suffix, run_copilot_stage (the workspace check,
 │   │   │   │                  #   prompt file, the lists of _stage_lists or stage_open, session file),
 │   │   │   │                  #   StageOutcome, ended_words
-│   │   │   └── check.py       # check_copilot (`--version` only, 20 s, contained), CopilotChecker (one at a time),
-│   │   │                      #   CopilotCheck, INSTALL_STEPS
+│   │   │   ├── check.py       # check_copilot (`--version` only, 20 s, contained, and the stored account),
+│   │   │   │                  #   CopilotChecker (one at a time), CopilotCheck, INSTALL_STEPS
+│   │   │   └── login.py       # THE ONLY CODE THAT READS `copilot login`: CopilotLogin (one sign-in at a time,
+│   │   │                      #   FIRST_LINE_S 30 s, LIMIT_S 15 min, cancel, aclose), parse_code_line, LoginState
 │   │   ├── api/
 │   │   │   ├── __init__.py    # router, /health
 │   │   │   ├── deps.py        # current_author() — the inert auth seam — plus get_store/config/user_config/runner/
-│   │   │   │                  #   copilot_checker/runs/assistant/exports/hub
-│   │   │   ├── config.py      # GET/PUT /config/app (AppSettings), POST /copilot/check, GET/PATCH agent settings
+│   │   │   │                  #   copilot_checker/copilot_login/runs/assistant/exports/hub
+│   │   │   ├── config.py      # GET/PUT /config/app (AppSettings), POST /copilot/check, POST/GET/DELETE
+│   │   │   │                  #   /copilot/login (LoginState), GET/PATCH agent settings
 │   │   │   │                  #   (model, time_limit_minutes, outputs, append_output)
 │   │   │   ├── projects.py    # project lifecycle; rename and delete refuse during a live run or turn
 │   │   │   ├── objects.py     # agent / stage / script routes
@@ -306,9 +313,13 @@ never modified, and git-ignored on this branch).
         ├── design/                       # tokens.css (generated), appearance.ts, SegmentedControl.tsx, roving.ts, useRovingList.ts
         ├── api/                          # generated.ts (+ its staleness test), wire.ts, types.ts, runTypes.ts, assistantTypes.ts,
         │                                 #   historyTypes.ts, userTypes.ts, client.ts (checkCopilot, …), errorMessage.ts, ws.ts
-        ├── setup/CopilotCheck.tsx        # the first-run check page: install steps, Check again, Create your first project
+        ├── setup/CopilotCheck.tsx        # the first-run check page: install steps, Check again, Sign in to Copilot,
+        │                                 #   Create your first project
+        ├── setup/CopilotSignIn.tsx       # the sign-in panel (SPEC §8): the account line, Sign in to Copilot, the code,
+        │                                 #   Copy code, Open the sign-in page, Cancel; reads the state every 2 s while waiting
         ├── settings/                     # SettingsSheet (Appearance, Copilot, Scripts in mode off only, History), AppearanceSection,
-        │                                 #   CopilotSection (the Copilot fields, Check Copilot), SharedSections, sharedSettings,
+        │                                 #   CopilotSection (the Copilot fields, Check Copilot, the sign-in panel), SharedSections,
+        │                                 #   sharedSettings,
         │                                 #   rails, SettingsLoadNote, settingsWaitText
         ├── store/                        # canvasStore, runStore, appStore (settings, runtime, reloadRuntime after a run or a turn
         │                                 #   ends, selectScriptRuns: mode off only),
@@ -776,15 +787,45 @@ section for the attempt the stop ended (none for a stage with 0 attempts).
 - **The check** (`check.py`): `check_copilot` locates the program, starts
   `<argv> --version` contained, waits at most `VERSION_TIMEOUT_S` = 20 s,
   kills the tree, and answers `CopilotCheck{found, path, version,
-  message}`; it never raises for a missing, broken or slow Copilot.
+  message, account}`; it never raises for a missing, broken or slow
+  Copilot. `account` is `stored_account(copilot_home())` (the store, in
+  `store/attempts.py`): the `login` of `lastLoggedInUser` in Copilot's
+  `config.json`, a read that spends no request.
   `CopilotChecker` keeps one task: callers that come while it runs share its
   result (`asyncio.shield`), ruling R24. `POST /api/copilot/check` uses it
   (a POST since ruling R34, F16: the route starts a process, and the
   Origin guard covers only the methods that write).
+- **The sign-in** (`login.py`, SPEC §8): `CopilotLogin.start` starts
+  `<argv> login --device-code` contained (`start_contained`), with the
+  environment of the app, standard input closed, standard error on
+  standard output and the temporary folder as its working folder. It
+  answers when the line "To authenticate, visit <URL> and enter code
+  <code>" came (`parse_code_line`: only `https://github.com/…` with no user
+  part and no port, at most 200 characters, and a code `XXXX-XXXX`), or
+  when the sign-in ended: another URL or code (one fixed message that shows
+  neither), no such line in `FIRST_LINE_S` = 30 s, or an output that
+  closed before it (no wait for the end of the program). A call while a
+  sign-in waits gets its state. A lock (`_lock`) keeps a start and a
+  Cancel apart: a start during a Cancel waits for its end, then starts a
+  new sign-in; a Cancel during the start answers the pending POST with
+  `idle`. Exit code 0 is `signed_in` (the account read again); another
+  code is `failed`: "Copilot CLI stopped with exit code <n>. Its last
+  line: <line>" (at most 300 characters). Each line of a message goes
+  through `_redact`: the code and each text of the form of a code become
+  `[code]`. `LIMIT_S` = 15 minutes from the start ends the tree (`failed`,
+  "The code was not used in 15 minutes. Start the sign-in again.").
+  `cancel` (DELETE) ends the tree and the state is `idle`; `aclose` ends it
+  when the app stops (the lifespan). The state is in memory only, and no
+  line of Copilot's output goes to a log. `POST`, `GET` and `DELETE
+  /api/copilot/login` use it, with `Cache-Control: no-store` (also on the
+  check); the Origin guard covers the POST and the DELETE. What Copilot
+  prints at the end and its exit code at success are not measured:
+  `.docs/copilot-connection.md`, "The end of the sign-in button".
 - **Changes after the probe** go into `events.py` (`parse_line` and its
-  tests), `copilot_args` (a blocked flag), `tests/fake_copilot.py` (so the
-  tests use the real format) and `check.py` (a login check), as
-  `.docs/copilot-connection.md` describes.
+  tests), `copilot_args` (a blocked flag) and `tests/fake_copilot.py` (so
+  the tests use the real format), as `.docs/copilot-connection.md`
+  describes. The first real sign-in through the button can change
+  `login.py` (the same file, "The end of the sign-in button").
 
 ### The `wocai` command and the exchange (SPEC.md §6a; sandbox design §5.1)
 
@@ -1477,6 +1518,31 @@ in mode off). There
   in mode off they can read and change the other projects and reach the
   internet. While the runtime loads, the dialog gives the mode-off words,
   the stronger warning.
+- **The sign-in to Copilot** (`copilot/login.py`, SPEC §8, §11):
+  `copilot login --device-code` runs not sandboxed, with the environment of
+  the app, in the temporary folder, in a job of its own. Wocai shows the
+  URL and the code that the configured program prints; it does not check
+  that the program is Copilot, and it accepts only a `https://github.com/`
+  URL. Wocai never holds a password or a token: the device secret and the
+  token stay in Copilot's process and in the credential store of Windows.
+  - The code is in the memory of the app while the sign-in waits, in the
+    page of the browser, and on the clipboard of Windows after "Copy
+    code". It is in no log, no file of Wocai and no message.
+  - A person who sees the code can enter it with that person's own GitHub
+    account: Copilot on this computer is then signed in to that account,
+    and the next stages and turns use it. The only control is the line
+    "Signed in as <login>", which the user must check. Do not show the code
+    in a screen share.
+  - The classic attack on a device code (the user approves a code that an
+    attacker started) is not possible through a web page: the code comes
+    from the app's own child process. It is possible only for someone who
+    controls the configured program.
+  - A page of another site cannot start or cancel a sign-in (the Origin
+    guard) and cannot read the code (no CORS header; the Host guard). A
+    page of another loopback origin can start and cancel a sign-in; it
+    cannot read the code. A program on this computer can call the routes
+    and read the code; a program of the same Windows user can also start
+    `copilot login` itself.
 - **Runtime ↔ scripts** — `LocalScriptExecutor`: the venv's Python, cwd =
   the run folder, a time limit, an output cap, a Job Object, no stdin, an
   environment without the GitHub tokens and `WOCAI_CALLS`. No memory cap
@@ -1570,6 +1636,7 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
   (`test_copilot_events.py`, `test_copilot_runner.py`,
   `test_copilot_exchange.py` — each rule of the exchange —,
   `test_attempts_store.py`, `test_copilot_check.py`,
+  `test_copilot_login.py` — the sign-in with the `login` mode of the fake —,
   `test_copilot_stage.py`, `test_copilot_stage_runs.py` — a stage that
   finishes, fails, ends with no result, exits with an error, passes its
   time limit, a crashing script fixed by the "agent" —
@@ -1655,10 +1722,13 @@ with CRLF line endings (`*.cmd text eol=crlf` in `.gitattributes`). All other
 scripts have LF, and `test_scripts_ps1.py` checks each rule.
 
 The sign-in is Copilot's own: it keeps its sign-in, and Wocai needs no token copy
-and no `gh`. A managed account on GitHub.com uses `copilot login --device-code`,
-a `*.ghe.com` account `copilot login --host HOSTNAME` (`Wocai/USER-GUIDE.md`). A
-good version check does not prove the sign-in or the right to make model requests.
-Only an Assistant message proves them, and it uses a request.
+and no `gh`. "Sign in to Copilot" (Settings → Copilot and the Copilot check page)
+starts `copilot login --device-code` and shows its URL and code; the user types
+the username and the code in the browser. In a terminal, a managed account on
+GitHub.com uses `copilot login --device-code`, a `*.ghe.com` account `copilot
+login --host HOSTNAME` (`Wocai/USER-GUIDE.md`). A good version check and a stored
+account do not prove the sign-in or the right to make model requests. Only an
+Assistant message proves them, and it uses a request.
 
 ## Relationship to `archive/` (Req_Extractor)
 
@@ -1676,5 +1746,5 @@ Users and sign-in, team mode, a database-backed store, isolation of
 Copilot's work and of each script, other AI providers and an MCP server,
 Linux and macOS, remote access, richer canvas objects, branching history,
 scheduled runs. Open for the connection at work: the event map, the flags
-and the deny rules as the probe shows them, a login check that spends no
-request, and the attachment text for images.
+and the deny rules as the probe shows them, the end of `copilot login` as a real
+sign-in through the button shows it, and the attachment text for images.

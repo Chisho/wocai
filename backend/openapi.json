@@ -329,6 +329,17 @@
       },
       "CopilotCheck": {
         "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
           "found": {
             "title": "Found",
             "type": "boolean"
@@ -364,7 +375,8 @@
           "found",
           "path",
           "version",
-          "message"
+          "message",
+          "account"
         ],
         "title": "CopilotCheck",
         "type": "object"
@@ -1071,6 +1083,74 @@
           "items"
         ],
         "title": "ListingEntry",
+        "type": "object"
+      },
+      "LoginState": {
+        "description": "The state of the sign-in, in the memory of the app only.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "waiting",
+              "signed_in",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "status",
+          "url",
+          "code",
+          "message",
+          "account"
+        ],
+        "title": "LoginState",
         "type": "object"
       },
       "MoveBody": {
@@ -3059,6 +3139,59 @@
           }
         },
         "summary": "Check The Copilot"
+      }
+    },
+    "/api/copilot/login": {
+      "delete": {
+        "description": "Cancel: the process tree of the sign-in ends, and the state is `idle`.",
+        "operationId": "cancel_the_sign_in_api_copilot_login_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cancel The Sign In"
+      },
+      "get": {
+        "description": "The state of the sign-in, with the stored account read again.",
+        "operationId": "read_the_sign_in_api_copilot_login_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read The Sign In"
+      },
+      "post": {
+        "description": "The button \"Sign in to Copilot\" (SPEC \u00a78): start `<copilot> login\n--device-code` and answer when it showed the URL and the code, or\nended. A call while a sign-in waits gives the state of that one and\nstarts nothing; a Cancel during the start answers it with `idle`. A\nPOST: the Origin guard refuses it from another site.",
+        "operationId": "start_the_sign_in_api_copilot_login_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start The Sign In"
       }
     },
     "/api/exports/{token}": {

@@ -353,8 +353,9 @@ agent are free text, so no code changes. Write the model names of section
 can stay: it is only an example.
 
 **19.20 Login: an invalid token (section 13)** and **19.21 Login: no token
-(section 14).** Wocai has no login check now: "Check Copilot" gives the
-version only (SPEC §8).
+(section 14).** "Check Copilot" gives the version and the stored account
+(the `login` of `lastLoggedInUser` in Copilot's `config.json`, SPEC §8).
+A stored account does not prove that its token still works.
 
 1. If the useful line of the error is not the last line of standard
    error, change `_error_line` in `backend/wocai/copilot/runner.py`.
@@ -362,12 +363,32 @@ version only (SPEC §8).
    in. Start copilot and type /login."), match the exact error text of
    these sections in `copilot_end` in `backend/wocai/copilot/runner.py`.
    This changes a user text: write it in SPEC §12 and ask the user first.
-3. A login check in `backend/wocai/copilot/check.py` is possible only if
-   section 3 shows a command that tells the sign-in state with no request.
-   That is a change of SPEC §8 and §16: ask the user first.
+3. A check of the token in `backend/wocai/copilot/check.py` is possible
+   only if section 3 shows a command that tells the sign-in state with no
+   request. That is a change of SPEC §8 and §16: ask the user first.
 
 The tests: `backend/tests/test_copilot_runner.py` and
 `backend/tests/test_copilot_check.py`.
+
+**The end of the sign-in button (no probe section).** "Sign in to Copilot"
+(SPEC §8) reads the measured first line of `copilot login --device-code`.
+Two facts are not measured: the last line that Copilot prints at the end,
+and its exit code at success (Wocai takes 0 as success). The first real
+sign-in through the button shows them: write them in "Results at work".
+If they are different:
+
+1. A different line with the URL and the code: change `_CODE_LINE`,
+   `_CODE_FORM` or `_accepted_url` (`parse_code_line`) in
+   `backend/wocai/copilot/login.py`. A change of the accepted URL or code
+   is a change of SPEC §8: ask the user first.
+2. A different end (an exit code other than 0 at success, or a success
+   line to read): change the end of `_watch` in
+   `backend/wocai/copilot/login.py`.
+3. Change the `login` mode of the fake Copilot (`_login` and
+   `LOGIN_LINES` in `backend/tests/fake_copilot.py`) to print what
+   Copilot printed.
+
+The tests: `backend/tests/test_copilot_login.py`.
 
 **19.22 A run stopped after 5 s (section 15).** Wocai's Stop ends the job
 of Copilot at once (`kill_tree` in `CopilotRunner.run`). If Copilot ended
@@ -432,6 +453,7 @@ Keep this list true.
 - Copilot sees an image named in the prompt (19.18): (not yet)
 - The model names of the account (19.19): (not yet)
 - The sign-in error text (19.20, 19.21): (not yet)
+- The end of the sign-in button: the last line and the exit code at success: (not yet)
 - Copilot obeys an `AGENTS.md` of the git work tree; `--no-custom-instructions` exists (19.25): (not yet)
 - A deny rule holds for a path with a space and parentheses (19.26): (not yet)
 
@@ -444,7 +466,7 @@ request.
 
    ```
    Push-Location backend
-   ..\.venv\Scripts\python -m pytest -q tests/test_copilot_events.py tests/test_copilot_runner.py tests/test_copilot_check.py tests/test_copilot_stage.py tests/test_copilot_stage_runs.py tests/test_copilot_turns.py tests/test_cli.py tests/test_scripts_ps1.py tests/test_e2e_backend.py
+   ..\.venv\Scripts\python -m pytest -q tests/test_copilot_events.py tests/test_copilot_runner.py tests/test_copilot_check.py tests/test_copilot_login.py tests/test_copilot_stage.py tests/test_copilot_stage_runs.py tests/test_copilot_turns.py tests/test_cli.py tests/test_scripts_ps1.py tests/test_e2e_backend.py
    Pop-Location
    ```
 

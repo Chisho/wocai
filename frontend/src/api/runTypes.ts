@@ -14,9 +14,14 @@ export type AppSettings = Wire<components['schemas']['AppSettings']>
  *  computer, for the `vscode://file/` links. */
 export type RuntimeView = Wire<components['schemas']['RuntimeView']>
 
-/** `POST /api/copilot/check`: what `copilot --version` showed. The check
- *  sends no prompt, so it spends no Copilot request. */
+/** `POST /api/copilot/check`: what `copilot --version` showed, and the
+ *  stored account. The check sends no prompt, so it spends no Copilot
+ *  request. */
 export type CopilotCheckResult = components['schemas']['CopilotCheck']
+
+/** The sign-in to Copilot (SPEC §8): `GET`, `POST` and `DELETE
+ *  /api/copilot/login`. `url` and `code` are there only while `waiting`. */
+export type CopilotLoginState = components['schemas']['LoginState']
 
 export type StageStatus = components['schemas']['StageState']['status']
 export type RunStatus = components['schemas']['RunView']['status']

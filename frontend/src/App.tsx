@@ -41,8 +41,9 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<SectionId>('appearance')
   // The first check of Copilot (SPEC §14, copilot-local design §9.1): it runs
   // in the background, once per session, while the projects show. Its result
-  // when it found no Copilot CLI opens the check page; null keeps it closed.
-  const [copilotMissing, setCopilotMissing] = useState<CopilotCheckResult | null>(null)
+  // when it found no Copilot CLI or no stored account opens the check page;
+  // null keeps it closed.
+  const [copilotSetup, setCopilotSetup] = useState<CopilotCheckResult | null>(null)
   const connection = useCanvasStore((s) => s.connection)
   const reset = useCanvasStore((s) => s.reset)
   const resyncFromServer = useCanvasStore((s) => s.resync)
@@ -64,7 +65,7 @@ export function App() {
   // Where focus was when Settings opened, so closing it can put focus back.
   const settingsOpener = useRef<HTMLElement | null>(null)
   // Stable: `CopilotCheck` closes itself with this from an effect.
-  const closeCheck = useCallback(() => setCopilotMissing(null), [])
+  const closeCheck = useCallback(() => setCopilotSetup(null), [])
   // Stable across renders (`setShowSettings` itself is, per React's own
   // guarantee) so `Layout`'s `components` map — memoized on this — is not
   // rebuilt, and every dockview panel's content remounted, on every render
@@ -100,7 +101,7 @@ export function App() {
     let gone = false
     api.checkCopilot().then(
       (result) => {
-        if (!gone && !result.found) setCopilotMissing(result)
+        if (!gone && (!result.found || !result.account)) setCopilotSetup(result)
       },
       () => undefined,
     )
@@ -195,15 +196,16 @@ export function App() {
   )
 
   if (!projectId) {
-    // The check page, only when the first check found no Copilot CLI.
-    if (copilotMissing) {
+    // The check page, only when the first check found no Copilot CLI or no
+    // stored account.
+    if (copilotSetup) {
       return (
         <>
           <div className="picker-shell" inert={showSettings}>
             <CopilotCheck
-              initial={copilotMissing}
+              initial={copilotSetup}
               onOpen={(id) => {
-                setCopilotMissing(null)
+                setCopilotSetup(null)
                 setProjectId(id)
               }}
               onDone={closeCheck}

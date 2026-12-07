@@ -8,7 +8,9 @@ export area. Copilot is the fake Copilot (tests/fake_copilot.py) in its
 policy mode, started with the Python of the repo's .venv: it reads each
 prompt file and plays the stage or the Assistant turn. No Copilot request
 is spent. The app runs in sandbox mode; the fake does not enforce the
-lists (it proves Wocai's half only).
+lists (it proves Wocai's half only). COPILOT_HOME holds a `config.json`
+with a stored account (`E2E_ACCOUNT`), so the first-run check finds one
+and the picker opens (SPEC §14).
 
 It refuses to start when a root is relative, or is (or is in) the repo's
 own config/, config-copilot/ or projects/ folder, or the default projects
@@ -43,6 +45,8 @@ from wocai.settings import DEFAULT_PROJECTS_ROOT, REPO
 APP_PORT = 8701
 VENV_PYTHON = REPO / ".venv" / "Scripts" / "python.exe"
 FAKE_COPILOT = Path(__file__).with_name("fake_copilot.py")
+E2E_ACCOUNT = "e2e-user"
+"""The stored account of the fake sign-in: no token, only the two keys."""
 REAL_ROOTS = (*(REPO / name for name in ("config", "config-copilot", "projects")), DEFAULT_PROJECTS_ROOT)
 """The folders of real state: the repo's own, and the default projects
 root. The e2e backend never writes in them."""
@@ -118,6 +122,12 @@ def main() -> None:
         for name in foreign_variables(list(os.environ)):
             del os.environ[name]
         os.environ.update(environment)
+        home = Path(environment["COPILOT_HOME"])
+        home.mkdir()
+        user = {"host": "https://github.com", "login": E2E_ACCOUNT}
+        (home / "config.json").write_text(
+            json.dumps({"loggedInUsers": [user], "lastLoggedInUser": user}), encoding="utf-8"
+        )
         # The app runs in sandbox mode, with a short environment for
         # Copilot: the fake needs its policy variable in it.
         from wocai.copilot import sandbox

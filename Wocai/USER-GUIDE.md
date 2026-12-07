@@ -37,34 +37,78 @@ says something different.
 2. Install Copilot CLI with one of these commands:
    - `winget install GitHub.Copilot`
    - `npm install -g @github/copilot`
-3. Type `copilot` and push Enter.
-4. In Copilot, type `/login` and do the steps that it shows.
-5. Close Copilot.
+3. Sign in with the button of Wocai (below), or in a terminal (see "Sign
+   in in a terminal").
 
-Copilot CLI keeps its sign-in. Wocai does not ask for it and does not keep
-it. Wocai needs no copy of a token and no `gh` command. You can also set a
-token in the environment variable `COPILOT_GITHUB_TOKEN` before you start
-Wocai.
+Copilot CLI keeps its sign-in. Wocai does not keep a password, a code or a
+token: Copilot puts the token in the credential store of Windows. Wocai
+needs no copy of a token and no `gh` command. You can also set a token in
+the environment variable `COPILOT_GITHUB_TOKEN` before you start Wocai.
 
-### Sign in with a managed account
+### Sign in with the button
 
-Do these steps if your company manages your account on GitHub.com:
+The button **Sign in to Copilot** is in Settings → Copilot, and in step 2
+of the page "Set up Wocai". It starts Copilot's own `copilot login
+--device-code`. The same steps apply to an account on GitHub.com and to an
+account that your company manages.
+
+1. Push **Sign in to Copilot** ("Sign in again" when an account is
+   stored). Wocai shows a code in large letters.
+2. Push **Copy code**, then push **Open the sign-in page**. The sign-in
+   page of GitHub opens in a new tab. Wocai shows its address beside the
+   link: it always starts with `https://github.com/`.
+3. On the sign-in page, type your full username. A managed account has a
+   short code at its end, for example `name_VNE`.
+4. If your company manages your account, select **Sign in with your
+   identity provider**, and finish the company SSO and MFA.
+5. Enter the code in the browser. Type only a code that you asked for in
+   Wocai.
+6. Approve Copilot CLI access, if company policy allows it.
+7. Go back to Wocai. It shows "Signed in as <login>. Make sure that this
+   is your account." and checks Copilot again. Make sure that `<login>` is
+   your own account. If it is not, push **Sign in again**.
+
+Do not show the code to another person, and do not show it in a screen
+share. A person who sees the code can enter it with that person's own
+GitHub account: then Copilot on this computer works with that account, and
+the next stages and turns use it. The only sign of this is the line
+"Signed in as <login>". After **Copy code**, the code is also on the
+clipboard of Windows.
+
+While Wocai waits, it shows "Waiting for you to finish in the browser…".
+Push **Cancel** to stop the sign-in. If the code is not used in 15
+minutes, Wocai stops the sign-in: push the button again. If the sign-in
+fails, Wocai shows the exit code and the last line of Copilot. A message
+never shows the code: Wocai shows `[code]` in its place.
+
+Wocai never types the username or the code. There is no sign-out in Wocai.
+A new sign-in applies to the next stage and the next Assistant turn: you do
+not have to restart Wocai.
+
+### Sign in in a terminal
+
+This is the other way. Use it for an account on a `*.ghe.com` host: the
+button has no field for the host.
 
 1. Type `copilot login --device-code` and push Enter. Copilot shows a URL
-   and a code.
+   and a code. (For a `*.ghe.com` host, type `copilot login --host
+   HOSTNAME`.)
 2. Open the URL in your browser. Enter the code in the browser only.
 3. Type your full username, with its `_SHORTCODE` part.
-4. Select **Sign in with your identity provider**.
+4. Select **Sign in with your identity provider**, if your company manages
+   your account.
 5. Finish the company SSO and MFA.
 6. Approve Copilot CLI access, if company policy allows it.
 
-The tested account did not need `--host`. For an account on a `*.ghe.com`
-host, type `copilot login --host HOSTNAME`.
+You can also type `copilot`, then `/login`, and do the steps that it
+shows. The tested managed account did not need `--host`.
 
 ### Prove the sign-in
 
 A good version check does not prove the sign-in or the right to make model
-requests. Only an Assistant message proves them, and it uses a request.
+requests. "Signed in as <login>" says that Copilot stored an account. It
+does not say that its token still works. Only an Assistant message proves
+the sign-in, and it uses a request.
 
 ## Install Wocai (`setup.ps1`)
 
@@ -181,14 +225,17 @@ integrated terminal of VS Code if you need the separate console.
 
 ### The first start
 
-1. Wocai checks Copilot CLI. It runs `copilot --version` only, so it does
-   not use a Copilot request.
-2. If Wocai finds Copilot, the project picker opens.
-3. If Wocai does not find Copilot, the page "Set up Wocai" opens. Step 1,
-   "Install Copilot CLI", gives the two install commands. Install Copilot,
-   then push "Check again". Step 2, "Create your first project", then
-   becomes available.
-4. "Skip setup" opens the project picker at any time.
+1. Wocai checks Copilot CLI. It runs `copilot --version` only and reads
+   the stored account, so it does not use a Copilot request.
+2. If Wocai finds Copilot and a stored account, the project picker opens.
+3. If not, the page "Set up Wocai" opens:
+   - Step 1, "Install Copilot CLI", gives the two install commands.
+     Install Copilot, then push "Check again".
+   - Step 2, "Sign in to Copilot", shows when Wocai finds Copilot. Do the
+     steps of "Sign in with the button".
+   - Step 3, "Create your first project", shows when an account is stored.
+4. "Skip setup" opens the project picker at any time. "Open Settings →
+   Copilot" opens the Copilot settings.
 
 ### If Wocai does not start: `invalid_config`
 
@@ -292,11 +339,14 @@ does not check it. An agent can name its own model and time limit in the
 inspector. A change of the path applies at the next start of Copilot. You
 do not have to restart Wocai.
 
-**Check Copilot** runs `copilot --version`. It shows "Found Copilot CLI
-<version>", or "Copilot CLI is not ready" and what to do. The check does
-not examine the sign-in. It can take up to 20 seconds. A good version check
+**Check Copilot** runs `copilot --version` and reads the stored account.
+It shows "Found Copilot CLI <version>", or "Copilot CLI is not ready" and
+what to do. The check does not examine the sign-in. It can take up to 20 seconds. A good version check
 does not prove the sign-in or the right to make model requests. Only an
 Assistant message proves them, and it uses a request.
+
+**Sign-in** shows "Signed in as <login>" or "Not signed in", and the
+button **Sign in to Copilot** (see "Sign in with the button").
 
 ### Scripts and History
 
@@ -655,6 +705,15 @@ to make Wocai read Copilot correctly.
   of the stage or the turn (`attempts` in the config folder), and that
   folder only says who made a change. A change that a program makes
   through a route of Wocai is not part of **Undo this turn**.
+- **The sign-in code.** While a sign-in waits, the code is in the memory
+  of Wocai, in the page of your browser, and on the clipboard after **Copy
+  code**. It is in no log and no file of Wocai. A person who sees the code
+  can sign this Copilot in to that person's own account: check the line
+  "Signed in as <login>", and do not show the code in a screen share. A
+  program on this computer that calls the routes of Wocai can read the
+  code, as it can start `copilot login` itself. A page of another web
+  server on this computer can start or cancel a sign-in, but it cannot
+  read the code. Enter only a code that you asked for.
 - **Do not let Copilot change the Python of Wocai.** The scripts and
   Copilot's shell use `<repo>\.venv`, which is also the Python that Wocai
   runs in. Wocai tells Copilot not to install packages, and pip has no

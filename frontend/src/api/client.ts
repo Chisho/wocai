@@ -19,6 +19,7 @@ import type {
   AgentSettingsView,
   AppSettings,
   CopilotCheckResult,
+  CopilotLoginState,
   RunListView,
   RunView,
   RuntimeView,
@@ -201,6 +202,12 @@ export const api = {
   // no Copilot request is spent. It can take up to 20 s. A POST: it starts a
   // process, so the Origin guard of the server covers it.
   checkCopilot: () => request<CopilotCheckResult>('/api/copilot/check', { method: 'POST' }),
+  // The sign-in to Copilot (SPEC §8). The POST starts Copilot's own
+  // `copilot login --device-code` and answers when it showed the code (at
+  // most about 30 s); a POST while one waits starts nothing. DELETE cancels.
+  getCopilotLogin: () => request<CopilotLoginState>('/api/copilot/login'),
+  startCopilotLogin: () => request<CopilotLoginState>('/api/copilot/login', { method: 'POST' }),
+  cancelCopilotLogin: () => request<CopilotLoginState>('/api/copilot/login', { method: 'DELETE' }),
 
   createAgent: (p: string, name: string, position: XY) =>
     request<MutationResponse>(`/api/projects/${seg(p)}/agents`, json({ name, position })),

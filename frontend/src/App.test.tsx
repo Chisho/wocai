@@ -67,7 +67,7 @@ const settings: AppSettings = {
   },
 }
 
-const FOUND = { found: true, path: 'C:\\npm\\copilot.cmd', version: '1.2.3', message: 'Copilot CLI 1.2.3 is at C:\\npm\\copilot.cmd.' }
+const FOUND = { found: true, path: 'C:\\npm\\copilot.cmd', version: '1.2.3', message: 'Copilot CLI 1.2.3 is at C:\\npm\\copilot.cmd.', account: 'ana_VNE' }
 
 const user: UserSettings = {
   version: 1,
@@ -99,7 +99,7 @@ afterEach(() => {
 
 describe('App', () => {
   describe('the first check of Copilot', () => {
-    const MISSING = { found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.' }
+    const MISSING = { found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.', account: null }
 
     it('found: the picker shows, and no check page', async () => {
       picker.autoOpen = false
@@ -128,6 +128,24 @@ describe('App', () => {
       vi.spyOn(api, 'checkCopilot').mockResolvedValue(MISSING)
       render(<App />)
       expect(await screen.findByText('Copilot CLI is not on the PATH.')).toBeTruthy()
+      expect(screen.queryByTestId('picker')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
+      expect(screen.getByTestId('picker')).toBeTruthy()
+    })
+
+    it('found with no stored account: the check page opens at the step "Sign in to Copilot"', async () => {
+      picker.autoOpen = false
+      mockAppLoad()
+      vi.spyOn(api, 'checkCopilot').mockResolvedValue({ ...FOUND, account: null })
+      vi.spyOn(api, 'getCopilotLogin').mockResolvedValue({
+        status: 'idle',
+        url: null,
+        code: null,
+        message: null,
+        account: null,
+      })
+      render(<App />)
+      expect(await screen.findByRole('button', { name: 'Sign in to Copilot' })).toBeTruthy()
       expect(screen.queryByTestId('picker')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
       expect(screen.getByTestId('picker')).toBeTruthy()

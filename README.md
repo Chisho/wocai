@@ -40,11 +40,12 @@ console. Ctrl+C stops the app. If Windows asks to end the batch job, answer
 Before you start: install Python 3.12 or later, Node.js 20.19+ or 22.12+
 (or put a portable Node in `.libs\node-v<version>-win-x64`), and
 Copilot CLI
-(`winget install GitHub.Copilot`), then sign in to Copilot (`copilot`, then
-`/login`). Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned
+(`winget install GitHub.Copilot`), then sign in to Copilot: with the button
+**Sign in to Copilot** in Wocai (Settings → Copilot, or the first-run page),
+or in a terminal (`copilot`, then `/login`). Python 3.14.3 and Node 24.22.1 were tested at work, and the pinned
 packages needed no change.
 
-For a managed account on GitHub.com, sign in with
+For a managed account on GitHub.com in a terminal, sign in with
 `copilot login --device-code`. Open the URL and enter the code in the browser
 only. Type the full username with its `_SHORTCODE` part, select **Sign in with
 your identity provider**, finish the company SSO and MFA, and approve Copilot

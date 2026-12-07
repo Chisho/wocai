@@ -7,6 +7,7 @@ from starlette.requests import HTTPConnection
 
 from wocai.assistant.service import AssistantService
 from wocai.copilot.check import CopilotChecker
+from wocai.copilot.login import CopilotLogin
 from wocai.copilot.runner import CopilotRunner
 from wocai.hub import EventHub
 from wocai.runtime.runs import RunManager
@@ -55,6 +56,11 @@ def get_runner(request: Request) -> CopilotRunner:
 def get_copilot_checker(request: Request) -> CopilotChecker:
     """The Copilot check of Settings: one at a time for the app."""
     return request.app.state.copilot_checker
+
+
+def get_copilot_login(request: Request) -> CopilotLogin:
+    """The sign-in to Copilot: one at a time for the app."""
+    return request.app.state.copilot_login
 
 
 def get_runs(request: Request) -> RunManager:

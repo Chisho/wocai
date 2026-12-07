@@ -5,8 +5,9 @@ The check runs `<copilot> --version` and nothing else. It never sends a
 prompt, so it never spends a Copilot request. The process is contained in a
 job (`start_contained`) and its whole tree ends after the answer or at the
 time limit (`kill_tree`). `CopilotChecker` runs one check at a time for
-the route. A login check comes after the probe of a work machine shows a
-way that spends no request; until then, the check gives the version only.
+the route. The check also gives the stored account (`stored_account`, SPEC
+§8): a read of Copilot's `config.json` that spends no request. It does not
+examine the sign-in: only a stage or an Assistant message proves it.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 
 from wocai.copilot.runner import CopilotMissing, CopilotUnavailable, locate, resolve_command
 from wocai.runtime.scripts import Capture, ended_in_time, ignore_result, kill_tree, pump, start_contained
+from wocai.store.attempts import copilot_home, stored_account
 
 VERSION_TIMEOUT_S = 20.0
 INSTALL_STEPS = (
@@ -31,7 +33,9 @@ _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?")
 _LINE_CAP = 300
 
 
-class CopilotCheck(BaseModel):
+class _Answer(BaseModel):
+    """What `<copilot> --version` showed."""
+
     found: bool
     """True when Copilot CLI answered `--version` with exit code 0."""
     path: str | None
@@ -39,6 +43,12 @@ class CopilotCheck(BaseModel):
     version: str | None
     message: str
     """What the check found, or what is wrong and what to do."""
+
+
+class CopilotCheck(_Answer):
+    account: str | None
+    """The `login` of the account that Copilot stored (`stored_account`),
+    or None. Not a proof that its token still works."""
 
 
 class CopilotChecker:
@@ -83,17 +93,23 @@ def _version(stdout: str) -> str | None:
 async def check_copilot(
     command: tuple[str, ...] | None, *, timeout_s: float = VERSION_TIMEOUT_S
 ) -> CopilotCheck:
-    """Run `<command> --version` and say what it showed. `command` is the
-    configured command (`CopilotRunner.configured_command`); None means
-    `copilot` on PATH. Never raises for a Copilot that is missing, broken
-    or slow: each of these is a `CopilotCheck` with `found=False`."""
+    """Run `<command> --version` and say what it showed, with the stored
+    account. `command` is the configured command
+    (`CopilotRunner.configured_command`); None means `copilot` on PATH.
+    Never raises for a Copilot that is missing, broken or slow: each of
+    these is a `CopilotCheck` with `found=False`."""
+    answer = await _ask_version(command, timeout_s)
+    return CopilotCheck(**answer.model_dump(), account=stored_account(copilot_home()))
+
+
+async def _ask_version(command: tuple[str, ...] | None, timeout_s: float) -> _Answer:
     try:
         path = str(locate(command))
         argv = resolve_command(command)
     except CopilotMissing as exc:
-        return CopilotCheck(found=False, path=None, version=None, message=f"{exc} {INSTALL_STEPS}")
+        return _Answer(found=False, path=None, version=None, message=f"{exc} {INSTALL_STEPS}")
     except CopilotUnavailable as exc:
-        return CopilotCheck(found=False, path=None, version=None, message=str(exc))
+        return _Answer(found=False, path=None, version=None, message=str(exc))
     try:
         proc = await start_contained(
             *argv,
@@ -104,7 +120,7 @@ async def check_copilot(
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     except OSError as exc:
-        return CopilotCheck(
+        return _Answer(
             found=False, path=path, version=None, message=f"Copilot CLI at {path} did not start: {exc}"
         )
     assert proc.stdout is not None and proc.stderr is not None  # PIPE was requested
@@ -130,7 +146,7 @@ async def check_copilot(
         raise
 
     if not answered:
-        return CopilotCheck(
+        return _Answer(
             found=False,
             path=path,
             version=None,
@@ -141,7 +157,7 @@ async def check_copilot(
         )
     if proc.returncode != 0:
         said = _last_line(err.text()) or _last_line(out.text()) or "It gave no message."
-        return CopilotCheck(
+        return _Answer(
             found=False,
             path=path,
             version=None,
@@ -149,10 +165,10 @@ async def check_copilot(
         )
     version = _version(out.text())
     if version is None:
-        return CopilotCheck(
+        return _Answer(
             found=True, path=path, version=None, message=f"Copilot CLI at {path} gave no version."
         )
-    return CopilotCheck(
+    return _Answer(
         found=True,
         path=path,
         version=version,

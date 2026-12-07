@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { CopilotCheckResult } from '../api/runTypes'
+import { CopilotSignIn } from '../setup/CopilotSignIn'
 import { TIME_LIMIT_FIELDS } from './rails'
 import { Loading, RailFields, SaveBar, SHARED_NOTE } from './SharedSections'
 import { COPILOT_MODEL_MAX_CHARS, type CopilotDraft, type SharedSettings } from './sharedSettings'
@@ -33,10 +34,11 @@ type Check = { kind: 'idle' } | { kind: 'checking' } | { kind: 'done'; result: C
 /**
  * Settings → Copilot (copilot-local design §9.1): the program that starts
  * Copilot CLI, the Copilot model of the agents and of the Assistant, the two
- * time limits, and "Check Copilot". The check runs `copilot --version` on
- * the server (`POST /copilot/check`) only when the user asks: it sends no
- * prompt, so it spends no Copilot request, and it can take up to 20 s.
- * It checks the saved settings, not the draft.
+ * time limits, "Check Copilot" and the sign-in to Copilot (SPEC §8). The
+ * check runs `copilot --version` on the server (`POST /copilot/check`) only
+ * when the user asks: it sends no prompt, so it spends no Copilot request,
+ * and it can take up to 20 s. It checks the saved settings, not the draft.
+ * A sign-in that ends with `signed_in` runs the check again.
  */
 export function CopilotSection({ shared }: { shared: SharedSettings }) {
   const { copilot, setCopilot } = shared
@@ -95,8 +97,8 @@ export function CopilotSection({ shared }: { shared: SharedSettings }) {
           <span className="form-label">
             Check Copilot CLI
             <small className="form-help">
-              Runs copilot --version with the saved settings. It spends no Copilot request. It does not examine the
-              sign-in.
+              Runs copilot --version with the saved settings and reads the stored account. It spends no Copilot
+              request. It does not examine the sign-in.
             </small>
           </span>
           <button type="button" className="wc-btn" disabled={check.kind === 'checking'} onClick={runCheck}>
@@ -125,6 +127,12 @@ export function CopilotSection({ shared }: { shared: SharedSettings }) {
             </span>
           </div>
         )}
+      </div>
+      <h2 className="form-group-title">Sign-in</h2>
+      <div className="form-group">
+        <div className="form-row">
+          <CopilotSignIn onSignedIn={runCheck} />
+        </div>
       </div>
     </>
   )

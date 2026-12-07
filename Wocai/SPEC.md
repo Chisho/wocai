@@ -2031,18 +2031,29 @@ Windows.
 - **What Copilot prints.** Copilot prints one line, "To authenticate, visit
   <URL> and enter code <code>", and then waits. `wocai/copilot/login.py`
   is the only code that reads the output of `copilot login`. It takes the
-  URL (only an `https://` URL) and the code from that line. When Copilot
-  ends, or 30 seconds pass, before such a line came, the sign-in fails with
-  the last line that Copilot printed.
+  URL and the code from that line. It accepts only a URL of GitHub.com
+  (`https://github.com/…`, with no user part and no port, at most 200
+  characters) and a code of the form `XXXX-XXXX` (capital letters and
+  digits); for any other URL or code the sign-in fails with a fixed
+  message, and Wocai shows neither. When Copilot ends, closes its output or
+  lets 30 seconds pass before such a line came, the app ends the process
+  tree and the sign-in fails with the last line that Copilot printed.
+  A message never holds the code: a text of the form of a code in a line
+  of Copilot is replaced.
 - **The state.** `GET /api/copilot/login` gives `status` (`idle`,
   `waiting`, `signed_in` or `failed`), `url` and `code` (only while
   `waiting`), `message` (what to tell the user, for `signed_in` and
   `failed`) and `account` (as in the check). The state is in the memory of
-  the app only. The code is never written to a log or a file.
+  the app only. The code is never written to a log or a file. The three
+  answers and the answer of the check have `Cache-Control: no-store`. The
+  POST answers when Copilot showed the code or the sign-in ended; a Cancel
+  during the start answers it with `idle`. A start and a Cancel never run
+  at the same time: a start that comes during a Cancel waits for its end,
+  and then starts a new sign-in.
 - **The end.** When Copilot ends with exit code 0, the state is
   `signed_in` and `account` is read again. When it ends with another code,
-  the state is `failed` with the last line that it printed (at most 300
-  characters). After 15 minutes with no end, the app ends the process tree,
+  the state is `failed`: "Copilot CLI stopped with exit code <n>. Its last
+  line: <line>" (the line at most 300 characters). After 15 minutes with no end, the app ends the process tree,
   and the state is `failed`: "The code was not used in 15 minutes. Start
   the sign-in again." `DELETE /api/copilot/login` (Cancel) ends the process
   tree, and the state is `idle`. The process tree also ends when the app
@@ -2051,13 +2062,17 @@ Windows.
   shows the account line and the button "Sign in to Copilot" ("Sign in
   again" when an account is stored). While the state is `waiting`, it
   shows: the code in large letters with **Copy code**; the link **Open the
-  sign-in page** (the URL, in a new tab); the hint "On the sign-in page,
-  type your full username. A managed account has a short code at its end,
-  for example name_VNE. Then enter the code."; "Waiting for you to finish
-  in the browser…"; and **Cancel**. The panel reads the state every 2
-  seconds while it is `waiting`. For `signed_in` it shows "Signed in as
-  <login>." and runs the check again. For `failed` it shows the message
-  and the button.
+  sign-in page** (in a new tab) with the URL as text beside it; the hint
+  "On the sign-in page, type your full username. A managed account has a
+  short code at its end, for example name_VNE. Then enter the code."; the
+  line "Do not show this code to another person."; "Waiting for you to
+  finish in the browser…"; and **Cancel**. The panel reads the state every
+  2 seconds while it is `waiting`, and an answer that is older than the
+  last request of the panel changes nothing. For `signed_in` it shows
+  "Signed in as <login>. Make sure that this is your account." and runs
+  the check again; when Copilot ended with no error but no account is
+  stored, it shows the message as a problem, not as a success. For
+  `failed` it shows the message and the button.
 - **What it is not.** Wocai never types the username or the code: that
   part stays in the browser of the user. There is no sign-out in Wocai
   (Copilot CLI has no such command) and no field for `--host`: for a
@@ -2407,14 +2422,32 @@ does and what it does not do. The rails below are what the branch has.
   can.
 - **The sign-in to Copilot** (§8): `POST /api/copilot/login` starts
   Copilot's own `login --device-code`, not sandboxed, with the environment
-  of the app. Wocai shows the URL and the code that Copilot prints, and it
-  never holds a password or a token. The code is in the memory of the app
-  only while the sign-in waits, and never in a log. A program on this
-  computer that can call the routes can start a sign-in and read that
-  code, as it can start `copilot login` itself; the code gives nothing
-  until the user enters it in the browser and approves. The user must
-  enter only a code that the user asked for. The Origin guard refuses the
-  start from another site.
+  of the app, in the temporary folder. Wocai shows the URL and the code
+  that the configured program prints (it does not check that the program
+  is Copilot; it accepts only a `https://github.com/` URL). Wocai never
+  holds a password or a token: the device secret and the token stay in
+  Copilot's process and in the credential store of Windows. What stays
+  true, and no more:
+  - The code is in the memory of the app while the sign-in waits, in the
+    page of the browser, and on the clipboard of Windows after "Copy
+    code". It is in no log, no file of Wocai and no message.
+  - **A person who sees the code can enter it with that person's own
+    GitHub account.** Copilot on this computer is then signed in to that
+    account, and the next stages and turns use it. The only control is the
+    line "Signed in as <login>": the user must check it. Do not show the
+    code in a screen share.
+  - The classic attack on a device code (the user approves a code that an
+    attacker started, and the attacker gets a token) is not possible
+    through a web page: the code that Wocai shows comes from its own child
+    process. It is possible only for someone who controls the configured
+    program.
+  - A page of another site cannot start or cancel a sign-in (the Origin
+    guard) and cannot read the code (the app sends no CORS header, and the
+    Host guard refuses another host name). A page of another loopback
+    origin (another local web server) can start and cancel a sign-in; it
+    cannot read the code. A program on this computer can call the routes
+    and read the code; a program of the same Windows user can also start
+    `copilot login` itself.
 - **The exchange** (§6a): one `calls\` folder for each stage attempt and
   each turn, in the attempt folder, with its own grant, checked only while
   its attempt or turn is live. A stage attempt reaches only `finish-stage`

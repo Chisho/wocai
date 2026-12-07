@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import { errorMessage } from '../api/errorMessage'
 import type { CopilotCheckResult } from '../api/runTypes'
 import type { SectionId } from '../settings/SettingsSheet'
+import { CopilotSignIn } from './CopilotSignIn'
 import { useProjectsStore } from '../store/projectsStore'
 import { useToastStore } from '../store/toastStore'
 
@@ -44,21 +45,31 @@ function Step({
 }
 
 /** What the screen knows: a check runs, a check gave a result, or the
- *  request itself failed. */
+ *  request itself failed. While a check runs, the steps follow the last
+ *  result (`last`), so a check after a sign-in (up to 20 s) does not send
+ *  the page back to step 1. */
 type Checked =
-  | { kind: 'checking' }
+  | { kind: 'checking'; last: CopilotCheckResult }
   | { kind: 'result'; result: CopilotCheckResult }
   | { kind: 'failed'; message: string }
+
+/** The result that the steps follow: none after a failed request. */
+function resultOf(checked: Checked): CopilotCheckResult | null {
+  if (checked.kind === 'checking') return checked.last
+  return checked.kind === 'result' ? checked.result : null
+}
 
 /**
  * The Copilot check page (SPEC §14, copilot-local design §9.1). The app
  * opens it only when its first check, which runs in the background while
- * the projects show, did not find Copilot CLI (`initial`). The page shows
- * what is wrong, the install commands, a link to Settings → Copilot (the
- * path to Copilot CLI) and "Check again". When a later check finds Copilot
- * and the user has no project yet, step 2 creates the first project and
- * opens it (`onOpen`); with projects, the page closes (`onDone`).
- * "Skip setup" closes it at any time (`onDone`).
+ * the projects show, did not find Copilot CLI or a stored account
+ * (`initial`). Step 1 shows what is wrong, the install commands, a link to
+ * Settings → Copilot (the path to Copilot CLI) and "Check again". When a
+ * check finds Copilot, step 2 is the sign-in panel (SPEC §8); a sign-in
+ * runs the check again. When a check finds a stored account and the user
+ * has no project yet, step 3 creates the first project and opens it
+ * (`onOpen`); with projects, the page closes (`onDone`). "Skip setup"
+ * closes it at any time (`onDone`).
  */
 export function CopilotCheck({
   initial,
@@ -94,14 +105,16 @@ export function CopilotCheck({
       })
   }, [])
 
-  const found = checked.kind === 'result' && checked.result.found
+  const shown = resultOf(checked)
+  const found = shown?.found === true
+  const account = found ? shown.account : null
   const hasProjects = projects.length > 0
   useEffect(() => {
-    if (found && hasProjects) onDone()
-  }, [found, hasProjects, onDone])
+    if (account && hasProjects) onDone()
+  }, [account, hasProjects, onDone])
 
   const check = () => {
-    setChecked({ kind: 'checking' })
+    setChecked((now) => ({ kind: 'checking', last: resultOf(now) ?? initial }))
     api.checkCopilot().then(
       (result) => {
         if (mounted.current) setChecked({ kind: 'result', result })
@@ -124,13 +137,13 @@ export function CopilotCheck({
   return (
     <main className="setup">
       <h1 className="setup-heading">Set up Wocai</h1>
-      <p className="setup-lead">Wocai uses GitHub Copilot CLI for the agents and the Assistant. Two steps.</p>
+      <p className="setup-lead">Wocai uses GitHub Copilot CLI for the agents and the Assistant. Three steps.</p>
       <ol className="setup-steps">
         <Step
           number={1}
           title="Install Copilot CLI"
           state={found ? 'done' : 'current'}
-          summary={<p className="setup-summary">{found && checked.result.message}</p>}
+          summary={<p className="setup-summary">{found && shown.message}</p>}
         >
           {checked.kind === 'checking' && (
             <p className="setup-message" role="status">
@@ -155,10 +168,7 @@ export function CopilotCheck({
               </li>
             ))}
           </ul>
-          <p className="setup-summary">
-            Then start <code>copilot</code> one time in a terminal and sign in. If Copilot CLI is not on the PATH,
-            set its path in Settings.
-          </p>
+          <p className="setup-summary">If Copilot CLI is not on the PATH, set its path in Settings.</p>
           <div className="setup-actions">
             <button type="button" className="wc-btn primary lg" disabled={checked.kind === 'checking'} onClick={check}>
               Check again
@@ -169,7 +179,16 @@ export function CopilotCheck({
           </div>
         </Step>
 
-        <Step number={2} title="Create your first project" state={found ? 'current' : 'later'} summary={null}>
+        <Step
+          number={2}
+          title="Sign in to Copilot"
+          state={account ? 'done' : found ? 'current' : 'later'}
+          summary={<p className="setup-summary">{account && `Signed in as ${account}`}</p>}
+        >
+          <CopilotSignIn onSignedIn={check} />
+        </Step>
+
+        <Step number={3} title="Create your first project" state={account ? 'current' : 'later'} summary={null}>
           <label className="setup-field">
             <span>Project name</span>
             <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
@@ -190,9 +209,14 @@ export function CopilotCheck({
           </div>
         </Step>
       </ol>
-      <button type="button" className="link setup-skip" onClick={onDone}>
-        Skip setup
-      </button>
+      <div className="setup-actions setup-skip">
+        <button type="button" className="link" onClick={onDone}>
+          Skip setup
+        </button>
+        <button type="button" className="link" onClick={() => onOpenSettings('copilot')}>
+          Open Settings → Copilot
+        </button>
+      </div>
     </main>
   )
 }

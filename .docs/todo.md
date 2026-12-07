@@ -353,10 +353,26 @@ sign-in to Copilot" (approved 2026-12-07), with §11 and §14. Facts:
   the end and its exit code at success (the design takes 0 as success), and
   the flow with the managed account at work.
 
-To build: `backend/wocai/copilot/login.py`, the three routes, `account` in
-the check, the panel in Settings → Copilot and on the Copilot check page,
-the step "Sign in to Copilot" of the first run, the `login` mode of the fake
-Copilot, the tests and the docs.
+Built on 2026-12-07 by an Opus subagent, with reviews by `code-reviewer` and
+`security-expert` and one fix round: `backend/wocai/copilot/login.py`, the
+three routes, `account` in the check, the panel in Settings → Copilot and
+on the Copilot check page, the step "Sign in to Copilot" of the first run,
+the `login` mode of the fake Copilot, the tests and the docs.
+
+Open, from the reviews (the user decides):
+
+- A user who signs in only with a token variable (`COPILOT_GITHUB_TOKEN`)
+  has no stored account, so the first-run page opens at each load, and
+  "Skip setup" is not remembered (SPEC §14). In sandbox mode such a sign-in
+  does not work at all (SPEC §5).
+- The UI has no frame protection (`Content-Security-Policy:
+  frame-ancestors 'none'`, `X-Frame-Options: DENY` on `index.html`,
+  `backend/wocai/api/static.py`). It did not have it before this task. A
+  page of another site could put Wocai in a frame and make the user click
+  a button. Not tested in a browser.
+- The Origin guard accepts every loopback origin (`api/guard.py`), so a
+  page of another local web server can start and cancel a sign-in (it
+  cannot read the code). SPEC §11 says so now.
 
 ### Main line: Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
 

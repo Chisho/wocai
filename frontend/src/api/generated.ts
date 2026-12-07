@@ -52,6 +52,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/copilot/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read The Sign In
+         * @description The state of the sign-in, with the stored account read again.
+         */
+        get: operations["read_the_sign_in_api_copilot_login_get"];
+        put?: never;
+        /**
+         * Start The Sign In
+         * @description The button "Sign in to Copilot" (SPEC §8): start `<copilot> login
+         *     --device-code` and answer when it showed the URL and the code, or
+         *     ended. A call while a sign-in waits gives the state of that one and
+         *     starts nothing; a Cancel during the start answers it with `idle`. A
+         *     POST: the Origin guard refuses it from another site.
+         */
+        post: operations["start_the_sign_in_api_copilot_login_post"];
+        /**
+         * Cancel The Sign In
+         * @description Cancel: the process tree of the sign-in ends, and the state is `idle`.
+         */
+        delete: operations["cancel_the_sign_in_api_copilot_login_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/exports/{token}": {
         parameters: {
             query?: never;
@@ -1123,6 +1155,8 @@ export interface components {
         };
         /** CopilotCheck */
         CopilotCheck: {
+            /** Account */
+            account: string | null;
             /** Found */
             found: boolean;
             /** Message */
@@ -1421,6 +1455,25 @@ export interface components {
             path: string;
             /** Size */
             size: number | null;
+        };
+        /**
+         * LoginState
+         * @description The state of the sign-in, in the memory of the app only.
+         */
+        LoginState: {
+            /** Account */
+            account: string | null;
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "waiting" | "signed_in" | "failed";
+            /** Url */
+            url: string | null;
         };
         /** MoveBody */
         MoveBody: {
@@ -2202,6 +2255,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CopilotCheck"];
+                };
+            };
+        };
+    };
+    read_the_sign_in_api_copilot_login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginState"];
+                };
+            };
+        };
+    };
+    start_the_sign_in_api_copilot_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginState"];
+                };
+            };
+        };
+    };
+    cancel_the_sign_in_api_copilot_login_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginState"];
                 };
             };
         };

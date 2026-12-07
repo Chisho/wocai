@@ -27,17 +27,22 @@ const FOUND = {
   path: 'C:\\Users\\Ana Maria\\AppData\\Roaming\\npm\\copilot.cmd',
   version: '0.0.354',
   message: 'Copilot CLI 0.0.354 is at C:\\Users\\Ana Maria\\AppData\\Roaming\\npm\\copilot.cmd. This check does not examine the sign-in.',
+  account: null,
 }
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 
 let fetchMock: ReturnType<typeof vi.fn>
 
-/** The routes this section reads, by path: the app settings and the check. */
-function answer(check: unknown) {
+const NOT_SIGNED_IN = { status: 'idle', url: null, code: null, message: null, account: null }
+
+/** The routes this section reads, by path: the app settings, the check and
+ *  the sign-in. */
+function answer(check: unknown, login: unknown = NOT_SIGNED_IN) {
   fetchMock = vi.fn(async (path: string) => {
     if (path === '/api/config/app') return json(APP)
     if (path === '/api/copilot/check') return json(check)
+    if (path === '/api/copilot/login') return json(login)
     return new Response('{}', { status: 404 })
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -75,8 +80,17 @@ describe('CopilotSection', () => {
     expect(checkCalls()[0][1]?.method).toBe('POST')
   })
 
+  it('shows the stored account and the sign-in button, and starts no sign-in before the user asks', async () => {
+    answer(FOUND, { ...NOT_SIGNED_IN, account: 'ana_VNE' })
+    render(<Harness />)
+    expect(await screen.findByText('Signed in as ana_VNE')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
+    const logins = fetchMock.mock.calls.filter(([path]) => path === '/api/copilot/login')
+    expect(logins.every(([, init]) => !init?.method)).toBe(true)
+  })
+
   it('says what is wrong when the check finds no Copilot', async () => {
-    answer({ found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.' })
+    answer({ found: false, path: null, version: null, message: 'Copilot CLI is not on the PATH.', account: null })
     render(<Harness />)
     fireEvent.click(await screen.findByRole('button', { name: 'Check Copilot' }))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Copilot CLI is not on the PATH.'))

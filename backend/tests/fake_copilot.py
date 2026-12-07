@@ -55,6 +55,26 @@ prompt file:
 
 `--version` alone prints `1.2.3` and exits 0 (the check of Settings).
 
+`login --device-code` is the sign-in (SPEC §8, `_login`). It prints the
+measured line "To authenticate, visit https://github.com/login/device and
+enter code FAKE-C0DE", then "Waiting for authorization...", and waits. With
+FAKE_COPILOT_LOGIN set, that file is a JSON object that changes it:
+
+- "lines": the lines to print in place of the two (a test of a line that
+  has no code, or an `http://` URL)
+- "pid": add the pid of the fake to this file first, one line for each
+  start, so a test counts the processes
+- "close_output": close standard output and standard error after the
+  lines, and go on (a program that closes its output and keeps running)
+- "release": wait until this file is there (at most 600 s), then end
+- "account": write `lastLoggedInUser` with this login to the `config.json`
+  of `COPILOT_HOME` before the end
+- "last": print this line before the end
+- "exit": the exit code (default 0)
+
+With no "release", the fake ends after the lines. With no
+FAKE_COPILOT_LOGIN, it waits 600 s and exits 1.
+
 It checks that `-p` is there and that the file that the `-p` text names
 exists, and writes its argv to `argv.json` next to that file (in its cwd
 when the check fails). So a stage's argv stays in the stage's folder of the
@@ -258,6 +278,47 @@ def _policy_extra(path: str, which: str) -> None:
     _POLICY.write_text(json.dumps(policy, indent=2), encoding="utf-8")
 
 
+LOGIN_CODE = "FAKE-C0DE"
+LOGIN_LINES = [
+    f"To authenticate, visit https://github.com/login/device and enter code {LOGIN_CODE}",
+    "Waiting for authorization...",
+]
+
+
+def _login() -> None:
+    """`login --device-code`: the module docstring says what it does."""
+    spec_file = os.environ.get("FAKE_COPILOT_LOGIN")
+    spec = json.loads(Path(spec_file).read_text(encoding="utf-8")) if spec_file else {"release": None}
+    if "pid" in spec:
+        with open(spec["pid"], "a", encoding="utf-8") as pids:
+            pids.write(f"{os.getpid()}\n")
+    for line in spec.get("lines", LOGIN_LINES):
+        print(line, flush=True)
+    if spec.get("close_output"):
+        sys.stdout.close()
+        sys.stderr.close()
+        os.close(1)
+        os.close(2)
+    release = spec.get("release", "")
+    if release is None:
+        time.sleep(600)
+        sys.exit(1)
+    if release:
+        deadline = time.monotonic() + 600
+        while not Path(release).exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    if spec.get("account"):
+        home = Path(os.environ["COPILOT_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        user = {"host": "https://github.com", "login": spec["account"]}
+        (home / "config.json").write_text(
+            json.dumps({"loggedInUsers": [user], "lastLoggedInUser": user}), encoding="utf-8"
+        )
+    if spec.get("last"):
+        print(spec["last"], flush=True)
+    sys.exit(spec.get("exit", 0))
+
+
 def main() -> None:
     argv = sys.argv[1:]
     if argv[:1] == ["--fake-script"]:
@@ -271,6 +332,8 @@ def main() -> None:
     if argv == ["--version"]:
         print(VERSION)
         sys.exit(0)
+    if argv == ["login", "--device-code"]:
+        _login()
     if "-p" not in argv or argv.index("-p") + 1 >= len(argv):
         Path("argv.json").write_text(json.dumps(argv), encoding="utf-8")
         print("fake copilot: -p is missing", file=sys.stderr)

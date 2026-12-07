@@ -37,6 +37,14 @@ const runtime = (sandbox: boolean) => ({ projects_root: 'C:\\Wocai\\projects', s
 beforeEach(() => {
   useUserStore.setState({ settings: USER })
   vi.spyOn(api, 'getAppSettings').mockResolvedValue(SHARED)
+  // The sign-in panel of the Copilot section reads its state.
+  vi.spyOn(api, 'getCopilotLogin').mockResolvedValue({
+    status: 'idle',
+    url: null,
+    code: null,
+    message: null,
+    account: null,
+  })
   // Mode off, so that the sidebar has all four sections.
   useAppStore.setState({ runtime: runtime(false) })
 })

@@ -169,8 +169,8 @@ async def test_an_unknown_project_is_a_404_envelope(client):
 
 # Every mutating route in the app. Update deliberately when routes are added —
 # the count assertion below is what stops this test silently inspecting nothing.
-# 41 since POST /copilot/check (ruling R34, F16).
-MUTATING_ROUTE_COUNT = 42
+# 41 since POST /copilot/check (ruling R34, F16); 44 with POST and DELETE /copilot/login (TASK-095).
+MUTATING_ROUTE_COUNT = 44
 
 
 def test_every_mutating_route_carries_the_author_dependency():

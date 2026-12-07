@@ -66,6 +66,8 @@ TMP_DIR = "tmp"
 HOLD_FILE = "held"
 POLICY_FILE = "settings.json"
 LOGIN_FILE = "config.json"
+LOGIN_FILE_MAX_BYTES = 1024 * 1024
+"""The largest `config.json` of Copilot that the store reads."""
 LOGIN_KEYS = ("loggedInUsers", "lastLoggedInUser")
 """The keys of Copilot's `config.json` that the home of an attempt gets
 (F3): the sign-in works with them, and no token is among them. Copilot
@@ -207,11 +209,16 @@ def copilot_home() -> Path:
 
 def login_keys(home: Path) -> dict:
     """`LOGIN_KEYS` of `home\\config.json`, the keys that are there. An empty
-    dict when the file is not there or cannot be read (a log line): then
-    Copilot is not signed in, and it says so."""
+    dict when the file is not there, is larger than `LOGIN_FILE_MAX_BYTES`
+    or cannot be read (a log line): then Copilot is not signed in, and it
+    says so."""
     path = home / LOGIN_FILE
     try:
-        data = json.loads(_COMMENT_LINE.sub("", path.read_text(encoding="utf-8-sig")))
+        with open(path, "rb") as handle:
+            raw = handle.read(LOGIN_FILE_MAX_BYTES + 1)
+        if len(raw) > LOGIN_FILE_MAX_BYTES:
+            raise OSError(f"the file is larger than {LOGIN_FILE_MAX_BYTES} bytes")
+        data = json.loads(_COMMENT_LINE.sub("", raw.decode("utf-8-sig")))
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -229,6 +236,14 @@ def login_keys(home: Path) -> dict:
         else:
             log.warning("the sign-in key %s of Copilot CLI in %s has a shape that Wocai does not know", key, path)
     return kept
+
+
+def stored_account(home: Path) -> str | None:
+    """The `login` of `lastLoggedInUser` in `home\\config.json` (SPEC §8,
+    "The sign-in to Copilot"), else None. It says that an account is
+    stored, not that its token still works. It spends no request."""
+    login = login_keys(home).get("lastLoggedInUser", {}).get("login")
+    return login or None
 
 
 def _login_shape(value: object, *, many: bool) -> bool:
