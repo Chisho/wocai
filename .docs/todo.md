@@ -526,7 +526,7 @@ Work for the user, no code. Then Phase 9 closes.
   "reduce motion" (Windows: Accessibility → Visual effects → Animation
   effects off; the running stage and the spark do not move).
 - Then: the results in the exit record, and Phase 9 marked complete in
-  `.claude/CLAUDE.md`.
+  the docs of the main line.
 
 ### Phase 10 — Users — **deferred 2026-10-18 by the user**
 

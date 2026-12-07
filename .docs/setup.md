@@ -1,7 +1,7 @@
 # Set up Wocai on a computer — the procedure for an AI agent
 
-This file tells an AI agent session (GitHub Copilot CLI or Claude Code) how
-to put Wocai, branch `copilot-local`, on a Windows computer, and how to
+This file tells a GitHub Copilot CLI session how to put Wocai, branch
+`copilot-local`, on a Windows computer, and how to
 update a computer that has it. Do the steps in their order. Each step gives
 the command and the result that shows that the step is good.
 

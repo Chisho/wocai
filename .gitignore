@@ -11,8 +11,9 @@ archive/
 .sdd/
 .superpowers/
 
-# Claude Code local settings
-.claude/settings.local.json
+# Local files of other tools: not part of this branch, never committed
+.claude/
+/.mcp.json
 
 # Python
 __pycache__/

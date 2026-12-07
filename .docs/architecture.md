@@ -99,7 +99,6 @@ never modified, and git-ignored on this branch).
 ├── .venv/                   # the one venv, Python 3.12 or later (git-ignored)
 ├── .libs/                   # an optional portable Node, node-v<version>-win-x64/ (git-ignored)
 ├── archive/                 # Req_Extractor, the pipeline Wocai generalizes — READ-ONLY reference
-├── .claude/                 # Claude Code configuration (CLAUDE.md, rules/, agents/)
 ├── .docs/                   # architecture, copilot-connection, todo, todo_done, conventions, plans/, design-system/
 │   ├── plans/                 # one plan per build phase + exit records; copilot-local-design.md, copilot-local.md
 │   └── design-system/         # the visual reference: brand book, tokens, component guidelines (the source of
@@ -1389,8 +1388,8 @@ the last runtime view.
 
 ## Invariants
 
-These are the load-bearing rules. Full statements live in
-`.claude/rules/rules.md`.
+These are the load-bearing rules. `AGENTS.md` has their short form, as
+instructions for a session.
 
 1. **State is files.** If a file exists, the work it represents is done.
 2. **One write path.** UI, inspector, the `wocai` command, the watcher and
@@ -1401,11 +1400,22 @@ These are the load-bearing rules. Full statements live in
    through `apply`. Copilot's own file tools write to disk directly; the
    watcher brings those edits into the same path as disk edits.
 3. **The project store is the only component of Wocai that touches disk** —
-   the seam for the future database backend. Sanctioned exceptions: the
-   script executor and the Copilot runner start child processes whose cwd
-   is a folder the store made (every byte there is written by the child
-   itself); `store/config.py` owns the config root, outside every project;
-   `api/static.py` reads the built UI (`frontend/dist`).
+   the seam for the future database backend. Any `open()`, `pathlib` write
+   or `os` filesystem call outside the store is a bug. Sanctioned
+   exceptions: the script executor (`runtime/scripts.py`), the Copilot
+   runner (`copilot/runner.py`), the Copilot check (`copilot/check.py`) and
+   the sign-in (`copilot/login.py`) start child processes and write no file
+   themselves (every byte in a child's folder is written by the child, and
+   comes back through the file watcher); the runner reads an npm `.cmd`
+   shim of Copilot to find the program that it runs; `store/config.py` owns
+   the config root, outside every project; `api/static.py` reads the built
+   UI (`frontend/dist`), and `wocai.settings` checks that the folder exists;
+   the `wocai` command (`cli.py`) is a separate process that reads the files
+   that its `@file` and `--args-file` values name, writes its request files
+   in the `calls\` folder of its attempt or turn (`WOCAI_CALLS`), and reads
+   and removes its answer files there. It does not import the store: the
+   file names of the exchange are in `cli.py` and in the store, with a note
+   to keep them equal.
 4. **Path confinement applies to Wocai's API.** Every path in every API
    call and every `wocai` call is resolved and validated inside the owning
    project — resolved-path containment, not string matching, with links and
@@ -1603,7 +1613,7 @@ in `.superpowers/sdd/copilot-local/progress.md`, a local workspace):
    with the fake Copilot; built 2026-10-27) and Task 11, built 2026-10-27
    in two parts: 11a (this document, SPEC.md, the design and plan
    amendments, script arguments at most 32,000 characters) and 11b (the
-   user guide, CLAUDE.md, the rules, the agent files, `AGENTS.md`,
+   user guide, `AGENTS.md`,
    `.docs/copilot-connection.md`, the README files, the design-system
    component docs, `todo.md` and `todo_done.md`; the open work is TASK-085,
    TASK-086, BUG-046 and BUG-048).

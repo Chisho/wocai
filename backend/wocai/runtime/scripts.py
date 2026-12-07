@@ -14,7 +14,7 @@ made with "kill on close", so a job that the app does not close ends with
 the app.
 
 This module is the script executor's sanctioned disk use
-(.claude/rules/rules.md): it starts a child whose cwd is a folder the store
+(.docs/architecture.md, invariant 3): it starts a child whose cwd is a folder the store
 made, and every byte that lands there is written by the script itself.
 """
 

@@ -25,7 +25,7 @@ Rules for this work:
   (`backend/tests/copilot_helpers.py`), so that the tests use the real
   format.
 - A change of behavior that SPEC.md does not describe needs the user's
-  approval first (`.claude/rules/rules.md`, "The spec is authoritative").
+  approval first (`AGENTS.md`, "How to make a change").
   Write the change of the SPEC, ask the user, then change the code.
 - Write all text in ASD-STE100 (short sentences, approved words, active
   voice).

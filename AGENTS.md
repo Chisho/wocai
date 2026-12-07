@@ -189,9 +189,7 @@ Do not start a new feature unless the user asks for it.
 | `.docs/conventions.md` | The style of the agents and stages that Wocai makes |
 | `.docs/design-system/` | The look of the interface: tokens, one guide for each component |
 | `frontend/README.md` | The npm commands and the structure of `frontend/src` |
-| `.claude/rules/rules.md` | The full text of the rules above, with their reasons. Read it when a rule here is not clear |
 
-These files are records: `.docs/todo_done.md`, the files in `.docs/plans/`,
-and the other files in `.claude/` (they are for a different tool). Do not
-follow their commands. Read one only when the user asks, or when a step of
-a doc above names it.
+These files are records: `.docs/todo_done.md` and the files in
+`.docs/plans/`. Do not follow their commands. Read one only when the user
+asks, or when a step of a doc above names it.
