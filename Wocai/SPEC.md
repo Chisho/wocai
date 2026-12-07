@@ -56,6 +56,11 @@ exchange folder). The changes:
   attempt with `copilot_error` (§5). The run report records the mode
   (§5). SPEC §11 has a new part, "Sandbox", with the limits for IT.
 
+**Amended 2026-12-07 for the sign-in to Copilot (TASK-095)**, approved by
+the user: a "Sign in to Copilot" button starts Copilot's own device code
+sign-in and shows its URL and code, the check gives the stored account, and
+the first-run page has a sign-in step (§8, §11, §14).
+
 ---
 
 ## 1. Vision
@@ -430,7 +435,7 @@ directly in `<projects root>/<project>/`, and the user's config is in
 
 Single-page web app, opened at `localhost:8700`. There is no sign-in (§1):
 the app opens on the project picker, or on the Copilot check page when
-Copilot CLI is not found (§14).
+Copilot CLI is not found or has no stored account (§14).
 
 **Look:** a compact pro-app style. Panels are rounded cards on the window
 surface, with small gaps between them; only floating parts (file windows,
@@ -2000,8 +2005,65 @@ examine the sign-in.", or what is wrong and what to do (for a missing
 Copilot: the install commands `winget install GitHub.Copilot` and `npm
 install -g @github/copilot`, or the path in Settings). The panel shows
 "Found Copilot CLI <version>", or "Copilot CLI is not ready" and the
-message. A login check that spends no request comes only if the probe
-finds one; until then, the check gives the version only.
+message. The check also gives the stored account (below); it does not
+examine the sign-in with a request.
+
+**The sign-in to Copilot** (approved by the user on 2026-12-07). Copilot
+CLI keeps its own sign-in; Wocai starts Copilot's sign-in command for the
+user and shows what it prints. Wocai holds no password, no code after the
+flow and no token: Copilot puts the token in the credential store of
+Windows.
+
+- **The account.** The answer of `POST /api/copilot/check` has `account`:
+  the `login` of `lastLoggedInUser` in the `config.json` of Copilot's home
+  (`COPILOT_HOME` of the app, else `~/.copilot`), or null when the file or
+  the key is not there. The read spends no request. It says that an
+  account is stored. It does not say that the token still works: only a
+  stage or an Assistant message proves that. The panel shows "Signed in as
+  <login>" or "Not signed in".
+- **The start.** "Sign in to Copilot" calls `POST /api/copilot/login`. The
+  app starts `<copilot> login --device-code` (the program of "The
+  program", above) with the environment of the app and with standard input
+  closed, in a job of its own. The device code flow is the one flow: it
+  works for an account on GitHub.com and for a managed account. There is
+  one sign-in at a time: a POST while one waits gives the state of that
+  one and starts nothing.
+- **What Copilot prints.** Copilot prints one line, "To authenticate, visit
+  <URL> and enter code <code>", and then waits. `wocai/copilot/login.py`
+  is the only code that reads the output of `copilot login`. It takes the
+  URL (only an `https://` URL) and the code from that line. When Copilot
+  ends, or 30 seconds pass, before such a line came, the sign-in fails with
+  the last line that Copilot printed.
+- **The state.** `GET /api/copilot/login` gives `status` (`idle`,
+  `waiting`, `signed_in` or `failed`), `url` and `code` (only while
+  `waiting`), `message` (what to tell the user, for `signed_in` and
+  `failed`) and `account` (as in the check). The state is in the memory of
+  the app only. The code is never written to a log or a file.
+- **The end.** When Copilot ends with exit code 0, the state is
+  `signed_in` and `account` is read again. When it ends with another code,
+  the state is `failed` with the last line that it printed (at most 300
+  characters). After 15 minutes with no end, the app ends the process tree,
+  and the state is `failed`: "The code was not used in 15 minutes. Start
+  the sign-in again." `DELETE /api/copilot/login` (Cancel) ends the process
+  tree, and the state is `idle`. The process tree also ends when the app
+  stops.
+- **The panel** (Settings → Copilot, and the Copilot check page, §14). It
+  shows the account line and the button "Sign in to Copilot" ("Sign in
+  again" when an account is stored). While the state is `waiting`, it
+  shows: the code in large letters with **Copy code**; the link **Open the
+  sign-in page** (the URL, in a new tab); the hint "On the sign-in page,
+  type your full username. A managed account has a short code at its end,
+  for example name_VNE. Then enter the code."; "Waiting for you to finish
+  in the browser…"; and **Cancel**. The panel reads the state every 2
+  seconds while it is `waiting`. For `signed_in` it shows "Signed in as
+  <login>." and runs the check again. For `failed` it shows the message
+  and the button.
+- **What it is not.** Wocai never types the username or the code: that
+  part stays in the browser of the user. There is no sign-out in Wocai
+  (Copilot CLI has no such command) and no field for `--host`: for a
+  `*.ghe.com` account, sign in in a terminal with `copilot login --host
+  HOSTNAME`. A new sign-in applies to the next stage and the next turn,
+  with no restart: each start copies the two sign-in keys again (§5).
 
 **The sandbox mode.** `app.json` has one more key in `defaults`:
 `sandbox`, a boolean (true or false only).
@@ -2343,6 +2405,16 @@ does and what it does not do. The rails below are what the branch has.
   Copilot's shell and the scripts that it starts have no outgoing socket,
   also not to `127.0.0.1`, so they cannot reach the app. In mode off, they
   can.
+- **The sign-in to Copilot** (§8): `POST /api/copilot/login` starts
+  Copilot's own `login --device-code`, not sandboxed, with the environment
+  of the app. Wocai shows the URL and the code that Copilot prints, and it
+  never holds a password or a token. The code is in the memory of the app
+  only while the sign-in waits, and never in a log. A program on this
+  computer that can call the routes can start a sign-in and read that
+  code, as it can start `copilot login` itself; the code gives nothing
+  until the user enters it in the browser and approves. The user must
+  enter only a code that the user asked for. The Origin guard refuses the
+  start from another site.
 - **The exchange** (§6a): one `calls\` folder for each stage attempt and
   each turn, in the attempt folder, with its own grant, checked only while
   its attempt or turn is live. A stage attempt reaches only `finish-stage`
@@ -2803,11 +2875,13 @@ The suites:
 
 1. Run `setup.ps1`, then `start.ps1`, then open `localhost:8700`.
 2. The app checks Copilot CLI (`POST /api/copilot/check`). When the first
-   check finds Copilot, the project picker shows at once. When it does
+   check finds Copilot and a stored account (§8), the project picker shows
+   at once. When it does
    not, the **Copilot check page** shows: step 1, "Install Copilot CLI",
    with the message of the check, the two install commands (`winget
-   install GitHub.Copilot`, `npm install -g @github/copilot`), the sign-in
-   hint and "Check again"; when a later check finds Copilot, step 2,
+   install GitHub.Copilot`, `npm install -g @github/copilot`) and "Check
+   again"; when a check finds Copilot, step 2, "Sign in to Copilot", with
+   the sign-in panel of §8; when an account is stored, step 3,
    "Create your first project" ("Create and open", "Open an existing
    project"). "Skip setup" is always there, and the page has a link to
    Settings → Copilot.

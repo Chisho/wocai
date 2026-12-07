@@ -336,6 +336,28 @@ script-run feature is dead code, and the rule "no dead code" applies:
 references in 12 files. `start_contained` and `kill_tree` stay: the Copilot
 runner uses them. The user decides when.
 
+#### TASK-095 — A button for the sign-in to Copilot — **Medium**
+
+The user's request of 2026-12-07: make the connection to Copilot easier, with
+a button that starts the sign-in. The design is in `Wocai/SPEC.md` §8, "The
+sign-in to Copilot" (approved 2026-12-07), with §11 and §14. Facts:
+
+- At work the sign-in was `copilot login --device-code`, with the full
+  username (`<name>_VNE`) and the code typed in the browser by hand.
+- Measured here with Copilot CLI 1.0.107 (2026-12-07): with no terminal and
+  standard input closed, `copilot login --device-code` prints "To
+  authenticate, visit https://github.com/login/device and enter code
+  XXXX-XXXX", then "Waiting for authorization...", and waits. The trial was
+  stopped before a code was entered.
+- Not known until a real sign-in through the button: what Copilot prints at
+  the end and its exit code at success (the design takes 0 as success), and
+  the flow with the managed account at work.
+
+To build: `backend/wocai/copilot/login.py`, the three routes, `account` in
+the check, the panel in Settings → Copilot and on the Copilot check page,
+the step "Sign in to Copilot" of the first run, the `login` mode of the fake
+Copilot, the tests and the docs.
+
 ### Main line: Phase 1 — Skeleton (project store, canvas, no LLM) — **complete**
 
 Exit test: build a full project (agent, workflow, stages, wiring) by hand,
@@ -583,7 +605,7 @@ echo "stefanchisozan@gmail.com" > ./config/allowed-emails.txt
 docker compose up -d
 ```
 
-*Tally: 94 total (15 open, 79 done)*
+*Tally: 95 total (16 open, 79 done)*
 
 ---
 
